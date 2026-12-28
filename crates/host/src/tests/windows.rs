@@ -372,3 +372,36 @@ fn gl_window_builtins_headless() {
     assert_eq!(ok(&p, "gl_is_open", one(&w)), Value::Bool(false));
     fails(&p, "R010 this GlWindow is closed", "gl_show", one(&w));
 }
+
+#[test]
+fn a_mesh_is_made_once_and_drawn_with_light_fog_and_text() {
+    let p = held(|o| o.seconds = None);
+    let corner = |x: f64, y: f64, z: f64| Value::Tuple(Arc::new(vec![f(x), f(y), f(z)]));
+    let points = Value::list(vec![corner(0.0, 0.0, 0.0), corner(1.0, 0.0, 0.0), corner(0.0, 1.0, 0.0)]);
+    let colors = Value::list(vec![corner(1.0, 0.5, 0.0); 3]);
+    // It needs no window.
+    let mesh = ok(&p, "gl_mesh", &[points.clone(), colors.clone()]);
+    fails(&p, "R001 triangles need the same number", "gl_mesh", &[points.clone(), Value::list(vec![corner(0.0, 0.0, 0.0)])]);
+    fails(&p, "R001 the red color must be from 0 to 1", "gl_mesh", &[points, Value::list(vec![corner(2.0, 0.0, 0.0); 3])]);
+    let many = Value::list(vec![corner(0.0, 0.0, 0.0); 300_003]);
+    fails(&p, "R001 at most 100000 triangles in a mesh, not 100001", "gl_mesh", &[many.clone(), many]);
+
+    let w = ok(&p, "gl_open", &[s("g"), Value::Int(320), Value::Int(240)]);
+    let with = |args: &[Value]| [std::slice::from_ref(&w), args].concat();
+    assert_eq!(ok(&p, "gl_light", &with(&[f(0.0), f(1.0), f(0.0), f(0.4)])), Value::Unit);
+    assert_eq!(ok(&p, "gl_fog", &with(&[f(10.0), f(50.0)])), Value::Unit);
+    let place = |size: f64| [vec![mesh.clone()], [0.0, 0.0, 0.0, 0.0, 0.5, 0.0, size].map(f).to_vec()].concat();
+    assert_eq!(ok(&p, "gl_draw", &with(&place(2.0))), Value::Unit);
+    fails(&p, "R001 mesh position and rotation must be finite and size must be positive", "gl_draw", &with(&place(0.0)));
+    fails(&p, "R001 the light needs a direction", "gl_light", &with(&[f(0.0), f(0.0), f(0.0), f(0.4)]));
+    fails(&p, "R001 fog must satisfy 0 <= from < to, not 5..5", "gl_fog", &with(&[f(5.0), f(5.0)]));
+    let words = |size: f64, color: &str| with(&[f(8.0), f(8.0), f(size), s("Ñandú 12"), s(color)]);
+    assert_eq!(ok(&p, "gl_text", &words(24.0, "white")), Value::Unit);
+    fails(&p, "R004", "gl_text", &words(24.0, "whitish"));
+    fails(&p, "R001 the place of a text must be finite", "gl_text", &words(0.0, "white"));
+    assert_eq!(ok(&p, "gl_key_pressed", &with(&[s("enter")])), Value::Bool(false));
+    fails(&p, "R004 there is no key", "gl_key_pressed", &with(&[s("nope_key")]));
+    ok(&p, "gl_show", one(&w));
+    ok(&p, "open.close", one(&mesh));
+    fails(&p, "R010 this Mesh is closed", "gl_draw", &with(&place(1.0)));
+}

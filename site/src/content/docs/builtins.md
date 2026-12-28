@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 272 builtin functions and methods, with their types and what they touch.
+description: All 278 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 272. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 278. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -361,8 +361,14 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-gl_camera"><b>gl_camera</b>(GlWindow, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Sets camera position `(px, py, pz)`, target `(tx, ty, tz)`, and vertical field of view in degrees (0 < fov < 180). |
 | <code id="fn-gl_cube"><b>gl_cube</b>(GlWindow, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Queues a rotated, scaled shaded cube (12 triangles) at `(x, y, z)` with Euler radians `(rx, ry, rz)`, positive `size`, and RGB color (0.0 to 1.0). |
 | <code id="fn-gl_triangles"><b>gl_triangles</b>(GlWindow, [(Float, Float, Float)], [(Float, Float, Float)])</code> | `read` | Queues raw colored triangles from matching lists of `(Float, Float, Float)` vertices and RGB colors (multiple of 3 vertices, at most 100,000 triangles per frame). |
+| <code id="fn-gl_mesh"><b>gl_mesh</b>([(Float, Float, Float)], [(Float, Float, Float)]) <i>-&#62;</i> Mesh</code> | `read` | A shape for 3D from triangles, made once: a list of corners and one of colors (red, green and blue from 0.0 to 1.0), three for each triangle. It needs no window and has at most 100,000 triangles. Error R001 if the lists do not fit. |
+| <code id="fn-gl_draw"><b>gl_draw</b>(GlWindow, Mesh, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Puts a mesh into the frame: `gl_draw(w, mesh, x, y, z, rx, ry, rz, size)`. The turns are in radians. The same mesh can be drawn many times. |
+| <code id="fn-gl_light"><b>gl_light</b>(GlWindow, Float, Float, Float, Float)</code> | `read` | Where the sun stands, and the part of each color that is seen without it, from 0.0 to 1.0. It is for meshes and stays until it is changed. |
+| <code id="fn-gl_fog"><b>gl_fog</b>(GlWindow, Float, Float)</code> | `read` | From the first distance to the second, meshes take the color of `gl_clear`. Call `gl_clear` and `gl_camera` before `gl_draw`. |
+| <code id="fn-gl_text"><b>gl_text</b>(GlWindow, Float, Float, Float, Str, Str)</code> | `read` | Writes in front of the 3D scene: `gl_text(w, x, y, size, text, color)`, in pixels of the size that the window was opened with. The color is a text, as for `w.text`, without transparency. |
 | <code id="fn-gl_show"><b>gl_show</b>(GlWindow) <i>-&#62;</i> Float</code> | `read` | Renders and swaps the 3D frame, returning seconds since the previous frame. Error R010 after closing or 600 frames past user close. |
 | <code id="fn-gl_key_held"><b>gl_key_held</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | True while the named key (same names as 2D windows) is held down in the 3D window. |
+| <code id="fn-gl_key_pressed"><b>gl_key_pressed</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | Whether a key went down since the last frame, also when it is up again. For jumps and menus; `gl_key_held` is for walking. |
 | <code id="fn-gl_close"><b>gl_close</b>(GlWindow)</code> | `read` | Closes the 3D window and releases its OpenGL context. |
 
 ## Sound: Sound, Playing

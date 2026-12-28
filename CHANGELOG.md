@@ -5,6 +5,9 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- 3D scenes: `gl_mesh(points, colors)` makes a shape once, and `gl_draw` puts it into a frame as often as wanted, with the light of `gl_light` and the haze of `gl_fog`. `gl_text` writes in front of the scene, and `gl_key_pressed` says whether a key went down since the last frame. The example is
+  `examples/games/island_flight.tanda`. **Breaking:** `Mesh` is a type now, so a `struct` or `enum` needs another name.
+
 ## 0.3.0
 
 - Annotated HTTP and REST routes, live WebSockets with automatic Ping/Pong, and helpers for CORS, decoded query strings and MIME types.
