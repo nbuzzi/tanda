@@ -70,7 +70,8 @@ impl Pack {
         let set = &self.set;
         let may = json!({
             "read": folders(&set.read)?, "write": folders(&set.write)?, "read_only": set.read_only,
-            "exec": grant(&set.exec), "net": grant(&set.net), "env": grant(&set.env), "lib": grant(&set.lib),
+            "exec": grant(&set.exec), "net": grant(&set.net), "listen": grant(&set.listen),
+            "env": grant(&set.env), "lib": grant(&set.lib), "window": set.window, "sound": set.sound,
             "seconds": set.seconds, "steps": set.steps,
         });
         let files = self.files.iter().map(|f| json!({"path": f.path, "name": f.name, "text": f.text}));
@@ -94,8 +95,11 @@ impl Pack {
             read_only: flag(may, "read_only")?,
             exec: read_grant(may.get("exec")?)?,
             net: read_grant(may.get("net")?)?,
+            listen: read_grant(may.get("listen")?)?,
             env: read_grant(may.get("env")?)?,
             lib: read_grant(may.get("lib")?)?,
+            window: flag(may, "window")?,
+            sound: flag(may, "sound")?,
             seconds: limit(may.get("seconds")?)?,
             steps: limit(may.get("steps")?)?,
             ..Settings::default()
@@ -192,7 +196,7 @@ mod tests {
             less.as_object_mut().unwrap().remove(part);
             assert_eq!(Pack::read(less.to_string().as_bytes()), None, "{part}");
         }
-        for part in ["read", "write", "read_only", "exec", "net", "env", "lib", "seconds", "steps"] {
+        for part in ["read", "write", "read_only", "exec", "net", "listen", "env", "lib", "window", "sound", "seconds", "steps"] {
             let mut less = all.clone();
             less["may"].as_object_mut().unwrap().remove(part);
             assert_eq!(Pack::read(less.to_string().as_bytes()), None, "{part}");

@@ -109,7 +109,8 @@ impl Default for Settings {
     }
 }
 
-const COMMANDS: &[&str] = &["check", "test", "plan", "build", "undo", "guide", "builtins", "mcp", "lsp", "dap", "wasm", "ide-server", "help"];
+const COMMANDS: &[&str] =
+    &["check", "test", "plan", "build", "undo", "guide", "builtins", "mcp", "lsp", "dap", "wasm", "ide-server", "help"];
 const OPTIONS: &[&str] = &[
     "--root",
     "--allow-read",

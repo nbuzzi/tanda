@@ -241,8 +241,11 @@ fn without_permission(needs: &[Need], set: &Settings) -> Vec<String> {
     let nothing = |effect| match effect {
         Effect::Exec => set.exec.is_none(),
         Effect::Net => set.net.is_none(),
+        Effect::Listen => set.listen.is_none(),
         Effect::Env => set.env.is_none(),
         Effect::Lib => set.lib.is_none(),
+        Effect::Window => !set.window,
+        Effect::Sound => !set.sound,
         Effect::Write => set.read_only && set.write.is_empty(),
         Effect::Read | Effect::None => false,
     };

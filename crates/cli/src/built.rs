@@ -194,11 +194,17 @@ fn needs(script: &Script) -> Result<String, Failure> {
         ("write", line(Effect::Write, folders(&set.write, !set.read_only))),
         ("exec", line(Effect::Exec, set.exec.clone())),
         ("net", line(Effect::Net, set.net.clone())),
+        ("listen", line(Effect::Listen, set.listen.clone())),
         ("env", line(Effect::Env, set.env.clone())),
         ("lib", line(Effect::Lib, set.lib.clone())),
+        ("window", line(Effect::Window, set.window.then(Vec::new))),
+        ("sound", line(Effect::Sound, set.sound.then(Vec::new))),
         ("seconds", limit(set.seconds)),
         ("steps", limit(set.steps)),
     ] {
+        if matches!(what, "listen" | "window" | "sound") && value == "nothing" {
+            continue;
+        }
         out.push_str(&format!("{what}: {value}\n"));
     }
     if program.needs.iter().any(|need| need.effect == Effect::Lib) && set.lib.is_some() {
