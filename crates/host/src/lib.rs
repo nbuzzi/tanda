@@ -946,6 +946,10 @@ impl Host for LocalHost {
         lock(&self.printed).add(line, &self.options);
     }
 
+    fn wait_any(&self, open: &[Value], longest: Duration) {
+        self.any(open, longest);
+    }
+
     fn going(&self) -> Result<(), Error> {
         // The message of the end of the time is one of the host when there is a window.
         if self.has_window.load(Relaxed) {
