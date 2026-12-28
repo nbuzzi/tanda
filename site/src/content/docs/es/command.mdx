@@ -12,13 +12,14 @@ Después de esta página podés ejecutar, verificar, probar, planear y deshacer 
 | [`tanda plan FILE`](#tanda-plan) | muestra lo que cambiaría, y no escribe nada |
 | [`tanda check FILE`](#tanda-check) | solo lo verifica |
 | [`tanda test FILE`](#tanda-test) | ejecuta sus tests, o los de una carpeta |
+| [`tanda build FILE`](#tanda-build) | hace un solo archivo que funciona sin `tanda` |
 | [`tanda undo`](#tanda-undo) | deshace la última ejecución que escribió archivos |
 | [`tanda guide`](#tanda-guide-y-tanda-builtins) | imprime el lenguaje resumido, para agentes |
 | [`tanda builtins [WORD]`](#tanda-guide-y-tanda-builtins) | imprime las funciones y los métodos |
 | `tanda mcp` | ofrece el lenguaje a agentes por stdio, ver [MCP](/es/mcp/) |
 | `tanda --help` `tanda --version` | las opciones, la versión |
 
-En lugar de `FILE`, `plan`, `check` y `test` también aceptan `-` para un programa que llega por stdin, o `-e 'CODE'`. Un archivo que se llama como un comando se escribe con una ruta: `tanda ./check`.
+En lugar de `FILE`, `plan`, `check`, `test` y `build` también aceptan `-` para un programa que llega por stdin, o `-e 'CODE'`. Un archivo que se llama como un comando se escribe con una ruta: `tanda ./check`.
 
 ## Opciones
 
@@ -162,6 +163,23 @@ R011 4:22 cannot reach shop.example.com: the user has not allowed it; the option
 fn prices() -> Str { get("https://shop.example.com/prices").body }
 1 passed, 1 failed
 ```
+
+## tanda build
+
+`tanda build app.tanda -o app` hace `app.exe` para Windows o `app` para Linux. Las opciones que permiten algo dicen lo que el programa construido puede hacer. Las otras son solo de este comando:
+
+| Opción | Significado |
+|---|---|
+| `-o NAME` | el archivo a hacer; si no se da, el nombre del programa en la carpeta actual |
+| `--own-folder` | su carpeta de proyecto es donde está el archivo, y no la actual |
+| `--no-console` | para Windows: sin ventana de consola |
+| `--icon FILE.ico` | para Windows |
+| `--name TEXT` | cómo lo llaman los mensajes y Windows; si no se da, el nombre del archivo |
+| `--app-version 1.2.3` | de uno a cuatro números |
+| `--target SYSTEM` | `windows-x64`, `linux-x64` o `linux-arm64` |
+| `--runtime FILE` | el `tanda` de ese sistema, con la misma versión |
+
+[Un programa para entregar](/es/build/) explica todo.
 
 ## tanda undo
 

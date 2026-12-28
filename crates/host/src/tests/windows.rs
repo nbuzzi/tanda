@@ -372,3 +372,92 @@ fn gl_window_builtins_headless() {
     assert_eq!(ok(&p, "gl_is_open", one(&w)), Value::Bool(false));
     fails(&p, "R010 this GlWindow is closed", "gl_show", one(&w));
 }
+
+#[test]
+fn a_mesh_is_made_once_and_drawn_with_light_fog_and_text() {
+    let p = held(|o| o.seconds = None);
+    let corner = |x: f64, y: f64, z: f64| Value::Tuple(Arc::new(vec![f(x), f(y), f(z)]));
+    let points = Value::list(vec![corner(0.0, 0.0, 0.0), corner(1.0, 0.0, 0.0), corner(0.0, 1.0, 0.0)]);
+    let colors = Value::list(vec![corner(1.0, 0.5, 0.0); 3]);
+    // It needs no window.
+    let mesh = ok(&p, "gl_mesh", &[points.clone(), colors.clone()]);
+    fails(&p, "R001 triangles need the same number", "gl_mesh", &[points.clone(), Value::list(vec![corner(0.0, 0.0, 0.0)])]);
+    fails(&p, "R001 the red color must be from 0 to 1", "gl_mesh", &[points, Value::list(vec![corner(2.0, 0.0, 0.0); 3])]);
+    let many = Value::list(vec![corner(0.0, 0.0, 0.0); 300_003]);
+    fails(&p, "R001 at most 100000 triangles in a mesh, not 100001", "gl_mesh", &[many.clone(), many]);
+
+    let w = ok(&p, "gl_open", &[s("g"), Value::Int(320), Value::Int(240)]);
+    let with = |args: &[Value]| [std::slice::from_ref(&w), args].concat();
+    assert_eq!(ok(&p, "gl_light", &with(&[f(0.0), f(1.0), f(0.0), f(0.4)])), Value::Unit);
+    assert_eq!(ok(&p, "gl_fog", &with(&[f(10.0), f(50.0)])), Value::Unit);
+    let place = |size: f64| [vec![mesh.clone()], [0.0, 0.0, 0.0, 0.0, 0.5, 0.0, size].map(f).to_vec()].concat();
+    assert_eq!(ok(&p, "gl_draw", &with(&place(2.0))), Value::Unit);
+    fails(&p, "R001 mesh position and rotation must be finite and size must be positive", "gl_draw", &with(&place(0.0)));
+    fails(&p, "R001 the light needs a direction", "gl_light", &with(&[f(0.0), f(0.0), f(0.0), f(0.4)]));
+    fails(&p, "R001 fog must satisfy 0 <= from < to, not 5..5", "gl_fog", &with(&[f(5.0), f(5.0)]));
+    let words = |size: f64, color: &str| with(&[f(8.0), f(8.0), f(size), s("Ñandú 12"), s(color)]);
+    assert_eq!(ok(&p, "gl_text", &words(24.0, "white")), Value::Unit);
+    fails(&p, "R004", "gl_text", &words(24.0, "whitish"));
+    fails(&p, "R001 the place of a text must be finite", "gl_text", &words(0.0, "white"));
+    assert_eq!(ok(&p, "gl_key_pressed", &with(&[s("enter")])), Value::Bool(false));
+    fails(&p, "R004 there is no key", "gl_key_pressed", &with(&[s("nope_key")]));
+    ok(&p, "gl_show", one(&w));
+    ok(&p, "open.close", one(&mesh));
+    fails(&p, "R010 this Mesh is closed", "gl_draw", &with(&place(1.0)));
+}
+
+/// A PNG file with these pixels
+fn png(width: u32, height: u32, rgba: &[u8]) -> [Value; 1] {
+    let picture = tanda_image::Picture::new(width, height, rgba.to_vec()).unwrap();
+    [Value::Bytes(Arc::new(tanda_image::png::encode(&picture)))]
+}
+
+#[test]
+fn draws_parts_of_a_picture_from_a_file() {
+    let p = held(|_| {});
+    let (w, r) = window(&p, 4, 2);
+    // Red and blue, and below them nothing and green
+    let sheet = ok(&p, "picture", &png(2, 2, &[255, 0, 0, 255, 0, 0, 255, 255, 9, 9, 9, 0, 0, 255, 0, 255]));
+    assert_eq!(ok(&p, "image.size", one(&sheet)), Value::Tuple(Arc::new(vec![Value::Int(2), Value::Int(2)])));
+    let area = |sides: [f64; 4]| Value::Tuple(Arc::new(sides.map(f).to_vec()));
+    let shown = |part: [f64; 4], place: [f64; 4], flip: bool| {
+        of(&p, &w, "clear", &[s("black")]);
+        assert_eq!(of(&p, &w, "sprite", &[sheet.clone(), area(part), area(place), Value::Bool(flip)]), Value::Unit);
+        of(&p, &w, "show", &[]);
+        r.shown().unwrap().0
+    };
+    let (red, green, blue) = (0xFF0000, 0x00FF00, 0x0000FF);
+    assert_eq!(shown([0.0, 0.0, 2.0, 2.0], [0.0, 0.0, 2.0, 2.0], false), [red, blue, 0, 0, 0, green, 0, 0]);
+    assert_eq!(shown([0.0, 0.0, 2.0, 1.0], [0.0, 0.0, 4.0, 2.0], false), [red, red, blue, blue, red, red, blue, blue], "twice as big");
+    assert_eq!(shown([0.0, 0.0, 2.0, 2.0], [1.0, 0.0, 2.0, 2.0], true), [0, blue, red, 0, 0, green, 0, 0], "mirrored");
+    assert_eq!(shown([1.0, 1.0, 1.0, 1.0], [3.0, 1.0, 1.0, 1.0], false), [0, 0, 0, 0, 0, 0, 0, green], "one of a sheet");
+    let nothing = [0; 8];
+    for (part, place) in [
+        ([5.0, 5.0, 2.0, 2.0], [0.0, 0.0, 4.0, 2.0]),
+        ([0.0, 0.0, 2.0, 2.0], [0.0, 0.0, -2.0, 2.0]),
+        ([0.0, 0.0, 0.0, 2.0], [0.0, 0.0, 4.0, 2.0]),
+        ([f64::NAN, 0.0, 2.0, 2.0], [0.0, 0.0, 4.0, 2.0]),
+        ([0.0, 0.0, 2.0, 2.0], [f64::INFINITY, 0.0, 4.0, 2.0]),
+    ] {
+        assert_eq!(shown(part, place, false), nothing, "{part:?} {place:?}");
+    }
+    ok(&p, "open.close", one(&sheet));
+    fails(&p, "R010 this Image is closed", "image.size", one(&sheet));
+}
+
+#[test]
+fn a_file_that_is_no_picture_is_refused() {
+    let p = held(|_| {});
+    let bytes = |bytes: &[u8]| [Value::Bytes(Arc::new(bytes.to_vec()))];
+    fails(&p, "R004", "picture", &bytes(b""));
+    fails(&p, "R004", "picture", &bytes(b"GIF89a"));
+    let [Value::Bytes(good)] = png(1, 1, &[1, 2, 3, 255]) else { unreachable!() };
+    fails(&p, "R004", "picture", &bytes(&good[..good.len() - 5]));
+    // What it takes counts together with the windows, and is given back.
+    (0..3).for_each(|_| drop(window(&p, 6000, 6000)));
+    let last = window(&p, 6000, 3330).0;
+    let more = vec![0; 200 * 200 * 4];
+    fails(&p, "R009 windows and images that are open have more than 128000000 pixels", "picture", &png(200, 200, &more));
+    ok(&p, "open.close", one(&last));
+    ok(&p, "picture", &png(200, 200, &more));
+}

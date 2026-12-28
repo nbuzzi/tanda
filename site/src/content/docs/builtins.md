@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 269 builtin functions and methods, with their types and what they touch.
+description: All 281 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 269. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 281. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -69,7 +69,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-to_json"><b>to_json</b>(T) <i>-&#62;</i> Str</code> | Any value as JSON on one line, with fields and keys in their order. `[1, 2].to_json()` is `"[1,2]"`. None is null, and keys that are no text become text. `inf` and `NaN` are error R004. Functions and Bytes are refused by the checker. |
 | <code id="fn-to_json_pretty"><b>to_json_pretty</b>(T) <i>-&#62;</i> Str</code> | The same as `to_json`, over several lines with 2 spaces. It has no line break at the end: `write("a.json", data.to_json_pretty() + "\n")`. |
 | <code id="fn-to_yaml"><b>to_yaml</b>(T) <i>-&#62;</i> Str</code> | Any value as YAML. Text that could be read as something else, such as `"yes"` or `"007"`, gets quotes. Comments of a file that was read are not kept. |
-| <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | Listens on an address such as `"127.0.0.1:8080"` and calls the function whose annotation fits each request: `@get`, `@post`, `@page`, `@ws` and the others. Prints `listening http://...` when it is ready, and ends when the program is stopped. Needs `listen`, and `--seconds 0` to go on for more than a minute. One request is answered after the other. [Build a web API](/web-api/) shows it. |
+| <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | Listens on an address such as `"127.0.0.1:8080"` and calls the function whose annotation fits each request: `@get`, `@post`, `@page`, `@ws` and the others. Prints `listening http://...` when it is ready, and ends when the program is stopped. Needs `listen`, and `--seconds 0` to go on for more than a minute. Many connections can be open together, and one handler runs at a time. [Build a web API](/web-api/) shows it. |
 | <code id="fn-http_json"><b>http_json</b>(Int, T) <i>-&#62;</i> HttpResponse</code> | An answer with a value as JSON, and its `Content-Type`. `http_json(404, {error: "no such order"})`. The status is a number from 100 to 599. |
 | <code id="fn-http_text"><b>http_text</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | An answer with plain text in UTF-8. |
 | <code id="fn-http_html"><b>http_html</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | An answer with a text that is HTML already. What comes from a visitor has to be escaped before: `text` and `render_html` do that. |
@@ -290,6 +290,9 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 |---|---|
 | <code id="fn-ws-recv">WebSocket.<b>recv</b>() <i>-&#62;</i> Option&#60;Str&#62;</code> | Waits for the next text of the other side, and gives None when the connection was closed. Pings are answered by itself. Error R004 for a message that is not text. |
 | <code id="fn-ws-send">WebSocket.<b>send</b>(Str)</code> | Sends a text. Error R013 when the connection ends while it is sent. |
+| <code id="fn-ws-join">WebSocket.<b>join</b>(Str)</code> | Adds this WebSocket connection to a named broadcast room. Calling it again for the same room has no effect. Error R010 when the WebSocket is closed. |
+| <code id="fn-ws-leave">WebSocket.<b>leave</b>(Str)</code> | Removes this WebSocket connection from a named broadcast room. Leaving a room it is not in has no effect. Error R010 when the WebSocket is closed. |
+| <code id="fn-ws-broadcast">WebSocket.<b>broadcast</b>(Str, Str)</code> | Sends a text message to every open WebSocket currently joined to the given room. Connections that fail to send are closed and removed from all rooms without stopping delivery to others. Error R010 when the sender WebSocket is closed. |
 | <code id="fn-ws-close">WebSocket.<b>close</b>()</code> | Ends the connection in order, with code 1000. Closing it again does nothing. |
 
 ## Connections: Tcp
@@ -332,6 +335,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 |---|---|---|
 | <code id="fn-window"><b>window</b>(Str, Int, Int) <i>-&#62;</i> Window</code> | `window` | Opens a window with a canvas of this size in pixels: `window("Stones", 320, 240)`. The window shows the canvas as big as it can. It needs the option `--allow-window`, and in a test it has no screen. Error R012 if there is no screen. |
 | <code id="fn-image"><b>image</b>(Int, Int, Bytes) <i>-&#62;</i> Image</code> | `read` | A picture from Bytes: 4 for each pixel (red, green, blue, alpha), row by row from the top. Error R004 if the number of bytes does not fit. |
+| <code id="fn-picture"><b>picture</b>(Bytes) <i>-&#62;</i> Image</code> | `read` | A picture from a PNG file: `picture(read_bytes("hero.png"))`. Error R004 if the file is damaged or no PNG, and R009 if it is too big. |
 | <code id="fn-window-show">Window.<b>show</b>() <i>-&#62;</i> Float</code> | `read` | Shows what was drawn, waits for the next of 60 frames a second, and takes in what the user did. It gives the seconds since the last frame, to move things equally fast on every computer: `x += 100.0 * dt`. |
 | <code id="fn-window-is_open">Window.<b>is_open</b>() <i>-&#62;</i> Bool</code> | `read` | Until the user or the program closes it: `while w.is_open() { ... }`. The only method that is no error after `w.close()`. |
 | <code id="fn-window-held">Window.<b>held</b>(Str) <i>-&#62;</i> Bool</code> | `read` | Tells whether a key is down now. Names are those of an English keyboard: `"left"`, `"a"`, `"space"`, `"enter"`, `"escape"`, `"shift"`. |
@@ -349,7 +353,9 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-window-polygon">Window.<b>polygon</b>([(Float, Float)], Str)</code> | `read` | A filled shape with these corners, 4096 at most: `w.polygon([(0.0, 0.0), (9.0, 0.0), (0.0, 9.0)], "red")`. |
 | <code id="fn-window-text">Window.<b>text</b>(Float, Float, Float, Str, Str)</code> | `read` | Writes a text: `w.text(x, y, size, text, color)`, with x and y at its left upper corner. `size` is the height of a line in pixels. |
 | <code id="fn-window-text_width">Window.<b>text_width</b>(Float, Str) <i>-&#62;</i> Float</code> | `read` | How wide a text will be: `w.text_width(size, text)`. In the middle of the canvas it begins at `(width - w.text_width(size, text)) / 2.0`. Of several lines the widest counts. |
-| <code id="fn-window-image">Window.<b>image</b>(Image, Float, Float)</code> | `read` | Draws a picture that `image` made, with its left upper corner here. |
+| <code id="fn-window-image">Window.<b>image</b>(Image, Float, Float)</code> | `read` | Draws a picture that `picture` or `image` made, with its left upper corner here. |
+| <code id="fn-window-sprite">Window.<b>sprite</b>(Image, (Float, Float, Float, Float), (Float, Float, Float, Float), Bool)</code> | `read` | Draws a part of a picture in any size: `w.sprite(sheet, (16, 0, 16, 16), (x, y, 48, 48), false)`. Both are x, y, width and height, first in pixels of the picture and then in those of the canvas. The last one mirrors it from left to right. Pixels stay sharp. |
+| <code id="fn-image-size">Image.<b>size</b>() <i>-&#62;</i> (Int, Int)</code> | `read` | The width and height of a picture, in pixels. |
 | <code id="fn-window-view">Window.<b>view</b>() <i>-&#62;</i> (Float, Float, Float)</code> | `read` | Where the canvas stands in the window: left, top and scale, in pixels of the window. For a library that draws into the window; it changes with the size of the window. |
 | <code id="fn-window-handle">Window.<b>handle</b>() <i>-&#62;</i> Ptr</code> | `lib` | The number of the window in the system, for a library that draws into it: the HWND on Windows. It is `Ptr::NULL` in a test. |
 | <code id="fn-gl_open"><b>gl_open</b>(Str, Int, Int) <i>-&#62;</i> GlWindow</code> | `window` | Opens a depth-buffered 3D OpenGL window (`GlWindow`) under `needs window` and `--allow-window`. Loads `opengl32.dll` dynamically on Windows; returns R012 on platforms without OpenGL support yet. |
@@ -358,8 +364,14 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-gl_camera"><b>gl_camera</b>(GlWindow, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Sets camera position `(px, py, pz)`, target `(tx, ty, tz)`, and vertical field of view in degrees (0 < fov < 180). |
 | <code id="fn-gl_cube"><b>gl_cube</b>(GlWindow, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Queues a rotated, scaled shaded cube (12 triangles) at `(x, y, z)` with Euler radians `(rx, ry, rz)`, positive `size`, and RGB color (0.0 to 1.0). |
 | <code id="fn-gl_triangles"><b>gl_triangles</b>(GlWindow, [(Float, Float, Float)], [(Float, Float, Float)])</code> | `read` | Queues raw colored triangles from matching lists of `(Float, Float, Float)` vertices and RGB colors (multiple of 3 vertices, at most 100,000 triangles per frame). |
+| <code id="fn-gl_mesh"><b>gl_mesh</b>([(Float, Float, Float)], [(Float, Float, Float)]) <i>-&#62;</i> Mesh</code> | `read` | A shape for 3D from triangles, made once: a list of corners and one of colors (red, green and blue from 0.0 to 1.0), three for each triangle. It needs no window and has at most 100,000 triangles. Error R001 if the lists do not fit. |
+| <code id="fn-gl_draw"><b>gl_draw</b>(GlWindow, Mesh, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Puts a mesh into the frame: `gl_draw(w, mesh, x, y, z, rx, ry, rz, size)`. The turns are in radians. The same mesh can be drawn many times. |
+| <code id="fn-gl_light"><b>gl_light</b>(GlWindow, Float, Float, Float, Float)</code> | `read` | Where the sun stands, and the part of each color that is seen without it, from 0.0 to 1.0. It is for meshes and stays until it is changed. |
+| <code id="fn-gl_fog"><b>gl_fog</b>(GlWindow, Float, Float)</code> | `read` | From the first distance to the second, meshes take the color of `gl_clear`. Call `gl_clear` and `gl_camera` before `gl_draw`. |
+| <code id="fn-gl_text"><b>gl_text</b>(GlWindow, Float, Float, Float, Str, Str)</code> | `read` | Writes in front of the 3D scene: `gl_text(w, x, y, size, text, color)`, in pixels of the size that the window was opened with. The color is a text, as for `w.text`, without transparency. |
 | <code id="fn-gl_show"><b>gl_show</b>(GlWindow) <i>-&#62;</i> Float</code> | `read` | Renders and swaps the 3D frame, returning seconds since the previous frame. Error R010 after closing or 600 frames past user close. |
 | <code id="fn-gl_key_held"><b>gl_key_held</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | True while the named key (same names as 2D windows) is held down in the 3D window. |
+| <code id="fn-gl_key_pressed"><b>gl_key_pressed</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | Whether a key went down since the last frame, also when it is up again. For jumps and menus; `gl_key_held` is for walking. |
 | <code id="fn-gl_close"><b>gl_close</b>(GlWindow)</code> | `read` | Closes the 3D window and releases its OpenGL context. |
 
 ## Sound: Sound, Playing

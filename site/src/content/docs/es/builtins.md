@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 269 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 281 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 269. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 281. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -69,7 +69,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-to_json"><b>to_json</b>(T) <i>-&#62;</i> Str</code> | Cualquier valor como JSON en una línea, con los campos y claves en su orden. `[1, 2].to_json()` da `"[1,2]"`. None es null, y las claves que no son texto pasan a texto. `inf` y `NaN` son error R004. Las funciones y los Bytes los rechaza el verificador. |
 | <code id="fn-to_json_pretty"><b>to_json_pretty</b>(T) <i>-&#62;</i> Str</code> | Lo mismo que `to_json`, en varias líneas con 2 espacios. No termina con un salto de línea: `write("a.json", data.to_json_pretty() + "\n")`. |
 | <code id="fn-to_yaml"><b>to_yaml</b>(T) <i>-&#62;</i> Str</code> | Cualquier valor como YAML. Un texto que se podría leer como otra cosa, como `"yes"` o `"007"`, va entre comillas. No conserva los comentarios de un archivo leído. |
-| <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | Escucha en una dirección como `"127.0.0.1:8080"` y llama a la función cuya annotation corresponde a cada pedido: `@get`, `@post`, `@page`, `@ws` y las demás. Muestra `listening http://...` cuando está listo, y termina cuando se detiene el programa. Necesita `listen`, y `--seconds 0` para seguir más de un minuto. Responde un pedido después del otro. [Hacer una API web](/es/web-api/) lo muestra. |
+| <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | Escucha en una dirección como `"127.0.0.1:8080"` y llama a la función cuya annotation corresponde a cada pedido: `@get`, `@post`, `@page`, `@ws` y las demás. Muestra `listening http://...` cuando está listo, y termina cuando se detiene el programa. Necesita `listen`, y `--seconds 0` para seguir más de un minuto. Puede haber muchas conexiones abiertas a la vez, y corre un handler por vez. [Hacer una API web](/es/web-api/) lo muestra. |
 | <code id="fn-http_json"><b>http_json</b>(Int, T) <i>-&#62;</i> HttpResponse</code> | Una respuesta con un valor como JSON, y su `Content-Type`. `http_json(404, {error: "no such order"})`. El estado es un número de 100 a 599. |
 | <code id="fn-http_text"><b>http_text</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | Una respuesta con texto simple en UTF-8. |
 | <code id="fn-http_html"><b>http_html</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | Una respuesta con un texto que ya es HTML. Lo que viene de un visitante se tiene que escapar antes: eso hacen `text` y `render_html`. |
@@ -290,6 +290,9 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 |---|---|
 | <code id="fn-ws-recv">WebSocket.<b>recv</b>() <i>-&#62;</i> Option&#60;Str&#62;</code> | Espera el próximo texto del otro lado, y da None cuando la conexión se cerró. Los pings se responden solos. Error R004 si el mensaje no es texto. |
 | <code id="fn-ws-send">WebSocket.<b>send</b>(Str)</code> | Manda un texto. Error R013 si la conexión termina mientras se manda. |
+| <code id="fn-ws-join">WebSocket.<b>join</b>(Str)</code> | Agrega esta conexión WebSocket a una sala de difusión con nombre. Volver a llamarlo para la misma sala no tiene efecto. Error R010 cuando el WebSocket está cerrado. |
+| <code id="fn-ws-leave">WebSocket.<b>leave</b>(Str)</code> | Quita esta conexión WebSocket de una sala de difusión con nombre. Salir de una sala a la que no pertenece no tiene efecto. Error R010 cuando el WebSocket está cerrado. |
+| <code id="fn-ws-broadcast">WebSocket.<b>broadcast</b>(Str, Str)</code> | Envía un mensaje de texto a cada WebSocket abierto que esté unido a la sala indicada. Las conexiones en las que falla el envío se cierran y se quitan de todas las salas sin detener la entrega a las demás. Error R010 cuando el WebSocket emisor está cerrado. |
 | <code id="fn-ws-close">WebSocket.<b>close</b>()</code> | Termina la conexión en orden, con el código 1000. Cerrarla otra vez no hace nada. |
 
 ## Conexiones: Tcp
@@ -332,6 +335,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 |---|---|---|
 | <code id="fn-window"><b>window</b>(Str, Int, Int) <i>-&#62;</i> Window</code> | `window` | Abre una ventana con un lienzo de este tamaño en píxeles: `window("Stones", 320, 240)`. La ventana muestra el lienzo lo más grande que puede. Necesita la opción `--allow-window`, y en un test no tiene pantalla. Error R012 si no hay pantalla. |
 | <code id="fn-image"><b>image</b>(Int, Int, Bytes) <i>-&#62;</i> Image</code> | `read` | Una imagen a partir de Bytes: 4 por píxel (rojo, verde, azul, alfa), fila por fila desde arriba. Error R004 si la cantidad de bytes no corresponde. |
+| <code id="fn-picture"><b>picture</b>(Bytes) <i>-&#62;</i> Image</code> | `read` | Una imagen de un archivo PNG: `picture(read_bytes("hero.png"))`. Error R004 si el archivo está dañado o no es un PNG, y R009 si es demasiado grande. |
 | <code id="fn-window-show">Window.<b>show</b>() <i>-&#62;</i> Float</code> | `read` | Muestra lo dibujado, espera el próximo de 60 cuadros por segundo y recibe lo que hizo el usuario. Da los segundos desde el cuadro anterior, para mover las cosas igual de rápido en cualquier computadora: `x += 100.0 * dt`. |
 | <code id="fn-window-is_open">Window.<b>is_open</b>() <i>-&#62;</i> Bool</code> | `read` | Hasta que la cierra el usuario o el programa: `while w.is_open() { ... }`. Es el único método que no es un error después de `w.close()`. |
 | <code id="fn-window-held">Window.<b>held</b>(Str) <i>-&#62;</i> Bool</code> | `read` | Dice si una tecla está apretada ahora. Los nombres son los de un teclado inglés: `"left"`, `"a"`, `"space"`, `"enter"`, `"escape"`, `"shift"`. |
@@ -349,7 +353,9 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-window-polygon">Window.<b>polygon</b>([(Float, Float)], Str)</code> | `read` | Una forma llena con estas esquinas, 4096 como máximo: `w.polygon([(0.0, 0.0), (9.0, 0.0), (0.0, 9.0)], "red")`. |
 | <code id="fn-window-text">Window.<b>text</b>(Float, Float, Float, Str, Str)</code> | `read` | Escribe un texto: `w.text(x, y, size, text, color)`, con x e y en su esquina superior izquierda. `size` es el alto de una línea en píxeles. |
 | <code id="fn-window-text_width">Window.<b>text_width</b>(Float, Str) <i>-&#62;</i> Float</code> | `read` | Cuánto va a medir de ancho un texto: `w.text_width(size, text)`. En el medio del lienzo empieza en `(width - w.text_width(size, text)) / 2.0`. De varias líneas cuenta la más ancha. |
-| <code id="fn-window-image">Window.<b>image</b>(Image, Float, Float)</code> | `read` | Dibuja una imagen que hizo `image`, con su esquina superior izquierda acá. |
+| <code id="fn-window-image">Window.<b>image</b>(Image, Float, Float)</code> | `read` | Dibuja una imagen que hizo `picture` o `image`, con su esquina superior izquierda acá. |
+| <code id="fn-window-sprite">Window.<b>sprite</b>(Image, (Float, Float, Float, Float), (Float, Float, Float, Float), Bool)</code> | `read` | Dibuja una parte de una imagen en cualquier tamaño: `w.sprite(sheet, (16, 0, 16, 16), (x, y, 48, 48), false)`. Las dos son x, y, ancho y alto, primero en píxeles de la imagen y después en los del lienzo. El último la espeja de izquierda a derecha. Los píxeles quedan nítidos. |
+| <code id="fn-image-size">Image.<b>size</b>() <i>-&#62;</i> (Int, Int)</code> | `read` | El ancho y el alto de una imagen, en píxeles. |
 | <code id="fn-window-view">Window.<b>view</b>() <i>-&#62;</i> (Float, Float, Float)</code> | `read` | Dónde está el lienzo en la ventana: izquierda, arriba y escala, en píxeles de la ventana. Es para una biblioteca que dibuja en la ventana; cambia con el tamaño de la ventana. |
 | <code id="fn-window-handle">Window.<b>handle</b>() <i>-&#62;</i> Ptr</code> | `lib` | El número de la ventana en el sistema, para una biblioteca que dibuja en ella: el HWND en Windows. En un test es `Ptr::NULL`. |
 | <code id="fn-gl_open"><b>gl_open</b>(Str, Int, Int) <i>-&#62;</i> GlWindow</code> | `window` | Abre una ventana 3D OpenGL con buffer de profundidad (`GlWindow`) bajo `needs window` y `--allow-window`. Carga `opengl32.dll` dinámicamente en Windows; devuelve R012 en plataformas sin soporte OpenGL todavía. |
@@ -358,8 +364,14 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-gl_camera"><b>gl_camera</b>(GlWindow, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Fija la posición de cámara `(px, py, pz)`, el destino `(tx, ty, tz)` y el campo de visión vertical en grados (0 < fov < 180). |
 | <code id="fn-gl_cube"><b>gl_cube</b>(GlWindow, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Encola un cubo sombreado rotado y escalado (12 triángulos) en `(x, y, z)` con rotación en radianes `(rx, ry, rz)`, `size` positivo y color RGB (0.0 a 1.0). |
 | <code id="fn-gl_triangles"><b>gl_triangles</b>(GlWindow, [(Float, Float, Float)], [(Float, Float, Float)])</code> | `read` | Encola triángulos con color desde listas iguales de vértices y colores RGB `(Float, Float, Float)` (múltiplo de 3 vértices, hasta 100.000 triángulos por cuadro). |
+| <code id="fn-gl_mesh"><b>gl_mesh</b>([(Float, Float, Float)], [(Float, Float, Float)]) <i>-&#62;</i> Mesh</code> | `read` | Una forma 3D hecha de triángulos, que se arma una sola vez: una lista de vértices y otra de colores (rojo, verde y azul de 0.0 a 1.0), tres por triángulo. No necesita ventana y tiene como máximo 100.000 triángulos. Error R001 si las listas no corresponden. |
+| <code id="fn-gl_draw"><b>gl_draw</b>(GlWindow, Mesh, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Pone una malla en el cuadro: `gl_draw(w, mesh, x, y, z, rx, ry, rz, size)`. Los giros van en radianes. La misma malla se puede dibujar muchas veces. |
+| <code id="fn-gl_light"><b>gl_light</b>(GlWindow, Float, Float, Float, Float)</code> | `read` | Dónde está el sol, y la parte de cada color que se ve sin él, de 0.0 a 1.0. Es para las mallas y queda hasta que se cambie. |
+| <code id="fn-gl_fog"><b>gl_fog</b>(GlWindow, Float, Float)</code> | `read` | Desde la primera distancia hasta la segunda, las mallas van tomando el color de `gl_clear`. Llamá a `gl_clear` y a `gl_camera` antes que a `gl_draw`. |
+| <code id="fn-gl_text"><b>gl_text</b>(GlWindow, Float, Float, Float, Str, Str)</code> | `read` | Escribe delante de la escena 3D: `gl_text(w, x, y, size, text, color)`, en píxeles del tamaño con que se abrió la ventana. El color es un texto, como en `w.text`, sin transparencia. |
 | <code id="fn-gl_show"><b>gl_show</b>(GlWindow) <i>-&#62;</i> Float</code> | `read` | Dibuja e intercambia el cuadro 3D y devuelve los segundos desde el anterior. Error R010 tras cerrar o 600 cuadros después del cierre del usuario. |
 | <code id="fn-gl_key_held"><b>gl_key_held</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | Verdadero mientras la tecla indicada (mismos nombres que en ventanas 2D) esté presionada en la ventana 3D. |
+| <code id="fn-gl_key_pressed"><b>gl_key_pressed</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | Si una tecla bajó desde el último cuadro, aunque ya esté arriba. Sirve para saltos y menús; `gl_key_held` es para caminar. |
 | <code id="fn-gl_close"><b>gl_close</b>(GlWindow)</code> | `read` | Cierra la ventana 3D y libera su contexto OpenGL. |
 
 ## Sonido: Sound, Playing

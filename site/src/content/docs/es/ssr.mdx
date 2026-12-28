@@ -400,4 +400,4 @@ La carpeta `out` tiene una página, el programa y el lenguaje como WebAssembly. 
 - **Sin JavaScript solo funcionan los formularios.** Un botón con `on:click` no hace nada en ese caso. Para lo que tiene que andar siempre, usá un formulario con `on:submit`.
 - **Una acción no sabe quién pregunta.** No hay sesiones. Un formulario de otro sitio que manda al tuyo se rechaza con 403, y todo lo demás que importa necesita un [guard](/es/web-api/#guards) tuyo.
 - **Los textos dentro de `<style>` y `<script>` también se escapan**, y eso los rompe. Dales una dirección propia, como `/style.css` más arriba.
-- Responde un pedido después del otro, como [todo servidor en Tanda](/es/web-api/#lo-que-conviene-saber-antes-de-usarlo).
+- Ejecuta un handler por vez, como [todo servidor en Tanda](/es/web-api/#lo-que-conviene-saber-antes-de-usarlo).

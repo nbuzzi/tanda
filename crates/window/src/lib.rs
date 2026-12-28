@@ -27,6 +27,7 @@ mod font;
 mod gl;
 mod input;
 mod keys;
+mod mesh;
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]
@@ -38,11 +39,15 @@ mod win32_gl;
 mod window;
 #[cfg(all(unix, not(target_vendor = "apple")))]
 mod x11;
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+mod x11_gl;
 
 pub use canvas::{text_size, Canvas, Color, Image, Rect, MAX_CORNERS, MAX_PIXELS, MAX_SIDE};
 pub use gl::{GlWindow, Mat4, Vec3, MAX_TRIANGLES};
 pub use input::{Button, Event, Input};
 pub use keys::Key;
+pub use mesh::Mesh;
 #[cfg(windows)]
 pub use window::on_session_end;
 pub use window::{Options, Remote, Size, Window};

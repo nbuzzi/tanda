@@ -11,7 +11,7 @@ const SUN = (0.52, 0.62, 0.59);
 const SEE = 150.0;
 const LANE = 2.7;
 
-struct Mesh { points: [(Float, Float, Float)], colors: [(Float, Float, Float)] }
+struct Shape { points: [(Float, Float, Float)], colors: [(Float, Float, Float)] }
 
 fn chance(n: Int) -> Float {
   let a = n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -35,22 +35,22 @@ fn light(a: (Float, Float, Float), b: (Float, Float, Float), c: (Float, Float, F
 }
 
 // A flat shape of any corners, seen from the side where they go against the clock
-fn face(corners: [(Float, Float, Float)], color: (Float, Float, Float)) -> Mesh {
+fn face(corners: [(Float, Float, Float)], color: (Float, Float, Float)) -> Shape {
   let part = light(corners[0], corners[1], corners[2]);
   let lit = (color.0 * part, color.1 * part, color.2 * part);
   let count = corners.len() - 2;
-  Mesh {
+  Shape {
     points: (0..count).flat_map(|i| [corners[0], corners[i + 1], corners[i + 2]]),
     colors: (0..count * 3).map(|_| lit),
   }
 }
 
-fn joined(parts: [Mesh]) -> Mesh {
-  Mesh { points: parts.flat_map(|m| m.points), colors: parts.flat_map(|m| m.colors) }
+fn joined(parts: [Shape]) -> Shape {
+  Shape { points: parts.flat_map(|m| m.points), colors: parts.flat_map(|m| m.colors) }
 }
 
 // A box around x and z that stands on y
-fn box(x: Float, y: Float, z: Float, wide: Float, high: Float, deep: Float, color: (Float, Float, Float)) -> Mesh {
+fn box(x: Float, y: Float, z: Float, wide: Float, high: Float, deep: Float, color: (Float, Float, Float)) -> Shape {
   let (l, r, b, t, n, f) = (x - wide / 2.0, x + wide / 2.0, y, y + high, z + deep / 2.0, z - deep / 2.0);
   joined([
     face([(l, b, n), (r, b, n), (r, t, n), (l, t, n)], color),
@@ -62,21 +62,21 @@ fn box(x: Float, y: Float, z: Float, wide: Float, high: Float, deep: Float, colo
 }
 
 // A cone with six sides
-fn cone(y: Float, radius: Float, high: Float, color: (Float, Float, Float)) -> Mesh {
+fn cone(y: Float, radius: Float, high: Float, color: (Float, Float, Float)) -> Shape {
   let ring = (0..7).map(|i| { let a = i.float() * 1.0471975512; (a.cos() * radius, y, -a.sin() * radius) });
   joined((0..6).map(|i| face([ring[i], ring[i + 1], (0.0, y + high, 0.0)], color)))
 }
 
-fn turned(m: Mesh, angle: Float) -> Mesh {
+fn turned(m: Shape, angle: Float) -> Shape {
   let (s, c) = (angle.sin(), angle.cos());
-  Mesh { points: m.points.map(|(x, y, z)| (x * c + z * s, y, z * c - x * s)), ..m }
+  Shape { points: m.points.map(|(x, y, z)| (x * c + z * s, y, z * c - x * s)), ..m }
 }
 
 // All of it in one color, without shade: something that shines by itself
-fn shining(m: Mesh, color: (Float, Float, Float)) -> Mesh { Mesh { colors: m.colors.map(|_| color), ..m } }
+fn shining(m: Shape, color: (Float, Float, Float)) -> Shape { Shape { colors: m.colors.map(|_| color), ..m } }
 
 // Puts a mesh somewhere. The further away, the more it has the color of the sky.
-fn draw(w: GlWindow, m: Mesh, x: Float, y: Float, z: Float, fog: Float) {
+fn draw(w: GlWindow, m: Shape, x: Float, y: Float, z: Float, fog: Float) {
   gl_triangles(w, m.points.map(|(a, b, c)| (a + x, b + y, c + z)), m.colors.map(|c| mix(c, SKY, fog)));
 }
 

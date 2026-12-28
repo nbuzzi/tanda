@@ -128,10 +128,21 @@ fn corners(value: Option<&Value>) -> Result<Vec<(f64, f64)>, Error> {
     items.iter().map(corner).collect()
 }
 
+/// A rectangle as (x, y, width, height)
+fn area(args: &[Value], at: usize) -> Result<Rect, Error> {
+    let Some(Value::Tuple(sides)) = args.get(at) else { return Err(wrong()) };
+    let [x, y, width, height] = floats(sides, 0)?;
+    Ok(Rect::new(x, y, width, height))
+}
+
 /// What the crate says about a size, a screen and a window that is gone
 fn failed(e: tanda_window::Error) -> Error {
     let code = if matches!(e, tanda_window::Error::Limit(_)) { "R001" } else { "R012" };
     Error::new(code, e.to_string())
+}
+
+fn full() -> Error {
+    Error::new("R009", format!("windows and images that are open have more than {MAX_PIXELS} pixels together: close() ends one"))
 }
 
 impl LocalHost {
@@ -139,8 +150,7 @@ impl LocalHost {
         let more = u64::from(width) * u64::from(height);
         let room = Room(self.pixels.clone(), more);
         if self.pixels.fetch_add(more, Relaxed) + more > MAX_PIXELS {
-            let msg = format!("windows and images that are open have more than {MAX_PIXELS} pixels together: close() ends one");
-            return Err(Error::new("R009", msg));
+            return Err(full());
         }
         Ok(room)
     }
@@ -190,6 +200,28 @@ impl LocalHost {
         let room = self.room((width, height))?;
         let image = Image::from_rgba(width, height, bytes.to_vec()).map_err(failed)?;
         self.keep("Image", Picture { image, _room: room })
+    }
+
+    /// A picture from the bytes of a file. It may be no bigger than what is left for this run, which is known before its pixels are made.
+    pub(crate) fn picture(&self, args: &[Value]) -> Result<Value, Error> {
+        let Some(Value::Bytes(bytes)) = args.first() else { return Err(wrong()) };
+        let left = MAX_PIXELS.saturating_sub(self.pixels.load(Relaxed));
+        let limits = tanda_image::Limits { pixels: left.min(tanda_image::MAX_PIXELS), ..tanda_image::Limits::default() };
+        let picture = tanda_image::png::decode_with(bytes, &limits).map_err(|e| match e {
+            tanda_image::Error::Limit(_) if left < tanda_image::MAX_PIXELS => full(),
+            tanda_image::Error::Limit(_) => Error::new("R009", e.to_string()),
+            _ => Error::new("R004", e.to_string()),
+        })?;
+        let size = (picture.width(), picture.height());
+        let room = self.room(size)?;
+        let image = Image::from_rgba(size.0, size.1, picture.into_rgba()).map_err(failed)?;
+        self.keep("Image", Picture { image, _room: room })
+    }
+
+    pub(crate) fn image_size(&self, args: &[Value]) -> Result<Value, Error> {
+        let picture = args.first().and_then(|value| self.open.get::<Picture>(value)).ok_or_else(wrong)??;
+        let side = |n: u32| Value::Int(i64::from(n));
+        Ok(Value::Tuple(Arc::new(vec![side(picture.image.width()), side(picture.image.height())])))
     }
 
     /// The methods of a window
@@ -251,6 +283,11 @@ impl LocalHost {
                 let picture = args.get(1).and_then(|value| self.open.get::<Picture>(value)).ok_or_else(wrong)??;
                 let [x, y] = floats(args, 2)?;
                 canvas.image(&picture.image, x, y);
+            }
+            "window.sprite" => {
+                let picture = args.get(1).and_then(|value| self.open.get::<Picture>(value)).ok_or_else(wrong)??;
+                let (Some(Value::Bool(flip)), part, place) = (args.get(4), area(args, 2)?, area(args, 3)?) else { return Err(wrong()) };
+                canvas.image_part(&picture.image, part, place, *flip);
             }
             _ => return Err(wrong()),
         }
