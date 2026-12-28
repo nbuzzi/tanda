@@ -31,6 +31,8 @@ For the maintainer. An agent may prepare all of it, up to the tag. Publishing th
 When a step of the workflow fails, nothing is public yet. Repair it on `main`, delete the tag (`git push --delete origin v0.3.0`) and the draft, and set the tag again. **A version that was published is never replaced:** a mistake
 in it gets the next number.
 
+The `tanda` in a package is also the runtime that `tanda build --runtime` takes on another system, so nothing may be cut out of it: `strip` that removes the table of sections makes it useless for that.
+
 The packages are not signed. macOS and Windows warn about that when somebody downloads them with a browser. The crates are not on crates.io.
 
 ## The IDE

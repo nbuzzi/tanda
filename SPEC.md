@@ -486,3 +486,19 @@ The limit of **calls inside of each other** counts what is a call here, and noth
 P007 something of another language, P008 cannot be assigned, P009 declaration or statement out of place, P010 a file of `use` that is not there or cannot be used. `C0xx` checker: C010 unknown name, also of a key, a button, a color or a wave, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
 C030 cannot change, C031 change of a captured variable, C040 match not complete, C041 pattern does not fit, C050 `break` or `return` out of place, C060 missing `needs`, C061 effect in a contract, C062 a library inside of `par_map`. `R0xx` are in `core/src/host.rs`.
 Unknown names, fields and methods say which one was probably meant.
+
+## 9. A program as one file
+
+`tanda build app.tanda -o app` makes a file for Windows (`app.exe`) or Linux (`app`) that runs without `tanda`. It has the program and the files that it uses in it, and does what `tanda app.tanda` does: results, output, errors and exit codes are the
+same. How it runs the program is not said and may change. [Decision 026](docs/decisions/026-one-file-to-give-away.md) has the reasons.
+
+- The program is checked when it is built. What is wrong is said as by `tanda check`, with exit code 2. No file is written then, and none when `needs` names more than the options allow: that is R011, with exit code 1.
+- The same program, files, options, icon, name and runtime give the same file, byte by byte. Nothing in it is compressed or hidden, and who has the file can read the program.
+- **What it may do** is fixed when it is built, with the options of the command: `--allow-read`, `--allow-write`, `--read-only`, `--allow-exec`, `--allow-net`, `--allow-env`, `--allow-lib`, `--seconds` (60 without it) and `--steps`. `app --tanda-needs`, as the first argument,
+  shows it and runs nothing. **This limits mistakes and is no protection:** who has the file can change it.
+- Every other argument is for `args()`, also those that begin with `-`, and `--`.
+- **The project folder** is the one in which it is started. With `--own-folder` it is the folder of the file, where a link to the file counts as the file. Relative paths, also those of `--allow-read`, `--allow-write` and `extern`, begin there.
+- Its output is not cut. Its messages name no options and do not speak of `undo`, and a stop is `NAME: stopped`. What `tanda undo` needs is written as always, into `.tanda/undo` of the project folder.
+- `--name` is what messages, windows and Windows call it, and without it the name of the file. `--app-version` is one to four numbers.
+- For Windows: `--icon FILE.ico`, and `--no-console` for a program without a console window. Such a program writes to its standard output and error when it was started with them. Otherwise its output is lost, and an error is shown in a window.
+- `--target windows-x64`, `linux-x64` or `linux-arm64` builds for another system, with `--runtime FILE`, the `tanda` of that system. It has to have the same version. Nothing is downloaded.

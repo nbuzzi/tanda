@@ -1,0 +1,108 @@
+---
+title: A program to give away
+description: Make one file for Windows or Linux from a Tanda program, say what it may do, and give it to somebody who has no tanda.
+---
+
+After this page you can make a program that others start without installing anything: `app.exe` for Windows, or `app` for Linux.
+
+## Make it
+
+```tanda title="total.tanda"
+let numbers = args().map(|a| a.float());
+print(f"{numbers.len()} numbers");
+numbers.sum()
+```
+
+```sh
+tanda build total.tanda -o total
+./total 1.5 2 -4
+```
+
+```text
+3 numbers
+-0.5
+```
+
+- The program and the files that it takes in with [`use`](/syntax/) are inside. Pictures, data and libraries of your own are not: give them along.
+- It is checked first. When something is wrong, you get the messages of `tanda check` and no file.
+- It answers like `tanda total.tanda`, with the same output, errors and exit codes. Only what `tanda` would cut for being long is shown whole.
+- All arguments go to `args()`, also those that begin with `-`, and `stdin()` gives what was piped in.
+- The same input gives the same file, byte by byte.
+
+## Say what it may do
+
+What you allow when you build it is all that it can ever do. Its user cannot add anything, and it asks for nothing.
+
+```tanda check title="report.tanda"
+needs net("api.example.com"), write("report.json")
+write("report.json", get("https://api.example.com/today"));
+```
+
+```sh
+tanda build report.tanda -o report --allow-net=api.example.com
+./report --tanda-needs
+```
+
+```text
+report, made with tanda 0.2.0
+project folder: the one in which it is started
+read: the project folder
+write: report.json
+exec: nothing
+net: api.example.com
+env: nothing
+lib: nothing
+seconds: 60
+steps: no limit
+```
+
+`--tanda-needs`, as the first argument, shows this and runs nothing. When the program declares more than you allow, it is not built, and the message names the option.
+
+**This limits mistakes. It is no protection.** Who has the file can change it, also what it may do, and can read the program in it. Do not put passwords or keys into a program, and start a built program only when you trust who gave it to you.
+
+## A program that stays
+
+Without another word it ends after 60 seconds, as with `tanda`. A server, a game or anything that waits for people needs `--seconds 0`:
+
+```sh
+tanda build watch.tanda -o watch --seconds 0
+```
+
+It writes files with `save()`, and Ctrl+C or a signal ends it cleanly. See [a program that stays](/cookbook/#a-program-that-stays).
+
+## Its folder
+
+A program reads and writes in its project folder. For a built one that is the folder in which it is started, which is right for a tool. An app that comes with pictures or libraries wants the folder in which it lies:
+
+```sh
+tanda build game.tanda -o game --own-folder --allow-lib=./physics.dll
+```
+
+Relative paths begin there too, those of the program, of `--allow-read`, of `--allow-write` and of `extern`. When it writes files, it also keeps a small folder `.tanda` there, which keeps files whole when it is cut off.
+
+## An app for Windows
+
+```sh
+tanda build notes.tanda -o Notes --no-console --icon notes.ico --name "My notes" --app-version 1.2.0
+```
+
+- `--no-console` opens no console window. Then nobody sees what the program prints, and when it fails, a window shows the error.
+- The icon, the name and the version are what the Explorer shows.
+- The file is not signed, so Windows may warn about it when it was downloaded. It is an ordinary program with nothing packed or hidden, and you can sign it afterwards with your certificate.
+- When an antivirus program complains, report it to its maker as a false alarm.
+
+## For the other system
+
+You need the file of `tanda` for that system, with the same version as yours. There are none to download yet, so [build it](/install/) on that system and copy the file. Then name it:
+
+```sh
+tanda build total.tanda -o total --target windows-x64 --runtime ./tanda.exe
+```
+
+The systems are `windows-x64`, `linux-x64` and `linux-arm64`. `tanda` looks at the format, the processor and the version of that file, and never downloads one. It cannot know who made the file, so take only one that you trust.
+
+A file for Linux that was made on Windows has to be allowed to run first: `chmod +x total`. It needs a system with a glibc at least as new as that of the `tanda` it was made with. There is no file for macOS yet.
+
+## What it costs
+
+A built program is as large as `tanda` itself plus the text of your program. It does not start faster than `tanda` does. All options are in [Command](/command/#tanda-build).

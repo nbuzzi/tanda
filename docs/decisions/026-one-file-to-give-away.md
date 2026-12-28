@@ -55,7 +55,7 @@ The user has no `tanda`, no source and no options. So:
 
 ## For the other system
 
-`--target windows-x64`, `linux-x64` or `linux-arm64`, with `--runtime FILE`: the `tanda` or `tanda.exe` of that system, from the same release. **Nothing is ever downloaded:** when the file is not given, the message says which one is needed. The
+`--target windows-x64`, `linux-x64` or `linux-arm64`, with `--runtime FILE`: the `tanda` or `tanda.exe` of that system, of the same version. **Nothing is ever downloaded:** when the file is not given, the message says which one is needed. The
 format, the processor, the mark and the version have to fit. That does not prove where the file comes from: compare it with `SHA256SUMS` of the release.
 
 macOS is not a target yet. A changed file needs a new signature there, and nobody has tried it.
