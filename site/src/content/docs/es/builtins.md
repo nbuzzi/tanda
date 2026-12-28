@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 275 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 281 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 275. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 281. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -364,8 +364,14 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-gl_camera"><b>gl_camera</b>(GlWindow, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Fija la posición de cámara `(px, py, pz)`, el destino `(tx, ty, tz)` y el campo de visión vertical en grados (0 < fov < 180). |
 | <code id="fn-gl_cube"><b>gl_cube</b>(GlWindow, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Encola un cubo sombreado rotado y escalado (12 triángulos) en `(x, y, z)` con rotación en radianes `(rx, ry, rz)`, `size` positivo y color RGB (0.0 a 1.0). |
 | <code id="fn-gl_triangles"><b>gl_triangles</b>(GlWindow, [(Float, Float, Float)], [(Float, Float, Float)])</code> | `read` | Encola triángulos con color desde listas iguales de vértices y colores RGB `(Float, Float, Float)` (múltiplo de 3 vértices, hasta 100.000 triángulos por cuadro). |
+| <code id="fn-gl_mesh"><b>gl_mesh</b>([(Float, Float, Float)], [(Float, Float, Float)]) <i>-&#62;</i> Mesh</code> | `read` | Una forma 3D hecha de triángulos, que se arma una sola vez: una lista de vértices y otra de colores (rojo, verde y azul de 0.0 a 1.0), tres por triángulo. No necesita ventana y tiene como máximo 100.000 triángulos. Error R001 si las listas no corresponden. |
+| <code id="fn-gl_draw"><b>gl_draw</b>(GlWindow, Mesh, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Pone una malla en el cuadro: `gl_draw(w, mesh, x, y, z, rx, ry, rz, size)`. Los giros van en radianes. La misma malla se puede dibujar muchas veces. |
+| <code id="fn-gl_light"><b>gl_light</b>(GlWindow, Float, Float, Float, Float)</code> | `read` | Dónde está el sol, y la parte de cada color que se ve sin él, de 0.0 a 1.0. Es para las mallas y queda hasta que se cambie. |
+| <code id="fn-gl_fog"><b>gl_fog</b>(GlWindow, Float, Float)</code> | `read` | Desde la primera distancia hasta la segunda, las mallas van tomando el color de `gl_clear`. Llamá a `gl_clear` y a `gl_camera` antes que a `gl_draw`. |
+| <code id="fn-gl_text"><b>gl_text</b>(GlWindow, Float, Float, Float, Str, Str)</code> | `read` | Escribe delante de la escena 3D: `gl_text(w, x, y, size, text, color)`, en píxeles del tamaño con que se abrió la ventana. El color es un texto, como en `w.text`, sin transparencia. |
 | <code id="fn-gl_show"><b>gl_show</b>(GlWindow) <i>-&#62;</i> Float</code> | `read` | Dibuja e intercambia el cuadro 3D y devuelve los segundos desde el anterior. Error R010 tras cerrar o 600 cuadros después del cierre del usuario. |
 | <code id="fn-gl_key_held"><b>gl_key_held</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | Verdadero mientras la tecla indicada (mismos nombres que en ventanas 2D) esté presionada en la ventana 3D. |
+| <code id="fn-gl_key_pressed"><b>gl_key_pressed</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | Si una tecla bajó desde el último cuadro, aunque ya esté arriba. Sirve para saltos y menús; `gl_key_held` es para caminar. |
 | <code id="fn-gl_close"><b>gl_close</b>(GlWindow)</code> | `read` | Cierra la ventana 3D y libera su contexto OpenGL. |
 
 ## Sonido: Sound, Playing

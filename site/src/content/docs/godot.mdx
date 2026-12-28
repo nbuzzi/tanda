@@ -1,0 +1,109 @@
+---
+title: Tanda and Godot
+description: How Godot makes 2D and 3D games, part by part, what Tanda has for each, what is missing, and in which order it makes sense to come closer.
+---
+[Godot](https://godotengine.org/) is a whole engine, free and with an editor. Tanda is a language with a window. After this page you know what of one the other has, and which of the two your game needs.
+
+**In short:** for a game with many people, models and levels, take Godot. For a small game in one file, whose every line you want to understand, Tanda is enough today. What Tanda takes from Godot is what helps such a game, and not the engine.
+
+What is said about Godot here was read in its [list of features](https://docs.godotengine.org/en/stable/about/list_of_features.html), [key concepts](https://docs.godotengine.org/en/stable/getting_started/introduction/key_concepts_overview.html) and [processing](https://docs.godotengine.org/en/stable/tutorials/scripting/idle_and_physics_processing.html) for version 4.8, in December 2026.
+
+## Two ways to think
+
+**In Godot a game is a tree of nodes.** A node has one job: a picture, a shape to collide with, a camera, a sound. Nodes that belong together are a scene, such as a player or a door, and scenes are put into scenes. A node tells others what happened with a signal. The engine runs the loop, and calls `_process(delta)` in each frame and `_physics_process(delta)` 60 times per second.
+
+**In Tanda a game is a loop that you write.** The state is in records and lists. A rule is a function that takes a state and gives the next one.
+
+| Godot | The same idea in Tanda |
+|---|---|
+| A node or a scene | A `struct`, and a function that gives a new one |
+| Many of the same scene | A list: `rocks: [Rock]` |
+| `_process(delta)` | What stands in `while w.is_open()`, with `dt = w.show()` |
+| `_physics_process(delta)` | A loop inside of the loop, below |
+| A signal | A function gives back what happened, and the loop acts on it |
+| `queue_free()` | `filter` keeps the others |
+| A resource | A value that is made before the loop |
+
+A tree with callbacks makes a big game easy to share among people. A loop makes a small one easy to follow: it runs from top to bottom, an error names its line, and a rule can be tested without a window.
+
+Generics, interfaces and classes are being added to the language now. With them a thing of a game can carry its own rules, and different things can stand in one list, as nodes do. Whether a small tree of scenes is worth having on top of that is decided when they are there.
+
+A step of fixed length needs nothing new. It is what a jump wants that shall be the same on each computer:
+
+```tanda title="fixed.tanda" test
+const STEP: Float = 0.016666666666666666;
+
+/// How many steps fit into the time that has gathered, and what is left of it. Never more than 5, after a long break.
+fn steps(gathered: Float) -> (Int, Float) {
+  let count = min((gathered / STEP + 0.000001).floor(), 5);
+  (count, if count == 5 { 0.0 } else { max(gathered - count.float() * STEP, 0.0) })
+}
+
+test "a slow frame gives more steps, and a very slow one stops at five" {
+  assert steps(0.01).0 == 0;
+  assert steps(0.04).0 == 2;
+  assert steps(3.0) == (5, 0.0);
+}
+```
+
+```text output
+1 passed, 0 failed
+```
+
+## Part by part
+
+### 2D
+
+| | Godot | Tanda |
+|---|---|---|
+| Shapes and lines | yes, also with a texture | rectangles, circles, lines, polygons, with smooth edges |
+| Sprites | files, animated ones, a sheet | from bytes. From PNG files, with parts of a sheet. No turning |
+| Level of tiles | an editor to paint, layers, shapes to collide with | a text in the program, and about 20 lines. See [Lanterns](/games-2d/#lanterns) |
+| Camera | one that follows softly | a number that you take away, three lines |
+| Particles | on the card and on the processor | a list of dots, ten lines |
+| Light and shadows | yes, with normal maps | circles that let light through. No shadows |
+| Text | fonts from files, all alphabets | one font of its own, Latin letters only |
+
+### 3D
+
+| | Godot | Tanda |
+|---|---|---|
+| Shapes | models, boxes and more | cubes and triangles. Models made once by the program |
+| Models from files | glTF, Blender, FBX, Collada, OBJ | none |
+| Material | color, metal, roughness, normal maps and more | one color for each corner |
+| Light | sun, lamps, spots, areas, and light that bounces | one sun and fog. No shadows |
+| Shaders | a language of its own, and an editor for them | none. With `extern` you can call OpenGL yourself |
+| Smooth edges | several ways | none |
+
+### Everything else
+
+| | Godot | Tanda |
+|---|---|---|
+| Physics | bodies that push each other, joints, areas; in 3D also vehicles and cloth | none. You write what your game needs, such as walls and falling |
+| Animation | tracks for any property, curves, skeletons | a choice of pictures or a formula of the time |
+| Finding a way | A\* and navigation meshes | [20 lines](/games/#levels-and-opponents) |
+| Sound | WAV, Ogg Vorbis, MP3, effects, places in 3D | WAV and tones, volume and side |
+| Input | keyboard, mouse, up to 8 gamepads, touch, actions that can be given other keys | keyboard, and the mouse in 2D |
+| Network | TCP, UDP, WebSocket, WebRTC, games for several | TCP, UDP and WebSocket. Not inside of the loop of a window yet, because they wait |
+| Give it away | Windows, macOS, Linux, Android, iOS, web | one file for Windows or Linux |
+| Editor | scenes, scripts, animations, debugger, profiler | the [IDE](/ide/) for text, without scenes |
+
+## What comes first
+
+The order is by what a small game gets for the work, and each line is useful without the next one.
+
+**There since 0.3.0**, in the main branch and in the next download: sprites from PNG files, meshes with light, fog and text in 3D, 3D on Linux, and `tanda build`, which makes one file to give away.
+
+**Next:**
+
+1. **Gamepad, and the mouse in 3D.** Without the mouse nobody can look around.
+2. **A library for games, written in Tanda:** a camera, a clock with fixed steps, collisions of boxes and circles, movements with a soft start and end, animations and tiles. A game takes it in with `use`, and reads it like its own code.
+3. **Music from Ogg files.** A song as WAV is ten times as big.
+4. **Textures and smooth edges in 3D**, which need a newer OpenGL than the one that is used now.
+5. **Models from glTF files**, first those that stand still.
+
+**Not soon, and perhaps never:** an editor for scenes, a physics engine with bodies that push each other, light that bounces, phones, and consoles. Each of them is the work of years for many people, and Godot has done it. A small copy would be worse than the original.
+
+## Use both
+
+Tanda is good beside a game in Godot. It reads and writes the files of a project, all of them or none: [check every level, convert a table of items to JSON, find pictures that nobody uses](/tools/).
