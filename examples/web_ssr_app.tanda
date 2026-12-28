@@ -1,9 +1,13 @@
-needs listen, write
+needs listen, write("state.json")
 import web;
 
 struct AppState {
   count: Int,
   todos: [Str],
+}
+
+struct NewTodo {
+  title: Str,
 }
 
 fn load_state() -> AppState {
@@ -15,30 +19,8 @@ fn load_state() -> AppState {
 
 fn save_state(state: AppState) {
   write("state.json", to_json(state));
-}
-
-fn parse_form_value(raw: Str, key: Str) -> Str {
-  let prefix = f"{key}=";
-  for part in raw.split("&") {
-    if let Some(val) = part.strip_prefix(prefix) {
-      return val.replace("+", " ").replace("%20", " ");
-    }
-  }
-  ""
-}
-
-fn read_field(body: Str, key: Str) -> Str {
-  let trimmed = body.trim();
-  if trimmed.is_empty() {
-    return "";
-  }
-  match try { trimmed.json() } {
-    Ok(j) => match j.get(key) {
-      Some(v) => v.str().trim(),
-      None => "",
-    },
-    Err(_) => parse_form_value(trimmed, key).trim(),
-  }
+  // Now, and not when the server ends.
+  save();
 }
 
 @component
@@ -52,6 +34,7 @@ fn app_header() -> HtmlNode {
   ])
 }
 
+@component
 fn counter_island(count: Int) -> HtmlNode {
   el("section", {"id": "counter-island", "data-tanda-island": "counter", "class": "card"}, [
     el("div", {"class": "row"}, [
@@ -59,13 +42,14 @@ fn counter_island(count: Int) -> HtmlNode {
       el("span", {"class": "badge"}, [text("Server Action")]),
     ]),
     el("div", {"class": "row"}, [
-      el("button", {"type": "button", "on:click": "/actions/dec", "data-tanda-target": "#counter-island"}, [text("-1")]),
+      el("button", {"type": "button", "on:click": "/actions/dec"}, [text("-1")]),
       el("span", {"id": "counter-value", "class": "count"}, [text(f"{count}")]),
-      el("button", {"type": "button", "class": "primary", "on:click": "/actions/inc", "data-tanda-target": "#counter-island"}, [text("+1")]),
+      el("button", {"type": "button", "class": "primary", "on:click": "/actions/inc"}, [text("+1")]),
     ]),
   ])
 }
 
+@component
 fn todo_island(todos: [Str]) -> HtmlNode {
   let items = todos.map(|item| {
     el("li", {:}, [
@@ -78,7 +62,8 @@ fn todo_island(todos: [Str]) -> HtmlNode {
       el("h2", {:}, [text("Todo List")]),
       el("span", {"id": "todo-count", "class": "badge"}, [text(f"{todos.len()} items")]),
     ]),
-    el("form", {"action": "/actions/add", "method": "post", "on:submit": "/actions/add", "data-tanda-target": "#todo-island", "class": "row"}, [
+    // It works without JavaScript too: the browser sends the form, and is led back to the page.
+    el("form", {"on:submit": "/actions/add", "class": "row"}, [
       el("input", {"type": "text", "name": "title", "placeholder": "Add a task...", "autocomplete": "off"}, []),
       el("button", {"type": "submit", "class": "primary"}, [text("Add")]),
     ]),
@@ -86,45 +71,41 @@ fn todo_island(todos: [Str]) -> HtmlNode {
   ])
 }
 
-@page("/")
+@page("/", "Tanda SSR Studio")
 fn home() -> HtmlNode {
   let state = load_state();
   el("main", {"class": "container"}, [
-    fragment([
-      app_header(),
-      counter_island(state.count),
-      todo_island(state.todos),
-    ]),
+    app_header(),
+    counter_island(state.count),
+    todo_island(state.todos),
   ])
 }
 
 @action("/actions/inc")
 fn inc_action() -> HtmlNode {
-  let state = load_state();
-  let next = AppState { count: state.count + 1, todos: state.todos };
-  save_state(next);
-  counter_island(next.count)
+  let mut state = load_state();
+  state.count += 1;
+  save_state(state);
+  counter_island(state.count)
 }
 
 @action("/actions/dec")
 fn dec_action() -> HtmlNode {
-  let state = load_state();
-  let next = AppState { count: state.count - 1, todos: state.todos };
-  save_state(next);
-  counter_island(next.count)
+  let mut state = load_state();
+  state.count -= 1;
+  save_state(state);
+  counter_island(state.count)
 }
 
 @action("/actions/add")
-fn add_action(req: HttpRequest) -> HtmlNode {
-  let state = load_state();
-  let title = read_field(req.body, "title");
-  let mut todos = state.todos;
+fn add_action(new: NewTodo) -> HtmlNode {
+  let mut state = load_state();
+  let title = new.title.trim();
   if !title.is_empty() {
-    todos.push(title);
+    state.todos.push(title);
+    save_state(state);
   }
-  let next = AppState { count: state.count, todos };
-  save_state(next);
-  todo_island(next.todos)
+  todo_island(state.todos)
 }
 
 let addr = if args().is_empty() { "127.0.0.1:0" } else { args()[0] };

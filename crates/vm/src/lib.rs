@@ -1,5 +1,6 @@
 //! The machine that runs a checked program. `compile` turns the tree into a flat list of instructions with registers, which takes some
 //! microseconds, and `exec` runs them. `run` does both once. `Compiled` and `Machine` keep what they made for the next call.
+mod bind;
 mod code;
 mod compile;
 mod exec;

@@ -74,6 +74,8 @@ jobs:
         run: node site/tools/wasm.mjs && node --test site/tools/tests/wasm.test.mjs
       - run: npm ci
         working-directory: site
+      - run: npm test
+        working-directory: site
       - run: npm run build
         working-directory: site
         env:

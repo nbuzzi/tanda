@@ -548,8 +548,6 @@ fn imports_annotations_and_routes() {
     has("@api(\"x\")\nfn f() { }\n1", &["C022", "@api takes no arguments"]);
     has("@get(\"/a\")\nstruct S { x: Int }\n1", &["C023", "@get only goes on `fn`"]);
     has("@get(\"users\")\nfn f() -> HttpResponse { http_text(200, \"ok\") }\n1", &["C023", "must start with `/`"]);
-    has("@get(\"/a\")\nfn f(x: Int) -> HttpResponse { http_text(200, str(x)) }\n1", &["C023", "must take () or (HttpRequest)"]);
-    has("@get(\"/a\")\nfn f() -> Str { \"ok\" }\n1", &["C023", "must return HttpResponse"]);
     has(
         "@get(\"/users/:id\")\nfn a() -> HttpResponse { http_text(200, \"a\") }\n\
          @get(\"/users/:uid\")\nfn b() -> HttpResponse { http_text(200, \"b\") }\n1",
@@ -588,7 +586,8 @@ fn ssr_component_page_and_action_annotations() {
     has("@component\nfn c() -> Str { \"hi\" }\n1", &["C023", "@component c must return HtmlNode"]);
     has("@page(\"home\")\nfn p() -> HtmlNode { text(\"hi\") }\n1", &["C023", "must start with `/`"]);
     has("@action(\"/do\")\nfn a() -> Str { \"hi\" }\n1", &["C023", "must return HttpResponse or HtmlNode"]);
-    has("@page(\"/x\")\nfn p(n: Int) -> HtmlNode { text(str(n)) }\n1", &["C023", "must take () or (HttpRequest)"]);
+    has("@page(\"/x\")\nfn p(n: [Int]) -> HtmlNode { text(str(n)) }\n1", &["C023", "n would be the body, and GET has none"]);
+    has("@page(\"/x\", \"a\", \"b\")\nfn p() -> HtmlNode { text(\"a\") }\n1", &["C022", "may take a title"]);
     has(
         "@page(\"/\")\nfn a() -> HtmlNode { text(\"a\") }\n\
          @get(\"/\")\nfn b() -> HttpResponse { http_text(200, \"b\") }\n1",
@@ -619,5 +618,54 @@ fn ssr_component_page_and_action_annotations() {
     assert_eq!(
         (ok_prog.routes[2].method.as_str(), ok_prog.routes[2].path.as_str(), ok_prog.routes[2].wrap),
         ("GET", "/raw", tanda_core::hir::RouteWrap::Page)
+    );
+}
+
+#[test]
+fn handlers_with_types_guards_and_a_status() {
+    use tanda_core::hir::{RouteFrom::*, RouteGives};
+    let program = common::ok(
+        "struct New { name: Str }\n\
+         fn check(req: HttpRequest) -> Option<HttpResponse> { None }\n\
+         @put(\"/shops/:shop/items/{rest...}\")\n@status(202)\n@guard(\"check\")\n\
+         fn f(shop: Int, rest: Str, req: HttpRequest, new: New, tag: Option<Str>, page: Int = 1) -> [New] { [new] }\n\
+         @delete(\"/a\")\nfn g() { }\n1",
+    );
+    let route = &program.routes[0];
+    let from: Vec<_> = route.params.iter().map(|p| (p.name.as_str(), p.from, p.default.is_some())).collect();
+    assert_eq!(
+        from,
+        [
+            ("shop", Path, false),
+            ("rest", Path, false),
+            ("req", Request, false),
+            ("new", Body, false),
+            ("tag", Query, false),
+            ("page", Query, true)
+        ]
+    );
+    assert_eq!((route.gives, route.status, route.guards.len()), (RouteGives::Data, Some(202), 1));
+    assert_eq!(program.routes[1].gives, RouteGives::Nothing);
+
+    let refused = |head: &str, tail: &str, words: &[&str]| {
+        has(&format!("fn check(req: HttpRequest) -> Option<HttpResponse> {{ None }}\n{head}\nfn f{tail}\n1"), words)
+    };
+    refused("@post(\"/a\")", "(x: [Int], y: [Str]) -> Int { 1 }", &["C023", "x and y would both be the body"]);
+    refused("@get(\"/a\")", "(x: [Int]) -> Int { 1 }", &["C023", "GET has none"]);
+    refused("@post(\"/a\")", "(x: Bytes) -> Int { 1 }", &["C023", "Bytes cannot be read from JSON"]);
+    refused("@get(\"/a/:id\")", "(idd: Int) -> Int { idd }", &["C023", "no parameter takes \"id\""]);
+    refused("@get(\"/a/:id\")", "(id: Option<Int>) -> Int { 1 }", &["C023", "id is a part of the path"]);
+    refused("@get(\"/a\")", "() -> Bytes { \"\".bytes() }", &["C023", "what fits in JSON, found Bytes"]);
+    refused("@get(\"/a\")", "() -> HtmlNode { text(\"a\") }", &["C023", "a page is given by @page"]);
+    refused("@get(\"/a\")\n@guard(\"chek\")", "() -> Int { 1 }", &["C010", "did you mean \"check\"?"]);
+    refused("@get(\"/a\")\n@guard(\"f\")", "() -> Int { 1 }", &["C023", "must be a fn(HttpRequest) -> Option<HttpResponse>"]);
+    refused("@ws(\"/a\")\n@guard(\"check\")", "(w: WebSocket) { }", &["C023", "does not go with @ws"]);
+    refused("@get(\"/a\")\n@status(99)", "() -> Int { 1 }", &["C022", "from 200 to 599"]);
+    refused("@get(\"/a\")\n@status(201)", "() -> HttpResponse { http_text(200, \"\") }", &["C023", "has one already"]);
+    // What a guard does is asked for as well.
+    has(
+        "needs listen(\"0\")\nfn log(req: HttpRequest) -> Option<HttpResponse> { write(\"log\", req.path); None }\n\
+         @get(\"/a\")\n@guard(\"log\")\nfn f() -> Int { 1 }\nweb_serve(\"0\")",
+        &["C060", "write"],
     );
 }
