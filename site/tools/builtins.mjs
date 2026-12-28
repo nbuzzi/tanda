@@ -59,7 +59,7 @@ function call({ name, sig }) {
 
 // They count as reading, and are no files.
 const given = ["args", "stdin", "wait", "udp"];
-const windows = (b) => ["window", "image"].includes(b.name) || b.name.startsWith("window.") || b.name.startsWith("gl_");
+const windows = (b) => ["window", "image", "picture", "image.size"].includes(b.name) || b.name.startsWith("window.") || b.name.startsWith("gl_");
 const sounds = (b) => /^(sound|tone|playing)(\.|$)/.test(b.name);
 const groups = [
   { id: "files", en: "Files", es: "Archivos", has: (b) => ["read", "write"].includes(b.effect) && !b.name.includes(".") && !given.includes(b.name) && !windows(b) && !sounds(b) },

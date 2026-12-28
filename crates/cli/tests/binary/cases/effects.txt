@@ -441,6 +441,25 @@ R010 21:3 this Window is closed
 w.show();
 1 passed, 1 failed
 
+=== a sprite is a part of a picture, and whole numbers are fine | test --allow-window
+needs window
+test "draws one of a sheet" {
+  // Red and blue beside each other, as a PNG file
+  let sheet = picture("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DAwPAfAAcAAf9+CLHQAAAAAElFTkSuQmCC".unbase64());
+  assert sheet.size() == (2, 1);
+  let w = window("a", 32, 32);
+  w.sprite(sheet, (1, 0, 1, 1), (8, 8, 16, 16), false);
+  w.show();
+}
+--- 0
+1 passed, 0 failed
+
+=== a picture from something else
+picture("GIF89a".bytes())
+--- 1
+R004 1:1 this is not a PNG file: its first 8 bytes are not the signature of PNG
+picture("GIF89a".bytes())
+
 === a sound that nobody allowed
 needs sound
 tone("sine", 440, 1).play(1)
