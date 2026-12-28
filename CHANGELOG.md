@@ -10,6 +10,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `@guard("signed_in")` asks a function before a handler, for example whether the visitor may do this.
 - `@page("/", "Title")` has a title, and a page that begins with `el("html", ...)` decides about its whole document and still has actions.
 - A form with `on:submit` works without JavaScript, and a submit button with a name is sent with its form.
+- A server keeps many connections open at once, so an idle one no longer holds up the others. WebSockets have rooms: `ws.join(room)`, `ws.leave(room)` and `ws.broadcast(room, text)`.
+- 3D with OpenGL on Linux too, with X11 or Xwayland.
 - **Breaking:** an `@action` answers 403 when a browser sends the request from another site. For an address that others may use, write `@post`.
 
 ## 0.3.0
@@ -120,4 +122,3 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 =======
 - Sound, on Windows and on Linux with PulseAudio or PipeWire: `sound(read_bytes("shot.wav"))` or, without a file, `tone("square", 660.0, 0.15)`, then `s.play(0.5)` or `s.play_loop(0.5)`, and `volume`, `side`, `stop`, `is_playing` and `finish` for what plays. Playing takes the new `needs sound` and the option
   `--allow-sound`. Without a device a program goes on, and in `tanda test` nothing is heard. Section 5 of `SPEC.md` has the rest. **Breaking:** `Sound` and `Playing` are types now, so a `struct` or `enum` needs another name.
->>>>>>> origin/sound-language

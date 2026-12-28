@@ -249,6 +249,22 @@ pub enum Op {
         ws: R,
         msg: R,
     },
+    WsJoin {
+        d: R,
+        ws: R,
+        room: R,
+    },
+    WsLeave {
+        d: R,
+        ws: R,
+        room: R,
+    },
+    WsBroadcast {
+        d: R,
+        ws: R,
+        room: R,
+        msg: R,
+    },
     WsClose {
         d: R,
         ws: R,
@@ -699,6 +715,8 @@ impl Code {
                 WebServe { d, addr } => d.max(addr),
                 WsRecv { d, ws } | WsClose { d, ws } => d.max(ws),
                 WsSend { d, ws, msg } => d.max(ws).max(msg),
+                WsJoin { d, ws, room } | WsLeave { d, ws, room } => d.max(ws).max(room),
+                WsBroadcast { d, ws, room, msg } => d.max(ws).max(room).max(msg),
                 ServiceRun { d, name, tick } => d.max(name).max(tick),
                 Field { d, a, .. } => d.max(a),
                 Index { d, a, i } | ItemField { d, a, i, .. } => d.max(a).max(i),

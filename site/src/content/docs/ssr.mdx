@@ -400,4 +400,4 @@ The folder `out` has a page, the program and the language as WebAssembly. A clic
 - **Without JavaScript only forms work.** A button with `on:click` does nothing then. For what has to work always, use a form with `on:submit`.
 - **An action does not know who asks.** There are no sessions. A form on another site that sends to yours is refused with 403, and everything else that matters needs a [guard](/web-api/#guards) of your own.
 - **Texts inside of `<style>` and `<script>` are escaped too**, which breaks them. Give them an address of their own, like `/style.css` above.
-- It answers one request after the other, as [every server in Tanda](/web-api/#what-to-know-before-you-use-it).
+- It runs one handler at a time, as [every server in Tanda](/web-api/#what-to-know-before-you-use-it).
