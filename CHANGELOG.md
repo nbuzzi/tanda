@@ -12,6 +12,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - A form with `on:submit` works without JavaScript, and a submit button with a name is sent with its form.
 - A server keeps many connections open at once, so an idle one no longer holds up the others. WebSockets have rooms: `ws.join(room)`, `ws.leave(room)` and `ws.broadcast(room, text)`.
 - 3D with OpenGL on Linux too, with X11 or Xwayland.
+- Pages from the server are made several times faster: a node holds its finished HTML and no tree. A wrong tag is an error at its `el` now, and not at `render_html`.
 - **Breaking:** an `@action` answers 403 when a browser sends the request from another site. For an address that others may use, write `@post`.
 
 ## 0.3.0
