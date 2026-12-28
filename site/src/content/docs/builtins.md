@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 269 builtin functions and methods, with their types and what they touch.
+description: All 272 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 269. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 272. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -290,6 +290,9 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 |---|---|
 | <code id="fn-ws-recv">WebSocket.<b>recv</b>() <i>-&#62;</i> Option&#60;Str&#62;</code> | next WebSocket text message, or None on close |
 | <code id="fn-ws-send">WebSocket.<b>send</b>(Str)</code> | sends a WebSocket text message |
+| <code id="fn-ws-join">WebSocket.<b>join</b>(Str)</code> | Adds this WebSocket connection to a named broadcast room. Calling it again for the same room has no effect. Error R010 when the WebSocket is closed. |
+| <code id="fn-ws-leave">WebSocket.<b>leave</b>(Str)</code> | Removes this WebSocket connection from a named broadcast room. Leaving a room it is not in has no effect. Error R010 when the WebSocket is closed. |
+| <code id="fn-ws-broadcast">WebSocket.<b>broadcast</b>(Str, Str)</code> | Sends a text message to every open WebSocket currently joined to the given room. Connections that fail to send are closed and removed from all rooms without stopping delivery to others. Error R010 when the sender WebSocket is closed. |
 | <code id="fn-ws-close">WebSocket.<b>close</b>()</code> | sends a close frame and closes the WebSocket |
 
 ## Connections: Tcp

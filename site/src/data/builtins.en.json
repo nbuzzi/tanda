@@ -251,5 +251,8 @@
   "result.or": "The value of `Ok`, or this one for `Err`. `(try { \"x\".int() }).or(0)` is `0`.",
   "result.ok": "The value of `Ok` as an Option, and None for `Err`. To keep what worked: `xs.filter_map(|t| (try { t.int() }).ok())`.",
   "result.err": "The reason in `Err` as an Option, and None for `Ok`. After `try` it is the message: `(try { fail(\"no\") }).err()` is `Some(\"no\")`.",
-  "result.map": "Changes the value of `Ok`, and leaves `Err` as it is. `(try { \"4\".int() }).map(|n| n * 2)` is `Ok(8)`."
+  "result.map": "Changes the value of `Ok`, and leaves `Err` as it is. `(try { \"4\".int() }).map(|n| n * 2)` is `Ok(8)`.",
+  "ws.join": "Adds this WebSocket connection to a named broadcast room. Calling it again for the same room has no effect. Error R010 when the WebSocket is closed.",
+  "ws.leave": "Removes this WebSocket connection from a named broadcast room. Leaving a room it is not in has no effect. Error R010 when the WebSocket is closed.",
+  "ws.broadcast": "Sends a text message to every open WebSocket currently joined to the given room. Connections that fail to send are closed and removed from all rooms without stopping delivery to others. Error R010 when the sender WebSocket is closed."
 }

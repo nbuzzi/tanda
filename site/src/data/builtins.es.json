@@ -251,5 +251,8 @@
   "result.or": "El valor de `Ok`, o este otro si es `Err`. `(try { \"x\".int() }).or(0)` da `0`.",
   "result.ok": "El valor de `Ok` como Option, y None si es `Err`. Para quedarte con lo que funcionó: `xs.filter_map(|t| (try { t.int() }).ok())`.",
   "result.err": "El motivo de `Err` como Option, y None si es `Ok`. Después de `try` es el mensaje: `(try { fail(\"no\") }).err()` da `Some(\"no\")`.",
-  "result.map": "Cambia el valor de `Ok`, y deja `Err` como está. `(try { \"4\".int() }).map(|n| n * 2)` da `Ok(8)`."
+  "result.map": "Cambia el valor de `Ok`, y deja `Err` como está. `(try { \"4\".int() }).map(|n| n * 2)` da `Ok(8)`.",
+  "ws.join": "Agrega esta conexión WebSocket a una sala de difusión con nombre. Volver a llamarlo para la misma sala no tiene efecto. Error R010 cuando el WebSocket está cerrado.",
+  "ws.leave": "Quita esta conexión WebSocket de una sala de difusión con nombre. Salir de una sala a la que no pertenece no tiene efecto. Error R010 cuando el WebSocket está cerrado.",
+  "ws.broadcast": "Envía un mensaje de texto a cada WebSocket abierto que esté unido a la sala indicada. Las conexiones en las que falla el envío se cierran y se quitan de todas las salas sin detener la entrega a las demás. Error R010 cuando el WebSocket emisor está cerrado."
 }

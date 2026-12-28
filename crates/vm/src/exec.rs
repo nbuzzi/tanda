@@ -46,6 +46,7 @@ pub struct Vm<'a> {
     /// Last stop point hit in the current frame (for call stack display).
     last_stop: Option<u32>,
     pub(crate) websockets: std::collections::HashMap<u64, crate::web::WsState>,
+    pub(crate) ws_rooms: std::collections::HashMap<Arc<str>, std::collections::HashSet<u64>>,
     pub(crate) next_ws: u64,
 }
 
@@ -107,6 +108,47 @@ struct Handler {
     save: usize,
 }
 
+/// Snapshot of a call frame while a WebSocket handler fiber waits for `ws.recv()`.
+pub(crate) struct SavedFrame {
+    proto_idx: u32,
+    next_pc: usize,
+    base: usize,
+    d: R,
+    plain: bool,
+    last_stop: Option<u32>,
+}
+
+/// Snapshot of an active `try` handler while a WebSocket handler fiber waits for `ws.recv()`.
+pub(crate) struct SavedHandler {
+    frames: usize,
+    d: R,
+    to: usize,
+    save: usize,
+}
+
+/// Complete VM execution state suspended at an `Op::WsRecv`.
+pub(crate) struct Suspended {
+    proto_idx: u32,
+    pc: usize,
+    base: usize,
+    d: R,
+    last_stop: Option<u32>,
+    frames: Vec<SavedFrame>,
+    trys: Vec<SavedHandler>,
+}
+
+/// Result of running a frame with optional cooperative yielding at `ws.recv()`.
+pub(crate) enum RunOutcome {
+    Done(Value),
+    YieldedWs { state: Suspended },
+}
+
+fn proto_index(code: &Code, proto: &Proto) -> u32 {
+    let base = code.protos.as_ptr() as usize;
+    let cur = proto as *const Proto as usize;
+    ((cur - base) / size_of::<Proto>()) as u32
+}
+
 impl<'a> Vm<'a> {
     pub fn new(code: &'a Code, host: &'a dyn Host, limits: &'a Limits, until: Option<Instant>) -> Self {
         let left = limits.steps.min(LOOK);
@@ -128,6 +170,7 @@ impl<'a> Vm<'a> {
             watch: None,
             last_stop: None,
             websockets: std::collections::HashMap::new(),
+            ws_rooms: std::collections::HashMap::new(),
             next_ws: 1,
         }
     }
@@ -268,18 +311,56 @@ impl<'a> Vm<'a> {
         self.run(stack, f.func, base)
     }
 
-    pub fn run(&mut self, stack: &mut Vec<Value>, func: u32, mut base: usize) -> Result<Value, Fault> {
+    pub fn run(&mut self, stack: &mut Vec<Value>, func: u32, base: usize) -> Result<Value, Fault> {
+        match self.run_inner(stack, func, base, None, false)? {
+            RunOutcome::Done(value) => Ok(value),
+            RunOutcome::YieldedWs { .. } => Err(fault("unexpected WebSocket yield")),
+        }
+    }
+
+    pub(crate) fn run_inner(
+        &mut self,
+        stack: &mut Vec<Value>,
+        func: u32,
+        mut base: usize,
+        resume: Option<(Suspended, Value)>,
+        allow_yield: bool,
+    ) -> Result<RunOutcome, Fault> {
         let code = self.code;
         let ops = &code.ops[..];
-        let mut proto = &code.protos[func as usize];
-        // The next instruction. Its position in the code is only asked for when something goes wrong.
-        let mut next: *const Op = &ops[proto.start];
-        let mut frames: Vec<Frame> = vec![];
         let room = self.limits.depth.saturating_sub(self.depth);
-        let mut trys: Vec<Handler> = vec![];
-        if stack.len() < base + proto.regs {
-            stack.resize(base + proto.regs, Value::Unit);
-        }
+        let (mut proto, mut next, mut frames, mut trys): (&Proto, *const Op, Vec<Frame>, Vec<Handler>) = match resume {
+            Some((saved, value)) => {
+                let proto = &code.protos[saved.proto_idx as usize];
+                base = saved.base;
+                if stack.len() < base + proto.regs {
+                    stack.resize(base + proto.regs, Value::Unit);
+                }
+                stack[base + saved.d as usize] = value;
+                self.last_stop = saved.last_stop;
+                let frames = saved
+                    .frames
+                    .into_iter()
+                    .map(|f| Frame {
+                        proto: &code.protos[f.proto_idx as usize],
+                        next: &ops[f.next_pc],
+                        base: f.base,
+                        d: f.d,
+                        plain: f.plain,
+                        last_stop: f.last_stop,
+                    })
+                    .collect();
+                let trys = saved.trys.into_iter().map(|h| Handler { frames: h.frames, d: h.d, to: h.to, save: h.save }).collect();
+                (proto, &ops[saved.pc] as *const Op, frames, trys)
+            }
+            None => {
+                let proto = &code.protos[func as usize];
+                if stack.len() < base + proto.regs {
+                    stack.resize(base + proto.regs, Value::Unit);
+                }
+                (proto, &ops[proto.start] as *const Op, vec![], vec![])
+            }
+        };
         // How many registers there are, which the fast loop cannot ask while it holds on to its own.
         let mut size = stack.len();
         let mut regs = &mut stack[base..base + proto.regs];
@@ -762,7 +843,7 @@ impl<'a> Vm<'a> {
                             if proto.owns {
                                 clear(regs);
                             }
-                            let Some(frame) = frames.pop() else { return Ok(value) };
+                            let Some(frame) = frames.pop() else { return Ok(RunOutcome::Done(value)) };
                             Frame { proto, next, base, last_stop: self.last_stop, .. } = frame;
                             regs = &mut stack[base..base + proto.regs];
                             r!(frame.d) = value;
@@ -789,11 +870,53 @@ impl<'a> Vm<'a> {
                         }
                         Op::WsRecv { d, ws } => {
                             let ws = at!(ws).clone();
-                            r!(d) = ok!(self.ws_recv(ws));
+                            match ok!(self.ws_recv(ws, allow_yield)) {
+                                crate::web::WsRecvOutcome::Ready(value) => r!(d) = value,
+                                crate::web::WsRecvOutcome::Yield => {
+                                    let saved_frames = frames
+                                        .into_iter()
+                                        .map(|f| SavedFrame {
+                                            proto_idx: proto_index(code, f.proto),
+                                            next_pc: (f.next as usize - ops.as_ptr() as usize) / size_of::<Op>(),
+                                            base: f.base,
+                                            d: f.d,
+                                            plain: f.plain,
+                                            last_stop: f.last_stop,
+                                        })
+                                        .collect();
+                                    let saved_trys = trys
+                                        .into_iter()
+                                        .map(|h| SavedHandler { frames: h.frames, d: h.d, to: h.to, save: h.save })
+                                        .collect();
+                                    return Ok(RunOutcome::YieldedWs {
+                                        state: Suspended {
+                                            proto_idx: proto_index(code, proto),
+                                            pc: pc!(),
+                                            base,
+                                            d,
+                                            last_stop: self.last_stop,
+                                            frames: saved_frames,
+                                            trys: saved_trys,
+                                        },
+                                    });
+                                }
+                            }
                         }
                         Op::WsSend { d, ws, msg } => {
                             let (ws, msg) = (at!(ws).clone(), at!(msg).clone());
                             r!(d) = ok!(self.ws_send(ws, msg));
+                        }
+                        Op::WsJoin { d, ws, room } => {
+                            let (ws, room) = (at!(ws).clone(), at!(room).clone());
+                            r!(d) = ok!(self.ws_join(ws, room));
+                        }
+                        Op::WsLeave { d, ws, room } => {
+                            let (ws, room) = (at!(ws).clone(), at!(room).clone());
+                            r!(d) = ok!(self.ws_leave(ws, room));
+                        }
+                        Op::WsBroadcast { d, ws, room, msg } => {
+                            let (ws, room, msg) = (at!(ws).clone(), at!(room).clone(), at!(msg).clone());
+                            r!(d) = ok!(self.ws_broadcast(ws, room, msg));
                         }
                         Op::WsClose { d, ws } => {
                             let ws = at!(ws).clone();

@@ -1,0 +1,32 @@
+needs listen
+import web;
+
+@get("/health")
+fn health() -> HttpResponse {
+  http_json(200, {ok: true})
+}
+
+@ws("/chat")
+fn chat(ws: WebSocket) {
+  while let Some(msg) = ws.recv() {
+    match msg.split_once(" ") {
+      Some(("join", room)) => {
+        ws.join(room);
+        ws.send(f"joined:{room}");
+      }
+      Some(("leave", room)) => {
+        ws.leave(room);
+        ws.send(f"left:{room}");
+      }
+      Some(("say", rest)) => match rest.split_once(" ") {
+        Some((room, body)) => ws.broadcast(room, f"[{room}] {body}"),
+        None => ws.send("error: usage say <room> <message>"),
+      },
+      _ => ws.send("error: commands are join <room>, leave <room>, say <room> <message>"),
+    }
+  }
+  ws.close();
+}
+
+let addr = if args().is_empty() { "127.0.0.1:0" } else { args()[0] };
+web_serve(addr)

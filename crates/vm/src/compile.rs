@@ -2037,6 +2037,30 @@ impl<'e> Compiler<'e> {
                 self.done(ow, &ws.ty);
                 self.done(om, &msg.ty);
             }
+            ("ws.join", [ws, room]) => {
+                let (ow, or) = (self.operand(ws, &[room]), self.operand(room, &[]));
+                self.does.host = true;
+                self.emit(Op::WsJoin { d, ws: ow.reg, room: or.reg });
+                self.done(ow, &ws.ty);
+                self.done(or, &room.ty);
+            }
+            ("ws.leave", [ws, room]) => {
+                let (ow, or) = (self.operand(ws, &[room]), self.operand(room, &[]));
+                self.does.host = true;
+                self.emit(Op::WsLeave { d, ws: ow.reg, room: or.reg });
+                self.done(ow, &ws.ty);
+                self.done(or, &room.ty);
+            }
+            ("ws.broadcast", [ws, room, msg]) => {
+                let ow = self.operand(ws, &[room, msg]);
+                let or = self.operand(room, &[msg]);
+                let om = self.operand(msg, &[]);
+                self.does.host = true;
+                self.emit(Op::WsBroadcast { d, ws: ow.reg, room: or.reg, msg: om.reg });
+                self.done(ow, &ws.ty);
+                self.done(or, &room.ty);
+                self.done(om, &msg.ty);
+            }
             ("ws.close", [ws]) => {
                 let o = self.operand(ws, &[]);
                 self.does.host = true;
