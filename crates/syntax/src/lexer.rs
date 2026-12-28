@@ -92,6 +92,65 @@ pub(crate) fn lex_holes(src: &str, start: usize) -> Lexed<'_> {
     lexer.finish()
 }
 
+/// Where a piece of a program ends that stands in a file of views
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Until {
+    /// `{value}` or `{value:format}`, from after the `{`
+    Hole,
+    /// The sign that ends it, outside of all brackets: the `{` of a block, `;` or `=>`
+    Sign(&'static str),
+    /// Brackets, from the opening one to the one that closes it
+    Brackets,
+}
+
+pub(crate) struct Piece<'a> {
+    /// The sign that ends it is there too, so that a message can name it.
+    pub lexed: Lexed<'a>,
+    pub format: Option<&'a str>,
+    /// After that sign
+    pub end: usize,
+}
+
+/// Reads the piece that begins at `from`. None when its end is not there.
+pub(crate) fn lex_piece(src: &str, from: usize, until: Until) -> Option<Piece<'_>> {
+    let mut lexer = Lexer::new(src, from);
+    let (mut depth, mut format) = (0usize, None);
+    loop {
+        lexer.space();
+        if lexer.stopped || lexer.at >= src.len() {
+            return None;
+        }
+        if until == Until::Hole && depth == 0 && lexer.byte(0) == b':' && lexer.byte(1) != b':' {
+            let start = lexer.at + 1;
+            let len = src[start..].find(['}', '{', '\n'])?;
+            lexer.at = start + len;
+            format = Some(&src[start..start + len]);
+            if lexer.byte(0) != b'}' {
+                return None;
+            }
+        }
+        lexer.token();
+        let sign = match lexer.tokens.last() {
+            Some(Token { tok: Tok::Word(sign), .. }) => *sign,
+            _ => continue,
+        };
+        let ends = match until {
+            Until::Hole => sign == "}" && depth == 0,
+            Until::Sign(end) => sign == end && depth == 0,
+            Until::Brackets => matches!(sign, ")" | "]" | "}") && depth == 1,
+        };
+        if ends {
+            let end = lexer.at;
+            return Some(Piece { lexed: lexer.finish(), format, end });
+        }
+        match sign {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+    }
+}
+
 /// How long a space at the beginning of `rest` is. A line break is none. Copied text has special ones, such as U+00A0.
 pub fn blank(rest: &str) -> usize {
     match rest.chars().next() {

@@ -354,7 +354,7 @@ impl<'a> Parser<'a> {
     }
 
     /// What stands after `if` or `while`: a condition, or `let`, a pattern and a value
-    fn choice(&mut self, words: &str) -> P<(Option<Pat>, Box<Expr>)> {
+    pub fn choice(&mut self, words: &str) -> P<(Option<Pat>, Box<Expr>)> {
         if !self.eat("let") {
             return Ok((None, Box::new(self.head()?)));
         }
@@ -661,6 +661,13 @@ impl<'a> Parser<'a> {
 
     fn for_(&mut self) -> P<Expr> {
         let span = self.bump().span;
+        let (pat, iter) = self.for_head()?;
+        let body = self.block()?;
+        Ok(expr(ExprKind::For { pat, iter: Box::new(iter), body }, self.since(span)))
+    }
+
+    /// `x in xs`
+    pub fn for_head(&mut self) -> P<(Pat, Expr)> {
         let mut pat = self.at_place(Place::default(), |p| p.pattern())?;
         // `for k, v in m` as in Python
         if self.is(",") {
@@ -672,9 +679,7 @@ impl<'a> Parser<'a> {
             pat = Pat { kind: PatKind::Tuple(pats), span };
         }
         self.expect("in")?;
-        let iter = Box::new(self.head()?);
-        let body = self.block()?;
-        Ok(expr(ExprKind::For { pat, iter, body }, self.since(span)))
+        Ok((pat, self.head()?))
     }
 
     fn match_(&mut self) -> P<Expr> {
