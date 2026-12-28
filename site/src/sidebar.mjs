@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 
 export const groups = [
   { label: "Start", es: "Empezar", pages: ["index", "why", "compare", "install", "first-program", "agents"] },
-  { label: "Build", es: "Qué hacer", pages: ["tools", "apis", "desktop-apps", "games", "examples"] },
+  { label: "Build", es: "Qué hacer", pages: ["tools", "apis", "web-api", "ssr", "desktop-apps", "games", "examples"] },
   { label: "Tools", es: "Herramientas", pages: ["playground", "ide", "vscode", "command", "mcp"] },
   {
     label: "Guide",
