@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 272 builtin functions and methods, with their types and what they touch.
+description: All 275 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 272. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 275. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
