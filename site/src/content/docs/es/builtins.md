@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 269 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 272 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 269. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 272. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -69,7 +69,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-to_json"><b>to_json</b>(T) <i>-&#62;</i> Str</code> | Cualquier valor como JSON en una línea, con los campos y claves en su orden. `[1, 2].to_json()` da `"[1,2]"`. None es null, y las claves que no son texto pasan a texto. `inf` y `NaN` son error R004. Las funciones y los Bytes los rechaza el verificador. |
 | <code id="fn-to_json_pretty"><b>to_json_pretty</b>(T) <i>-&#62;</i> Str</code> | Lo mismo que `to_json`, en varias líneas con 2 espacios. No termina con un salto de línea: `write("a.json", data.to_json_pretty() + "\n")`. |
 | <code id="fn-to_yaml"><b>to_yaml</b>(T) <i>-&#62;</i> Str</code> | Cualquier valor como YAML. Un texto que se podría leer como otra cosa, como `"yes"` o `"007"`, va entre comillas. No conserva los comentarios de un archivo leído. |
-| <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | Escucha en una dirección como `"127.0.0.1:8080"` y llama a la función cuya annotation corresponde a cada pedido: `@get`, `@post`, `@page`, `@ws` y las demás. Muestra `listening http://...` cuando está listo, y termina cuando se detiene el programa. Necesita `listen`, y `--seconds 0` para seguir más de un minuto. Responde un pedido después del otro. [Hacer una API web](/es/web-api/) lo muestra. |
+| <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | Escucha en una dirección como `"127.0.0.1:8080"` y llama a la función cuya annotation corresponde a cada pedido: `@get`, `@post`, `@page`, `@ws` y las demás. Muestra `listening http://...` cuando está listo, y termina cuando se detiene el programa. Necesita `listen`, y `--seconds 0` para seguir más de un minuto. Puede haber muchas conexiones abiertas a la vez, y corre un handler por vez. [Hacer una API web](/es/web-api/) lo muestra. |
 | <code id="fn-http_json"><b>http_json</b>(Int, T) <i>-&#62;</i> HttpResponse</code> | Una respuesta con un valor como JSON, y su `Content-Type`. `http_json(404, {error: "no such order"})`. El estado es un número de 100 a 599. |
 | <code id="fn-http_text"><b>http_text</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | Una respuesta con texto simple en UTF-8. |
 | <code id="fn-http_html"><b>http_html</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | Una respuesta con un texto que ya es HTML. Lo que viene de un visitante se tiene que escapar antes: eso hacen `text` y `render_html`. |
@@ -290,6 +290,9 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 |---|---|
 | <code id="fn-ws-recv">WebSocket.<b>recv</b>() <i>-&#62;</i> Option&#60;Str&#62;</code> | Espera el próximo texto del otro lado, y da None cuando la conexión se cerró. Los pings se responden solos. Error R004 si el mensaje no es texto. |
 | <code id="fn-ws-send">WebSocket.<b>send</b>(Str)</code> | Manda un texto. Error R013 si la conexión termina mientras se manda. |
+| <code id="fn-ws-join">WebSocket.<b>join</b>(Str)</code> | Agrega esta conexión WebSocket a una sala de difusión con nombre. Volver a llamarlo para la misma sala no tiene efecto. Error R010 cuando el WebSocket está cerrado. |
+| <code id="fn-ws-leave">WebSocket.<b>leave</b>(Str)</code> | Quita esta conexión WebSocket de una sala de difusión con nombre. Salir de una sala a la que no pertenece no tiene efecto. Error R010 cuando el WebSocket está cerrado. |
+| <code id="fn-ws-broadcast">WebSocket.<b>broadcast</b>(Str, Str)</code> | Envía un mensaje de texto a cada WebSocket abierto que esté unido a la sala indicada. Las conexiones en las que falla el envío se cierran y se quitan de todas las salas sin detener la entrega a las demás. Error R010 cuando el WebSocket emisor está cerrado. |
 | <code id="fn-ws-close">WebSocket.<b>close</b>()</code> | Termina la conexión en orden, con el código 1000. Cerrarla otra vez no hace nada. |
 
 ## Conexiones: Tcp

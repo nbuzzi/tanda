@@ -387,6 +387,25 @@ Access-Control-Allow-Origin: *
 
 ```
 
+A program can hold many connections at once. With rooms, a message goes to everybody who has joined the same one:
+
+```tanda title="chat.tanda" check
+needs listen
+import web;
+
+@ws("/chat")
+fn chat(ws: WebSocket) {
+  ws.join("lobby");
+  while let Some(message) = ws.recv() {
+    ws.broadcast("lobby", message);
+  }
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+A connection that ends leaves its rooms by itself. `ws.leave` does it before that.
+
 ## Beside NestJS
 
 The annotations look like the decorators of NestJS, and there is much less behind them:
@@ -401,13 +420,13 @@ The annotations look like the decorators of NestJS, and there is much less behin
 | Interceptors, middleware, filters | Missing |
 | Providers and injection | Missing. A handler calls functions, and [`use`](/functions/) brings them from other files |
 | Modules | Files of the project |
-| WebSocket gateways | `@ws`, for one connection at a time |
+| WebSocket gateways | `@ws`, with rooms: `ws.join`, `ws.leave` and `ws.broadcast` |
 | OpenAPI | Missing |
 | Testing module | `test`, with values, and no request |
 
 ## What to know before you use it
 
-- **One request after the other.** There is one thread. A slow handler holds up everybody, an open WebSocket too, and a browser that keeps its connection open without asking anything holds up the others for up to 5 seconds.
+- **One handler at a time.** Many connections can be open together, WebSockets too, and none of them blocks the others while it waits. But there is one thread, so a slow handler holds up everybody.
 - **No encryption.** Put a server such as Caddy or nginx in front of it for HTTPS.
 - **Only this computer can reach it** with `127.0.0.1:8080`. For all others it has to be `0.0.0.0:8080`, in the program and in what you allow.
 - No uploads of files as a form (`multipart/form-data`), no compression and no HTTP/2.

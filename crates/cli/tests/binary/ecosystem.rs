@@ -390,6 +390,108 @@ fn wasm_bundle_command_checks_and_emits_files() {
     assert!(!dir.path().join("bad-dist").exists());
 }
 
+fn ws_connect(port: u16, path: &str, key: &str) -> TcpStream {
+    let mut ws = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let req = format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    );
+    ws.write_all(req.as_bytes()).unwrap();
+    let mut resp = Vec::new();
+    let mut byte = [0u8; 1];
+    while !resp.ends_with(b"\r\n\r\n") {
+        ws.read_exact(&mut byte).unwrap();
+        resp.push(byte[0]);
+    }
+    let head = String::from_utf8(resp).unwrap();
+    assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+    ws
+}
+
+#[test]
+fn live_ws_chat_rooms_two_clients_concurrent_and_isolated() {
+    let example = repo_root().join("examples/ws_chat_rooms.tanda");
+    let dir = project();
+    let mut child = command(dir.path(), &["--allow-listen=127.0.0.1:0", "--seconds", "0", example.to_str().unwrap()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let line = lines.next().expect("listening line").expect("read listening line");
+    let port: u16 = line.strip_prefix("listening http://127.0.0.1:").expect(&line).parse().unwrap();
+
+    // Connect two concurrent WebSocket clients.
+    let mut a = ws_connect(port, "/chat", "dGhlIHNhbXBsZSBub25jZQ==");
+    let mut b = ws_connect(port, "/chat", "x3JJHMbDL1EzLkh9GBhXDw==");
+
+    // HTTP routes remain responsive while both WebSocket clients stay connected.
+    let (status, body) = http_request(port, "GET", "/health", "");
+    assert_eq!(status, 200);
+    assert_eq!(serde_json::from_str::<Json>(&body).unwrap(), json!({"ok": true}));
+
+    // Client A joins "alpha", Client B joins "beta".
+    ws_write_client_frame(&mut a, 0x1, b"join alpha", [1, 2, 3, 4]);
+    let (op, payload) = ws_read_server_frame(&mut a);
+    assert_eq!((op, String::from_utf8(payload).unwrap().as_str()), (0x1, "joined:alpha"));
+
+    ws_write_client_frame(&mut b, 0x1, b"join beta", [5, 6, 7, 8]);
+    let (op, payload) = ws_read_server_frame(&mut b);
+    assert_eq!((op, String::from_utf8(payload).unwrap().as_str()), (0x1, "joined:beta"));
+
+    // Broadcast to "alpha": A receives it, B (only in "beta") does not.
+    ws_write_client_frame(&mut a, 0x1, b"say alpha only-alpha", [9, 10, 11, 12]);
+    let (op, payload) = ws_read_server_frame(&mut a);
+    assert_eq!((op, String::from_utf8(payload).unwrap().as_str()), (0x1, "[alpha] only-alpha"));
+
+    // Ping/Pong barrier on B guarantees no stray "alpha" broadcast arrived on B.
+    ws_write_client_frame(&mut b, 0x9, b"iso-1", [13, 14, 15, 16]);
+    let (op, payload) = ws_read_server_frame(&mut b);
+    assert_eq!((op, payload.as_slice()), (0xA, b"iso-1".as_slice()));
+
+    // Client B joins "alpha" too and broadcasts: both A and B receive the message.
+    ws_write_client_frame(&mut b, 0x1, b"join alpha", [17, 18, 19, 20]);
+    let (op, payload) = ws_read_server_frame(&mut b);
+    assert_eq!((op, String::from_utf8(payload).unwrap().as_str()), (0x1, "joined:alpha"));
+
+    ws_write_client_frame(&mut b, 0x1, b"say alpha hello-both", [21, 22, 23, 24]);
+    let (op_a, payload_a) = ws_read_server_frame(&mut a);
+    let (op_b, payload_b) = ws_read_server_frame(&mut b);
+    assert_eq!((op_a, String::from_utf8(payload_a).unwrap().as_str()), (0x1, "[alpha] hello-both"));
+    assert_eq!((op_b, String::from_utf8(payload_b).unwrap().as_str()), (0x1, "[alpha] hello-both"));
+
+    // Client A leaves "alpha": subsequent broadcasts reach B only.
+    ws_write_client_frame(&mut a, 0x1, b"leave alpha", [25, 26, 27, 28]);
+    let (op, payload) = ws_read_server_frame(&mut a);
+    assert_eq!((op, String::from_utf8(payload).unwrap().as_str()), (0x1, "left:alpha"));
+
+    ws_write_client_frame(&mut b, 0x1, b"say alpha after-leave", [29, 30, 31, 32]);
+    let (op, payload) = ws_read_server_frame(&mut b);
+    assert_eq!((op, String::from_utf8(payload).unwrap().as_str()), (0x1, "[alpha] after-leave"));
+
+    // Ping/Pong barrier on A guarantees "after-leave" did not arrive on A.
+    ws_write_client_frame(&mut a, 0x9, b"left-1", [33, 34, 35, 36]);
+    let (op, payload) = ws_read_server_frame(&mut a);
+    assert_eq!((op, payload.as_slice()), (0xA, b"left-1".as_slice()));
+
+    // Disconnect Client A cleanly; Client B remains live and can still broadcast.
+    ws_write_client_frame(&mut a, 0x8, &1000u16.to_be_bytes(), [37, 38, 39, 40]);
+    let (op, payload) = ws_read_server_frame(&mut a);
+    assert_eq!((op, payload.as_slice()), (0x8, &1000u16.to_be_bytes()[..]));
+    drop(a);
+
+    ws_write_client_frame(&mut b, 0x1, b"say alpha still-alive", [41, 42, 43, 44]);
+    let (op, payload) = ws_read_server_frame(&mut b);
+    assert_eq!((op, String::from_utf8(payload).unwrap().as_str()), (0x1, "[alpha] still-alive"));
+
+    ws_write_client_frame(&mut b, 0x8, &1000u16.to_be_bytes(), [45, 46, 47, 48]);
+    let (op, payload) = ws_read_server_frame(&mut b);
+    assert_eq!((op, payload.as_slice()), (0x8, &1000u16.to_be_bytes()[..]));
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// Starts a server from this text and gives its port.
 fn serve(dir: &Path, code: &str) -> (std::process::Child, u16) {
     put(dir, "srv.tanda", code);
