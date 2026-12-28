@@ -7,7 +7,7 @@ import State from "../../../components/State.astro";
 
 Después de esta página podés decidir si Tanda está listo para lo que querés hacer.
 
-**Esta es la versión 0.2, una versión temprana.** <When closed>Todavía no se puede descargar: lo que podés usar hoy es el [playground](/es/playground/).</When> Sirve para probarla, para programas que mirás antes de ejecutar y para encontrar qué tiene mal. No construyas encima algo que tenga que seguir funcionando durante años.
+**Esta es la versión 0.3, una versión temprana.** <When closed>Todavía no se puede descargar: lo que podés usar hoy es el [playground](/es/playground/).</When> Sirve para probarla, para programas que mirás antes de ejecutar y para encontrar qué tiene mal. No construyas encima algo que tenga que seguir funcionando durante años.
 
 Cada parte de Tanda tiene uno de tres estados, en esta página y en todas las demás:
 
@@ -23,6 +23,8 @@ Qué sigue, y qué está esperando cada parte, está en la [hoja de ruta](/es/ro
 
 ## Más sobre lo que funciona
 
+- Rutas REST y WebSocket con anotaciones, páginas renderizadas en el servidor con actualizaciones parciales y WebAssembly en el navegador (`tanda-0.3.0.wasm`).
+- Canvas 2D en Windows y X11, audio en Windows y sistemas PulseAudio/PipeWire, y OpenGL 3D en Windows.
 - El lenguaje de la [referencia](/es/syntax/): el parser, el verificador y la máquina que ejecuta los programas.
 - El comando `tanda`: ejecutar, `check`, `plan`, `test`, `undo`, `builtins`, `guide`.
 - Un [servidor MCP](/es/mcp/), para que un agente lo use como herramienta.
@@ -36,7 +38,6 @@ Qué sigue, y qué está esperando cada parte, está en la [hoja de ruta](/es/ro
 - **Uso.** Es nuevo, y todavía no lo pusieron a prueba proyectos reales. Esperá errores.
 - **Una auditoría.** Nadie de afuera revisó los límites sobre archivos y programas. No los uses como única pared entre código hostil y tu máquina.
 - **Paquetes.** Un programa puede usar otros archivos de su proyecto, y nada de afuera.
-- **Algo para descargar.** Ni el comando, ni el IDE, ni la extensión para VS Code tienen una versión publicada.
 
 ## Qué puede cambiar
 
