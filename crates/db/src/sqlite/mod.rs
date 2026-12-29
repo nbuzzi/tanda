@@ -2,7 +2,7 @@
 mod raw;
 
 use crate::given::{json, param, Names, Param};
-use crate::row::{refused, Raw, Row};
+use crate::row::{refused, Raw, Row, Source};
 use crate::{too_many_rows, Ask, Connection, Going, MAX_ROWS};
 use raw::{Conn, Stmt};
 use std::collections::HashMap;
@@ -25,6 +25,18 @@ struct Ready {
     used: u64,
 }
 
+/// The row at which a statement stands
+struct Here<'a>(&'a Stmt);
+
+impl Source for Here<'_> {
+    #[inline]
+    fn get<'a>(&'a self, i: usize, _: &'a mut String) -> Result<Raw<'a>, String> {
+        // SAFETY: only made when `step` said that there is a row, `Row::of` only names columns that are there, and `Row::read` copies each
+        // one before it goes on.
+        unsafe { self.0.column(i) }
+    }
+}
+
 impl Ready {
     fn new(stmt: Stmt, names: Names) -> Ready {
         Ready { columns: stmt.columns(), read: stmt.read_again(), stmt, names, row: None, used: 0 }
@@ -45,10 +57,7 @@ impl Ready {
     fn read(&mut self, ty: &Type, at: usize) -> Result<Value, Error> {
         self.row(ty)?;
         let Some((_, row)) = &self.row else { return Ok(Value::Unit) };
-        let stmt = &self.stmt;
-        // SAFETY: only called when `step` said that there is a row, `Row::of` only names columns that are there, and `Row::read` copies
-        // each one before it goes on.
-        row.read(|i, _| unsafe { stmt.column(i) }, &self.columns, at)
+        row.read(&Here(&self.stmt), &self.columns, at)
     }
 
     fn bind(&mut self, given: &Value, copy: bool) -> Result<(), Error> {

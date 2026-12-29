@@ -310,7 +310,7 @@ impl Stmt {
     /// # Safety
     /// `step` said that there is a row, `at` is one of its columns, and the result is gone before the next `step`, `reset` or `drop`.
     #[inline]
-    pub unsafe fn column<'a>(&self, at: usize) -> Result<Raw<'a>, String> {
+    pub unsafe fn column(&self, at: usize) -> Result<Raw<'_>, String> {
         let (s, i) = (self.stmt, at as c_int);
         // SAFETY: the caller promises that there is a row. Length and address belong together, because nothing converts the value between.
         unsafe {

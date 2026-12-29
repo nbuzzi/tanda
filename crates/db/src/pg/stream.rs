@@ -98,6 +98,8 @@ impl rustls::client::danger::ServerCertVerifier for Anybody {
 /// What is trusted: `roots` is the text of a file with certificates, or None for the ones that browsers trust.
 fn config(safety: Safety, roots: Option<&[u8]>) -> Result<Arc<rustls::ClientConfig>, Error> {
     use rustls::pki_types::pem::PemObject;
+    // The same as for https, so that the command holds it once
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()

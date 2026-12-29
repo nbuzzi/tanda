@@ -309,7 +309,7 @@ pub fn put(out: &mut Vec<u8>, oid: u32, value: &Value, called: &str) -> Result<b
 /// `{1,NULL,"a \"b\""}`
 fn list(out: &mut String, oid: u32, value: &Value, called: &str) -> Result<(), Error> {
     let of = item(oid).unwrap_or(25);
-    let mut one = |out: &mut String, i: usize, value: &Value| -> Result<(), Error> {
+    let one = |out: &mut String, i: usize, value: &Value| -> Result<(), Error> {
         if i > 0 {
             out.push(',');
         }

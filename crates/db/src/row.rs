@@ -20,6 +20,12 @@ pub enum Raw<'a> {
     List(crate::pg::List<'a>),
 }
 
+/// Where the columns of a row come from
+pub trait Source {
+    /// `room` is for what becomes a text on its way.
+    fn get<'a>(&'a self, i: usize, room: &'a mut String) -> Result<Raw<'a>, String>;
+}
+
 /// What the program wants of one column
 #[derive(Debug, Clone)]
 pub enum Cell {
@@ -208,16 +214,12 @@ impl Row {
         }
     }
 
-    /// `raw` gives a column.
+    /// `from` gives the columns.
     #[inline]
-    pub fn read<F>(&self, raw: F, columns: &[Arc<str>], at: usize) -> Result<Value, Error>
-    where
-        F: for<'a> Fn(usize, &'a mut String) -> Result<Raw<'a>, String>,
-    {
-        // Room for what becomes a text on its way
+    pub fn read(&self, from: &impl Source, columns: &[Arc<str>], at: usize) -> Result<Value, Error> {
         let mut room = String::new();
         let mut cell = |i: usize, cell: &Cell| -> Result<Value, Error> {
-            raw(i, &mut room).and_then(|raw| cell.read(raw)).map_err(|why| wrong(columns, at, i, &why))
+            from.get(i, &mut room).and_then(|raw| cell.read(raw)).map_err(|why| wrong(columns, at, i, &why))
         };
         Ok(match self {
             Row::Record { name, names, cells } => {
@@ -232,7 +234,7 @@ impl Row {
             Row::Json(names) => {
                 let mut map = Map::with_capacity_and_hasher(names.len(), Default::default());
                 for (i, name) in names.iter().enumerate() {
-                    let value = raw(i, &mut room).and_then(|raw| match raw {
+                    let value = from.get(i, &mut room).and_then(|raw| match raw {
                         Raw::Text(s) => Ok(Value::str(s)),
                         Raw::Blob(_) => Err("Json has no bytes: read it into a struct with a field of Bytes, or write hex(...)".into()),
                         raw => Cell::Json.read(raw),

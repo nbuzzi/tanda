@@ -1,0 +1,342 @@
+//! PostgreSQL as programs see it. These tests run only with `python3 tools/postgres.py cargo test -p tanda-db`, which starts a server of
+//! its own: without that there is nothing to ask.
+mod shared;
+
+use shared::*;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tanda_core::types::EnumType;
+use tanda_core::{Error, Type, Value};
+use tanda_db::{Address, Database};
+
+fn address(more: &str) -> Option<(Address, Option<Vec<u8>>)> {
+    let Ok(at) = std::env::var("TANDA_TEST_POSTGRES") else {
+        eprintln!("without a PostgreSQL: python3 tools/postgres.py cargo test -p tanda-db");
+        return None;
+    };
+    let root = std::fs::read(std::env::var("TANDA_TEST_POSTGRES_ROOT").unwrap()).unwrap();
+    Some((Address::parse(&format!("{at}{more}")).unwrap(), Some(root)))
+}
+
+/// A database of its own for each test
+fn fresh() -> Option<Database> {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let (at, _) = address("")?;
+    let main = Database::postgres(at, None, false, &go).unwrap();
+    let name = format!("t{}_{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed));
+    main.r(&format!("create database {name}"), Value::Unit).unwrap();
+    let there = std::env::var("TANDA_TEST_POSTGRES").unwrap().replace("/postgres", &format!("/{name}"));
+    let there = there.replacen(&format!("/{name}://"), "/postgres://", 1);
+    let there = if there.starts_with("postgres://") { there } else { panic!("{there}") };
+    Some(Database::postgres(Address::parse(&there).unwrap(), None, false, &go).unwrap())
+}
+
+macro_rules! db {
+    () => {
+        match fresh() {
+            Some(db) => db,
+            None => return,
+        }
+    };
+}
+
+fn none() -> Value {
+    Value::option(None)
+}
+
+#[test]
+fn values_go_in_and_come_out_the_same() {
+    let db = db!();
+    db.r(
+        "create table t (i2 int2, i4 int4, i8 int8, f4 float4, f8 float8, n numeric(20, 4), s text, c varchar(9), b bytea, y boolean, j json, jb jsonb,
+         d date, ts timestamp, tz timestamptz, tm time, u uuid, l int4[], ls text[])",
+        Value::Unit,
+    )
+    .unwrap();
+    let kind = Arc::new(EnumType { name: "Kind".into(), variants: vec![("Admin".into(), vec![]), ("Guest".into(), vec![])] });
+    let guest = Value::Enum(Arc::new(tanda_core::value::EnumValue { of: kind.clone(), variant: 1, args: vec![] }));
+    let given = record(&[
+        ("i2", Value::Int(-7)),
+        ("i4", Value::Int(1 << 30)),
+        ("i8", Value::Int(i64::MIN)),
+        ("f4", Value::Float(0.5)),
+        ("f8", Value::Float(1.0 / 3.0)),
+        ("n", Value::str("1234567890123456.7800")),
+        ("s", Value::str("ñandú 🦤 ' \" \\ @x")),
+        ("c", guest),
+        ("b", Value::Bytes(Arc::new(b"\0\xff".to_vec()))),
+        ("y", Value::Bool(true)),
+        ("j", record(&[("a", Value::list(vec![Value::Int(1), none()]))])),
+        ("d", Value::str("2024-02-29")),
+        ("ts", Value::str("2024-02-29T23:59:59.5")),
+        ("tz", Value::str("2024-02-29T23:59:59+02:00")),
+        ("tm", Value::str("07:05")),
+        ("u", Value::str("0B0E0000-0000-4000-8000-00000000000F")),
+        ("l", Value::list(vec![Value::Int(1), Value::Int(-2)])),
+        ("ls", Value::list(vec![Value::str("a,b"), Value::str("\"{}\\"), Value::str("NULL"), Value::str("")])),
+    ]);
+    let n = db.r("insert into t values (@i2, @i4, @i8, @f4, @f8, @n, @s, @c, @b, @y, @j, @j, @d, @ts, @tz, @tm, @u, @l, @ls)", given).unwrap();
+    assert_eq!(n, 1);
+    let list = |ty| Type::List(Box::new(ty));
+    let all = [
+        ("i2", Type::Int, "-7"),
+        ("i4", Type::Int, "1073741824"),
+        ("i4", Type::Float, "1073741824.0"),
+        ("i8", Type::Int, "-9223372036854775808"),
+        ("f4", Type::Float, "0.5"),
+        ("f8", Type::Float, "0.3333333333333333"),
+        ("n", Type::Str, "1234567890123456.7800"),
+        ("s", Type::Str, "ñandú 🦤 ' \" \\ @x"),
+        ("c", Type::Enum(kind), "Guest"),
+        ("b", Type::Bytes, "Bytes(2)"),
+        ("y", Type::Bool, "true"),
+        ("j", Type::Json, "{a: [1, null]}"),
+        ("jb", Type::Json, "{a: [1, null]}"),
+        ("d", Type::Str, "2024-02-29"),
+        ("ts", Type::Str, "2024-02-29T23:59:59.5"),
+        ("tz", Type::Str, "2024-02-29T21:59:59Z"),
+        ("tm", Type::Str, "07:05:00"),
+        ("u", Type::Str, "0b0e0000-0000-4000-8000-00000000000f"),
+        ("l", list(Type::Int), "[1, -2]"),
+        ("ls", list(Type::Str), "[\"a,b\", \"\\\"{}\\\\\", \"NULL\", \"\"]"),
+    ];
+    let mut wrong = vec![];
+    for (column, ty, shown) in all {
+        match db.q(&format!("select {column} from t"), Value::Unit, ty) {
+            Ok(got) if got.trim_start_matches('[').trim_end_matches(']').trim_matches('"') == shown.trim_start_matches('[').trim_end_matches(']').trim_matches('"') => {}
+            got => wrong.push(format!("{column}: {got:?}, and not {shown}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // Without a type, a row is Json.
+    let row = db.q("select i4, y, d, l, null as x from t", Value::Unit, Type::Json).unwrap();
+    assert_eq!(row, r#"[{i4: 1073741824, y: true, d: "2024-02-29", l: [1, -2], x: null}]"#);
+}
+
+#[test]
+fn null_needs_an_option_and_a_wrong_type_is_an_error() {
+    let db = db!();
+    let user = shape(&[("id", Type::Int), ("name", option(Type::Str))]);
+    assert_eq!(db.q("select 1 as id, null::text as name", Value::Unit, user.clone()).unwrap(), "[{id: 1, name: None}]");
+    fails(db.q("select null::int as id, 'a' as name", Value::Unit, user.clone()), "R015", "null");
+    fails(db.q("select 'x' as id, 'a' as name", Value::Unit, user.clone()), "R015", "id");
+    fails(db.q("select 1 as id", Value::Unit, user), "R015", "name");
+    fails(db.q("select 1.5::numeric", Value::Unit, Type::Int), "R015", "");
+    // The same connection goes on.
+    assert_eq!(db.q("select 7", Value::Unit, Type::Int).unwrap(), "[7]");
+}
+
+#[test]
+fn what_is_given_is_never_a_part_of_the_sql() {
+    let db = db!();
+    db.r("create table users (id int primary key, name text)", Value::Unit).unwrap();
+    db.r("insert into users values (1, 'Ana'), (2, 'Beto')", Value::Unit).unwrap();
+    let evil = "x' or '1'='1'; drop table users; --";
+    let sql = "select id from users where name = @name";
+    assert_eq!(db.q(sql, record(&[("name", Value::str(evil))]), Type::Int).unwrap(), "[]");
+    let ids = record(&[("ids", Value::list(vec![Value::Int(2), Value::Int(9)]))]);
+    assert_eq!(db.q("select name from users where id in @ids", ids.clone(), Type::Str).unwrap(), "[\"Beto\"]");
+    assert_eq!(db.q("select name from users where id not in @ids", ids, Type::Str).unwrap(), "[\"Ana\"]");
+    let nobody = record(&[("ids", Value::list(vec![]))]);
+    assert_eq!(db.q("select name from users where id in @ids", nobody.clone(), Type::Str).unwrap(), "[]");
+    assert_eq!(db.q("select name from users where id not in @ids order by id", nobody, Type::Str).unwrap(), "[\"Ana\", \"Beto\"]");
+    fails(db.q("select $1::int", Value::Unit, Type::Int), "R015", "@name");
+    fails(db.r("select 1; select 2 where 1 = @id", record(&[("id", Value::Int(1))])), "R015", "one statement");
+    fails(db.r("insert into users values (3000000000, 'x')", Value::Unit), "R015", "out of range");
+    fails(db.r("insert into users values (@id, 'x')", record(&[("id", Value::Int(3_000_000_000))])), "R015", "id");
+}
+
+#[test]
+fn an_error_of_the_database_says_its_words_and_no_data() {
+    let db = db!();
+    db.r("create table users (id int primary key, mail text unique)", Value::Unit).unwrap();
+    db.r("insert into users values (1, 'secret@example.com')", Value::Unit).unwrap();
+    let e = db.r("insert into users values (2, 'secret@example.com')", Value::Unit).unwrap_err();
+    assert!(e.code == "R015" && e.msg.contains("users_mail_key") && !e.msg.contains("secret"), "{e}");
+    fails(db.r("selec 1", Value::Unit), "R015", "syntax error");
+    fails(db.r("", Value::Unit), "R015", "empty");
+    assert_eq!(db.q("select count(*) from users", Value::Unit, Type::Int).unwrap(), "[1]");
+}
+
+#[test]
+fn a_transaction_is_all_or_nothing() {
+    let db = db!();
+    db.r("create table a (n int)", Value::Unit).unwrap();
+    let put = |db: &Database, n| db.run(&sql("insert into a values (@n)"), &record(&[("n", Value::Int(n))]), &go);
+    let tx = db.begin(&go).unwrap();
+    put(&tx, 1).unwrap();
+    // Another one does not see it yet.
+    assert_eq!(db.q("select n from a", Value::Unit, Type::Int).unwrap(), "[]");
+    let inner = tx.begin(&go).unwrap();
+    put(&inner, 2).unwrap();
+    inner.rollback().unwrap();
+    let inner = tx.begin(&go).unwrap();
+    put(&inner, 3).unwrap();
+    inner.commit(&go).unwrap();
+    tx.commit(&go).unwrap();
+    assert_eq!(db.q("select n from a order by n", Value::Unit, Type::Int).unwrap(), "[1, 3]");
+    let tx = db.begin(&go).unwrap();
+    put(&tx, 4).unwrap();
+    fails(tx.run(&sql("insert into nothing values (1)"), &Value::Unit, &go), "R015", "nothing");
+    // After an error the server refuses the rest, and so the end.
+    fails(put(&tx, 5), "R015", "aborted");
+    fails(tx.commit(&go), "R015", "");
+    // One that is forgotten is taken back.
+    let tx = db.begin(&go).unwrap();
+    put(&tx, 6).unwrap();
+    drop(tx);
+    // An error in an inner one leaves the outer one as it was.
+    let tx = db.begin(&go).unwrap();
+    let inner = tx.begin(&go).unwrap();
+    assert!(inner.run(&sql("insert into nothing values (1)"), &Value::Unit, &go).is_err());
+    inner.rollback().unwrap();
+    put(&tx, 7).unwrap();
+    tx.commit(&go).unwrap();
+    assert_eq!(db.q("select n from a order by n", Value::Unit, Type::Int).unwrap(), "[1, 3, 7]");
+}
+
+#[test]
+fn a_list_of_records_is_sent_together() {
+    let db = db!();
+    db.r("create table a (n int primary key, s text)", Value::Unit).unwrap();
+    let items: Vec<Value> = (0..25_000).map(|n| record(&[("n", Value::Int(n)), ("s", Value::str("x".repeat(20)))])).collect();
+    let insert = "insert into a values (@n, @s)";
+    assert_eq!(db.r(insert, Value::list(items)).unwrap(), 25_000);
+    assert_eq!(db.q("select sum(n) from a", Value::Unit, Type::Int).unwrap(), "[312487500]");
+    // The last one is there already, so none is written.
+    let more = (30_000..30_010).chain([5]).map(|n| record(&[("n", Value::Int(n)), ("s", Value::str("y"))])).collect();
+    fails(db.r(insert, Value::list(more)), "R015", "a_pkey");
+    // One that does not fit is found on this side.
+    let more = [40_000, 5_000_000_000].map(|n| record(&[("n", Value::Int(n)), ("s", Value::str("y"))]));
+    fails(db.r(insert, Value::list(more.to_vec())), "R015", "");
+    assert_eq!(db.q("select count(*) from a", Value::Unit, Type::Int).unwrap(), "[25000]");
+}
+
+#[test]
+fn several_results_come_in_one_way() {
+    let db = db!();
+    db.r("create table u (id int, name text); create table o (u int, total float8); insert into u values (1, 'Ana'); insert into o values (1, 2.5), (1, 3)", Value::Unit)
+        .unwrap();
+    let types = Type::Tuple(vec![option(Type::Str), Type::List(Box::new(Type::Float))].into());
+    let one = Type::Tuple(vec![option(Type::Str)].into());
+    let text = sql("select name from u where id = @id; select total from o where u = @id order by total");
+    for _ in 0..2 {
+        let all = db.many(&text, &record(&[("id", Value::Int(1))]), &types, &go).unwrap();
+        assert_eq!(tanda_std::text(&all), "(Some(\"Ana\"), [2.5, 3.0])");
+    }
+    fails(db.many(&text, &record(&[("id", Value::Int(1))]), &one, &go).map(drop), "R015", "2");
+    fails(db.many(&sql("select total from o; select 1"), &Value::Unit, &types, &go).map(drop), "R015", "");
+    assert_eq!(db.q("select 1", Value::Unit, Type::Int).unwrap(), "[1]");
+}
+
+#[test]
+fn a_cursor_gives_many_rows_with_little_memory() {
+    let db = db!();
+    let rows = |from: &tanda_db::Cursor| {
+        let mut n = 0;
+        while let Value::Some(v) = from.next(&Type::Int, &go).unwrap() {
+            n += 1;
+            assert_eq!(tanda_std::text(&v), n.to_string());
+        }
+        n
+    };
+    let text = sql("select generate_series(1, @n::int)");
+    let given = |n| record(&[("n", Value::Int(n))]);
+    assert_eq!(rows(&db.cursor(&text, &given(5_500), &go).unwrap()), 5_500);
+    assert_eq!(rows(&db.cursor(&text, &given(0), &go).unwrap()), 0);
+    assert_eq!(rows(&db.cursor(&text, &given(1000), &go).unwrap()), 1000);
+    // One that is left in the middle leaves a connection that can be used.
+    let half = db.cursor(&text, &given(100_000), &go).unwrap();
+    half.next(&Type::Int, &go).unwrap();
+    drop(half);
+    assert_eq!(db.q("select 1", Value::Unit, Type::Int).unwrap(), "[1]");
+    let tx = db.begin(&go).unwrap();
+    let (a, b) = (tx.cursor(&text, &given(3000), &go).unwrap(), tx.cursor(&text, &given(2000), &go).unwrap());
+    a.next(&Type::Int, &go).unwrap();
+    assert_eq!(rows(&b), 2000);
+    assert_eq!(tanda_std::text(&a.next(&Type::Int, &go).unwrap()), "Some(2)");
+    tx.commit(&go).unwrap();
+    fails(db.cursor(&sql("select nothing"), &Value::Unit, &go).map(drop), "R015", "nothing");
+}
+
+#[test]
+fn when_the_time_is_over_the_server_stops_too() {
+    let db = db!();
+    let start = Instant::now();
+    let late = || if start.elapsed() < Duration::from_millis(200) { Ok(()) } else { Err(Error::new("L003", "the time is over")) };
+    let long = sql("select pg_sleep(20)::text");
+    fails(db.query(&long, &Value::Unit, &Type::Str, &late).map(drop), "L003", "time");
+    assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+    std::thread::sleep(Duration::from_millis(200));
+    let still = "select count(*) from pg_stat_activity where query like '%pg_sleep(20)%' and state = 'active' and pid <> pg_backend_pid() and datname = current_database()";
+    assert_eq!(db.q(still, Value::Unit, Type::Int).unwrap(), "[0]");
+}
+
+#[test]
+fn changed_tables_and_lost_connections_are_noticed() {
+    let db = db!();
+    db.r("create table a (n int)", Value::Unit).unwrap();
+    db.r("insert into a values (1)", Value::Unit).unwrap();
+    let all = "select * from a";
+    assert_eq!(db.q(all, Value::Unit, Type::Json).unwrap(), "[{n: 1}]");
+    db.r("alter table a add m text default 'x'", Value::Unit).unwrap();
+    assert_eq!(db.q(all, Value::Unit, Type::Json).unwrap(), "[{n: 1, m: \"x\"}]");
+    // All the others are sent away, as when a server starts again.
+    let tx = db.begin(&go).unwrap();
+    assert_eq!(db.q("select 1", Value::Unit, Type::Int).unwrap(), "[1]");
+    let away = "select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()";
+    tx.query(&sql(away), &Value::Unit, &Type::Int, &go).unwrap();
+    tx.commit(&go).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    for _ in 0..3 {
+        assert_eq!(db.q("select 1", Value::Unit, Type::Int).unwrap(), "[1]");
+    }
+}
+
+#[test]
+fn many_threads_share_few_connections() {
+    let db = db!();
+    std::thread::scope(|scope| {
+        for t in 0..40 {
+            let db = &db;
+            scope.spawn(move || {
+                for i in 0..50 {
+                    assert_eq!(db.q("select @a::int + 1", Value::Int(t * i), Type::Int).unwrap(), format!("[{}]", t * i + 1));
+                }
+            });
+        }
+    });
+    let n = db.q("select count(*) from pg_stat_activity where datname = current_database()", Value::Unit, Type::Int).unwrap();
+    let n: i64 = n.trim_matches(['[', ']']).parse().unwrap();
+    assert!((1..=16).contains(&n), "{n}");
+}
+
+#[test]
+fn a_password_and_a_certificate_are_checked() {
+    let Some((at, root)) = address("?sslmode=verify-full") else { return };
+    let db = Database::postgres(at, root.clone(), false, &go).unwrap();
+    assert_eq!(db.q("select ssl from pg_stat_ssl where pid = pg_backend_pid()", Value::Unit, Type::Bool).unwrap(), "[true]");
+    // Nobody that browsers trust has signed it.
+    fails(Database::postgres(address("?sslmode=verify-full").unwrap().0, None, false, &go).map(drop), "R013", "certificate");
+    let at = std::env::var("TANDA_TEST_POSTGRES").unwrap();
+    let open = |at: String, root: Option<Vec<u8>>| Database::postgres(Address::parse(&at).unwrap(), root, false, &go);
+    fails(open(at.replace("localhost", "127.0.0.1") + "?sslmode=verify-full", root).map(drop), "R013", "certificate");
+    let wrong = at.replace("p%40ss", "other");
+    let e = open(wrong, None).map(drop).unwrap_err();
+    assert!(e.code == "R013" && e.msg.contains("password authentication failed") && !e.msg.contains("other"), "{e}");
+    // The two older ways to log in
+    db.r("set password_encryption = 'md5'; create role old login password 'x y'; create role plain login password 'x y'", Value::Unit).unwrap();
+    for user in ["old", "plain"] {
+        let at = at.replacen("tester:p%40ss%20word%3A1%2F%C3%B1@localhost", &format!("{user}:x%20y@127.0.0.1"), 1);
+        assert_eq!(open(at, None).unwrap().q("select current_user::text", Value::Unit, Type::Str).unwrap(), format!("[\"{user}\"]"));
+    }
+}
+
+#[test]
+fn one_that_only_reads_changes_nothing() {
+    let Some((at, _)) = address("") else { return };
+    let db = Database::postgres(at, None, true, &go).unwrap();
+    assert_eq!(db.q("select 1", Value::Unit, Type::Int).unwrap(), "[1]");
+    fails(db.r("create table never (n int)", Value::Unit), "R015", "only be read");
+}

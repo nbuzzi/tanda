@@ -12,7 +12,7 @@ pub use address::Address;
 pub use types::List;
 
 use crate::given::Names;
-use crate::row::{refused, Row};
+use crate::row::{refused, Raw, Row, Source};
 use crate::{too_many_rows, Ask, Connection, Going, MAX_ROWS};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -97,10 +97,9 @@ fn text(data: &[u8]) -> String {
 
 /// The words of an error, and its code when it is one of the server
 fn failure(message: &[u8]) -> (Error, String) {
-    let mut parts = message.split(|b| *b == 0).filter(|part| !part.is_empty());
-    let mut find = |field: u8| parts.clone().find(|p| p[0] == field).map(|p| String::from_utf8_lossy(&p[1..]).into_owned());
+    let parts = message.split(|b| *b == 0).filter(|part| !part.is_empty());
+    let find = |field: u8| parts.clone().find(|p| p[0] == field).map(|p| String::from_utf8_lossy(&p[1..]).into_owned());
     let (code, msg) = (find(b'C').unwrap_or_default(), find(b'M').unwrap_or_else(|| "an error without words".into()));
-    let _ = parts.next();
     // Classes 08 and 28 are the connection and the login, 57P what ends it. The detail is left out: it has values of other people.
     let error = match &code {
         c if c.starts_with("08") || c.starts_with("28") || c.starts_with("57P") || c.starts_with("53") => network(format!("the database says: {msg}")),
@@ -134,15 +133,22 @@ fn read_row(data: &[u8], row: &Row, columns: &[Arc<str>], kinds: &[(Kind, u32)],
     if place > data.len() || offsets.len() != kinds.len() {
         return Err(bad_message());
     }
-    row.read(
-        |i, room| {
-            let (from, len) = offsets[i];
-            let data = usize::try_from(len).ok().map(|len| &data[from..from + len]);
-            types::raw(kinds[i].0, kinds[i].1, data, room)
-        },
-        columns,
-        at,
-    )
+    row.read(&Columns { data, offsets, kinds }, columns, at)
+}
+
+/// A row, with the places of its columns
+struct Columns<'a> {
+    data: &'a [u8],
+    offsets: &'a [(usize, i32)],
+    kinds: &'a [(Kind, u32)],
+}
+
+impl Source for Columns<'_> {
+    #[inline]
+    fn get<'a>(&'a self, i: usize, room: &'a mut String) -> Result<Raw<'a>, String> {
+        let ((from, len), (kind, oid)) = (self.offsets[i], self.kinds[i]);
+        types::raw(kind, oid, usize::try_from(len).ok().map(|len| &self.data[from..from + len]), room)
+    }
 }
 
 /// How many rows `INSERT 0 5` and `UPDATE 5` changed
