@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use tanda_core::{clock, hir, Change, Diag, Error, Extern, Host, Need, Sources, Type, Value};
+use tanda_core::{clock, hir, Change, Diag, Error, Extern, Host, Need, Sources, Type, Value, Watched};
 use tanda_host::{Allow, LocalHost, Options, Project, TakenBack, Unsaid};
 use tanda_vm::Limits;
 
@@ -42,6 +42,8 @@ pub struct Job {
     /// What the run could not take back by itself. A stop that comes at that moment has to say it, because the run says nothing any more.
     left: Mutex<Option<Error>>,
     unsaid: Mutex<Unsaid>,
+    /// For `tanda --watch`
+    watched: Option<Arc<Watched>>,
 }
 
 fn stays_of(host: &LocalHost) -> Stays {
@@ -51,6 +53,9 @@ fn stays_of(host: &LocalHost) -> Stays {
 }
 
 impl Job {
+    pub fn watched(watched: Arc<Watched>) -> Job {
+        Job { watched: Some(watched), ..Job::default() }
+    }
     pub fn stopped(&self) -> bool {
         self.stopped.load(SeqCst)
     }
@@ -198,6 +203,9 @@ impl Host for Door<'_> {
     fn going(&self) -> Result<(), Error> {
         self.job.check()?;
         self.host.going()
+    }
+    fn watched(&self) -> Option<&Watched> {
+        self.job.watched.as_deref()
     }
 }
 
