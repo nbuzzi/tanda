@@ -97,12 +97,13 @@ impl Cx<'_> {
         None
     }
 
-    /// `@guard("signed_in")`: a function that takes the request and gives None to go on, or the answer.
-    pub(crate) fn route_guards(&mut self, p: &ast::Program, f: &ast::FnDecl, is_ws: bool) -> Option<Vec<u32>> {
+    /// `@guard("signed_in")`: a function that takes the request and gives None to go on, or the answer. `@guard("may", "orders:write")`
+    /// gives it a text more, so one function can guard many handlers.
+    pub(crate) fn route_guards(&mut self, p: &ast::Program, f: &ast::FnDecl, is_ws: bool) -> Option<Vec<(u32, Vec<String>)>> {
         let request = tanda_core::types::record("HttpRequest").expect("HttpRequest record");
         let response = tanda_core::types::record("HttpResponse").expect("HttpResponse record");
         let mut out = vec![];
-        for attr in f.attrs.iter().filter(|a| a.name.text == "guard" && a.args.len() == 1) {
+        for attr in f.attrs.iter().filter(|a| a.name.text == "guard" && !a.args.is_empty()) {
             let (name, span) = &attr.args[0];
             if is_ws {
                 self.error("C023", attr.span, "@guard does not go with @ws yet: look at the first message instead");
@@ -115,13 +116,25 @@ impl Cx<'_> {
                 return None;
             };
             let sig = &self.sigs[at];
-            let takes = matches!(sig.params.as_slice(), [(_, ty)] if self.types_match(ty, &request));
+            let texts = &attr.args[1..];
+            let takes = match sig.params.as_slice() {
+                [(_, first), rest @ ..] => {
+                    self.types_match(first, &request)
+                        && rest.len() == texts.len()
+                        && rest.iter().all(|(_, ty)| self.types_match(ty, &Type::Str))
+                }
+                [] => false,
+            };
             let gives = matches!(&sig.result, Type::Option(ty) if self.types_match(ty, &response));
             if !takes || !gives {
-                self.error("C023", *span, format!("the guard {name} must be a fn(HttpRequest) -> Option<HttpResponse>"));
+                self.error(
+                    "C023",
+                    *span,
+                    format!("the guard {name} must be a fn(HttpRequest{}) -> Option<HttpResponse>", ", Str".repeat(texts.len())),
+                );
                 return None;
             }
-            out.push(at as u32);
+            out.push((at as u32, texts.iter().map(|(text, _)| text.clone()).collect()));
         }
         Some(out)
     }

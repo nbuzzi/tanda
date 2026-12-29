@@ -1,6 +1,6 @@
 # 055: What a web app in Tanda is protected from, and what it is not
 
-**Status: accepted for the base (this page). Tokens, roles and signing in with others follow in 056 to 058.** Builds on [010](010-libraries-and-the-system.md), [023](023-imports-annotations-and-services.md), [025](025-wasm-and-ssr-framework.md) and [027](027-handlers-with-types.md).
+**Status: accepted for the base (this page). Tokens are in [056](056-tokens.md) and permissions in [057](057-permissions.md). Signing in with others follows in 058.** Builds on [010](010-libraries-and-the-system.md), [023](023-imports-annotations-and-services.md), [025](025-wasm-and-ssr-framework.md) and [027](027-handlers-with-types.md).
 
 **Question.** The owner asked on 2026-12-28 that nobody can take apart what is made with Tanda: tokens, OAuth, the standards, data and sessions. `web_serve` read requests strictly and escaped HTML. It had no passwords, no sessions, no random values, and it answered every site. What does a program get without asking, what does it get by asking, and what stays its own work?
 
@@ -23,7 +23,7 @@ Not covered: whoever has the computer of the server or its account, whoever list
 
 | Risk | In 0.3.0 | Now in main | Still open |
 |---|---|---|---|
-| A01 Broken access control, API1, API3, API5 | `@guard` on a handler | The same, with `session(req)` to know who asks | Whether this visitor may see *this* order: program. Roles: 057 |
+| A01 Broken access control, API1, API3, API5 | `@guard` on a handler | The same, with `session(req)` to know who asks | Whether this visitor may see *this* order: program. Permissions: [057](057-permissions.md) |
 | A01, requests from another site (CSRF) | Refused for `@action` only | Refused for everything that is not GET, HEAD or OPTIONS, and for WebSockets | A GET that changes something: program |
 | A02 Misconfiguration, API8 | Each preflight was answered with `Access-Control-Allow-Origin: *`, no headers | Closed until `web_allow_origin` names a site. `nosniff`, a referrer policy and a content policy on every answer | TLS and HSTS: the proxy in front |
 | A03 Supply chain | One binary, no packages from the network | The same. One new library, `argon2`; the rest uses AWS-LC, which TLS had brought in already | Signed releases, `cargo audit` in the checks |
@@ -31,7 +31,7 @@ Not covered: whoever has the computer of the server or its account, whoever list
 | A05 Injection: HTML | Text and values of attributes were escaped. The *name* of an attribute could bring a second one with it | Such a name is an error, and a page runs only the scripts that its program wrote | `http_html` takes any text: program |
 | A05 Injection: headers, commands, SQL | Line ends in headers refused. `exec` has no shell | The same | SQL: the library for databases has to take values apart from the text |
 | A06 Insecure design, API6 | | `rate_limit` | Program |
-| A07 Authentication failures, API2 | Everything by hand | Passwords, sessions, cookies, limits on tries | Tokens: 056. OpenID Connect: 058. A second factor and passkeys: 059, a proposal |
+| A07 Authentication failures, API2 | Everything by hand | Passwords, sessions, cookies, limits on tries | Tokens: [056](056-tokens.md). OpenID Connect: 058. A second factor and passkeys: 059, a proposal |
 | A08 Integrity failures | JSON is read as data and into types | The same, and `hmac_sha256` for webhooks | |
 | A09 Logging | `500` and the message on a line | A line cannot be forged by what a visitor sent | Who did what and when: program, and the hooks of the backend |
 | A10 Exceptional conditions | An error took back the files of its request, and told the visitor its message | The visitor reads `internal error`, and the message stays in the output | |

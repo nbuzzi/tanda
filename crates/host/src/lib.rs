@@ -25,6 +25,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 mod text;
+mod tokens;
 mod tree;
 mod window;
 
@@ -726,6 +727,12 @@ impl LocalHost {
     }
 
     fn http(&self, address: &str, ask: net::Ask) -> Result<Value, Error> {
+        let resp = self.http_within(address, ask, Duration::MAX)?;
+        let headers = resp.headers.into_iter().map(|(k, v)| (tanda_core::value::Key(Value::str(k)), Value::str(v))).collect();
+        Ok(record("Resp", vec![Value::Int(resp.status), Value::str(resp.body), Value::Map(Arc::new(headers))]))
+    }
+
+    fn http_within(&self, address: &str, ask: net::Ask, most: Duration) -> Result<net::Resp, Error> {
         if self.options.plan && !ask.method.is_safe() {
             let method = &ask.method;
             return Err(refused(format!("cannot send a {method}: this is only a plan, and it would change something somewhere else")));
@@ -748,9 +755,8 @@ impl LocalHost {
             // error, so it is no use to note.
             ways.to(url, |host, port| self.allowed.net.has(|r| r.allows(host, port)))
         };
-        let resp = net::fetch(address, ask, &way, self.options.file_bytes, self.left()?)?;
-        let headers = resp.headers.into_iter().map(|(k, v)| (tanda_core::value::Key(Value::str(k)), Value::str(v))).collect();
-        Ok(record("Resp", vec![Value::Int(resp.status), Value::str(resp.body), Value::Map(Arc::new(headers))]))
+        let time = self.left()?.map_or(most, |left| left.min(most));
+        net::fetch(address, ask, &way, self.options.file_bytes, Some(time))
     }
 
     fn post(&self, args: &[Value]) -> Result<Value, Error> {
@@ -903,6 +909,7 @@ impl LocalHost {
             "wait" => self.wait(args),
             "random_token" | "random_bytes" | "password_hash" | "password_check" | "hmac_sha256" | "same_secret" | "session_start"
             | "session" | "session_end" | "rate_limit" => self.secure(name, args),
+            "jwt_sign" | "jwt_check" | "jwt_from" | "refresh_start" | "refresh_next" | "refresh_end" => self.tokens(name, args),
             "clock" => Ok(Value::Float(self.start.elapsed().as_secs_f64())),
             "open.close" => match args.first() {
                 Some(Value::Open(kind, _)) if kind.word() == "playing" => self.playing("playing.stop", args),

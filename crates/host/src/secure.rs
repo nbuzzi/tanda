@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tanda_core::value::{Key, Map, Record};
 use tanda_core::{Error, Value};
-use tanda_secure::{Limits, Sessions, Trouble, LONGEST};
+use tanda_secure::{Limits, Refresh, Sessions, Trouble, LONGEST};
 use tanda_web::cookie::{guarded, parse_cookies, SESSION, SET_COOKIE};
 
 /// The most bytes that `random_bytes` gives
@@ -17,20 +17,22 @@ const MOST_DATA: usize = 4096;
 pub struct Visitors {
     sessions: Mutex<Sessions<Arc<Map>>>,
     limits: Mutex<Limits>,
+    pub(crate) refresh: Mutex<Refresh<Arc<Map>>>,
+    pub(crate) issuers: Mutex<crate::tokens::Issuers>,
 }
 
-fn trouble(e: Trouble) -> Error {
+pub(crate) fn trouble(e: Trouble) -> Error {
     Error::new("R001", e.to_string())
 }
 
-fn number(args: &[Value], i: usize) -> Result<i64, Error> {
+pub(crate) fn number(args: &[Value], i: usize) -> Result<i64, Error> {
     match args.get(i) {
         Some(Value::Int(n)) => Ok(*n),
         _ => Err(wrong()),
     }
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -70,6 +72,16 @@ fn with_session(args: &[Value], token: Option<&str>) -> Result<Value, Error> {
 }
 
 impl LocalHost {
+    /// What is kept for a visitor stays in memory.
+    pub(crate) fn small(&self, data: &Map) -> Result<(), Error> {
+        let size = |value: &Value| if let Value::Str(text) = value { text.len() } else { 0 };
+        if data.iter().map(|(key, value)| size(&key.0) + size(value)).sum::<usize>() > MOST_DATA {
+            let msg = format!("{MOST_DATA} bytes at most are kept for a sign-in: keep an id there, and the rest where your data is");
+            return Err(Error::new("R001", msg));
+        }
+        Ok(())
+    }
+
     pub fn secure(&self, name: &str, args: &[Value]) -> Result<Value, Error> {
         match name {
             "random_token" => tanda_secure::token().map(Value::str).map_err(trouble),
@@ -97,11 +109,7 @@ impl LocalHost {
                 if !(1..=LONGEST as i64).contains(&seconds) {
                     return Err(Error::new("R001", format!("a session lasts 1 to {LONGEST} seconds without use, and not {seconds}")));
                 }
-                let size = |value: &Value| if let Value::Str(text) = value { text.len() } else { 0 };
-                if data.iter().map(|(key, value)| size(&key.0) + size(value)).sum::<usize>() > MOST_DATA {
-                    let msg = format!("a session keeps {MOST_DATA} bytes at most: keep an id in it, and the rest where your data is");
-                    return Err(Error::new("R001", msg));
-                }
+                self.small(data)?;
                 let before = brought(args)?;
                 let start = lock(&self.visitors.sessions).start(before.as_deref(), data.clone(), seconds as u64, now());
                 with_session(args, Some(&start.map_err(trouble)?))

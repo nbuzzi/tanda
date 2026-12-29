@@ -136,6 +136,8 @@ Con páginas en lugar de JSON es igual: <Repo path="blob/main/examples/web_login
 
 ## Claves para programas
 
+Para una app de teléfono, o para tokens de otro servicio, mirá [Tokens y permisos](/es/tokens/).
+
 Un programa que llama a tu API no tiene navegador ni sesión. Dale una clave, y guardá solo su hash:
 
 ```tanda title="keys.tanda"
@@ -211,9 +213,8 @@ who are you?
 | Qué | Cómo está hoy |
 |---|---|
 | Cifrado de la conexión | Falta. Lo hace un proxy |
-| Tokens (JWT), OAuth y OpenID Connect | En camino |
+| Iniciar sesión con Google y otros (OpenID Connect) | En camino. Los [tokens y permisos](/es/tokens/) ya están |
 | Segundo factor, passkeys | No están |
-| Roles | A mano, en un guard |
 | Sesiones después de reiniciar, o para varios servidores | Están en memoria. Para más, guardá el hash de un `random_token()` en tu base de datos |
 | Límites por computadora | `rate_limit` cuenta nombres o claves. Un handler no ve la dirección del visitante |
 | Un handler lento | Corre un handler por vez, así que frena a los demás |
