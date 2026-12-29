@@ -11,10 +11,10 @@ use crate::values::{error, fault, owns, Fault};
 use crate::watch;
 use crate::web::{build_http_request, extract_http_response, route_pattern, with_file, ws_route_pattern};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tanda_core::clock::{self, Instant};
-use tanda_core::hir::{RouteFails, RouteFrom, RouteGives};
+use tanda_core::hir::{Asks, Hook, RouteFails, RouteFrom, RouteGives};
 use tanda_core::net::{file_mark, FILE_HEADER};
 use tanda_core::types::alike;
 use tanda_core::value::Record;
@@ -105,11 +105,14 @@ pub(crate) struct Served {
     /// Which of `Code::places`, from the outside to the inside
     places: Vec<usize>,
     goes: Goes,
-    middleware: Vec<u32>,
+    middleware: Vec<Hook>,
     /// Interceptors, those of answers around those of data
-    answers: Vec<u32>,
-    data: Vec<u32>,
+    answers: Vec<Hook>,
+    data: Vec<Hook>,
     pub time: Duration,
+    /// The services with `@scoped` that were made for this request, by their position in `Code::services`. The same ones when a middleware
+    /// passes on another request.
+    made: Arc<Mutex<HashMap<u32, Value>>>,
 }
 
 impl Served {
@@ -120,18 +123,47 @@ impl Served {
             Goes::Nowhere(_) => None,
         };
         let around = || places.iter().map(|i| &code.places[*i].around).chain(route.map(|i| &code.routes[i].around));
-        let middleware = around().flat_map(|a| a.middleware.iter().copied()).collect();
+        let middleware = around().flat_map(|a| a.middleware.iter().cloned()).collect();
         let gives_data = route.is_some_and(|i| code.routes[i].gives == RouteGives::Data);
-        let inner = |data: bool| -> Vec<u32> {
+        let inner = |data: bool| -> Vec<Hook> {
             if route.is_none() || (data && !gives_data) {
                 return vec![];
             }
-            around().flat_map(|a| a.interceptors.iter().filter(|i| i.data == data).map(|i| i.func)).collect()
+            around().flat_map(|a| a.interceptors.iter().filter(|i| i.data == data).map(|i| i.hook.clone())).collect()
         };
         let (answers, data) = (inner(false), inner(true));
         let time = around().filter_map(|a| a.time).next_back().map_or(TIME, Duration::from_millis);
         let whole = build_http_request(&request, &params);
-        Served { request, whole, params, places, goes, middleware, answers, data, time }
+        Served { request, whole, params, places, goes, middleware, answers, data, time, made: Arc::default() }
+    }
+
+    /// Which services the handler and what stands around it may ask for, by position
+    fn needs(&self, code: &Code) -> Vec<bool> {
+        let mut needs = vec![false; code.services.len()];
+        let mut around = self.places.iter().map(|i| &code.places[*i].around).collect::<Vec<_>>();
+        if let Goes::Route(i) = self.goes {
+            let route = &code.routes[i];
+            around.push(&route.around);
+            for param in &route.params {
+                if let RouteFrom::Service(at) = param.from {
+                    needs[at as usize] = true;
+                }
+            }
+        }
+        for at in around.iter().flat_map(|around| around.hooks()).flat_map(|hook| &hook.services) {
+            needs[*at as usize] = true;
+        }
+        // Each one is after those that it is made from.
+        for at in (0..needs.len()).rev() {
+            if needs[at] {
+                for asks in &code.services[at].params {
+                    if let Asks::Service(other) = asks {
+                        needs[*other as usize] = true;
+                    }
+                }
+            }
+        }
+        needs
     }
 
     /// The same request on its way, with what a middleware changed in it.
@@ -169,6 +201,7 @@ impl Served {
             answers: self.answers.clone(),
             data: self.data.clone(),
             time: self.time,
+            made: self.made.clone(),
         }))
     }
 }
@@ -206,12 +239,25 @@ pub(crate) struct Way {
     /// With whether it was made inside of a `par_map`
     links: HashMap<u64, (Link, bool)>,
     last: u64,
+    /// The services with `@singleton`, by their position in `Code::services`
+    services: HashMap<u32, Value>,
+    /// All of them are there.
+    ready: bool,
+    /// One of them is being made.
+    making: bool,
     /// More about the last error with the code `RAISED`
     wrong: Option<Wrong>,
     /// The end of the time of the whole program, while `Vm::until` is that of a request
     end: Option<Instant>,
     timed: usize,
     asks: usize,
+}
+
+impl Way {
+    /// For a thread of `par_map`: the same services, and no request of its own yet
+    pub fn for_thread(&self) -> Way {
+        Way { table: self.table.clone(), services: self.services.clone(), ready: self.ready, asks: self.asks, ..Way::default() }
+    }
 }
 
 impl Vm<'_> {
@@ -222,6 +268,88 @@ impl Vm<'_> {
         let table = Arc::new(Table::new(self.code)?);
         self.way.table = Some(table.clone());
         Ok(table)
+    }
+
+    /// Makes the services with `@singleton` that are not there yet: all of them for a server, before the first visitor comes, and for one
+    /// request those that it may need.
+    pub(crate) fn singletons(&mut self, stack: &mut Vec<Value>, base: usize, only: Option<&Served>) -> Result<(), Fault> {
+        let code = self.code;
+        if self.way.ready || code.services.is_empty() {
+            return Ok(());
+        }
+        let needed = only.map(|served| served.needs(code));
+        for (at, service) in code.services.iter().enumerate() {
+            let at = at as u32;
+            if service.scoped || self.way.services.contains_key(&at) || needed.as_ref().is_some_and(|needed| !needed[at as usize]) {
+                continue;
+            }
+            let name = &code.protos[service.func as usize].name;
+            if self.way.making {
+                return Err(error("R010", format!("{name} is needed for a request that a @singleton sends while it is being made")));
+            }
+            // Each thread would make its own.
+            if self.inside {
+                let msg = format!("{name} is made with the first request, and that cannot be inside of a par_map: send one before it");
+                return Err(error("R011", msg));
+            }
+            let args = service.params.iter().filter_map(|asks| match asks {
+                Asks::Service(at) => self.way.services.get(at).cloned(),
+                Asks::Request => None,
+            });
+            let args: Vec<Value> = args.collect();
+            self.way.making = true;
+            let value = self.invoke_func(stack, base, service.func, &args);
+            self.way.making = false;
+            let value = match (value?, service.fails) {
+                (value, RouteFails::Never) => value,
+                (Value::Ok(value), _) => (*value).clone(),
+                (Value::Err(why), _) => return Err(error("R007", format!("{name} gave Err({})", tanda_std::text(&why)))),
+                _ => return Err(fault("a Result")),
+            };
+            self.way.services.insert(at, value);
+        }
+        self.way.ready = needed.is_none();
+        Ok(())
+    }
+
+    /// The service at this position, made for this request when it is not there yet.
+    fn service(&mut self, stack: &mut Vec<Value>, base: usize, served: &Served, at: u32) -> Result<Value, Fault> {
+        let service = &self.code.services[at as usize];
+        if !service.scoped {
+            return self.way.services.get(&at).cloned().ok_or_else(|| fault("a service"));
+        }
+        let made = |served: &Served| served.made.lock().unwrap_or_else(PoisonError::into_inner).get(&at).cloned();
+        if let Some(value) = made(served) {
+            return Ok(value);
+        }
+        let mut args = Vec::with_capacity(service.params.len());
+        for asks in &service.params {
+            args.push(match asks {
+                Asks::Request => served.whole.clone(),
+                Asks::Service(at) => self.service(stack, base, served, *at)?,
+            });
+        }
+        let value = match (self.invoke_func(stack, base, service.func, &args)?, service.fails) {
+            (value, RouteFails::Never) => value,
+            (Value::Ok(value), _) => (*value).clone(),
+            (Value::Err(why), fails) => {
+                let text = format!("a service gave Err({})", tanda_std::text(&why));
+                let wrong = if fails == RouteFails::Response { Wrong::Answer((*why).clone()) } else { http_error(&why)? };
+                return Err(self.raise(wrong, text));
+            }
+            _ => return Err(fault("a Result")),
+        };
+        served.made.lock().unwrap_or_else(PoisonError::into_inner).insert(at, value.clone());
+        Ok(value)
+    }
+
+    /// Calls a function that stands around a handler, with its own arguments and then its services.
+    fn hook(&mut self, stack: &mut Vec<Value>, base: usize, served: &Served, hook: &Hook, own: Vec<Value>) -> Result<Value, Fault> {
+        let mut args = own;
+        for at in &hook.services {
+            args.push(self.service(stack, base, served, *at)?);
+        }
+        self.invoke_func(stack, base, hook.func, &args)
     }
 
     /// The answer to a request. An error only when the whole program has to end.
@@ -241,6 +369,7 @@ impl Vm<'_> {
             other => nowhere(other.response().unwrap_or_else(|| Response::text(404, "Not Found\n"))),
         };
         let served = Arc::new(Served::new(self.code, table, request, goes, params));
+        self.singletons(stack, base, Some(&served))?;
         let answer = match served.middleware.is_empty() {
             true => self.route(stack, base, &served)?,
             false => self.timed(served.time, |vm| vm.through(stack, base, &served, 0))?,
@@ -270,7 +399,8 @@ impl Vm<'_> {
         })
     }
 
-    /// Asks the guards of a WebSocket. `Err` is an answer in the place of the handshake, and `Ok` the time for each turn of its handler.
+    /// Asks the guards of a WebSocket, and makes the services of its handler. `Err` is an answer in the place of the handshake, and `Ok` has
+    /// the time for each turn of the handler, and the services.
     pub(crate) fn opens(
         &mut self,
         stack: &mut Vec<Value>,
@@ -279,9 +409,9 @@ impl Vm<'_> {
         request: &Request,
         params: Vec<(String, String)>,
         route: usize,
-    ) -> Result<Result<Duration, Response>, Fault> {
+    ) -> Result<Result<(Duration, Vec<Value>), Response>, Fault> {
         let served = Arc::new(Served::new(self.code, table, request.clone(), Goes::Route(route), params));
-        let mut opens = false;
+        let mut opens = None;
         let answer = self.guarded(stack, base, &served, |vm, stack| {
             vm.timed(served.time, |vm| {
                 // A browser lets a page of any site open a WebSocket, and sends the cookies of the visitor with it.
@@ -291,21 +421,26 @@ impl Vm<'_> {
                 Ok(match vm.guards(stack, base, &served, route)? {
                     Some(answer) => answer,
                     None => {
-                        opens = true;
+                        let asked = vm.code.routes[route].params.iter().filter_map(|param| match param.from {
+                            RouteFrom::Service(at) => Some(at),
+                            _ => None,
+                        });
+                        opens = Some(asked.map(|at| vm.service(stack, base, &served, at)).collect::<Result<Vec<Value>, Fault>>()?);
                         Response::new(204)
                     }
                 })
             })
         })?;
-        Ok(if opens { Ok(served.time) } else { Err(self.sent(&served, answer)) })
+        Ok(opens.map(|services| (served.time, services)).ok_or_else(|| self.sent(&served, answer)))
     }
 
     /// The middleware at this place in its list, and what is behind it.
     fn through(&mut self, stack: &mut Vec<Value>, base: usize, served: &Arc<Served>, at: usize) -> Result<Response, Fault> {
-        let Some(func) = served.middleware.get(at) else { return self.route(stack, base, served) };
+        let Some(hook) = served.middleware.get(at) else { return self.route(stack, base, served) };
         let next = Link::Middleware { served: served.clone(), at: at + 1 };
         self.guarded(stack, base, served, |vm, stack| {
-            let answer = vm.linked(next, Nexts::Request, |vm, next| vm.invoke_func(stack, base, *func, &[served.whole.clone(), next]))?;
+            let answer =
+                vm.linked(next, Nexts::Request, |vm, next| vm.hook(stack, base, served, hook, vec![served.whole.clone(), next]))?;
             extract_http_response(&answer).map_err(|why| error("R004", why))
         })
     }
@@ -327,7 +462,14 @@ impl Vm<'_> {
                 if let Some(answer) = vm.guards(stack, base, served, at)? {
                     return Ok(answer);
                 }
-                let args = bind::arguments(route, &served.request, &served.params, || served.whole.clone());
+                // Before anything of the visitor is read: who may not come in is not told what is wrong with the body.
+                let mut services = vec![];
+                for param in &route.params {
+                    if let RouteFrom::Service(at) = param.from {
+                        services.push(vm.service(stack, base, served, at)?);
+                    }
+                }
+                let args = bind::arguments(route, &served.request, &served.params, &services, || served.whole.clone());
                 let args = args.map_err(|(status, why)| vm.refused(status.into(), why))?;
                 vm.answers(stack, base, served, route, &Arc::new(args), 0)
             })
@@ -338,9 +480,9 @@ impl Vm<'_> {
     fn guards(&mut self, stack: &mut Vec<Value>, base: usize, served: &Served, route: usize) -> Result<Option<Response>, Fault> {
         let code = self.code;
         let places = served.places.iter().flat_map(|i| &code.places[*i].around.guards);
-        for (guard, texts) in places.chain(&code.routes[route].around.guards) {
-            let args: Vec<Value> = std::iter::once(served.whole.clone()).chain(texts.iter().map(Value::str)).collect();
-            if let Value::Some(answer) = self.invoke_func(stack, base, *guard, &args)? {
+        for guard in places.chain(&code.routes[route].around.guards) {
+            let args: Vec<Value> = std::iter::once(served.whole.clone()).chain(guard.texts.iter().map(Value::str)).collect();
+            if let Value::Some(answer) = self.hook(stack, base, served, guard, args)? {
                 return extract_http_response(&answer).map(Some).map_err(|why| error("R004", why));
             }
         }
@@ -357,14 +499,14 @@ impl Vm<'_> {
         args: &Arc<Vec<Value>>,
         at: usize,
     ) -> Result<Response, Fault> {
-        let Some(func) = served.answers.get(at) else {
+        let Some(hook) = served.answers.get(at) else {
             let value = self.data(stack, base, served, route, args, 0)?;
             // The handler got a form with mistakes.
             let refused = args.iter().zip(&route.params).any(|(arg, p)| p.from == RouteFrom::Body && matches!(arg, Value::Err(_)));
             return bind::answer(route, &served.request, &value, refused).map_err(|why| error("R004", why));
         };
         let next = Link::Answers { served: served.clone(), args: args.clone(), at: at + 1 };
-        let answer = self.linked(next, Nexts::Nothing, |vm, next| vm.invoke_func(stack, base, *func, &[served.whole.clone(), next]))?;
+        let answer = self.linked(next, Nexts::Nothing, |vm, next| vm.hook(stack, base, served, hook, vec![served.whole.clone(), next]))?;
         extract_http_response(&answer).map_err(|why| error("R004", why))
     }
 
@@ -378,9 +520,9 @@ impl Vm<'_> {
         args: &Arc<Vec<Value>>,
         at: usize,
     ) -> Result<Value, Fault> {
-        if let Some(func) = served.data.get(at) {
+        if let Some(hook) = served.data.get(at) {
             let next = Link::Data { served: served.clone(), args: args.clone(), at: at + 1 };
-            return self.linked(next, Nexts::Nothing, |vm, next| vm.invoke_func(stack, base, *func, &[served.whole.clone(), next]));
+            return self.linked(next, Nexts::Nothing, |vm, next| vm.hook(stack, base, served, hook, vec![served.whole.clone(), next]));
         }
         let mut value = self.invoke_func(stack, base, route.func, args)?;
         match (&value, &route.fails) {
@@ -477,7 +619,7 @@ impl Vm<'_> {
                     Goes::Nowhere(_) => None,
                 };
                 return match self.filter(served, of.as_ref()) {
-                    Some(func) => self.filtered(stack, base, served, func, value),
+                    Some(hook) => self.filtered(stack, base, served, &hook, value),
                     None => Ok(self.internal(served, "no filter takes this Err")),
                 };
             }
@@ -495,7 +637,7 @@ impl Vm<'_> {
             self.log(served, status, &code, &message);
         }
         match self.filter(served, None) {
-            Some(func) => self.filtered(stack, base, served, func, http_error_value(status, &code, &message)),
+            Some(hook) => self.filtered(stack, base, served, &hook, http_error_value(status, &code, &message)),
             None => Ok(usual.unwrap_or_else(|| self.internal(served, &message))),
         }
     }
@@ -507,8 +649,8 @@ impl Vm<'_> {
             405 => "method not allowed",
             _ => return Ok(answer.clone()),
         };
-        let Some(func) = self.filter(served, None) else { return Ok(answer.clone()) };
-        let mut made = self.filtered(stack, base, served, func, http_error_value(answer.status.into(), "", message))?;
+        let Some(hook) = self.filter(served, None) else { return Ok(answer.clone()) };
+        let mut made = self.filtered(stack, base, served, &hook, http_error_value(answer.status.into(), "", message))?;
         // RFC 9110, 15.5.6: a 405 says which methods there are.
         if let (405, Some(allow), None) = (made.status, answer.header("Allow"), made.header("Allow")) {
             let _ = made.set("Allow", allow);
@@ -517,7 +659,7 @@ impl Vm<'_> {
     }
 
     /// The nearest filter for this type, or for `HttpError`.
-    fn filter(&self, served: &Served, takes: Option<&Type>) -> Option<u32> {
+    fn filter(&self, served: &Served, takes: Option<&Type>) -> Option<Hook> {
         let code = self.code;
         let own = match served.goes {
             Goes::Route(i) => Some(&code.routes[i].around),
@@ -528,15 +670,15 @@ impl Vm<'_> {
             (Some(a), Some(b)) => alike(a, b),
             (a, b) => a.is_none() && b.is_none(),
         };
-        own.into_iter().chain(places).flat_map(|around| &around.filters).find(fits).map(|f| f.func)
+        own.into_iter().chain(places).flat_map(|around| &around.filters).find(fits).map(|f| f.hook.clone())
     }
 
     /// Asks a filter. When it fails itself, there is only the answer that says nothing.
-    fn filtered(&mut self, stack: &mut Vec<Value>, base: usize, served: &Served, func: u32, value: Value) -> Result<Response, Fault> {
+    fn filtered(&mut self, stack: &mut Vec<Value>, base: usize, served: &Served, hook: &Hook, value: Value) -> Result<Response, Fault> {
         let save = clock::paused(|| self.host.savepoint());
         let before = (self.depth, self.maps, self.inside);
         let answer = self.timed(served.time, |vm| {
-            let answer = vm.invoke_func(stack, base, func, &[value, served.whole.clone()])?;
+            let answer = vm.hook(stack, base, served, hook, vec![value, served.whole.clone()])?;
             extract_http_response(&answer).map_err(|why| error("R004", why))
         });
         answer.or_else(|fault| {

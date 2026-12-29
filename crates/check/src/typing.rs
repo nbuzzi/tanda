@@ -159,6 +159,8 @@ pub fn plain_type(name: &str) -> Option<Type> {
         "Json" => Type::Json,
         "Ptr" => Type::Ptr,
         "Range" => Type::Range,
+        // It says what is inside: `Shared<Int>`.
+        "Shared" => return None,
         _ => return tanda_core::open::Kind::of(name).map(Type::Open),
     })
 }
@@ -216,6 +218,7 @@ impl Cx<'_> {
             },
             Type::List(t) => list(go(t)),
             Type::Option(t) => option(go(t)),
+            Type::Shared(t) => Type::Shared(Box::new(go(t))),
             Type::Map(k, v) => Type::Map(Box::new(go(k)), Box::new(go(v))),
             Type::Result(t, e) => Type::Result(Box::new(go(t)), Box::new(go(e))),
             Type::Tuple(items) => Type::Tuple(items.iter().map(go).collect()),
@@ -274,7 +277,7 @@ impl Cx<'_> {
                 self.fill(*v, t.clone());
                 true
             }
-            (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => self.unify(a, b),
+            (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) | (Type::Shared(a), Type::Shared(b)) => self.unify(a, b),
             (Type::Map(a, b), Type::Map(c, d)) | (Type::Result(a, b), Type::Result(c, d)) => self.unify(a, c) && self.unify(b, d),
             (Type::Tuple(a), Type::Tuple(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| self.unify(a, b)),
             (Type::Fn(a, r), Type::Fn(b, s)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| self.unify(a, b)) && self.unify(r, s),
@@ -352,7 +355,7 @@ impl Cx<'_> {
                 Some(next) => self.contains(next, var),
                 None => *v == var,
             },
-            Type::List(t) | Type::Option(t) => self.contains(t, var),
+            Type::List(t) | Type::Option(t) | Type::Shared(t) => self.contains(t, var),
             Type::Map(a, b) | Type::Result(a, b) => self.contains(a, var) || self.contains(b, var),
             Type::Tuple(items) => items.iter().any(|t| self.contains(t, var)),
             Type::Fn(params, r) => params.iter().any(|t| self.contains(t, var)) || self.contains(r, var),
@@ -684,7 +687,7 @@ pub fn is_postfix(text: &str) -> bool {
 fn has_open(ty: &Type) -> bool {
     match ty {
         Type::Var(_) => true,
-        Type::List(t) | Type::Option(t) => has_open(t),
+        Type::List(t) | Type::Option(t) | Type::Shared(t) => has_open(t),
         Type::Map(a, b) | Type::Result(a, b) => has_open(a) || has_open(b),
         Type::Tuple(items) => items.iter().any(has_open),
         Type::Fn(params, r) => params.iter().any(has_open) || has_open(r),

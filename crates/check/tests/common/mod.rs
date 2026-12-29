@@ -142,7 +142,7 @@ pub fn sound(p: &Program, source: &str) {
 fn closed(ty: &Type) {
     match ty {
         Type::Var(_) | Type::Param(_) => panic!("open type {ty:?}"),
-        Type::List(t) | Type::Option(t) => closed(t),
+        Type::List(t) | Type::Option(t) | Type::Shared(t) => closed(t),
         Type::Map(a, b) | Type::Result(a, b) => {
             closed(a);
             closed(b)
@@ -162,7 +162,7 @@ fn closed(ty: &Type) {
 pub fn fits(a: &Type, b: &Type) -> bool {
     match (a, b) {
         (Type::Never, _) | (_, Type::Never) => true,
-        (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => fits(a, b),
+        (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) | (Type::Shared(a), Type::Shared(b)) => fits(a, b),
         (Type::Map(a, b), Type::Map(c, d)) | (Type::Result(a, b), Type::Result(c, d)) => fits(a, c) && fits(b, d),
         (Type::Tuple(a), Type::Tuple(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| fits(a, b)),
         (Type::Fn(a, r), Type::Fn(b, s)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| fits(a, b)) && fits(r, s),
@@ -180,7 +180,11 @@ pub fn holds(v: &Value, ty: &Type) -> bool {
     match (v, ty) {
         (Value::Unit, Type::Unit) | (Value::Bool(_), Type::Bool) | (Value::Int(_), Type::Int) | (Value::Float(_), Type::Float) => true,
         (Value::Ptr(_), Type::Ptr) | (Value::Bytes(_), Type::Bytes) | (Value::Func(_), Type::Fn(..)) => true,
-        (_, Type::Never) | (Value::Str(_), Type::Str) | (Value::Range(..), Type::Range) | (Value::None, Type::Option(_)) => true,
+        (_, Type::Never)
+        | (Value::Str(_), Type::Str)
+        | (Value::Range(..), Type::Range)
+        | (Value::None, Type::Option(_))
+        | (Value::Data(..), Type::Shared(_)) => true,
         (Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Str(_), Type::Json) => true,
         (Value::List(items), Type::Json) => items.iter().all(|i| holds(i, ty)),
         (Value::Map(m), Type::Json) => m.iter().all(|(k, v)| holds(&k.0, &Type::Str) && holds(v, ty)),
@@ -635,7 +639,7 @@ fn ordered(ty: &Type) -> bool {
 fn first_letters(ty: &Type, out: &mut Vec<char>) {
     match ty {
         Type::Param(c) if !out.contains(c) => out.push(*c),
-        Type::List(t) | Type::Option(t) => first_letters(t, out),
+        Type::List(t) | Type::Option(t) | Type::Shared(t) => first_letters(t, out),
         Type::Map(a, b) | Type::Result(a, b) => {
             first_letters(a, out);
             first_letters(b, out)
@@ -655,7 +659,7 @@ fn matches(have: &Type, want: &Type, letters: &mut HashMap<char, Type>) -> bool 
                 true
             }
         },
-        (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => matches(a, b, letters),
+        (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) | (Type::Shared(a), Type::Shared(b)) => matches(a, b, letters),
         (Type::Map(a, b), Type::Map(c, d)) | (Type::Result(a, b), Type::Result(c, d)) => matches(a, c, letters) && matches(b, d, letters),
         (Type::Tuple(a), Type::Tuple(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| matches(a, b, letters)),
         (Type::Fn(a, r), Type::Fn(b, s)) => {

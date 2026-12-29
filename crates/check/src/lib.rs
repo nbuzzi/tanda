@@ -211,9 +211,9 @@ impl<'a> Cx<'a> {
             tests.push((t.name.clone(), func));
         }
         self.check_imports(p);
-        let (mut routes, mut places) = self.check_attrs(p);
+        let (mut routes, mut places, mut services) = self.check_attrs(p);
         self.reached(&mut uses.funcs);
-        let needs = self.effects(p, &uses, &routes, &places);
+        let needs = self.effects(p, &uses, &routes, &places, &services);
 
         let mut main = main;
         let made = if self.errors.is_empty() {
@@ -228,13 +228,16 @@ impl<'a> Cx<'a> {
             for route in &mut routes {
                 let number = |index: u32| numbers[index as usize].unwrap_or(0);
                 route.func = number(route.func);
-                route.around.funcs_mut().for_each(|func| *func = number(*func));
+                route.around.hooks_mut().for_each(|hook| hook.func = number(hook.func));
             }
-            for func in places.iter_mut().flat_map(|place| place.around.funcs_mut()) {
-                *func = numbers[*func as usize].unwrap_or(0);
+            for hook in places.iter_mut().flat_map(|place| place.around.hooks_mut()) {
+                hook.func = numbers[hook.func as usize].unwrap_or(0);
+            }
+            for service in &mut services {
+                service.func = numbers[service.func as usize].unwrap_or(0);
             }
             let externs = self.foreign.into_iter().map(|f| f.what).collect();
-            return Ok(hir::Program { needs, funcs, generics, externs, routes, places, main, tests });
+            return Ok(hir::Program { needs, funcs, generics, externs, routes, places, services, main, tests });
         }
         // The missing `needs` goes first: its place is the top of the file.
         self.errors.sort_by_key(|d| (d.code != "C060", d.span.start));
@@ -277,7 +280,7 @@ impl<'a> Cx<'a> {
         let own = p.structs.iter().map(|s| (&s.name, Named::Struct(s))).chain(p.enums.iter().map(|e| (&e.name, Named::Enum(e))));
         let own = own.chain(p.interfaces.iter().map(|i| (&i.name, Named::Interface)));
         for (name, decl) in own {
-            if typing::plain_type(&name.text).is_some() || matches!(name.text.as_str(), "Option" | "Result") {
+            if typing::plain_type(&name.text).is_some() || matches!(name.text.as_str(), "Option" | "Result" | "Shared") {
                 self.error("C011", name.span, format!("{} is a type of the language: take another name", name.text));
             }
             self.types.insert(&name.text, decl);
@@ -400,6 +403,11 @@ impl<'a> Cx<'a> {
                 let mut next = || Box::new(args.remove(0));
                 match (name.as_str(), count) {
                     ("Option", 1) => return Type::Option(next()),
+                    ("Shared", 1) => {
+                        let inside = next();
+                        self.want(wants::Want::Kept, &inside, t.span);
+                        return Type::Shared(inside);
+                    }
                     ("Result", 1) => return Type::Result(next(), Box::new(Type::Str)),
                     ("Result", 2) => return Type::Result(next(), next()),
                     ("Vec" | "List" | "list", 1) => return Type::List(next()),
@@ -407,7 +415,7 @@ impl<'a> Cx<'a> {
                         let (k, v) = (next(), next());
                         return self.map_type(k, v, t.span);
                     }
-                    ("Option" | "Vec", _) => {
+                    ("Option" | "Vec" | "Shared", _) => {
                         self.error("C022", t.span, format!("{name} takes 1 type, found {count}"));
                         return Type::Never;
                     }
@@ -703,7 +711,7 @@ impl<'a> Cx<'a> {
         }
     }
 
-    fn check_attrs(&mut self, p: &ast::Program) -> (Vec<hir::Route>, Vec<hir::Area>) {
+    fn check_attrs(&mut self, p: &ast::Program) -> (Vec<hir::Route>, Vec<hir::Area>, Vec<hir::Service>) {
         const KNOWN_ATTRS: &[&str] = &[
             "controller",
             "api",
@@ -725,6 +733,8 @@ impl<'a> Cx<'a> {
             "interceptor",
             "filter",
             "limit",
+            "singleton",
+            "scoped",
         ];
         const HTTP_METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "head", "options"];
 
@@ -762,6 +772,13 @@ impl<'a> Cx<'a> {
                         cx.error("C022", attr.span, "@controller takes 1 path string");
                     } else if !attr.args[0].0.starts_with('/') {
                         cx.error("C023", attr.args[0].1, "@controller path must start with `/`");
+                    }
+                }
+                "singleton" | "scoped" => {
+                    if target != "fn" {
+                        cx.error("C023", attr.span, format!("@{name} goes on a `fn` that makes the value, and not on its type"));
+                    } else if !attr.args.is_empty() {
+                        cx.error("C022", attr.span, format!("@{name} takes no arguments: its type is what others ask for"));
                     }
                 }
                 "status" if target != "fn" => cx.error("C023", attr.span, "@status only goes on `fn`"),
@@ -809,7 +826,8 @@ impl<'a> Cx<'a> {
             }
         }
 
-        let places = self.places(p);
+        let services = self.services(p);
+        let places = self.places(p, &services);
         let html_ty = tanda_core::types::record("HtmlNode").expect("HtmlNode record");
         let ws_ty = Type::Open(tanda_core::open::Kind::of("WebSocket").expect("WebSocket kind"));
         let mut routes: Vec<hir::Route> = vec![];
@@ -854,24 +872,35 @@ impl<'a> Cx<'a> {
                 let path = join_route_path(&prefix, &attr.args[0].0);
                 let sig = &self.sigs[i];
                 let (params, gives, fails) = if is_ws {
-                    match sig.params.as_slice() {
-                        [(_, ty)] if self.types_match(ty, &ws_ty) => {}
-                        _ => {
-                            self.error("C023", f.name.span, format!("@ws handler {} must take (WebSocket)", f.name.text));
-                            continue;
+                    let more: Option<Vec<hir::RouteParam>> = match sig.params.as_slice() {
+                        [(_, ty), more @ ..] if self.types_match(ty, &ws_ty) && sig.defaults.is_empty() => {
+                            let service = |(name, ty): &(String, Type)| {
+                                let from = hir::RouteFrom::Service(self.service(&services, ty)?);
+                                Some(hir::RouteParam { name: name.clone(), ty: ty.clone(), from, default: None })
+                            };
+                            more.iter().map(service).collect()
                         }
-                    }
+                        _ => None,
+                    };
+                    let Some(more) = more else {
+                        self.error(
+                            "C023",
+                            f.name.span,
+                            format!("@ws handler {} must take (WebSocket), and services after it", f.name.text),
+                        );
+                        continue;
+                    };
                     if sig.result != Type::Unit {
                         self.error("C023", f.name.span, format!("@ws handler {} must return (), found {}", f.name.text, sig.result));
                         continue;
                     }
-                    (vec![], hir::RouteGives::Nothing, hir::RouteFails::Never)
+                    (more, hir::RouteGives::Nothing, hir::RouteFails::Never)
                 } else {
-                    let Some(params) = self.route_params(i, f, name, &method, &path) else { continue };
+                    let Some(params) = self.route_params(i, f, name, (&method, &path), &services) else { continue };
                     let Some((gives, fails)) = self.route_gives(i, f, name, wrap) else { continue };
                     (params, gives, fails)
                 };
-                let Some(around) = self.around(p, &f.attrs, if is_ws { On::Socket } else { On::Route(gives) }) else { continue };
+                let Some(around) = self.around(p, &f.attrs, if is_ws { On::Socket } else { On::Route(gives) }, &services) else { continue };
                 let Some(status) = self.route_status(f, is_ws, gives) else { continue };
                 if fails == hir::RouteFails::Typed && !self.is_taken(i, &path, &around, &places, f.name.span) {
                     continue;
@@ -902,7 +931,7 @@ impl<'a> Cx<'a> {
                 });
             }
         }
-        (routes, places)
+        (routes, places, services)
     }
 
     fn types_match(&self, a: &Type, b: &Type) -> bool {

@@ -616,6 +616,7 @@ pub fn prefix(ty: &Type) -> &'static str {
         Type::Option(_) => "option",
         Type::Result(..) => "result",
         Type::Open(kind) => kind.word(),
+        Type::Shared(_) => "shared",
         _ => "",
     }
 }
