@@ -365,7 +365,7 @@ La carpeta `out` tiene una página, el programa y el lenguaje como WebAssembly. 
 | Estado en el navegador, hooks, signals | Falta en las páginas del servidor. Con `tanda wasm`, un valor por cada parte montada |
 | Hidratación | Falta. Una página tiene su script chico, o una parte que corre sola en el navegador |
 | Errores de un formulario al lado de sus campos | `Result<New, Form>` como parámetro: [Formularios](/es/forms/) |
-| Streaming, `Suspense` | Falta. Una página se manda cuando está lista entera |
+| Streaming, `Suspense` | [`@later`](/es/views/#partes-que-tardan) en una vista, o `later(...)` |
 | Navegar sin cargar una página | Falta. Un enlace carga la página siguiente |
 | Un layout para varias páginas | Una función que recibe el contenido: `fn layout(content: HtmlNode) -> HtmlNode` |
 | Bundler, `node_modules` | No hay. Un comando y tus archivos |

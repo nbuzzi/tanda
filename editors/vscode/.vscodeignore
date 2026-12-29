@@ -4,7 +4,9 @@
 !LICENSE
 !icon.png
 !language-configuration.json
+!views-configuration.json
 !snippets.json
+!views-snippets.json
 !dist/extension.js
-!dist/tanda.tmLanguage.json
+!dist/tanda*.tmLanguage.json
 !dist/file-*.svg

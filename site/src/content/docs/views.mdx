@@ -84,6 +84,8 @@ The name of the customer has a `<b>` in it, and it stays text. You did nothing f
 | `@for x in list { }` | once for each one |
 | `@match state { State::Done => { } _ => { } }` | one case of several. A missing one is an error |
 | `@let total = a + b;` | a name for something |
+| `@later { } @else { }` | [a part that comes later](#parts-that-take-time) |
+| `@cache "menu", 60 { }` | a part that is kept for 60 seconds |
 | `<Card title="Hi">...</Card>` | [a component](#components) |
 | `@* only for you *@` | a comment that is not sent |
 | `{"{"}`, `&lt;`, `@@if` | the signs `{`, `<` and `@` themselves |
@@ -281,6 +283,54 @@ Content-Type: text/html; charset=utf-8
 
 A view that begins with `<!doctype html>` is the whole document. Any other gets the small style of [`@page`](/ssr/). The folder <Repo path="tree/main/examples/tickets">`examples/tickets`</Repo> has an app with a list, a detail page, a layout, forms and tests. How a form comes back with its mistakes is in [Forms and the state of a page](/forms/).
 
+## Parts that take time
+
+A page often waits for one slow part: reviews, a report, an answer from another server. `@later` sends the rest of the page first. What stands in `@else` is shown until the part is there:
+
+```html title="views/shop.tanda.html"
+@view shop(name: Str)
+<h1>{name}</h1>
+@cache "menu", 60 {
+  <nav>{menu_text()}</nav>
+}
+@later {
+  <p>{reviews()}</p>
+} @else {
+  <p>One moment...</p>
+}
+```
+
+```tanda title="shop.tanda" listens
+needs listen
+import web;
+use "views/shop.tanda.html";
+
+fn menu_text() -> Str { "Bread, Coffee" }
+
+// Something that takes time
+fn reviews() -> Str { wait(0.2); "Very good" }
+
+@page("/", "Shop")
+fn home() -> HtmlNode { shop("Ana's shop") }
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+Nothing has to be written in the browser. Behind the page the server sends each part when it is ready, and the script of the page puts it into its place.
+
+- A browser without JavaScript gets the whole page at once, and so does an old client.
+- When a part fails, what stands in `@else` stays, the message is in the output, and the page gets the event [`tanda:error`](/forms/#when-a-script-of-yours-is-on-the-page).
+- In an `@action`, in a test and in `render_html`, the part is made at once.
+- The parts are made one after the other, and other visitors are served between two of them. While one is made they wait, as with every handler.
+
+`@cache "menu", 60 { ... }` makes a part once and keeps it for 60 seconds, for all visitors. The first text is its key. Everything that the part shows has to be in it: `@cache f"menu {language}", 60`.
+
+:::caution
+What one visitor sees from `@cache`, all others see. Never put into it what belongs to one person, unless the key says who that is.
+:::
+
+`html_forget("menu")` takes a part out, for example after an action has changed it. What is kept is in memory, at most 64 MB, and gone after a new start.
+
 ## Edit with the page open
 
 ```sh
@@ -295,7 +345,7 @@ With `--watch`, Tanda starts the program again when one of its files is saved, a
 - What the program keeps in memory, such as [sessions](/security/), is gone after a new start.
 - Give the server a port that stays the same. With port 0 it is another one each time, and the page cannot follow.
 
-`tanda check views/invoice.tanda.html` checks a view by itself.
+`tanda check views/invoice.tanda.html` checks a view by itself. The [extension of VS Code](/vscode/) colors views and marks their mistakes.
 
 ## Beside Razor
 
@@ -313,5 +363,4 @@ With `--watch`, Tanda starts the program again when one of its files is saved, a
 
 ## What to know before you use it
 
-- A page is sent when all of it is ready.
 - The editor shows the files as HTML. It has no help for the values inside of them yet.

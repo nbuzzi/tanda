@@ -77,6 +77,7 @@ Under each complete program that a browser can run, the build puts the link "Try
 | `src/playground/engine.mjs` | The door to it. The page, the tests and `tools/tanda-web.mjs` use the same one |
 | `src/playground/worker.mjs`, `runner.mjs` | A worker runs the programs, and is ended and started again when one takes too long |
 | `src/playground/page.mjs`, `editor.mjs`, `words.mjs`, `project.mjs` | The page, the text field, the texts in both languages, and projects inside of an address |
+| `grammar/tanda-html.tmLanguage.json` | Colors of views, for the pages and VS Code |
 | `src/playground/colors.mjs` | Colors from `grammar/tanda.tmLanguage.json`, the same as in the listings |
 | `src/lib/examples.mjs` | The examples: programs of the pages, so that they are tested with them |
 

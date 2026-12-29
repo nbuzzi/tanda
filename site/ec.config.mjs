@@ -1,8 +1,12 @@
 import { readFileSync } from "node:fs";
+import css from "shiki/langs/css.mjs";
+import javascript from "shiki/langs/javascript.mjs";
 import { idOf, runs } from "./src/lib/programs.mjs";
 import { dark, light } from "./src/styles/code-themes.mjs";
 
-const grammar = JSON.parse(readFileSync(new URL("./grammar/tanda.tmLanguage.json", import.meta.url), "utf8"));
+const read = (name) => JSON.parse(readFileSync(new URL(`./grammar/${name}.tmLanguage.json`, import.meta.url), "utf8"));
+const grammar = read("tanda");
+const views = { ...read("tanda-html"), embeddedLangs: ["tanda", "javascript", "css"] };
 const words = {
   en: { output: "output", try: "Try it", C: "refused by the checker", P: "refused by the parser", R: "stops while running" },
   es: { output: "salida", try: "Probalo", C: "el verificador lo rechaza", P: "el parser lo rechaza", R: "se detiene al ejecutarse" },
@@ -15,6 +19,10 @@ const pageOf = ({ parentDocument }) => parentDocument?.sourceFilePath?.replace(/
 const labels = {
   name: "tanda-labels",
   hooks: {
+    // A page writes ```html, which every reader of Markdown knows.
+    preprocessLanguage: ({ codeBlock }) => {
+      if (codeBlock.language === "html" && codeBlock.metaOptions.getString("title")?.endsWith(".tanda.html")) codeBlock.language = "tanda-html";
+    },
     preprocessMetadata: ({ codeBlock }) => {
       const text = words[codeBlock.locale?.startsWith("es") ? "es" : "en"];
       const { metaOptions, props, language } = codeBlock;
@@ -51,7 +59,7 @@ export default {
   themes: [dark, light],
   useStarlightUiThemeColors: false,
   // Markdown names elixir-heex as a language inside of it, and Shiki does not have it: an empty one keeps the build quiet.
-  shiki: { langs: [grammar, { name: "elixir-heex", scopeName: "text.html.heex", patterns: [], repository: {} }] },
+  shiki: { langs: [...css, ...javascript, grammar, views, { name: "elixir-heex", scopeName: "text.html.heex", patterns: [], repository: {} }] },
   plugins: [labels],
   // Results are separated by tabs, and copying one has to give tabs.
   tabWidth: 0,

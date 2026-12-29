@@ -10,6 +10,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `tanda --watch app.tanda` starts a program again when one of its files is saved, and the pages that are open in a browser follow. A mistake is shown over the page, and the program from before goes on.
 - An action changes only what is different in the page. The focus, what is being typed in other fields and what is open stay. `data-key` names the rows of a list, and `data-tanda-keep` leaves an element to a script.
 - `tanda check views/shop.tanda.html` checks a view by itself.
+- The extension of VS Code colors views, shows their mistakes when they are opened and saved, and has snippets for them. **Tanda: Run This File Again After Each Change** starts `tanda --watch`.
+- `@later { ... } @else { ... }` in a view sends a page before its slow part is ready, and the part follows. `@cache "menu", 60 { ... }` keeps a part for all visitors. As functions they are `later`, `html_cached` and `html_forget`.
 - Functions, structs and enums of a program can have type parameters: `fn largest<T: Ordered>(items: [T]) -> Option<T>`, `struct Page<T> { items: [T], total: Int }`, `enum Found<T> { One(T), Nothing }`. The types are found from the arguments, or written, as in
   `load::<Row>(text)`. The body is checked once, and the bounds `Ordered`, `Number`, `Key`, `Data` and `Row` say what it may do with a `T`. Section 3 of `SPEC.md` has the rules.
 - Methods and interfaces. `struct Memory: Store { rows: {Int: Str}, fn find(self, id: Int) -> Str { ... } }` has functions of its own, and `mut self` changes the variable that a method is called on. `interface Store { fn find(self, id: Int) -> Str; }` says what a type has to have. It is a bound, `<S: Store>`, and a type:
