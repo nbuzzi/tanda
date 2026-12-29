@@ -933,7 +933,11 @@ impl Vm<'_> {
                 };
                 match next_val {
                     Ok(val) => self.timed(time, |vm| vm.run_inner(&mut fiber.stack, 0, 0, Some((saved, val)), true)),
-                    Err(err) => Err(err),
+                    Err(err) => {
+                        // It does not go on, so nothing else would end the transactions that it has open.
+                        self.abandon(saved);
+                        Err(err)
+                    }
                 }
             }
             FiberState::Finished => return false,

@@ -350,6 +350,13 @@ impl<'a> Vm<'a> {
         }
     }
 
+    /// Takes back the transactions of a handler that will never be resumed, from the inside out.
+    pub(crate) fn abandon(&mut self, saved: Suspended) {
+        for tx in saved.trys.into_iter().rev().filter_map(|h| h.transaction) {
+            let _ = clock::paused(|| self.host.call("db.rollback", &[tx], &[]));
+        }
+    }
+
     pub(crate) fn run_inner(
         &mut self,
         stack: &mut Vec<Value>,

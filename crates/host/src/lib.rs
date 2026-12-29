@@ -628,7 +628,10 @@ impl LocalHost {
             let tree = self.tree();
             // A link in the folder can lead out of it.
             match (self.found(&tree, folder, false), self.found(&tree, &full, false)) {
-                (Ok((folder, Found::Dir)), Ok((file, Found::File(_)))) => file.starts_with(folder),
+                // Also where it leads has no name with a dot: a link, or on Windows a short name, can stand for one.
+                (Ok((folder, Found::Dir)), Ok((file, Found::File(_)))) => file
+                    .strip_prefix(folder)
+                    .is_ok_and(|rest| rest.iter().all(|part| !part.as_encoded_bytes().starts_with(b"."))),
                 _ => false,
             }
         };
