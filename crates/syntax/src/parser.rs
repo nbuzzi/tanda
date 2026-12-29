@@ -214,8 +214,15 @@ impl<'a> Parser<'a> {
 
     /// `expected ..., found ...` at this token, or what explains it better.
     pub fn unexpected(&mut self, expected: &str) -> Stop {
-        // `let match = 1;`: it looks like a name, so what is wrong with it has to be said.
-        let naming = expected == "a pattern" || expected.starts_with("the name of") && !expected.ends_with("in quotes");
+        if expected == "a pattern" && matches!((self.tok(), self.peek(1)), (Tok::Word("else"), Tok::Word("=>"))) {
+            let msg = "the arm for all the rest is written `_ => ...`";
+            let at = self.span();
+            return self.error(Diag::new("P001", at, msg).fix(at, "_"));
+        }
+        // `let match = 1;`: it looks like a name, so what is wrong with it has to be said. A word that begins the next line is what comes
+        // after a name that is not written yet.
+        let here = !self.ahead(0).nl || matches!(self.peek(1), Tok::Word("=" | "=>"));
+        let naming = here && (expected == "a pattern" || expected.starts_with("the name of") && !expected.ends_with("in quotes"));
         if let Tok::Word(word) = self.tok() {
             if naming && word.starts_with(|c: char| c.is_ascii_lowercase()) {
                 let msg = format!("`{word}` is a word of the language: take another name");
@@ -567,7 +574,7 @@ impl<'a> Parser<'a> {
         }
         match (self.tok(), self.peek(1)) {
             (Tok::Word("fn"), Tok::Name(_)) => self.nest(|p| p.function(vec![]))?,
-            (Tok::Word("fn"), Tok::Word(word)) if word.starts_with(|c: char| c.is_ascii_lowercase()) => {
+            (Tok::Word("fn"), Tok::Word(word)) if !self.ahead(1).nl && word.starts_with(|c: char| c.is_ascii_lowercase()) => {
                 self.bump();
                 return Err(self.unexpected("the name of the function"));
             }

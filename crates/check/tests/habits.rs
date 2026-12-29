@@ -195,5 +195,39 @@ fn a_lambda_cannot_call_itself() {
 fn a_key_of_a_map_stands_there_once() {
     told("let m = {\"a\": 1, \"a\": 2}; m", &["C011", "\"a\""]);
     told("let m = {1: 1, 2: 2, 1: 3}; m", &["C011", "1"]);
+    // A key that cannot be one is one mistake, not two.
+    told("let m = {1.5: 1, 1.5: 2}; m", &["C023", "Float cannot be a key"]);
     ok("let k = \"a\"; let m = {\"b\": 2, k + \"\": 1}; m");
+}
+
+/// The type of the parameter of a lambda is often known only at its call. A function of the value is still found then.
+#[test]
+fn a_value_of_a_type_not_yet_known_finds_its_function() {
+    ok("let f = |p| p.date(); f(1)");
+    ok("let f = |p| p.path_join(\"a\"); f(\"x\")");
+    ok("let f = |p| p.mime_type(); f(\"a.js\")");
+    ok("let f = |p| p.render_html(); f(text(\"a\"))");
+}
+
+#[test]
+fn the_repair_of_a_range_stands_in_brackets_where_something_follows() {
+    for after in [" .rev()", "\n    .rev()", " // all of them\n    .rev()", "?"] {
+        let source = format!("let a = range(3){after};\na");
+        assert_eq!(fixed(&source), format!("let a = (0..3){after};\na"), "{source}");
+    }
+    ok(&fixed("let a = range(3)\n    .map(|i| i);\na"));
+}
+
+/// A name of another language is renamed only when the arguments are what the new name takes.
+#[test]
+fn no_rename_for_arguments_of_another_shape() {
+    for source in ["[1].every(2)", "[1].select(1)", "[1].max_by_key(1)"] {
+        let found = errors(source);
+        assert!(found[0].code == "C021" && found[0].fix.is_none(), "{source}: {found:?}");
+    }
+}
+
+#[test]
+fn a_lambda_with_a_let_inside_cannot_call_itself_either() {
+    told("let f = |n| { let m = n - 1; f(m) }; f(1)", &["C010", "cannot call itself"]);
 }

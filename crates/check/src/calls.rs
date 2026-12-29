@@ -81,7 +81,9 @@ fn method_of(prefix: &str, name: &str, args: usize) -> Option<u16> {
 /// Can a value of this type be the first argument? Only what can be told apart without looking further.
 fn may_take(param: &Type, ty: &Type) -> bool {
     use std::mem::discriminant;
-    matches!(param, Type::Param(_) | Type::Json)
+    // The type of the value may not be known yet.
+    matches!(ty, Type::Var(_))
+        || matches!(param, Type::Param(_) | Type::Json)
         || matches!((param, ty), (Type::Float, Type::Int))
         || discriminant(param) == discriminant(ty)
 }
@@ -430,8 +432,11 @@ impl Cx<'_> {
         };
         if let Some(mut text) = fix {
             // `0..3.len()` would be `0..(3.len())`.
-            let after = self.source.as_bytes().get(span.end as usize);
-            if name == "range" && matches!(after, Some(b'.' | b'[')) {
+            let mut after = self.source[span.end as usize..].trim_start();
+            while let Some(comment) = after.strip_prefix("//") {
+                after = comment.split_once('\n').map_or("", |(_, rest)| rest).trim_start();
+            }
+            if name == "range" && after.starts_with(['.', '[', '?']) {
                 text = format!("({text})");
             }
             self.errors.push(Diag::new("C010", at, format!("no function \"{name}\": write {text}")).fix(span, text));
@@ -665,7 +670,7 @@ impl Cx<'_> {
             match same {
                 Some(same) => {
                     diag.msg.push_str(&format!(", write .{same}()"));
-                    if method_of(prefix(ty), same, args.len()).is_some() {
+                    if method_of(prefix(ty), same, args.len()).is_some_and(|id| shapes_fit(id, args)) {
                         diag.fix = Some(Fix { span: name.span, text: same.to_string() });
                     }
                 }

@@ -650,13 +650,12 @@ impl Cx<'_> {
                             (self.check(value, &ty), ty)
                         }
                         None => {
-                            let lambda = matches!(value.kind, A::Lambda { .. });
-                            self.binding = match &pat.kind {
-                                PatKind::Bind(name) if lambda => Some(name.clone()),
-                                _ => None,
-                            };
+                            let outer = self.binding.clone();
+                            if let (A::Lambda { .. }, PatKind::Bind(name)) = (&value.kind, &pat.kind) {
+                                self.binding = Some(name.clone());
+                            }
                             let value = self.expr(value, None);
-                            self.binding = None;
+                            self.binding = outer;
                             let ty = value.ty.clone();
                             (value, ty)
                         }
@@ -759,7 +758,8 @@ impl Cx<'_> {
     fn twice(&mut self, keys: &[Expr]) {
         let mut seen = HashSet::new();
         for key in keys {
-            if let ExprKind::Const(value) = &key.kind {
+            // A Float cannot be a key at all, and that is said already.
+            if let (ExprKind::Const(value), false) = (&key.kind, key.ty == Type::Float) {
                 if !seen.insert(Key(value.clone())) {
                     let text = self.text(key.span).to_string();
                     self.error("C011", key.span, format!("the key {text} is there twice"));

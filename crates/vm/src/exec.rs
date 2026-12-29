@@ -262,7 +262,8 @@ impl<'a> Vm<'a> {
         if steps > all {
             return Err(too_many(self.limits.steps));
         }
-        Ok(())
+        // Statements one after the other have no next step that would look, and each one may make much.
+        self.look()
     }
 
     /// Work that does not count, because it only comes from how this machine does it. The clock is looked at sooner.

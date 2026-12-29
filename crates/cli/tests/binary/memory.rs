@@ -55,3 +55,14 @@ fn a_server_outlives_a_request_that_holds_too_much() {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+/// Statements one after the other have no turns of loops and no calls, and can hold as much.
+#[test]
+fn a_run_without_loops_is_limited_too() {
+    let dir = project();
+    let copies: String = (0..20).map(|i| format!("let a{i} = s.upper();\n")).collect();
+    let code = format!("let s = \"a\".repeat(20000000);\n{copies}s.len()");
+    let out = tanda(dir.path(), &["--memory", "64", "-e", &code]);
+    assert_eq!(out.code, 1, "{}{}", out.out, out.err);
+    assert!(out.err.starts_with("R009 ") && out.err.contains("more than 64 MB of memory"), "{}", out.err);
+}

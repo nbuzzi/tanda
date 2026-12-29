@@ -22,6 +22,22 @@ fn a_word_of_the_language_is_no_name() {
     }
 }
 
+/// Where the name is not written yet, the word on the next line begins something else and is not meant as the name.
+#[test]
+fn a_word_on_the_next_line_is_not_the_missing_name() {
+    for source in ["let\nconst A = 1", "fn\nstruct S { a: Int }", "@\nfn f() { }", "struct\nfn f() { }"] {
+        let found = errors(source);
+        assert!(!found.is_empty() && !found.contains("is a word of the language"), "{source}: {found}");
+    }
+    one("match 1 {\n  while => 2,\n}", "P001 2:3 `while` is a word of the language: take another name");
+}
+
+/// `else` stands where the arm for all the rest is written in other languages.
+#[test]
+fn else_is_no_arm_of_match() {
+    one("match 1 { 1 => 2, else => 3 }", "P001 1:19 the arm for all the rest is written `_ => ...`");
+}
+
 #[test]
 fn says_what_was_expected() {
     one("let x = ;", "P001 1:9 expected a value, found `;`");
