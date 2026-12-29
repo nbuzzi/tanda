@@ -501,7 +501,7 @@ impl Canvas {
         let source = |pixel: usize, start: f64, size: f64, first: f64, length: f64, flip: bool, end: u32| {
             let part = (pixel as f64 + 0.5 - start) / size;
             let part = if flip { 1.0 - part } else { part };
-            let at = first + part * length;
+            let at = inside(first + part * length, first, length);
             // Cutting off is `floor` for what is not below 0, without the call that `floor` is on some processors.
             (at >= 0.0 && at < f64::from(end)).then_some(at as usize)
         };
@@ -566,7 +566,8 @@ impl Canvas {
                     continue;
                 }
                 let across = if flip { 1.0 - across } else { across };
-                let (at_x, at_y) = (from.x + across * from.width, from.y + along * from.height);
+                let (at_x, at_y) =
+                    (inside(from.x + across * from.width, from.x, from.width), inside(from.y + along * from.height, from.y, from.height));
                 if at_x >= 0.0 && at_x < f64::from(image.width) && at_y >= 0.0 && at_y < f64::from(image.height) {
                     let at = (at_y as usize * image.width as usize + at_x as usize) * 4;
                     put(&mut self.pixels[y * row + x], [image.rgba[at], image.rgba[at + 1], image.rgba[at + 2], image.rgba[at + 3]]);
@@ -652,6 +653,16 @@ impl Canvas {
                 }
             }
         }
+    }
+}
+
+/// A place in an image that was worked out for a part from `first` that is `length` long. The far side of the part belongs to what
+/// comes after it in a sheet, and the middle of a pixel on the left edge of a mirrored place comes out there: it gets the last pixel.
+fn inside(at: f64, first: f64, length: f64) -> f64 {
+    if at >= first + length {
+        (first + length).ceil() - 1.0
+    } else {
+        at
     }
 }
 

@@ -225,6 +225,8 @@ the path, `[3].size: expected Int, found "12kb"`. CSV fields are read from text 
 `00123` as Str. An empty CSV field is None for an Option and "" for Str. Without a type, CSV gives `{Str: Str}` per row, and nothing is guessed. The
 type may also come from the place: `let rows: [Row] = text.csv();`. `rows.csv()` writes records, and maps with Str keys, back.
 
+`text.obj()` reads the shape of a model from an OBJ file: the record `Obj {points: [(Float, Float, Float)], materials: [Str]}`, with 3 points and the name of 1 material (`""` for none) for each triangle. A face with more than 3 corners is cut into triangles around its first one. Places in a picture, directions for light, groups, lines and the file of materials are passed over. Any other word at the start of a line, a number that is not finite, a face with less than 3 corners or a point that is not among those before it is R004 with the line.
+
 As JSON, an enum is `"Name"`, `{"Name": v}` or `{"Name": [v, w]}`, a Result `{"Ok": v}` or `{"Err": e}`, a tuple a list, and `()` and None are null. Bytes and
 functions are refused.
 
@@ -492,8 +494,9 @@ canvas from its left upper corner, also those of the mouse. What lies outside is
   where `size` is the height of a line. `w.text_width(size, text)` is how wide it will be; the digits are all as wide as each other.
 - Edges are smooth: a pixel that a shape covers in part gets a part of the color, so whole numbers are sharp. The letters are in `tanda`: Latin with its accents, and any other is an empty box. Pixels are the same on every system.
 - `picture(bytes)` makes an Image of a PNG file, as in `picture(read_bytes("hero.png"))`, and `image(width, height, rgba)` one from Bytes, 4 for each pixel, row by row from the top. Neither needs a `needs`. A file that is damaged or no PNG is R004. `img.size()` is `(width, height)` in pixels.
-- `w.image(image, x, y)` draws all of it in its own size. `w.sprite(image, part, place, flip)` draws a part of it, in any size: both are `(x, y, width, height)`, `part` in pixels of the image and `place` in those of the canvas, and `flip` mirrors it from left to right. Pixels stay
+- `w.image(image, x, y)` draws all of it in its own size. `w.sprite(image, part, place, flip, angle)` draws a part of it, in any size: both are `(x, y, width, height)`, `part` in pixels of the image and `place` in those of the canvas, and `flip` mirrors it from left to right. `angle`, which may be left out, turns it around the middle of `place`, in radians and clockwise, after `flip`; an angle that is infinite or NaN draws nothing. Pixels stay
   sharp and are never mixed. What `part` has outside of the image stays empty, and a side of 0 or less draws nothing. Windows and images that are open have at most 128 million pixels together: R009.
+- `w.camera(x, y, zoom)`: what is drawn after it is seen from there. The point `(x, y)` comes to the left upper corner and everything is `zoom` times as big, until the next call; `w.camera(0.0, 0.0, 1.0)` is the canvas itself. It moves shapes, pictures and text, and not `clear`, `clip` or the mouse. A number that is not finite, or a zoom that is not above 0, is R001.
 - **The end of a window.** When its user closes it, `w.is_open()` is false from the next `show()` on. That is no error, and neither is what the program still draws, so it comes to a good end and its files are written. After 600 more calls of `show()` it is
   R010, because a program that does not look would never end. After `w.close()` everything but `is_open()` is R010. The host closes windows at the end of the run, after everything else that is open.
 - **Permission.** `needs window` and the option `--allow-window`, also in the MCP server: a window takes the keyboard from what the user does, and gets what is typed into it. With `--plan` it is R011. Without a screen, `window` is R012.

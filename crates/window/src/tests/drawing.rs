@@ -539,3 +539,15 @@ fn what_a_camera_shows_is_what_would_be_drawn_there() {
     by_camera.clear(W);
     assert_eq!(painted(&by_camera), 6400);
 }
+
+#[test]
+fn a_mirrored_part_does_not_show_its_neighbour_in_the_sheet() {
+    // A sheet of two pictures side by side: the part is the left one, all white, and the right one is gray.
+    let sheet = Image::from_rgba(2, 1, vec![255, 255, 255, 255, 128, 128, 128, 255]).unwrap();
+    let part = Rect::new(0.0, 0.0, 1.0, 1.0);
+    // The middle of the first pixel lies on the left edge of the place.
+    let place = Rect::new(0.5, 0.0, 2.0, 1.0);
+    assert_eq!(draw(3, 1, |c| c.image_part(&sheet, part, place, true)), "##.");
+    // A whole turn leaves it as it is, and takes the other way through the code.
+    assert_eq!(draw(3, 1, |c| c.image_turned(&sheet, part, place, true, std::f64::consts::TAU)), "##.");
+}
