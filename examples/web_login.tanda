@@ -1,0 +1,74 @@
+// Sign up, sign in and sign out, with passwords and sessions as a server should keep them.
+// tanda --allow-listen=8080 --seconds 0 examples/web_login.tanda -- 127.0.0.1:8080
+needs listen, write("users.json")
+import web;
+
+struct Login { name: Str, password: Str }
+
+// Name and hash of the password. A real site keeps them in a database.
+fn users() -> {Str: Str} {
+  if exists("users.json") { read("users.json").json::<{Str: Str}>() } else { {:} }
+}
+
+fn go(place: Str) -> HttpResponse {
+  http_response(303, "", {"Location": place})
+}
+
+@component
+fn form(to: Str, label: Str) -> HtmlNode {
+  el("form", {"method": "post", "action": to, "class": "card"}, [
+    el("input", {"type": "text", "name": "name", "placeholder": "Name", "autocomplete": "username", "required": ""}, []),
+    el("input", {"type": "password", "name": "password", "placeholder": "Password", "required": ""}, []),
+    el("button", {"type": "submit", "class": "primary"}, [text(label)]),
+  ])
+}
+
+@page("/", "Sign in")
+fn home() -> HtmlNode {
+  el("main", {:}, [
+    el("h1", {:}, [text("Sign in")]), form("/signin", "Sign in"),
+    el("h2", {:}, [text("Or make an account")]), form("/signup", "Sign up"),
+  ])
+}
+
+@post("/signup")
+fn signup(new: Login) -> HttpResponse {
+  if new.password.len() < 12 { return http_text(400, "at least 12 characters, please"); }
+  let mut all = users();
+  if all.has(new.name) { return http_text(409, "this name is taken"); }
+  all.insert(new.name, password_hash(new.password));
+  write("users.json", to_json(all));
+  save();
+  go("/")
+}
+
+@post("/signin")
+fn signin(req: HttpRequest, who: Login) -> HttpResponse {
+  // Five tries in five minutes for each name.
+  if !rate_limit(f"signin {who.name}", 5, 300) { return http_text(429, "too many tries: wait a few minutes"); }
+  // Without a user it checks against nothing, which takes as long and says no.
+  if !password_check(who.password, users().get(who.name).or("")) { return http_text(401, "wrong name or password"); }
+  // One hour without use ends the session.
+  session_start(req, go("/me"), {"user": who.name}, 3600)
+}
+
+fn signed_in(req: HttpRequest) -> Option<HttpResponse> {
+  if session(req).is_some() { None } else { Some(go("/")) }
+}
+
+@get("/me")
+@guard("signed_in")
+fn me(req: HttpRequest) -> HttpResponse {
+  let who = session(req).expect("a guard looked")["user"];
+  http_page("You", el("main", {:}, [
+    el("h1", {:}, [text(f"Hello {who}")]),
+    el("form", {"method": "post", "action": "/signout"}, [el("button", {"type": "submit"}, [text("Sign out")])]),
+  ]))
+}
+
+@post("/signout")
+fn signout(req: HttpRequest) -> HttpResponse {
+  session_end(req, go("/"))
+}
+
+web_serve(args().first().or("127.0.0.1:0"))

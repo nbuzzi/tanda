@@ -76,7 +76,7 @@ impl Bound {
             Bound::Number => "Int and Float",
             Bound::Key => "Bool, Int, Str, and tuples of these",
             Bound::Data => "what JSON can hold and give back",
-            Bound::Row => "records with simple fields, for CSV",
+            Bound::Row => "records with simple fields, for CSV and databases",
         }
     }
 }

@@ -116,7 +116,7 @@ print(f"{largest([3, 9, 2])} {largest(["b", "c"])} {largest([1.5])}");
 | `Number` | Int y Float | `+ - * / %`, `sum`, `.float()`, y todo lo de `Ordered` |
 | `Key` | Bool, Int, Str, y tuplas de estos | claves de mapas, y todo lo de `Ordered` |
 | `Data` | lo que JSON puede guardar y devolver | `to_json()`, `json::<T>()` |
-| `Row` | registros con campos simples | `csv::<T>()`, `rows.csv()` |
+| `Row` | registros con campos simples | `csv::<T>()`, `rows.csv()`, `db.query::<T>(sql)` |
 
 Varios se unen con `+`, como en `T: Key + Data`. Cuando falta uno, el mensaje dice cuál y trae el arreglo:
 

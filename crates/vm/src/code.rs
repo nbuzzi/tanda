@@ -240,6 +240,10 @@ pub enum Op {
         d: R,
         addr: R,
     },
+    WebAllowOrigin {
+        d: R,
+        origin: R,
+    },
     WsRecv {
         d: R,
         ws: R,
@@ -268,6 +272,15 @@ pub enum Op {
     WsClose {
         d: R,
         ws: R,
+    },
+    /// Begins a transaction of the database in `a`, which an error on the way rolls back
+    Begin {
+        d: R,
+        a: R,
+    },
+    /// Ends the transaction that began last, with what its function gave
+    End {
+        a: R,
     },
     ServiceRun {
         d: R,
@@ -713,11 +726,14 @@ impl Code {
                 CallValue { d, f, .. } => d.max(f),
                 ParMap { d, list, f } => d.max(list).max(f),
                 WebServe { d, addr } => d.max(addr),
+                WebAllowOrigin { d, origin } => d.max(origin),
                 WsRecv { d, ws } | WsClose { d, ws } => d.max(ws),
                 WsSend { d, ws, msg } => d.max(ws).max(msg),
                 WsJoin { d, ws, room } | WsLeave { d, ws, room } => d.max(ws).max(room),
                 WsBroadcast { d, ws, room, msg } => d.max(ws).max(room).max(msg),
                 ServiceRun { d, name, tick } => d.max(name).max(tick),
+                Begin { d, a } => d.max(a),
+                End { a } => a,
                 Field { d, a, .. } => d.max(a),
                 Index { d, a, i } | ItemField { d, a, i, .. } => d.max(a).max(i),
                 SetItemField { slot, at, v, .. } => slot.max(at).max(v),

@@ -1,0 +1,224 @@
+---
+title: Proteger una app
+description: Contraseñas, sesiones, cookies y puertas cerradas para APIs y páginas hechas con Tanda, y una lista honesta de lo que no protege.
+---
+import Features from "../../../components/Features.astro";
+
+Con esta página podés hacer que la gente inicie sesión en una API o en una página, y sabés qué hace Tanda sola, qué te toca a vos y qué no hace nadie todavía.
+
+<Features lang="es" only={["server", "protect"]} />
+
+**Más nuevo que la descarga 0.3.0.** Todo lo de esta página está en la rama principal, así que [compilá Tanda](/es/install/) o esperá la próxima versión. Ninguna app es irrompible, y todavía nadie de afuera revisó esto.
+
+## Lo que pasa solo
+
+- **Los pedidos se leen de forma estricta.** Uno que dos programas podrían leer de dos maneras se rechaza, porque así se cuela un pedido por un proxy. Un cuerpo tiene 1 MB como mucho, y los encabezados 32 KB.
+- **El HTML se escapa.** Con `el` y `text`, lo que escribió un visitante nunca se vuelve una etiqueta. Una página de `http_page` o `@page` corre solo los scripts que pusiste vos.
+- **Las páginas de otros sitios quedan afuera.** Un navegador manda las cookies del visitante también cuando se lo pide otro sitio. Un `@post`, `@put`, `@patch`, `@delete` o WebSocket que llega así recibe un 403.
+- **Un error no cuenta nada.** El visitante lee `internal error`, y vos leés el mensaje en la salida.
+- **Cada respuesta tiene encabezados** que le piden cuidado al navegador: `X-Content-Type-Options`, `Referrer-Policy`, y `Content-Security-Policy` si es HTML. Si ponés uno vos, queda el tuyo.
+
+## Iniciar sesión
+
+Este es el servidor entero. Entran nombres y contraseñas, y de ellas solo se guarda un hash:
+
+```tanda title="login.tanda" listens
+needs listen, write("users.json")
+import web;
+
+struct Login { name: Str, password: Str }
+
+fn users() -> {Str: Str} {
+  if exists("users.json") { read("users.json").json::<{Str: Str}>() } else { {:} }
+}
+
+@post("/signup")
+fn signup(new: Login) -> HttpResponse {
+  if new.password.len() < 12 { return http_json(400, {error: "at least 12 characters"}); }
+  let mut all = users();
+  if all.has(new.name) { return http_json(409, {error: "this name is taken"}); }
+  all.insert(new.name, password_hash(new.password));
+  write("users.json", to_json(all));
+  save();
+  http_json(201, {name: new.name})
+}
+
+@post("/signin")
+fn signin(req: HttpRequest, who: Login) -> HttpResponse {
+  if !rate_limit(f"signin {who.name}", 5, 300) { return http_json(429, {error: "wait a few minutes"}); }
+  if !password_check(who.password, users().get(who.name).or("")) {
+    return http_json(401, {error: "wrong name or password"});
+  }
+  session_start(req, http_json(200, {name: who.name}), {"user": who.name}, 3600)
+}
+
+fn signed_in(req: HttpRequest) -> Option<HttpResponse> {
+  if session(req).is_some() { None } else { Some(http_json(401, {error: "sign in first"})) }
+}
+
+@get("/me")
+@guard("signed_in")
+fn me(req: HttpRequest) -> {Str: Str} {
+  session(req).or({:})
+}
+
+@post("/signout")
+fn signout(req: HttpRequest) -> HttpResponse {
+  session_end(req, http_json(200, {bye: true}))
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```sh
+tanda login.tanda --allow-listen=8080 --seconds 0
+```
+
+```http ask
+POST /signup
+Content-Type: application/json
+
+{"name": "ana", "password": "correct horse battery"}
+```
+
+```http answer
+HTTP/1.1 201 Created
+Content-Type: application/json
+X-Content-Type-Options: nosniff
+
+{"name":"ana"}
+```
+
+```http ask
+POST /signin
+Content-Type: application/json
+
+{"name": "ana", "password": "guess"}
+```
+
+```http answer
+HTTP/1.1 401 Unauthorized
+
+{"error":"wrong name or password"}
+```
+
+```http ask
+GET /me
+```
+
+```http answer
+HTTP/1.1 401 Unauthorized
+
+{"error":"sign in first"}
+```
+
+- **`password_hash`** da otro texto cada vez, con Argon2id. Nadie puede volver a la contraseña, ni siquiera vos.
+- **`password_check` con `""`** es para un nombre que no existe. Trabaja lo mismo que con uno que sí, y dice que no. Así el tiempo de la respuesta no delata qué nombres existen.
+- **`rate_limit`** cuenta los intentos de cada nombre, antes de mirar la contraseña.
+- **`session_start`** guarda el mapa en el servidor durante una hora sin uso. El navegador recibe un número al azar en una cookie. Ningún script puede leerla, y al iniciar sesión de nuevo se hace otra.
+- **`@guard`** pregunta antes de que corra el handler. Un handler sin guard está abierto para todos, así que revisalos uno por uno.
+
+La respuesta de `/signin` guarda `__Host-session`. Una página de otro sitio no puede usarla:
+
+```http ask
+POST /signout
+Sec-Fetch-Site: cross-site
+Origin: https://evil.example
+```
+
+```http answer
+HTTP/1.1 403 Forbidden
+
+{"error":"this comes from another site"}
+```
+
+Con páginas en lugar de JSON es igual: <Repo path="blob/main/examples/web_login.tanda">web_login.tanda</Repo> tiene los formularios.
+
+## Claves para programas
+
+Un programa que llama a tu API no tiene navegador ni sesión. Dale una clave, y guardá solo su hash:
+
+```tanda title="keys.tanda"
+let key = random_token();
+// The visitor gets `key` once, and the server keeps only this.
+let kept = key.sha256();
+(key.len(), kept.len(), key.sha256() == kept)
+```
+
+```text output
+[43,64,true]
+```
+
+Un servicio que te llama a vos, como uno de pagos o GitHub, firma lo que manda. Hacé el mismo código con la clave que tienen los dos, y comparalo con `same_secret`:
+
+```tanda title="webhook.tanda" listens
+needs listen, env("API_TOKEN")
+import web;
+
+@post("/hook")
+fn hook(req: HttpRequest) -> HttpResponse {
+  let mine = "sha256=" + hmac_sha256(env("API_TOKEN").expect("a key"), req.body);
+  if !same_secret(mine, req.headers.get("x-hub-signature-256").or("")) {
+    return http_text(401, "who are you?");
+  }
+  http_text(200, "thanks")
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```http ask
+POST /hook
+X-Hub-Signature-256: sha256=7e0084dedff20383e13ed01c9cf9189df1fa28be8df3743734c80668439506df
+
+{"paid":true}
+```
+
+```http answer
+HTTP/1.1 200 OK
+
+thanks
+```
+
+```http ask
+POST /hook
+X-Hub-Signature-256: sha256=0000
+
+{"paid":true}
+```
+
+```http answer
+HTTP/1.1 401 Unauthorized
+
+who are you?
+```
+
+## Otro sitio tuyo
+
+`web_allow_origin("https://app.example.com")` antes de `web_serve` deja que las páginas de ese sitio lean respuestas, manden pedidos y usen la sesión. `web_allow_origin("*")` es para una API abierta a todos. En ese caso, un pedido que trae cookies no cuenta.
+
+## Lo que te toca a vos
+
+- **HTTPS.** Tanda no cifra. Poné adelante un servidor como Caddy o nginx, y que agregue `Strict-Transport-Security`. Sin HTTPS el navegador ni siquiera guarda la sesión, salvo en `localhost`.
+- **Decidir quién puede ver qué.** Una sesión dice quién pregunta. Que el pedido 7 sea de otra persona lo tenés que comprobar vos, en cada handler que recibe un id.
+- **No cambies nada en un `@get`.** Cualquier sitio puede hacer que un navegador cargue una dirección.
+- **Cuidado con `http_html`.** Toma tu texto como está. Escapá lo que viene de un visitante, o armalo con `el` y `text`.
+- **Cuidado con las rutas.** `read(name)` con un nombre que mandó un visitante lee cualquier archivo del proyecto, también `users.json`. Buscá el nombre en una lista tuya.
+- **Los enlaces de un visitante** pueden empezar con `javascript:`. La política de la página los frena, y es mejor que además lo compruebes vos: `url.starts_with("https://")`.
+
+## Lo que Tanda no protege
+
+| Qué | Cómo está hoy |
+|---|---|
+| Cifrado de la conexión | Falta. Lo hace un proxy |
+| Tokens (JWT), OAuth y OpenID Connect | En camino |
+| Segundo factor, passkeys | No están |
+| Roles | A mano, en un guard |
+| Sesiones después de reiniciar, o para varios servidores | Están en memoria. Para más, guardá el hash de un `random_token()` en tu base de datos |
+| Límites por computadora | `rate_limit` cuenta nombres o claves. Un handler no ve la dirección del visitante |
+| Un handler lento | Corre un handler por vez, así que frena a los demás |
+| Un nombre ajeno que apunta a tu computadora (DNS rebinding) | `Host` no se comprueba. Así se puede llegar a un servidor en `127.0.0.1` que no pide iniciar sesión |
+| Cifrar lo que guardás | Falta |
+| Una revisión de alguien de afuera | No se hizo. Tiene que llegar antes de la 1.0 |
+
+Cuáles fueron los ataques, y por qué se hizo así, está en la <Repo path="blob/main/docs/decisions/055-protecting-a-web-app.md">decisión 055</Repo>. ¿Encontraste un agujero? <Repo path="security/advisories/new">Contanos en privado</Repo>.

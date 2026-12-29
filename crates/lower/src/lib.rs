@@ -19,6 +19,7 @@
 //! the code never gets there, as after `return`, and then nothing more may be written until another block begins.
 //!
 //! What is nested in the program is nested here too, so this needs a large stack, like the parser and the checker.
+mod able;
 mod builtin;
 mod expr;
 mod info;
@@ -32,6 +33,7 @@ mod shape;
 mod ssa;
 mod text;
 
+pub use able::can_run;
 use info::Info;
 use own::{Held, Level};
 use ssa::{Build, Var, NOWHERE};

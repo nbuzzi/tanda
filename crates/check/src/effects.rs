@@ -65,6 +65,8 @@ pub fn scopes(name: &str, args: &[Expr]) -> Vec<(Effect, Option<String>)> {
         // Its argument is the diff, and the paths are inside of it.
         "patch" => vec![(Effect::Write, None)],
         "web_serve" => vec![at(0, Effect::Listen)],
+        // It has no file.
+        "sqlite" if matches!(args.first().map(|a| &a.kind), Some(ExprKind::Const(Value::Str(s))) if &**s == ":memory:") => vec![],
         _ => {
             let effect = tanda_core::builtins::find(name).map_or(Effect::None, |(_, b)| b.effect);
             vec![at(0, effect)]

@@ -190,6 +190,35 @@ pub const ALL: &[Builtin] = &[
     host("gl_clicked", "(GlWindow, Str) -> Bool", Read, "did this button go down since the last frame: \"left\", \"right\", \"middle\""),
     host("gl_dragging", "(GlWindow, Str) -> Bool", Read, "is this button of the mouse down"),
     host("gl_close", "(GlWindow)", Read, "closes the 3D window"),
+    // Databases. A parameter is `@name` in the SQL, and its value the field with this name. The last argument may be left out.
+    host(
+        "sqlite",
+        "(Str) -> Db",
+        Write,
+        "opens a database in a file, and makes it when it is not there; \":memory:\" is one without a file",
+    ),
+    host("db.query", "(Db, Str, P) -> [T]", Read, "every row: db.query::<User>(\"select * from users where age > @min\", {min: 18})"),
+    host("db.one", "(Db, Str, P) -> Option<T>", Read, "the only row, or None; more than one is an error"),
+    host(
+        "db.run",
+        "(Db, Str, P) -> Int",
+        Read,
+        "changes data and says how many rows; a list of records runs it once for each, all or none",
+    ),
+    host(
+        "db.many",
+        "(Db, Str, P) -> T",
+        Read,
+        "several statements at once: db.many::<([User], Option<Order>)>(\"select ...; select ...\")",
+    ),
+    host("db.cursor", "(Db, Str, P) -> Cursor", Read, "rows one by one with next(), for more than fit in memory"),
+    machine(
+        "db.transaction",
+        "(Db, fn(Db) -> T) -> T",
+        "all or nothing: db.transaction(|tx| { tx.run(...); }); an error or Err rolls back",
+    ),
+    host("db.limit", "(Db, Float)", Read, "the most seconds that one statement may take"),
+    host("cursor.next", "(Cursor) -> Option<T>", Read, "the next row: while let Some(u) = rows.next::<User>() { }"),
     // Sound. Only starting one takes a declaration. After its end everything with a `Playing` does nothing.
     host("sound.play", "(Sound, Float) -> Playing", Sound, "starts it with this volume, 1.0 as it was recorded, and does not wait"),
     host("sound.play_loop", "(Sound, Float) -> Playing", Sound, "the same, again and again until stop()"),
@@ -391,6 +420,29 @@ pub const ALL: &[Builtin] = &[
     pure("render_html", "(HtmlNode) -> Str", "renders HTML node to string"),
     pure("http_cors", "(HttpResponse, Str) -> HttpResponse", "adds CORS headers for origin"),
     pure("mime_type", "(Str) -> Str", "MIME content type for a file path"),
+    pure("http_cookies", "(HttpRequest) -> {Str: Str}", "the cookies that the browser sent"),
+    pure(
+        "http_set_cookie",
+        "(HttpResponse, Str, Str, Int) -> HttpResponse",
+        "res.http_set_cookie(name, value, seconds): HttpOnly, Secure and SameSite=Lax; 0 seconds takes it away",
+    ),
+    machine("web_allow_origin", "(Str)", "lets pages of this other site call the server: web_allow_origin(\"https://app.example.com\")"),
+    // Protecting users. Nobody but the server knows these values, so they come from the host.
+    host("random_token", "() -> Str", Read, "43 letters and digits that nobody can guess, for keys and links"),
+    host("random_bytes", "(Int) -> Bytes", Read, "so many random bytes, for keys"),
+    host("password_hash", "(Str) -> Str", Read, "what to keep in place of a password: Argon2id with a new salt"),
+    host("password_check", "(Str, Str) -> Bool", Read, "password_check(password, kept); with \"\" as kept it says no after the same time"),
+    host("hmac_sha256", "(Str, Str) -> Str", Read, "hmac_sha256(key, text): proves in hex that who wrote the text has the key"),
+    host("same_secret", "(Str, Str) -> Bool", Read, "compares two secrets without telling by its time where they differ"),
+    host(
+        "session_start",
+        "(HttpRequest, HttpResponse, {Str: Str}, Int) -> HttpResponse",
+        Read,
+        "signs in: session_start(req, res, {\"user\": id}, seconds) keeps the map until nobody uses it for so long",
+    ),
+    host("session", "(HttpRequest) -> Option<{Str: Str}>", Read, "the map that session_start kept for this visitor"),
+    host("session_end", "(HttpRequest, HttpResponse) -> HttpResponse", Read, "signs out, on the server and in the browser"),
+    host("rate_limit", "(Str, Int, Int) -> Bool", Read, "rate_limit(key, times, seconds): may this be done once more?"),
     // What a view does with its values, by the place where they stand. No program can write these names: see `is_inner`.
     pure("html.value", "(T) -> Str", "between tags"),
     pure("html.part", "(T) -> Str", "in the quotes of an attribute, beside other text"),
@@ -525,6 +577,11 @@ pub const SAME: &[(&str, &str)] = &[
     ("bitor", "bit_or"),
     ("bitxor", "bit_xor"),
 ];
+
+/// Is the last argument of this builtin one that may be left out, as the parameters of SQL that has none?
+pub fn may_lack_last(name: &str) -> bool {
+    matches!(name, "db.query" | "db.one" | "db.run" | "db.many" | "db.cursor")
+}
 
 /// Methods of Rust that do nothing here, because values are copied when needed: `xs.iter().map(f).collect()` is `xs.map(f)`.
 pub const NOTHING: &[&str] =

@@ -11,6 +11,7 @@
 use crate::bind;
 use crate::code::{Closure, CompiledRoute};
 use crate::exec::{too_deep, RunOutcome, Suspended, Vm};
+use crate::shield;
 use crate::values::{error, fault, owns, Fault};
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,6 +21,7 @@ use tanda_core::open::Kind;
 use tanda_core::value::{Key, Map, Record};
 use tanda_core::{clock, Value};
 use tanda_web::conn::{Connection, Event, Out, NO_KEY};
+use tanda_web::cookie::SET_COOKIE;
 use tanda_web::frame::{Role, MAX_MESSAGE};
 use tanda_web::handshake;
 use tanda_web::request::{Limits as HttpLimits, Method, Parser, Request, Step};
@@ -327,6 +329,15 @@ impl Vm<'_> {
                     offset += used;
                     if handshake::is_upgrade(&request) {
                         if let Found::Match { value: &ws_idx, .. } = ws_routes.find(request.method, &request.path) {
+                            // A browser lets a page of any site open a WebSocket, and sends the cookies of the visitor with it.
+                            if !self.welcome(&request) {
+                                let answer = bind::refusal(403, "this comes from another site");
+                                if let Ok(written) = answer.to_bytes(&Context::closing()) {
+                                    let _ = self.send_bytes(&conn.tcp, &written.bytes);
+                                }
+                                conn.closed = true;
+                                return (progressed, false, self.host.going().is_err());
+                            }
                             let remaining = conn.pending[offset..].to_vec();
                             let (upgraded, stop) = self.upgrade_websocket(&conn.tcp, ws_idx, &request, remaining, fibers);
                             if !upgraded {
@@ -336,6 +347,7 @@ impl Vm<'_> {
                         }
                     }
                     let (response, stop) = self.dispatch_request(stack, base, &request, http_routes, ws_routes);
+                    let response = shield::finish(response, &request, &self.origins);
                     if stop {
                         conn.closed = true;
                         return (progressed, false, true);
@@ -551,7 +563,7 @@ impl Vm<'_> {
                     fiber.state = FiberState::Finished;
                     return true;
                 }
-                clock::paused(|| self.host.print(&format!("ws 500 {}", fault.msg)));
+                clock::paused(|| self.host.print(&format!("ws 500 {}", shield::one_line(&fault.msg))));
                 self.finish_ws(fiber.id, 1011);
                 fiber.state = FiberState::Finished;
                 false
@@ -859,7 +871,7 @@ impl Vm<'_> {
                 // The routes live as long as the program, and the machine changes while a handler runs.
                 let code = self.code;
                 let route = &code.routes[idx];
-                if route.wrap == tanda_core::hir::RouteWrap::Action && bind::foreign(request) {
+                if !matches!(request.method, Method::Get | Method::Head | Method::Options) && !self.welcome(request) {
                     return (bind::refusal(403, "this comes from another site"), false);
                 }
                 let whole = || build_http_request(request, &params);
@@ -879,29 +891,20 @@ impl Vm<'_> {
                     Ok(Ok(response)) => (response, false),
                     Ok(Err(msg)) => {
                         let _ = clock::paused(|| self.host.rollback(save));
-                        (error_500(&msg), false)
+                        (self.failed(&msg), false)
                     }
                     Err(fault) => {
                         let _ = clock::paused(|| self.host.rollback(save));
                         if self.host.going().is_err() {
-                            return (error_500("server stopping"), true);
+                            return (bind::refusal(500, "server stopping"), true);
                         }
-                        clock::paused(|| self.host.print(&format!("500 {}", fault.msg)));
-                        (error_500(&fault.msg), false)
+                        (self.failed(&fault.msg), false)
                     }
                 }
             }
             Found::WrongMethod { allow } if request.method == Method::Options => {
                 let allow_methods = if allow.split(", ").any(|m| m == "OPTIONS") { allow } else { format!("{allow}, OPTIONS") };
-                let req_headers = request.headers.get("access-control-request-headers").unwrap_or("Content-Type, Authorization");
-                let mut resp = Response::new(204);
-                resp = resp
-                    .with("Allow", &allow_methods)
-                    .and_then(|r| r.with("Access-Control-Allow-Origin", "*"))
-                    .and_then(|r| r.with("Access-Control-Allow-Methods", &allow_methods))
-                    .and_then(|r| r.with("Access-Control-Allow-Headers", req_headers))
-                    .unwrap_or_else(|_| Response::new(204));
-                (resp, false)
+                (shield::preflight(request, &allow_methods, &self.origins), false)
             }
             Found::NotFound if matches!(ws_routes.find(Method::Get, &request.path), Found::Match { .. }) => {
                 let resp = Response::text(426, "Upgrade Required\n")
@@ -915,6 +918,31 @@ impl Vm<'_> {
                 (resp, false)
             }
         }
+    }
+
+    /// What went wrong is for who runs the server. A visitor only learns that something did.
+    fn failed(&self, msg: &str) -> Response {
+        clock::paused(|| self.host.print(&format!("500 {}", shield::one_line(msg))));
+        bind::refusal(500, "internal error")
+    }
+
+    /// May the page that sent this change something here? The first time that one may not, the output says how to let it in.
+    fn welcome(&mut self, request: &Request) -> bool {
+        let Some(from) = shield::stranger(request, &self.origins) else { return true };
+        if !std::mem::replace(&mut self.told_origin, true) {
+            let hint = if from.is_empty() { String::new() } else { format!(": web_allow_origin({from:?}) lets its pages in") };
+            clock::paused(|| self.host.print(&format!("403 a page of another site was refused{hint}")));
+        }
+        false
+    }
+
+    pub(crate) fn web_allow_origin(&mut self, origin: Value) -> Result<Value, Fault> {
+        let Value::Str(origin) = origin else { return Err(fault("Str")) };
+        let origin = shield::origin(&origin).map_err(|why| error("R001", why))?;
+        if !self.origins.contains(&origin) {
+            self.origins.push(origin);
+        }
+        Ok(Value::Unit)
     }
 
     fn send_bytes(&self, tcp: &Value, bytes: &[u8]) -> bool {
@@ -1058,7 +1086,9 @@ pub(crate) fn extract_http_response(value: &Value) -> Result<Response, String> {
     let mut resp = Response::new(status);
     for (k, v) in headers.iter() {
         if let (Value::Str(name), Value::Str(val)) = (&k.0, v) {
-            resp = resp.with(name, val).map_err(|e| e.to_string())?;
+            // One line for each cookie: the name in the map also has the name of the cookie, because a map has each name once.
+            let cookie = name.get(..SET_COOKIE.len()).is_some_and(|start| start.eq_ignore_ascii_case(SET_COOKIE));
+            resp = resp.with(if cookie { "Set-Cookie" } else { name }, val).map_err(|e| e.to_string())?;
         }
     }
     resp.body = body.as_bytes().to_vec();
@@ -1071,8 +1101,4 @@ fn clear_slice(regs: &mut [Value]) {
             *reg = Value::Unit;
         }
     }
-}
-
-fn error_500(msg: &str) -> Response {
-    bind::refusal(500, msg)
 }

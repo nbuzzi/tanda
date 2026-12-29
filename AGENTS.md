@@ -28,6 +28,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `crates/sound` | Plays sounds: WAV, tones and the mixer, for Windows and for PulseAudio and PipeWire. It knows nothing of the language: `host/src/sound.rs` has the builtins. `wasapi.rs` is the only place for its `unsafe` code |
 | `crates/embed` | Tanda inside of a program in Rust: load once, call many times with values, and what may come in from outside. [docs/embedding.md](docs/embedding.md) |
 | `crates/image` | Pictures from the bytes of a file and back: PNG as RGBA, with inflate and deflate of its own (`flate.rs`). It knows nothing of the language, of windows or of the disk, and needs no other crate. [docs/decisions/021-pictures.md](docs/decisions/021-pictures.md) |
+| `crates/secure` | Random values, passwords, sessions and limits on tries, for servers. No algorithm is written there: they come from AWS-LC and RustCrypto. It knows nothing of the language or of HTTP. [docs/decisions/055-protecting-a-web-app.md](docs/decisions/055-protecting-a-web-app.md) |
 | `crates/cli` | The options, one run from start to end (`run.rs`), what is shown (`output.rs`), one file from a program (`build/`, `pack.rs`) and how that starts (`built.rs`), MCP (`mcp.rs`, `tools.rs`, `tool.txt`) |
 | `GUIDE.md` | What an agent needs to write programs. `tanda guide` prints it. Every word is paid for in each conversation: at most 9,000 characters |
 | `bench/agents` | Does an agent need fewer tokens with it? Tasks, runner and report |
@@ -39,7 +40,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 
 Native code is being built: [docs/native-status.md](docs/native-status.md) says what is done, who has what, and what is free.
 
-`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with five exceptions: `check` and `vm` use `std`, and `host` uses `ffi`, `window` and `sound`. Only `cli` and `ide` know all of them; `embed`, `wasm` and `playground` put together the same without `host`. `playground` takes some files of `host` and `cli` by their path, so those files use nothing else of their crate.
+`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with six exceptions: `check` and `vm` use `std`, and `host` uses `ffi`, `window`, `sound` and `secure`. What HTTP means is in `web`, which `std`, `vm` and `host` use. Only `cli` and `ide` know all of them; `embed`, `wasm` and `playground` put together the same without `host`. `playground` takes some files of `host` and `cli` by their path, so those files use nothing else of their crate.
 The first lines of each source file say what it is for; read them before you search.
 
 ## Build and test

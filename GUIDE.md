@@ -87,6 +87,18 @@ conf.set("debug", true);
 write("config.json", conf.to_json_pretty() + "\n");
 ```
 
+Databases take SQL, with `@name` for what is given. The rows are structs, tuples or single values:
+
+```tanda
+struct User { id: Int, name: Str }
+
+let db = sqlite(":memory:");          // or "shop.db", with needs write("shop.db")
+db.run("create table users (id integer primary key, name text)");
+db.run("insert into users (name) values (@name)", [{name: "Ana"}, {name: "Beto"}]);
+let users = db.query::<User>("select id, name from users where id > @id", {id: 0});
+db.transaction(|tx| tx.run("delete from users where id = @id", {id: users[0].id}));
+```
+
 ## What may be missing, and errors
 
 There is no null. What may be missing is an `Option`: `.or(x)`, `.expect("message")`, `match`, `if let Some(x) = e { }`. What can go wrong needs nothing: a builtin that fails ends the

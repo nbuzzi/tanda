@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 tanda-core.workspace = true
+tanda-web.workspace = true
 indexmap.workspace = true
 serde_json.workspace = true
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf-cache", "perf-dfa", "perf-inline", "perf-literal"] }

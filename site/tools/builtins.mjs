@@ -63,10 +63,14 @@ function call({ name, sig }) {
 const given = ["args", "stdin", "wait", "udp"];
 const windows = (b) => ["window", "gamepad", "image", "picture", "image.size"].includes(b.name) || b.name.startsWith("window.") || b.name.startsWith("gl_");
 const sounds = (b) => /^(sound|tone|playing)(\.|$)/.test(b.name);
+const databases = (b) => ["sqlite", "postgres"].includes(b.name) || /^(db|cursor)\./.test(b.name);
+const visitors = (b) => /^(session|password_|random_)/.test(b.name) || ["http_cookies", "http_set_cookie", "web_allow_origin", "hmac_sha256", "same_secret", "rate_limit"].includes(b.name);
 const groups = [
-  { id: "files", en: "Files", es: "Archivos", has: (b) => ["read", "write"].includes(b.effect) && !b.name.includes(".") && !given.includes(b.name) && !windows(b) && !sounds(b) },
+  { id: "files", en: "Files", es: "Archivos", has: (b) => ["read", "write"].includes(b.effect) && !b.name.includes(".") && !given.includes(b.name) && !windows(b) && !sounds(b) && !databases(b) && !visitors(b) },
+  { id: "databases", en: "Databases: Db and Cursor", es: "Bases de datos: Db y Cursor", has: databases },
   { id: "programs", en: "Programs, network and environment", es: "Programas, red y entorno", has: (b) => (["exec", "net", "listen", "env"].includes(b.effect) && !b.name.includes(".")) || given.includes(b.name) },
-  { id: "anywhere", en: "Everywhere", es: "En todas partes", has: (b) => !b.effect && !b.name.includes(".") },
+  { id: "anywhere", en: "Everywhere", es: "En todas partes", has: (b) => !b.effect && !b.name.includes(".") && !visitors(b) },
+  { id: "visitors", en: "Servers and their visitors", es: "Servidores y sus visitantes", has: visitors },
   ...[
     ["str", "Text: Str", "Texto: Str"],
     ["int", "Int", "Int"],
@@ -146,7 +150,7 @@ function page(lang) {
 
   const sections = groups.map((group) => {
     const some = builtins.filter(group.has);
-    const touching = some[0].effect !== undefined;
+    const touching = some[0].effect !== undefined && group.id !== "visitors";
     const head = touching ? [w.form, w.touches, w.about] : [w.form, w.about];
     const lines = some.map((b) => {
       return touching ? [form(b), code(b.effect), about(b)] : [form(b), about(b)];

@@ -13,6 +13,7 @@ pub use improve::improve;
 use machine::Machine;
 use tanda_core::{hir, Error, Host, Type, Value};
 use tanda_ir::abi::STACK_ROOM;
+pub use tanda_lower::can_run;
 use tanda_lower::Lowered;
 use tanda_rt::Run;
 pub use tanda_rt::{Checks, Limits};

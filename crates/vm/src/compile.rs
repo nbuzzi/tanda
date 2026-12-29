@@ -2032,6 +2032,12 @@ impl<'e> Compiler<'e> {
                 self.emit(Op::WebServe { d, addr: o.reg });
                 self.done(o, &addr.ty);
             }
+            ("web_allow_origin", [origin]) => {
+                let o = self.operand(origin, &[]);
+                self.does.host = true;
+                self.emit(Op::WebAllowOrigin { d, origin: o.reg });
+                self.done(o, &origin.ty);
+            }
             ("ws.recv", [ws]) => {
                 let o = self.operand(ws, &[]);
                 self.does.host = true;
@@ -2074,6 +2080,21 @@ impl<'e> Compiler<'e> {
                 self.does.host = true;
                 self.emit(Op::WsClose { d, ws: o.reg });
                 self.done(o, &ws.ty);
+            }
+            ("db.transaction", [db, f]) => {
+                let o = self.operand(db, &[f]);
+                let f = self.callee(f);
+                let (tx, t) = (self.temp(), self.temp());
+                self.left.extend([tx, t]);
+                self.does.host = true;
+                self.does.light = false;
+                self.emit(Op::Begin { d: tx, a: o.reg });
+                self.done(o, &db.ty);
+                self.scope.trys += 1;
+                self.apply(&f, &[tx], false, t);
+                self.scope.trys -= 1;
+                self.emit(Op::End { a: t });
+                self.emit(Op::Move(d, t));
             }
             ("service_run", [name, tick]) => {
                 let (on, ot) = (self.operand(name, &[tick]), self.operand(tick, &[]));

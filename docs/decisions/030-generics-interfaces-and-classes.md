@@ -50,7 +50,7 @@ let all: Page<Int> = page([], 1);
    | `Number` | Int, Float | `+ - * / %`, `sum`, whole numbers as literals, and all that `Ordered` allows |
    | `Key` | Bool, Int, Str, and tuples of these | `{T: V}`, `group_by`, `to_map` |
    | `Data` | what JSON can hold and give back | `to_json`, `json::<T>()`, and where Json is expected |
-   | `Row` | a record or struct with simple fields | `csv::<T>()` and `rows.csv()` |
+   | `Row` | a record or struct with simple fields | `csv::<T>()`, `rows.csv()` and `db.query::<T>(sql)` |
 
    Several are joined with `+`: `T: Key + Data`. An interface (part 2) is a bound too. When a bound is missing, the message says which one, and the fix writes it.
    What programs in other languages write is accepted: `Ord` and `PartialOrd` for `Ordered`, `Hash` for `Key`, `Serialize` and `Deserialize` for `Data`; `Clone`, `Copy`, `Debug`, `Display`, `Eq` and `PartialEq` say nothing here. So are `where` and `extends`.

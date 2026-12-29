@@ -35,7 +35,7 @@ pub fn wants_of(bound: Bound) -> &'static [Want] {
         Bound::Number => &[Want::Number],
         Bound::Key => &[Want::Key],
         Bound::Data => &[Want::Data, Want::Read],
-        Bound::Row => &[Want::Row, Want::ReadRow],
+        Bound::Row => &[Want::Row, Want::ReadRow, Want::DbRow],
     }
 }
 
@@ -46,8 +46,8 @@ fn bound_for(want: Want) -> Option<Bound> {
         Want::Number | Want::Adds => Bound::Number,
         Want::Key => Bound::Key,
         Want::Data | Want::Read => Bound::Data,
-        Want::Row | Want::ReadRow => Bound::Row,
-        Want::Same | Want::Show | Want::Sent | Want::Content | Want::Inline | Want::Attribute => return None,
+        Want::Row | Want::ReadRow | Want::DbRow | Want::Params | Want::ManyParams => Bound::Row,
+        Want::Same | Want::Show | Want::Sent | Want::Content | Want::Inline | Want::Attribute | Want::DbRows => return None,
     })
 }
 
@@ -60,8 +60,8 @@ pub fn own_holds(want: Want, own: &Own) -> bool {
         Want::Ordered => has(&[Bound::Ordered, Bound::Number, Bound::Key]),
         Want::Key => has(&[Bound::Key]),
         Want::Data | Want::Read => !own.bounds.is_empty(),
-        Want::Sent => false,
-        Want::Row | Want::ReadRow => has(&[Bound::Row]),
+        Want::Sent | Want::DbRows => false,
+        Want::Row | Want::ReadRow | Want::DbRow | Want::Params | Want::ManyParams => has(&[Bound::Row]),
     }
 }
 
@@ -215,7 +215,7 @@ impl Cx<'_> {
             Bound::Number => "may be no number",
             Bound::Key => "may not be a key of a map",
             Bound::Data => "may not fit in JSON",
-            Bound::Row => "may be no row of CSV",
+            Bound::Row => "may be no row",
         };
         let msg = format!("{} {what}: write {}: {}", own.name, own.name, bound.word());
         Some(self.with_bound(Diag::new("C023", span, msg), &Type::Own(own.clone()), bound))
