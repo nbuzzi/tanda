@@ -1,0 +1,45 @@
+---
+title: Where Tanda runs
+description: The same language on a server, in a container, in one file to give away and in the browser with WebAssembly, and which guide takes an API to production.
+---
+
+After this page you know where a program in Tanda can run, and which guide takes you from your computer to a server.
+
+## One language, four places
+
+| Where | How | What runs there |
+|---|---|---|
+| A server or your computer | `tanda api.tanda` | One file made in Rust, directly on the system. It installs nothing else |
+| A container | [The Docker image](/docker/) | The same, without a shell and without root |
+| The computer of somebody else | [`tanda build`](/build/) | One file with your program in it, which needs no `tanda` |
+| The browser | `tanda wasm`, or the [playground](/playground/) | The same language as WebAssembly |
+
+A function that works out a price can be in the API and in the page, written once.
+
+### Why does the server not use WebAssembly?
+
+Because we measured it, and directly on the system it runs better. The same code was compiled both ways: with WebAssembly the server answered fewer requests in all three cases and took about four times the memory. <When open><Repo path="blob/main/docs/decisions/050-tanda-as-wasi.md">The numbers and how to repeat them</Repo> are in the repository.</When>
+
+In the browser it is the other way round: WebAssembly is what lets Tanda run there.
+
+## Which guide to follow
+
+| You want | Follow |
+|---|---|
+| To try on Windows what will run on the server | [WSL](/wsl/) |
+| An image that runs anywhere | [Docker](/docker/) |
+| A server of your own, with a domain and HTTPS | [A VPS](/vps/) |
+| A cloud, from 0 to about 12 USD each month | [AWS](/aws/), [Azure](/azure/) or [Google Cloud](/google-cloud/) |
+
+The guides use the same sample API, and all of its files are in the folder <Repo path="tree/main/deploy">`deploy`</Repo> of the repository.
+
+:::note[Not in the download yet]
+The guides use the main branch of the repository, and not version 0.3.0, which can be downloaded: the sample API needs things that were added later. Each guide says how to build it.
+:::
+
+## Before you put it on the internet
+
+- **Tanda does not encrypt.** In front of it goes a server such as Caddy or nginx, or the one of the cloud, which adds HTTPS.
+- **It answers one request at a time.** Many connections can be open, but a slow handler makes the others wait.
+- **What has to last goes into a file, with `save()`.** The memory of the program is gone when it ends.
+- **It is version 0.3, and nobody from outside has reviewed it.** Use it for something that may be down for a while, and not for what must not fail. The permissions of `tanda` limit mistakes. That is why the guides add the limits of the system: a user without rights, a container, or the options of systemd.

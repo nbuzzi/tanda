@@ -1,0 +1,85 @@
+---
+title: Por qué Tanda para tu API
+description: Qué tiene de bueno Tanda para una API, qué está medido, qué es sólido, qué está verde todavía y cuándo conviene elegir otra cosa.
+---
+import HttpBenchmark from "../../../components/HttpBenchmark.astro";
+
+Después de esta página podés decidir si Tanda sirve para tu próxima API, con los números a la vista y sin letra chica.
+
+## En una frase
+
+Escribís la API en un archivo, los tipos revisan los pedidos por vos, y lo que subís al servidor es un solo programa que arranca en milisegundos y usa unos 10 MB de memoria.
+
+```tanda title="orders.tanda" listens
+needs listen
+import web;
+
+struct Order { id: Int, customer: Str }
+
+@get("/orders/:id")
+fn order(id: Int) -> Option<Order> {
+  if id == 7 { Some(Order { id, customer: "Ana" }) } else { None }
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```http ask
+GET /orders/7
+```
+
+```http answer
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"id":7,"customer":"Ana"}
+```
+
+```http ask
+GET /orders/seven
+```
+
+```http answer
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+
+{"error":"id: \"seven\" is not a whole number"}
+```
+
+Un pedido que no existe recibe 404, y uno mal escrito 400, sin una línea de más.
+
+## Qué está medido
+
+Una ruta que responde un JSON chico, un pedido por vez, cada uno con su conexión. No mide muchos visitantes al mismo tiempo, ni una base de datos:
+
+<HttpBenchmark lang="es" />
+
+- **La memoria y el arranque** contra React, Vue, Angular y otros, armando páginas, están en [Páginas desde el servidor](/es/ssr/). Ahí también se ve dónde Tanda pierde: el JavaScript ya compilado por Node arma una página más rápido.
+- **En cálculos pesados** Tanda pierde contra los lenguajes compilados. [Las mediciones](/es/benchmarks/) tienen cada programa.
+- **WebAssembly no es la razón.** El servidor corre directo sobre el sistema porque así anda [más rápido y con menos memoria](/es/deploy/#por-qué-el-servidor-no-usa-webassembly).
+
+## Qué es sólido
+
+- **Los tipos revisan todo antes de arrancar.** Dos funciones con la misma ruta, un parámetro que no existe o un nombre mal escrito no llegan al servidor.
+- **Un handler que falla no deja nada a medias.** Los cambios de archivos se deshacen, el pedido recibe un 500, y el servidor sigue.
+- **El programa declara lo que toca, y vos lo permitís.** Archivos, red, variables: lo que no está en la lista se rechaza.
+- **Llevarla a producción está probado.** La imagen de Docker y [la guía del VPS](/es/vps/) se corrieron paso por paso, con actualizaciones mientras había pedidos.
+- **Un lenguaje para todo.** El mismo código sirve en el servidor, en [un archivo para entregar](/es/build/) y en el navegador, ahí sí con WebAssembly.
+
+## Qué está verde
+
+- **Es la versión 0.3.** La sintaxis puede cambiar entre versiones, y nadie la usó todavía en un proyecto grande.
+- **Nadie de afuera revisó la seguridad.** Hay [sesiones, contraseñas y cabeceras seguras](/es/security/), y ninguna auditoría. No la elijas para datos que no pueden filtrarse.
+- **Atiende un pedido a la vez.** Uno lento hace esperar a los demás. Para crecer hay que correr varias copias.
+- **No hay paquetes.** Lo que no trae Tanda lo escribís vos, o lo hace otro servicio.
+- **Lo más nuevo no está en la descarga.** Esta página usa la rama principal: la 0.3.0 no convierte los parámetros a sus tipos.
+
+## Cuándo sí y cuándo no
+
+| Elegí Tanda para | Elegí otra cosa para |
+|---|---|
+| Una herramienta de tu equipo, un webhook, un prototipo | Pagos, salud o datos que no pueden filtrarse |
+| Un servicio chico en un servidor barato | Miles de pedidos lentos al mismo tiempo: Go o Node |
+| Una API que escribe un agente y revisa una persona | Un proyecto que necesita muchas bibliotecas: NestJS, Spring, Django |
+
+Si te sirve, empezá por [Hacer una API web](/es/web-api/) y después [llevala a producción](/es/deploy/).
