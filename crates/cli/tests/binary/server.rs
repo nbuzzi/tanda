@@ -317,3 +317,23 @@ fn twice() -> Json { let mut a: Json = [1]; for i in 0..60 { a = [a, a]; } a }
         assert_eq!(server.get("/add"), (200, sum.to_string()), "after {path}");
     }
 }
+
+/// A `par_map` that runs on the thread of the server is left by unwinding when the time ends inside of one of its operations. What it had
+/// set for itself must not stay: the answer still has to be written, and the time of later requests still counts.
+#[test]
+fn the_time_can_end_inside_of_a_par_map() {
+    let server = start(
+        "fn twice() -> Json { let mut a: Json = [1]; for i in 0..60 { a = [a, a]; } a }\n\
+         @get(\"/map\") @limit(\"time\", \"300 ms\") fn m() -> Int { [1].par_map(|x| twice() == twice()).len() }\n\
+         @controller(\"/c\") @limit(\"time\", \"300 ms\") struct Quick { n: Int }\n\
+         @ws(\"/c/live\") fn live(ws: WebSocket) {\n\
+           while let Some(t) = ws.recv() { let same = [1].par_map(|x| twice() == twice()); }\n\
+         }\n\
+         @get(\"/wait\") @limit(\"time\", \"300 ms\") fn w() -> Int { wait(60); 1 }",
+    );
+    is_late(&server, "/map");
+    let mut ws = super::ecosystem::ws_connect(server.1, "/c/live", "dGhlIHNhbXBsZSBub25jZQ==");
+    ws_write_client_frame(&mut ws, 1, b"go", [1, 2, 3, 4]);
+    assert_eq!(ws_read_server_frame(&mut ws), (8, 1011u16.to_be_bytes().to_vec()));
+    is_late(&server, "/wait");
+}

@@ -738,7 +738,12 @@ impl Vm<'_> {
         if !self.inside {
             self.host.request_until(self.until);
         }
-        let result = clock::within(self.until, || run(self)).unwrap_or_else(|clock::Over| Err(error("R009", "the time is over")));
+        let before = (self.depth, self.maps, self.inside);
+        let result = clock::within(self.until, || run(self)).unwrap_or_else(|clock::Over| {
+            // Unwinding left without putting these back, as in a `par_map` on this thread. Who stays `inside` sets no time for the host.
+            (self.depth, self.maps, self.inside) = before;
+            Err(error("R009", "the time is over"))
+        });
         self.way.timed -= 1;
         let over = matches!(&result, Err(fault) if fault.code == "R009") && mine.is_some_and(|end| Instant::now() >= end);
         self.until = match self.way.timed {
