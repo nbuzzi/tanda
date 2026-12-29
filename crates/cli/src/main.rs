@@ -197,6 +197,7 @@ fn job(name: &str, how: Cut) -> Arc<Job> {
     let job = Arc::new(Job::default());
     let ours = job.clone();
     on_stop(move || {
+        ours.finish();
         let back = ours.stop();
         // After the last step only the output is missing.
         if !ours.finished() {
