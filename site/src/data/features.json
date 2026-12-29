@@ -77,7 +77,7 @@
     { "id": "postgres", "group": "backend", "state": "planned", "after": ["sqlite"],
       "en": { "name": "PostgreSQL, stored procedures and migrations", "text": "The same functions for a database over the network, and files that change its tables step by step." },
       "es": { "name": "PostgreSQL, stored procedures y migraciones", "text": "Las mismas funciones para una base por la red, y archivos que cambian sus tablas paso a paso." } },
-    { "id": "templates", "group": "backend", "state": "planned", "after": ["ssr"],
+    { "id": "templates", "group": "backend", "state": "works", "after": ["ssr"],
       "en": { "name": "Templates with a model", "text": "Files with HTML, conditions, lists and layouts, checked against the `struct` that they show." },
       "es": { "name": "Plantillas con un modelo", "text": "Archivos con HTML, condiciones, listas y layouts, verificados contra el `struct` que muestran." } },
     { "id": "security", "group": "backend", "state": "planned", "after": ["services"],

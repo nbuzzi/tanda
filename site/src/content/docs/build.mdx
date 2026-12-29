@@ -5,6 +5,10 @@ description: Make one file for Windows or Linux from a Tanda program, say what i
 
 After this page you can make a program that others start without installing anything: `app.exe` for Windows, or `app` for Linux.
 
+:::note[More than the download has]
+`tanda build` came after version 0.3.0. Until the next version, [build Tanda from its source](/install/) to try them.
+:::
+
 ## Make it
 
 ```tanda title="total.tanda"
@@ -93,7 +97,7 @@ tanda build notes.tanda -o Notes --no-console --icon notes.ico --name "My notes"
 
 ## For the other system
 
-You need the file of `tanda` for that system, with the same version as yours. There are none to download yet, so [build it](/install/) on that system and copy the file. Then name it:
+You need the file of `tanda` for that system, with the same version as yours. The download of 0.3.0 is too old for it, so [build it](/install/) on that system and copy the file. Then name it:
 
 ```sh
 tanda build total.tanda -o total --target windows-x64 --runtime ./tanda.exe
