@@ -8,11 +8,11 @@
 //! Incoming HTTP and WebSocket connections are multiplexed in a single non-blocking polling loop. Each upgraded `@ws` handler runs
 //! as a cooperative fiber that yields on `ws.recv()` when no frame is ready, so multiple clients stay connected concurrently and
 //! receive broadcasts only for rooms they have joined.
-use crate::bind;
 use crate::code::{Closure, CompiledRoute};
 use crate::exec::{too_deep, RunOutcome, Suspended, Vm};
 use crate::shield;
 use crate::values::{error, fault, owns, Fault};
+use crate::way::Table;
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -24,9 +24,9 @@ use tanda_web::conn::{Connection, Event, Out, NO_KEY};
 use tanda_web::cookie::SET_COOKIE;
 use tanda_web::frame::{Role, MAX_MESSAGE};
 use tanda_web::handshake;
-use tanda_web::request::{Limits as HttpLimits, Method, Parser, Request, Step};
+use tanda_web::request::{BodyLimit, Limits as HttpLimits, Parser, Refusal, Request, Step};
 use tanda_web::response::{Context, Response, CONTINUE};
-use tanda_web::route::{Found, Routes};
+use tanda_web::route::Found;
 
 const READ_CHUNK: i64 = 64 * 1024;
 const WAIT_SLICE: f64 = 0.05;
@@ -67,11 +67,13 @@ struct WsFiber {
     id: u64,
     stack: Vec<Value>,
     state: FiberState,
+    /// How long it may work between two messages
+    time: Duration,
 }
 
 impl Vm<'_> {
     /// Invokes a compiled function directly on `stack` starting at `base`.
-    fn invoke_func(&mut self, stack: &mut Vec<Value>, base: usize, func: u32, args: &[Value]) -> Result<Value, Fault> {
+    pub(crate) fn invoke_func(&mut self, stack: &mut Vec<Value>, base: usize, func: u32, args: &[Value]) -> Result<Value, Fault> {
         self.step()?;
         if self.depth > self.limits.depth {
             return Err(too_deep(self.limits.depth));
@@ -92,14 +94,7 @@ impl Vm<'_> {
 
     pub(crate) fn web_serve(&mut self, stack: &mut Vec<Value>, base: usize, addr: Value) -> Result<Value, Fault> {
         let Value::Str(addr_text) = addr else { return Err(fault("Str")) };
-        let http_patterns: Vec<(String, usize)> =
-            self.code.routes.iter().enumerate().filter(|(_, r)| r.method != "WS").map(|(i, r)| (route_pattern(r), i)).collect();
-        let ws_patterns: Vec<(String, usize)> =
-            self.code.routes.iter().enumerate().filter(|(_, r)| r.method == "WS").map(|(i, r)| (ws_route_pattern(r), i)).collect();
-        let http_entries: Vec<(&str, usize)> = http_patterns.iter().map(|(p, i)| (p.as_str(), *i)).collect();
-        let ws_entries: Vec<(&str, usize)> = ws_patterns.iter().map(|(p, i)| (p.as_str(), *i)).collect();
-        let http_routes = Routes::build(http_entries).map_err(|e| error("R004", format!("invalid HTTP route table: {e}")))?;
-        let ws_routes = Routes::build(ws_entries).map_err(|e| error("R004", format!("invalid WebSocket route table: {e}")))?;
+        let table = self.table()?;
 
         let listener = clock::paused(|| self.host.call("listen", &[Value::Str(addr_text.clone())], &[]))?;
         let port = match clock::paused(|| self.host.call("listener.port", std::slice::from_ref(&listener), &[])) {
@@ -113,19 +108,14 @@ impl Vm<'_> {
         let display_host = display_host(&addr_text);
         clock::paused(|| self.host.print(&format!("listening http://{display_host}:{port}")));
 
-        let result = self.serve_loop(stack, base, &listener, &http_routes, &ws_routes);
+        let result = self.serve_loop(stack, base, &listener, &table);
         let _ = clock::paused(|| self.host.call("open.close", &[listener], &[]));
         result
     }
 
-    fn serve_loop(
-        &mut self,
-        stack: &mut Vec<Value>,
-        base: usize,
-        listener: &Value,
-        http_routes: &Routes<usize>,
-        ws_routes: &Routes<usize>,
-    ) -> Result<Value, Fault> {
+    fn serve_loop(&mut self, stack: &mut Vec<Value>, base: usize, listener: &Value, table: &Arc<Table>) -> Result<Value, Fault> {
+        let bodies = table.clone();
+        let body_limit = BodyLimit(Arc::new(move |method, path| bodies.body(method, path)));
         let mut pending_http: Vec<PendingHttp> = Vec::new();
         let mut fibers: Vec<WsFiber> = Vec::new();
 
@@ -154,7 +144,7 @@ impl Vm<'_> {
                         Ok(tcp) => {
                             pending_http.push(PendingHttp {
                                 tcp,
-                                parser: Parser::new(HttpLimits::default()),
+                                parser: Parser::with_body_limit(HttpLimits::default(), body_limit.clone()),
                                 pending: Vec::new(),
                                 deadline: Instant::now() + REQ_WAIT,
                                 closed: false,
@@ -179,7 +169,7 @@ impl Vm<'_> {
                         return Ok(Value::Unit);
                     }
                     let mut conn = pending_http.swap_remove(i);
-                    let (did_work, upgraded, stop) = self.poll_http(stack, base, &mut conn, http_routes, ws_routes, &mut fibers);
+                    let (did_work, upgraded, stop) = self.poll_http(stack, base, &mut conn, table, &mut fibers);
                     if stop {
                         let _ = clock::paused(|| self.host.call("open.close", &[conn.tcp], &[]));
                         return Ok(Value::Unit);
@@ -277,8 +267,7 @@ impl Vm<'_> {
         stack: &mut Vec<Value>,
         base: usize,
         conn: &mut PendingHttp,
-        http_routes: &Routes<usize>,
-        ws_routes: &Routes<usize>,
+        table: &Arc<Table>,
         fibers: &mut Vec<WsFiber>,
     ) -> (bool, bool, bool) {
         let mut progressed = false;
@@ -328,32 +317,34 @@ impl Vm<'_> {
                     progressed = true;
                     offset += used;
                     if handshake::is_upgrade(&request) {
-                        if let Found::Match { value: &ws_idx, .. } = ws_routes.find(request.method, &request.path) {
-                            // A browser lets a page of any site open a WebSocket, and sends the cookies of the visitor with it.
-                            if !self.welcome(&request) {
-                                let answer = bind::refusal(403, "this comes from another site");
-                                if let Ok(written) = answer.to_bytes(&Context::closing()) {
-                                    let _ = self.send_bytes(&conn.tcp, &written.bytes);
-                                }
-                                conn.closed = true;
-                                return (progressed, false, self.host.going().is_err());
-                            }
+                        if let Found::Match { value: &ws_idx, params } = table.ws.find(request.method, &request.path) {
                             let remaining = conn.pending[offset..].to_vec();
-                            let (upgraded, stop) = self.upgrade_websocket(&conn.tcp, ws_idx, &request, remaining, fibers);
+                            let time = match self.opens(stack, base, table, &request, params, ws_idx) {
+                                Ok(Ok(time)) => time,
+                                Ok(Err(answer)) => {
+                                    self.send_last(&conn.tcp, &answer);
+                                    conn.closed = true;
+                                    return (progressed, false, false);
+                                }
+                                Err(_) => {
+                                    conn.closed = true;
+                                    return (progressed, false, true);
+                                }
+                            };
+                            let (upgraded, stop) = self.upgrade_websocket(&conn.tcp, (ws_idx, time), &request, remaining, fibers);
                             if !upgraded {
                                 conn.closed = true;
                             }
                             return (progressed, upgraded, stop);
                         }
                     }
-                    let (response, stop) = self.dispatch_request(stack, base, &request, http_routes, ws_routes);
-                    let response = shield::finish(response, &request, &self.origins);
-                    if stop {
-                        conn.closed = true;
-                        return (progressed, false, true);
-                    }
                     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
                     let ctx = Context::of(&request).at(now);
+                    let served = self.serve(stack, base, table, request.clone());
+                    let Ok(response) = served.map(|response| shield::finish(response, &request, &self.origins)) else {
+                        conn.closed = true;
+                        return (progressed, false, true);
+                    };
                     match response.to_bytes(&ctx) {
                         Ok(written) => {
                             if !self.send_bytes(&conn.tcp, &written.bytes) {
@@ -377,10 +368,7 @@ impl Vm<'_> {
                 }
                 Err(refusal) => {
                     progressed = true;
-                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                    if let Ok(written) = refusal.response().to_bytes(&Context::closing().at(now)) {
-                        let _ = self.send_bytes(&conn.tcp, &written.bytes);
-                    }
+                    self.refuse(&conn.tcp, &refusal);
                     conn.closed = true;
                     return (progressed, false, self.host.going().is_err());
                 }
@@ -397,7 +385,7 @@ impl Vm<'_> {
     fn upgrade_websocket(
         &mut self,
         tcp: &Value,
-        ws_idx: usize,
+        (ws_idx, time): (usize, Duration),
         request: &Request,
         remaining: Vec<u8>,
         fibers: &mut Vec<WsFiber>,
@@ -445,7 +433,7 @@ impl Vm<'_> {
         let regs = self.code.protos[func as usize].regs.max(1);
         let mut ws_stack = vec![Value::Unit; regs];
         ws_stack[0] = Value::Open(ws_kind, id);
-        fibers.push(WsFiber { id, stack: ws_stack, state: FiberState::Starting { func } });
+        fibers.push(WsFiber { id, stack: ws_stack, state: FiberState::Starting { func }, time });
         (true, false)
     }
 
@@ -527,8 +515,9 @@ impl Vm<'_> {
     /// Returns `true` if the server should shut down.
     fn step_ws_fiber(&mut self, fiber: &mut WsFiber) -> bool {
         let save = clock::paused(|| self.host.savepoint());
+        let time = fiber.time;
         let outcome = match std::mem::replace(&mut fiber.state, FiberState::Finished) {
-            FiberState::Starting { func } => self.run_inner(&mut fiber.stack, func, 0, None, true),
+            FiberState::Starting { func } => self.timed(time, |vm| vm.run_inner(&mut fiber.stack, func, 0, None, true)),
             FiberState::WaitingRecv { saved } => {
                 let next_val = match self.pop_ws_event(fiber.id) {
                     Ok(Some(val)) => val,
@@ -539,7 +528,7 @@ impl Vm<'_> {
                     Err(err) => Err(err),
                 };
                 match next_val {
-                    Ok(val) => self.run_inner(&mut fiber.stack, 0, 0, Some((saved, val)), true),
+                    Ok(val) => self.timed(time, |vm| vm.run_inner(&mut fiber.stack, 0, 0, Some((saved, val)), true)),
                     Err(err) => Err(err),
                 }
             }
@@ -858,76 +847,20 @@ impl Vm<'_> {
         Ok(Value::Unit)
     }
 
-    fn dispatch_request(
-        &mut self,
-        stack: &mut Vec<Value>,
-        base: usize,
-        request: &Request,
-        http_routes: &Routes<usize>,
-        ws_routes: &Routes<usize>,
-    ) -> (Response, bool) {
-        match http_routes.find(request.method, &request.path) {
-            Found::Match { value: &idx, params } => {
-                // The routes live as long as the program, and the machine changes while a handler runs.
-                let code = self.code;
-                let route = &code.routes[idx];
-                if !matches!(request.method, Method::Get | Method::Head | Method::Options) && !self.welcome(request) {
-                    return (bind::refusal(403, "this comes from another site"), false);
-                }
-                let whole = || build_http_request(request, &params);
-                let save = clock::paused(|| self.host.savepoint());
-                let result = (|| -> Result<Result<Response, String>, Fault> {
-                    for guard in &route.guards {
-                        if let Value::Some(answer) = self.invoke_func(stack, base, *guard, &[whole()])? {
-                            return Ok(extract_http_response(&answer));
-                        }
-                    }
-                    match bind::arguments(route, request, &params, whole) {
-                        Ok(args) => Ok(bind::answer(route, request, &self.invoke_func(stack, base, route.func, &args)?)),
-                        Err((status, why)) => Ok(Ok(bind::refusal(status, &why))),
-                    }
-                })();
-                match result {
-                    Ok(Ok(response)) => (response, false),
-                    Ok(Err(msg)) => {
-                        let _ = clock::paused(|| self.host.rollback(save));
-                        (self.failed(&msg), false)
-                    }
-                    Err(fault) => {
-                        let _ = clock::paused(|| self.host.rollback(save));
-                        if self.host.going().is_err() {
-                            return (bind::refusal(500, "server stopping"), true);
-                        }
-                        (self.failed(&fault.msg), false)
-                    }
-                }
-            }
-            Found::WrongMethod { allow } if request.method == Method::Options => {
-                let allow_methods = if allow.split(", ").any(|m| m == "OPTIONS") { allow } else { format!("{allow}, OPTIONS") };
-                (shield::preflight(request, &allow_methods, &self.origins), false)
-            }
-            Found::NotFound if matches!(ws_routes.find(Method::Get, &request.path), Found::Match { .. }) => {
-                let resp = Response::text(426, "Upgrade Required\n")
-                    .with("Upgrade", "websocket")
-                    .and_then(|r| r.with("Sec-WebSocket-Version", "13"))
-                    .unwrap_or_else(|_| Response::text(426, "Upgrade Required\n"));
-                (resp, false)
-            }
-            other => {
-                let resp = other.response().unwrap_or_else(|| Response::text(404, "Not Found\n"));
-                (resp, false)
-            }
+    fn refuse(&self, tcp: &Value, refusal: &Refusal) {
+        self.send_last(tcp, &refusal.response());
+    }
+
+    /// An answer after which the connection closes
+    fn send_last(&self, tcp: &Value, answer: &Response) {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        if let Ok(written) = answer.to_bytes(&Context::closing().at(now)) {
+            let _ = self.send_bytes(tcp, &written.bytes);
         }
     }
 
-    /// What went wrong is for who runs the server. A visitor only learns that something did.
-    fn failed(&self, msg: &str) -> Response {
-        clock::paused(|| self.host.print(&format!("500 {}", shield::one_line(msg))));
-        bind::refusal(500, "internal error")
-    }
-
     /// May the page that sent this change something here? The first time that one may not, the output says how to let it in.
-    fn welcome(&mut self, request: &Request) -> bool {
+    pub(crate) fn welcome(&mut self, request: &Request) -> bool {
         let Some(from) = shield::stranger(request, &self.origins) else { return true };
         if !std::mem::replace(&mut self.told_origin, true) {
             let hint = if from.is_empty() { String::new() } else { format!(": web_allow_origin({from:?}) lets its pages in") };
@@ -1003,7 +936,7 @@ fn ws_closed() -> tanda_core::Error {
     Kind::of("WebSocket").expect("WebSocket kind").closed()
 }
 
-fn route_pattern(route: &CompiledRoute) -> String {
+pub(crate) fn route_pattern(route: &CompiledRoute) -> String {
     let path: String = route
         .path
         .split('/')
@@ -1013,7 +946,7 @@ fn route_pattern(route: &CompiledRoute) -> String {
     format!("{} {path}", route.method)
 }
 
-fn ws_route_pattern(route: &CompiledRoute) -> String {
+pub(crate) fn ws_route_pattern(route: &CompiledRoute) -> String {
     let path: String = route
         .path
         .split('/')
@@ -1036,7 +969,7 @@ fn display_host(addr: &str) -> &str {
     }
 }
 
-fn build_http_request(request: &Request, params: &[(String, String)]) -> Value {
+pub(crate) fn build_http_request(request: &Request, params: &[(String, String)]) -> Value {
     type Shape = (Arc<str>, Arc<[Arc<str>]>);
     static NAMES: OnceLock<Shape> = OnceLock::new();
     let (label, names) = NAMES
@@ -1057,8 +990,16 @@ fn build_http_request(request: &Request, params: &[(String, String)]) -> Value {
         Value::Map(Arc::new(map))
     };
     let mut headers = Map::default();
-    for (k, v) in request.headers.iter() {
-        headers.insert(Key(Value::str(k.to_ascii_lowercase())), Value::str(v));
+    for (name, value) in request.headers.iter() {
+        let name = name.to_ascii_lowercase();
+        // RFC 9110, 5.3: several lines with one name are one list. RFC 9113, 8.2.3, has the sign for cookies.
+        let sign = if name == "cookie" { "; " } else { ", " };
+        let key = Key(Value::str(name));
+        let all = match headers.get(&key) {
+            Some(before) => Value::str(format!("{}{sign}{value}", tanda_std::text(before))),
+            None => Value::str(value),
+        };
+        headers.insert(key, all);
     }
     let body = String::from_utf8_lossy(&request.body).into_owned();
     Value::Record(Arc::new(Record {

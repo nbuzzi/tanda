@@ -2,7 +2,7 @@
 use crate::Cx;
 use std::collections::HashSet;
 use tanda_core::ast::{self, NeedDecl};
-use tanda_core::hir::{Expr, ExprKind, Part};
+use tanda_core::hir::{self, Expr, ExprKind, Part};
 use tanda_core::net::{self, Local, Rule};
 use tanda_core::{Diag, Effect, Need, Span, Value};
 
@@ -60,6 +60,8 @@ pub fn scopes(name: &str, args: &[Expr]) -> Vec<(Effect, Option<String>)> {
         "window" => vec![(Effect::Window, None)],
         "window.handle" => vec![(Effect::Lib, None)],
         "sound.play" | "sound.play_loop" => vec![(Effect::Sound, None)],
+        // What the handlers touch is asked for anyway. Like reading, it cannot stand in a contract.
+        "web_ask" => vec![(Effect::Read, None)],
         // They only make data, and the first text is no path.
         "sound" | "tone" => vec![],
         // Its argument is the diff, and the paths are inside of it.
@@ -210,7 +212,7 @@ fn written(effect: Effect, scope: &[String]) -> String {
 
 impl Cx<'_> {
     /// What the program declares, after reporting what is missing in it.
-    pub fn effects(&mut self, p: &ast::Program, uses: &Uses, routes: &[tanda_core::hir::Route]) -> Vec<Need> {
+    pub fn effects(&mut self, p: &ast::Program, uses: &Uses, routes: &[hir::Route], places: &[hir::Area]) -> Vec<Need> {
         let mut needs: Vec<Need> = vec![];
         let mut lent: Vec<Use> = vec![];
         for decl in &p.needs {
@@ -254,8 +256,9 @@ impl Cx<'_> {
         // Route handlers are invoked dynamically by web_serve.
         for route in routes {
             open.push(route.func);
-            open.extend(&route.guards);
+            open.extend(route.around.funcs());
         }
+        open.extend(places.iter().flat_map(|place| place.around.funcs()));
         while let Some(index) = open.pop() {
             if seen.insert(index) {
                 let touch = &uses.funcs[index as usize];

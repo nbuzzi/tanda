@@ -5,6 +5,7 @@ mod effects;
 mod expr;
 mod pattern;
 mod routes;
+use routes::On;
 mod settle;
 mod sql;
 mod typing;
@@ -165,12 +166,12 @@ impl<'a> Cx<'a> {
             tests.push((t.name.clone(), func));
         }
         self.check_imports(p);
-        let routes = self.check_attrs(p);
-        let needs = self.effects(p, &uses, &routes);
+        let (routes, places) = self.check_attrs(p);
+        let needs = self.effects(p, &uses, &routes, &places);
 
         if self.errors.is_empty() {
             let externs = self.foreign.into_iter().map(|f| f.what).collect();
-            return Ok(hir::Program { needs, funcs, externs, routes, main, tests });
+            return Ok(hir::Program { needs, funcs, externs, routes, places, main, tests });
         }
         // The missing `needs` goes first: its place is the top of the file.
         self.errors.sort_by_key(|d| (d.code != "C060", d.span.start));
@@ -576,7 +577,7 @@ impl<'a> Cx<'a> {
         }
     }
 
-    fn check_attrs(&mut self, p: &ast::Program) -> Vec<hir::Route> {
+    fn check_attrs(&mut self, p: &ast::Program) -> (Vec<hir::Route>, Vec<hir::Area>) {
         const KNOWN_ATTRS: &[&str] = &[
             "controller",
             "api",
@@ -594,6 +595,10 @@ impl<'a> Cx<'a> {
             "action",
             "guard",
             "status",
+            "middleware",
+            "interceptor",
+            "filter",
+            "limit",
         ];
         const HTTP_METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "head", "options"];
 
@@ -633,8 +638,16 @@ impl<'a> Cx<'a> {
                         cx.error("C023", attr.args[0].1, "@controller path must start with `/`");
                     }
                 }
-                "guard" | "status" if target != "fn" => cx.error("C023", attr.span, format!("@{name} only goes on `fn`")),
-                "guard" if attr.args.len() != 1 => cx.error("C022", attr.span, "@guard takes the name of 1 function"),
+                "status" if target != "fn" => cx.error("C023", attr.span, "@status only goes on `fn`"),
+                "guard" | "middleware" | "interceptor" | "filter" | "limit" if target == "enum" => {
+                    cx.error("C023", attr.span, format!("@{name} only goes on `fn` or on a `struct` with @controller"))
+                }
+                "guard" | "middleware" | "interceptor" | "filter" if attr.args.len() != 1 => {
+                    cx.error("C022", attr.span, format!("@{name} takes the name of 1 function"))
+                }
+                "limit" if attr.args.len() != 2 => {
+                    cx.error("C022", attr.span, "@limit takes what and how much: @limit(\"body\", \"5 MB\") or @limit(\"time\", \"2 s\")")
+                }
                 "status" => {
                     if attr.args.len() != 1 || !matches!(attr.args[0].0.parse(), Ok(200..=599u16)) {
                         cx.error("C022", attr.span, "@status takes 1 number from 200 to 599");
@@ -667,6 +680,7 @@ impl<'a> Cx<'a> {
             }
         }
 
+        let places = self.places(p);
         let html_ty = tanda_core::types::record("HtmlNode").expect("HtmlNode record");
         let ws_ty = Type::Open(tanda_core::open::Kind::of("WebSocket").expect("WebSocket kind"));
         let mut routes: Vec<hir::Route> = vec![];
@@ -674,6 +688,7 @@ impl<'a> Cx<'a> {
 
         for (i, f) in p.funcs.iter().enumerate() {
             let mut prefix = String::new();
+            self.useless(f);
             for attr in &f.attrs {
                 validate_one(self, attr, "fn");
                 if attr.name.text == "controller" && attr.args.len() == 1 && attr.args[0].0.starts_with('/') {
@@ -705,7 +720,7 @@ impl<'a> Cx<'a> {
                 }
                 let path = join_route_path(&prefix, &attr.args[0].0);
                 let sig = &self.sigs[i];
-                let (params, gives) = if is_ws {
+                let (params, gives, fails) = if is_ws {
                     match sig.params.as_slice() {
                         [(_, ty)] if self.types_match(ty, &ws_ty) => {}
                         _ => {
@@ -717,36 +732,48 @@ impl<'a> Cx<'a> {
                         self.error("C023", f.name.span, format!("@ws handler {} must return (), found {}", f.name.text, sig.result));
                         continue;
                     }
-                    (vec![], hir::RouteGives::Nothing)
+                    (vec![], hir::RouteGives::Nothing, hir::RouteFails::Never)
                 } else {
                     let Some(params) = self.route_params(i, f, name, &method, &path) else { continue };
-                    let Some(gives) = self.route_gives(i, f, name, wrap) else { continue };
-                    (params, gives)
+                    let Some((gives, fails)) = self.route_gives(i, f, name, wrap) else { continue };
+                    (params, gives, fails)
                 };
-                let Some(guards) = self.route_guards(p, f, is_ws) else { continue };
+                let Some(around) = self.around(p, &f.attrs, if is_ws { On::Socket } else { On::Route(gives) }) else { continue };
                 let Some(status) = self.route_status(f, is_ws, gives) else { continue };
+                if fails == hir::RouteFails::Typed && !self.is_taken(i, &path, &around, &places, f.name.span) {
+                    continue;
+                }
+                let error = match &self.sigs[i].result {
+                    Type::Result(_, error) if fails == hir::RouteFails::Typed => Some((**error).clone()),
+                    _ => None,
+                };
                 let norm = normalize_route_key(&path);
                 if let Some(prev) = seen_routes.insert((method.clone(), norm), attr.span) {
                     let (line, _) = self.files.place(prev);
                     self.error("C011", attr.span, format!("route {method} {path} is defined twice, first in line {line}"));
                     continue;
                 }
-                routes.push(hir::Route { method, path, func: i as u32, params, gives, wrap, status, title, guards, span: attr.span });
+                routes.push(hir::Route {
+                    method,
+                    path,
+                    func: i as u32,
+                    params,
+                    gives,
+                    wrap,
+                    status,
+                    title,
+                    fails,
+                    error,
+                    around,
+                    span: attr.span,
+                });
             }
         }
-        routes
+        (routes, places)
     }
 
     fn types_match(&self, a: &Type, b: &Type) -> bool {
-        match (a, b) {
-            (Type::Record(x), Type::Record(y)) => {
-                (x.name.is_none() || y.name.is_none() || x.name == y.name)
-                    && x.fields.len() == y.fields.len()
-                    && x.fields.iter().all(|(n, ty)| y.fields.iter().any(|(m, u)| n == m && self.types_match(ty, u)))
-            }
-            (Type::Map(k1, v1), Type::Map(k2, v2)) => self.types_match(k1, k2) && self.types_match(v1, v2),
-            _ => a == b,
-        }
+        tanda_core::types::alike(a, b)
     }
 }
 

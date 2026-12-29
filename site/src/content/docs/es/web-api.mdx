@@ -234,6 +234,7 @@ Method Not Allowed
 | `@controller("/api/orders")` | `fn` | Va delante de la ruta de esta función. `@get("/")` debajo de ella es `/api/orders` |
 | `@ws("/live")` | `fn` | Conversa por un WebSocket |
 | `@guard("signed_in")` | `fn` | Le pregunta primero a esta función si el pedido puede seguir |
+| `@middleware`, `@interceptor`, `@filter`, `@limit` | `fn`, o `struct` con `@controller` | Lo que está alrededor: [Alrededor de tus handlers](/es/middleware/) |
 | `@status(201)` | `fn` | El estado de una respuesta buena, en lugar de 200 |
 | `@api` | `fn`, `struct`, `enum` | Una marca para quien lee y para herramientas. No cambia nada |
 | `@page`, `@action`, `@component` | `fn` | HTML en lugar de JSON: [Páginas desde el servidor](/es/ssr/) |
@@ -255,6 +256,7 @@ El verificador averigua de dónde viene cada parámetro, por su tipo y su nombre
 |---|---|
 | Cualquier valor que entra en JSON | 200 con JSON, o el número de `@status` |
 | `Option` | None es 404 |
+| `Result` | `Ok` como el valor que tiene, y `Err` con [un error propio](/es/middleware/#errores-con-tipo) |
 | Nada | 204 |
 | `HttpResponse` | Lo que armaste con `http_json(status, value)`, `http_text`, `http_html` o `http_response(status, body, headers)` |
 
@@ -305,7 +307,7 @@ Content-Type: application/json
 {"error":"internal error"}
 ```
 
-El visitante no ve el mensaje, porque puede decir de más. Queda en la salida del servidor: `500 100 / 0: division by zero`. Para decir algo más, atrapá el error con `try` y respondé con un `HttpResponse` propio.
+El visitante no ve el mensaje, porque puede tener una ruta o un dato adentro. La terminal lo muestra. Para dar una respuesta propia, devolvé un `Result` o escribí un `@filter`: [Alrededor de tus handlers](/es/middleware/).
 
 ## Guardar lo que cambia
 
@@ -419,17 +421,17 @@ Las annotations se parecen a los decoradores de NestJS, y detrás hay mucho meno
 
 | En NestJS | En Tanda hoy |
 |---|---|
-| `@Controller()`, `@Get()`, `@Post()` | `@controller`, `@get`, `@post`. El prefijo se escribe en cada función, porque no hay clases |
+| `@Controller()`, `@Get()`, `@Post()` | `@controller`, `@get`, `@post`. El prefijo se escribe en cada función, porque no hay clases. Lo que comparten va en un `struct` con `@controller` |
 | `@Param()`, `@Query()`, `ParseIntPipe` | Parámetros con tipos: `id: Int`, `page: Int = 1` |
 | `@Body()` con un DTO y `ValidationPipe` | Un struct como parámetro. Revisa campos y tipos, y no tiene reglas como "al menos 3 letras" |
 | `@HttpCode()`, `NotFoundException` | `@status(201)`, None de un `Option`, o un `HttpResponse`. Un error que nadie atrapó es 500 |
 | `@UseGuards()` | `@guard("signed_in")` |
-| Interceptors, middleware, filtros | Faltan |
+| Interceptors, middleware, filtros | `@interceptor`, `@middleware`, `@filter`: [Alrededor de tus handlers](/es/middleware/) |
 | Providers e inyección | Faltan. Un handler llama funciones, y [`use`](/es/functions/) las trae de otros archivos |
 | Módulos | Archivos del proyecto |
 | Gateways de WebSocket | `@ws`, con salas: `ws.join`, `ws.leave` y `ws.broadcast` |
 | OpenAPI | Falta |
-| Módulo de testing | `test`, con valores, sin ningún pedido |
+| Módulo de testing | `test`, con valores, o con `web_ask` por todo el recorrido |
 
 ## Lo que conviene saber antes de usarlo
 

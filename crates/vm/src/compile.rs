@@ -217,10 +217,7 @@ impl<'e> Compiler<'e> {
         for route in &self.hir.routes {
             let func = self.func(route.func);
             self.out.protos[func as usize].owns = true;
-            let guards = route.guards.iter().map(|guard| self.func(*guard)).collect::<Vec<_>>();
-            for guard in &guards {
-                self.out.protos[*guard as usize].owns = true;
-            }
+            let around = self.around(&route.around);
             self.out.routes.push(CompiledRoute {
                 method: route.method.clone(),
                 path: route.path.clone(),
@@ -230,8 +227,19 @@ impl<'e> Compiler<'e> {
                 wrap: route.wrap,
                 status: route.status,
                 title: route.title.clone(),
-                guards,
+                fails: route.fails,
+                error: route.error.clone(),
+                around,
             });
+        }
+        for place in &self.hir.places {
+            let around = self.around(&place.around);
+            self.out.places.push(hir::Area { path: place.path.clone(), around });
+        }
+        if !self.hir.routes.is_empty() || !self.hir.places.is_empty() {
+            let next = self.small(1, 2, |d| Op::WebNext { d, req: 0, id: 1 });
+            let inner = self.small(0, 1, |d| Op::WebInner { d, id: 0 });
+            self.out.nexts = (next, inner);
         }
         while let Some((proto, job)) = self.queue.pop() {
             self.function(proto, job);
@@ -245,6 +253,30 @@ impl<'e> Compiler<'e> {
             self.broken("instructions that do not hold together");
         }
         self.error.map_or(Ok(self.out), Err)
+    }
+
+    /// The same, with the functions of the code. Their registers are filled from outside, so they are always cleared.
+    fn around(&mut self, around: &hir::Around) -> hir::Around {
+        let mut out = around.clone();
+        let filters = out.filters.iter_mut().map(|f| &mut f.func);
+        let inner = out.interceptors.iter_mut().map(|i| &mut i.func);
+        for func in out.middleware.iter_mut().chain(&mut out.guards).chain(inner).chain(filters) {
+            *func = self.func(*func);
+            self.out.protos[*func as usize].owns = true;
+        }
+        out
+    }
+
+    /// A function of one instruction that gives what this one puts into register 0.
+    fn small(&mut self, params: u32, regs: usize, op: impl Fn(R) -> Op) -> u32 {
+        let proto = self.proto(params, true);
+        let start = self.out.ops.len();
+        self.out.ops.extend([op(0), Op::Ret(0)]);
+        self.out.spans.extend([Span::default(); 2]);
+        let made = &mut self.out.protos[proto as usize];
+        (made.start, made.regs) = (start, regs);
+        made.does = Does { host: true, unknown: true, tries: true, ..Does::default() };
+        proto
     }
 
     // Functions
@@ -2031,6 +2063,22 @@ impl<'e> Compiler<'e> {
                 self.does.host = true;
                 self.emit(Op::WebServe { d, addr: o.reg });
                 self.done(o, &addr.ty);
+            }
+            ("web_ask", args @ [_, _, _, _]) => {
+                let start = self.next as R;
+                for _ in args {
+                    self.temp();
+                }
+                for (i, arg) in args.iter().enumerate() {
+                    self.go(arg, Dst::Reg(start + i as R));
+                    self.hold(start + i as R, &arg.ty);
+                }
+                // The handlers may do anything, and what a failed one changed is taken back.
+                (self.does.host, self.does.unknown, self.does.tries) = (true, true, true);
+                self.emit(Op::WebAsk { d, start });
+                for (i, arg) in args.iter().enumerate() {
+                    self.done(Operand { reg: start + i as R, temp: true }, &arg.ty);
+                }
             }
             ("web_allow_origin", [origin]) => {
                 let o = self.operand(origin, &[]);

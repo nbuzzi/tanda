@@ -197,7 +197,7 @@ pub fn header_val<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a
     headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
 }
 
-fn ws_write_client_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8], mask: [u8; 4]) {
+pub fn ws_write_client_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8], mask: [u8; 4]) {
     let mut frame = Vec::with_capacity(payload.len() + 14);
     frame.push(0x80 | opcode);
     match payload.len() {
@@ -218,7 +218,7 @@ fn ws_write_client_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8], mas
     stream.write_all(&frame).unwrap();
 }
 
-fn ws_read_server_frame(stream: &mut TcpStream) -> (u8, Vec<u8>) {
+pub fn ws_read_server_frame(stream: &mut TcpStream) -> (u8, Vec<u8>) {
     let mut head = [0u8; 2];
     stream.read_exact(&mut head).unwrap();
     assert_eq!(head[1] & 0x80, 0, "server frame must not be masked");
@@ -506,7 +506,7 @@ fn live_ws_chat_rooms_two_clients_concurrent_and_isolated() {
 }
 
 /// Starts a server from this text and gives its port.
-fn serve(dir: &Path, code: &str) -> (std::process::Child, u16) {
+pub fn serve(dir: &Path, code: &str) -> (std::process::Child, u16) {
     put(dir, "srv.tanda", code);
     let mut child = command(dir, &["--allow-listen=127.0.0.1:0", "--seconds", "0", "srv.tanda"])
         .stdout(Stdio::piped())
@@ -519,7 +519,7 @@ fn serve(dir: &Path, code: &str) -> (std::process::Child, u16) {
 }
 
 /// Sends a body of any kind, with these headers.
-fn sent(port: u16, method: &str, path: &str, headers: &str, body: &str) -> (u16, Vec<(String, String)>, String) {
+pub fn sent(port: u16, method: &str, path: &str, headers: &str, body: &str) -> (u16, Vec<(String, String)>, String) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let length = body.len();

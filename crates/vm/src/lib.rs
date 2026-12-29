@@ -8,6 +8,7 @@ mod info;
 mod parallel;
 mod shield;
 mod values;
+mod way;
 mod web;
 
 use std::mem::take;

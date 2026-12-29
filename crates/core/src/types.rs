@@ -106,6 +106,19 @@ impl fmt::Display for Type {
     }
 }
 
+/// Is this the same type, also when one of two equal records was written without its name?
+pub fn alike(a: &Type, b: &Type) -> bool {
+    match (a, b) {
+        (Type::Record(x), Type::Record(y)) => {
+            (x.name.is_none() || y.name.is_none() || x.name == y.name)
+                && x.fields.len() == y.fields.len()
+                && x.fields.iter().zip(&y.fields).all(|((n, a), (m, b))| n == m && alike(a, b))
+        }
+        (Type::Map(k1, v1), Type::Map(k2, v2)) => alike(k1, k2) && alike(v1, v2),
+        _ => a == b,
+    }
+}
+
 /// The records that builtins give back, as (name, fields).
 pub const RECORDS: &[(&str, &str)] = &[
     ("File", "path: Str, name: Str, ext: Str, size: Int, modified: Int, dir: Bool"),
@@ -115,6 +128,7 @@ pub const RECORDS: &[(&str, &str)] = &[
     ("Gamepad", "left: (Float, Float), right: (Float, Float), triggers: (Float, Float), held: [Str], pressed: [Str]"),
     ("HttpRequest", "method: Str, path: Str, body: Str, query: {Str: Str}, headers: {Str: Str}, params: {Str: Str}"),
     ("HttpResponse", "status: Int, body: Str, headers: {Str: Str}"),
+    ("HttpError", "status: Int, code: Str, message: Str"),
     ("HtmlNode", "node: Json"),
 ];
 

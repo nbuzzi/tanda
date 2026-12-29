@@ -1,0 +1,250 @@
+=== the order of what stands around a handler
+import web;
+@controller("/") @middleware("outer") @guard("asks") @interceptor("answers") @interceptor("data") struct App {}
+@controller("/a") @middleware("inner") @interceptor("more") struct A {}
+fn outer(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse { print("outer >"); let r = next(req); print(f"< outer {r.status}"); r }
+fn inner(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse { print("inner >"); let r = next(req); print("< inner"); r }
+fn own(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse { print("own >"); let r = next(req); print("< own"); r }
+fn asks(req: HttpRequest) -> Option<HttpResponse> { print("guard"); None }
+fn data(req: HttpRequest, next: fn() -> Json) -> Json { print("data >"); let j = next(); print("< data"); {data: j} }
+fn more(req: HttpRequest, next: fn() -> Json) -> Json { print("more >"); let j = next(); print("< more"); {more: j} }
+fn answers(req: HttpRequest, next: fn() -> HttpResponse) -> HttpResponse { print("answers >"); let r = next(); print("< answers"); r }
+@get("/a/:n") @middleware("own") fn f(n: Int) -> Int { print("handler"); n }
+web_ask("GET", "/a/7", "", {:}).body
+--- 0
+outer >
+inner >
+own >
+guard
+answers >
+data >
+more >
+handler
+< more
+< data
+< answers
+< own
+< inner
+< outer 200
+{"data":{"more":7}}
+
+=== middleware sees what no route takes, and a guard only what one takes
+@controller("/") @middleware("log") @guard("no") struct App {}
+fn log(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse { let r = next(req); print(f"{req.method} {req.path} {r.status}"); r }
+fn no(req: HttpRequest) -> Option<HttpResponse> { Some(http_text(403, "no")) }
+@get("/a") fn a() -> Int { 1 }
+for (m, p) in [("GET", "/a"), ("GET", "/b"), ("POST", "/a"), ("OPTIONS", "/a"), ("HEAD", "/a")] { web_ask(m, p, "", {:}); }
+--- 0
+GET /a 403
+GET /b 404
+POST /a 405
+OPTIONS /a 204
+HEAD /a 403
+
+=== a middleware that answers, and one that changes the request
+@controller("/") @middleware("version") struct App {}
+fn version(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse {
+  if req.path == "/version" { return http_text(200, "3"); }
+  let mut other = req;
+  other.query["page"] = "9";
+  other.headers["x-user"] = "ana";
+  other.body = "[1, 2]";
+  next(other)
+}
+@post("/a") fn a(page: Int, body: [Int], req: HttpRequest) -> Str { f"{page} {body} {req.headers["x-user"]}" }
+print(web_ask("GET", "/version", "", {:}).body);
+web_ask("POST", "/a?page=1", "[]", {:}).body
+--- 0
+3
+"9 [1,2] ana"
+
+=== the route is chosen before
+@controller("/") @middleware("move") struct App {}
+fn move(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse { let mut other = req; other.path = "/b"; next(other) }
+@get("/a") fn a() -> Int { 1 }
+web_ask("GET", "/a", "", {:}).body
+--- 0
+500 GET /a R004 next() got a request with another method or path, but the route of this one is chosen already
+{"error":"internal error"}
+
+=== a next that is asked twice, and errors that are answers
+@get("/a") @middleware("again") fn a() -> Int { print("handler"); 1 / 0 }
+fn again(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse {
+  let first = next(req);
+  if first.status == 500 { next(req) } else { first }
+}
+web_ask("GET", "/a", "", {:}).body
+--- 0
+handler
+500 GET /a R001 1 / 0: division by zero
+handler
+500 GET /a R001 1 / 0: division by zero
+{"error":"internal error"}
+
+=== a visitor does not see what went wrong, and a filter does
+struct Low { left: Int }
+@controller("/seen") @filter("problem") struct Seen {}
+fn problem(e: HttpError, req: HttpRequest) -> HttpResponse { http_json(e.status, {status: e.status, code: e.code, message: e.message}) }
+fn low(e: Low, req: HttpRequest) -> HttpResponse { http_text(409, f"only {e.left} left") }
+@get("/hidden/bug") fn bug() -> Str { read("no/such/file") }
+@get("/seen/bug") fn bug2() -> Str { read("no/such/file") }
+@get("/seen/none") fn none() -> Option<Int> { None }
+@get("/seen/low") @filter("low") fn few() -> Result<Int, Low> { Err(Low { left: 2 }) }
+@get("/taken") fn taken() -> Result<Int, HttpError> { Err(HttpError { status: 409, code: "taken", message: "that name is taken" }) }
+@get("/moved") fn moved() -> Result<Int, HttpResponse> { Err(http_response(302, "", {"Location": "/a"})) }
+@get("/fine") fn fine() -> Result<(), HttpError> { Ok(()) }
+@get("/wrong") fn wrong() -> Result<Int, HttpError> { Err(HttpError { status: 200, code: "", message: "x" }) }
+for path in ["/hidden/bug", "/seen/bug", "/seen/none", "/seen/low", "/seen/x", "/taken", "/moved", "/fine", "/wrong"] {
+  let r = web_ask("GET", path, "", {:});
+  print(f"  {r.status} {r.body} {r.headers.get("location").or("")}");
+}
+--- 0
+500 GET /hidden/bug R010 there is no "no/such/file"
+  500 {"error":"internal error"} 
+500 GET /seen/bug R010 there is no "no/such/file"
+  500 {"status":500,"code":"R010","message":"there is no \"no/such/file\""} 
+  404 {"status":404,"code":"","message":"not found"} 
+  409 only 2 left 
+  404 {"status":404,"code":"","message":"not found"} 
+  409 {"error":"that name is taken","code":"taken"} 
+  302  /a
+  204  
+500 GET /wrong R004 the status 200 of an HttpError is not from 400 to 599
+  500 {"error":"internal error"} 
+
+=== a filter that fails itself
+@controller("/") @filter("problem") struct App {}
+fn problem(e: HttpError, req: HttpRequest) -> HttpResponse { fail("the filter is broken too") }
+@get("/a") fn a() -> Int { fail("the handler is broken") }
+web_ask("GET", "/a", "", {:}).body
+--- 0
+500 GET /a R008 the handler is broken
+500 GET /a R008 in a filter: the filter is broken too
+{"error":"internal error"}
+
+=== an error takes back files, and a value does not
+needs write
+@controller("/") @middleware("count") struct App {}
+fn count(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse { append("asked.txt", "x"); next(req) }
+@get("/bug") fn bug() -> Int { write("bug.txt", "x"); 1 / 0 }
+@get("/no") fn no() -> Result<Int, HttpError> { write("no.txt", "x"); Err(HttpError { status: 401, code: "", message: "no" }) }
+web_ask("GET", "/bug", "", {:});
+web_ask("GET", "/no", "", {:});
+(exists("bug.txt"), exists("no.txt"), read("asked.txt"))
+--- 0
+500 GET /bug R001 1 / 0: division by zero
+[false,true,"xx"]
++ asked.txt +1
++ no.txt +1
+
+=== an interceptor of data catches with try
+@get("/a") @interceptor("safe") fn a() -> Option<Int> { None }
+fn safe(req: HttpRequest, next: fn() -> Json) -> Json { match try { next() } { Ok(v) => v, Err(e) => {instead: e} } }
+let r = web_ask("GET", "/a", "", {:}); (r.status, r.body)
+--- 0
+[200,"{\"instead\":\"not found\"}"]
+
+=== the limits of a place and of a route
+@controller("/") @limit("body", "10 B") @limit("time", "100 ms") struct App {}
+@post("/a") fn a(x: Json) -> Json { x }
+@post("/big") @limit("body", "1 KB") fn big(x: Json) -> Json { x }
+@get("/slow") fn slow() -> Int { let mut n = 0; while n >= 0 { n = (n + 1) % 1000; } n }
+print(web_ask("POST", "/a", "[1, 2, 3, 4]", {:}).status);
+print(web_ask("POST", "/big", "[1, 2, 3, 4]", {:}).status);
+let r = web_ask("GET", "/slow", "", {:});
+print(r.status);
+r.body
+--- 0
+413
+200
+503 GET /slow R009 it took more than 0.1 s
+503
+{"error":"it took too long"}
+
+=== next is for the function that got it
+@get("/a") @middleware("late") fn a() -> Int { 1 }
+fn late(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse { [1, 2].par_map(|n| next(req).status); next(req) }
+web_ask("GET", "/a", "", {:}).status
+--- 0
+500 GET /a R010 next() only works while the function that got it runs, and not in a par_map
+500
+
+=== a place is a whole part of the path
+@controller("/admin") @guard("no") struct Admin {}
+fn no(req: HttpRequest) -> Option<HttpResponse> { Some(http_text(403, "no")) }
+@get("/{rest...}") fn all(rest: Str) -> Str { rest }
+for path in ["/admin", "/admin/", "/admin/x", "/admin%2Fx", "/x/../admin/y", "/%61dmin", "/administration", "/x/admin", "/Admin"] { print(f"{path} {web_ask("GET", path, "", {:}).status}"); }
+--- 0
+/admin 403
+/admin/ 403
+/admin/x 403
+/admin%2Fx 403
+/x/../admin/y 403
+/%61dmin 403
+/administration 200
+/x/admin 200
+/Admin 200
+
+=== what web_ask refuses
+let ask = |m, p, h: {Str: Str}| match try { web_ask(m, p, "", h).status } { Ok(s) => str(s), Err(e) => e };
+print(ask("get", "/", {:}));
+print(ask("GET", "a", {:}));
+print(ask("GET", "/a b", {:}));
+print(ask("GET", "/", {"X-A": "1\r\nX-B: 2"}));
+print(ask("GET", "/", {"Content-Length": "2"}));
+ask("GET", "/%zz", {:})
+--- 0
+web_ask: "get" is no method: there are GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS
+web_ask: "a" is no address: it begins with /, and what is not plain ASCII is written with %
+web_ask: "/a b" is no address: it begins with /, and what is not plain ASCII is written with %
+web_ask: the value of the header X-A has a line end or another control character
+web_ask: the header Content-Length is written by the server itself
+400
+
+=== web_ask without an end
+@get("/a") fn a() -> Int { web_ask("GET", "/a", "", {:}).body.int() }
+web_ask("GET", "/a", "", {:}).status
+--- 0
+500 GET /a R009 more than 4 web_ask inside of each other
+500 GET /a R004 "{\"error\":\"internal error\"}" is not a whole number
+500 GET /a R004 "{\"error\":\"internal error\"}" is not a whole number
+500 GET /a R004 "{\"error\":\"internal error\"}" is not a whole number
+500
+
+=== each cookie has a line of its own, also after a middleware
+@get("/a") @middleware("more") fn a() -> HttpResponse { http_set_cookie(http_set_cookie(http_text(200, ""), "a", "1", 60), "b", "2", 60) }
+fn more(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse { http_set_cookie(http_set_cookie(next(req), "b", "3", 60), "c", "4", 60) }
+@get("/b") fn b() -> HttpResponse { http_response(200, "", {"Set-Cookie": "a=1\nb=2"}) }
+for (name, value) in web_ask("GET", "/a", "", {:}).headers { if name.starts_with("set-cookie") { print(f"{name} {value.split(";")[0]}"); } }
+web_ask("GET", "/b", "", {:}).status
+--- 0
+set-cookie#a a=1
+set-cookie#b b=3
+set-cookie#c c=4
+500 GET /b R004 the value of the header Set-Cookie has a line end or another control character
+500
+
+=== a page of another site is refused before a guard is asked, and a filter answers it
+@controller("/") @guard("known") @filter("problem") struct App {}
+fn known(req: HttpRequest) -> Option<HttpResponse> { print("asked"); None }
+fn problem(e: HttpError, req: HttpRequest) -> HttpResponse { http_json(e.status, {why: e.message}) }
+@post("/a") fn a() -> Int { 1 }
+@get("/a") fn b() -> Int { 1 }
+let from = |method, site| { let r = web_ask(method, "/a", "", {"Sec-Fetch-Site": site}); print(f"{r.status} {r.body}"); };
+from("POST", "cross-site");
+from("POST", "same-origin");
+from("GET", "cross-site");
+--- 0
+403 a page of another site was refused
+403 {"why":"this comes from another site"}
+asked
+200 1
+asked
+200 1
+
+=== a visitor cannot write a second line into the log
+@get("/{rest...}") fn a(rest: Str) -> Int { fail(rest) }
+web_ask("GET", "/x%0A500%20GET%20/fake%1B%5B31m", "", {:}).status
+--- 0
+500 GET /x\n500 GET /fake\u{1b}[31m R008 x\n500 GET /fake\u{1b}[31m
+500

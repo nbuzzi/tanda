@@ -644,7 +644,7 @@ fn handlers_with_types_guards_and_a_status() {
             ("page", Query, true)
         ]
     );
-    assert_eq!((route.gives, route.status, route.guards.len()), (RouteGives::Data, Some(202), 1));
+    assert_eq!((route.gives, route.status, route.around.guards.len()), (RouteGives::Data, Some(202), 1));
     assert_eq!(program.routes[1].gives, RouteGives::Nothing);
 
     let refused = |head: &str, tail: &str, words: &[&str]| {
@@ -659,7 +659,6 @@ fn handlers_with_types_guards_and_a_status() {
     refused("@get(\"/a\")", "() -> HtmlNode { text(\"a\") }", &["C023", "a page is given by @page"]);
     refused("@get(\"/a\")\n@guard(\"chek\")", "() -> Int { 1 }", &["C010", "did you mean \"check\"?"]);
     refused("@get(\"/a\")\n@guard(\"f\")", "() -> Int { 1 }", &["C023", "must be a fn(HttpRequest) -> Option<HttpResponse>"]);
-    refused("@ws(\"/a\")\n@guard(\"check\")", "(w: WebSocket) { }", &["C023", "does not go with @ws"]);
     refused("@get(\"/a\")\n@status(99)", "() -> Int { 1 }", &["C022", "from 200 to 599"]);
     refused("@get(\"/a\")\n@status(201)", "() -> HttpResponse { http_text(200, \"\") }", &["C023", "has one already"]);
     // What a guard does is asked for as well.
@@ -668,6 +667,94 @@ fn handlers_with_types_guards_and_a_status() {
          @get(\"/a\")\n@guard(\"log\")\nfn f() -> Int { 1 }\nweb_serve(\"0\")",
         &["C060", "write"],
     );
+}
+
+/// The functions that the tests below name
+const HOOKS: &str = "\
+fn log(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse { next(req) }
+fn check(req: HttpRequest) -> Option<HttpResponse> { None }
+fn wrap(req: HttpRequest, next: fn() -> Json) -> Json { next() }
+fn tag(req: HttpRequest, next: fn() -> HttpResponse) -> HttpResponse { next() }
+fn problem(e: HttpError, req: HttpRequest) -> HttpResponse { http_json(e.status, e.message) }
+fn late(e: Late, req: HttpRequest) -> HttpResponse { http_text(409, e.why) }
+struct Late { why: Str }
+";
+
+#[test]
+fn what_stands_around_a_route() {
+    let program = common::ok(&format!(
+        "{HOOKS}@controller(\"/api\")\n@filter(\"late\")\n@limit(\"body\", \"2 KB\")\nstruct Api {{}}\n\
+         @controller(\"/\")\n@middleware(\"log\")\n@filter(\"problem\")\nstruct App {{}}\n\
+         @get(\"/api/a\")\n@middleware(\"log\")\n@guard(\"check\")\n@interceptor(\"wrap\")\n@interceptor(\"tag\")\n@limit(\"time\", \"500 ms\")\n\
+         fn a() -> Result<Int, Late> {{ Ok(1) }}\n@ws(\"/live\")\n@guard(\"check\")\nfn live(ws: WebSocket) {{ }}\n1"
+    ));
+    let paths: Vec<_> = program.places.iter().map(|p| p.path.as_str()).collect();
+    assert_eq!(paths, ["/", "/api"]);
+    assert_eq!(program.places[1].around.body, Some(2048));
+    let around = &program.routes[0].around;
+    assert_eq!((around.middleware.len(), around.guards.len(), around.time), (1, 1, Some(500)));
+    assert_eq!(around.interceptors.iter().map(|i| i.data).collect::<Vec<_>>(), [true, false]);
+    assert_eq!(program.routes[1].around.guards.len(), 1);
+
+    let refused = |head: &str, tail: &str, words: &[&str]| has(&format!("{HOOKS}{head}\n{tail}\n1"), words);
+    let get = |attr: &str, words: &[&str]| refused(&format!("@get(\"/a\")\n{attr}"), "fn f() -> Int { 1 }", words);
+    get("@middleware(\"lgo\")", &["C010", "no function \"lgo\" for @middleware, did you mean \"log\"?"]);
+    get(
+        "@middleware(\"check\")",
+        &["C023", "the middleware check must be a fn(HttpRequest, fn(HttpRequest) -> HttpResponse) -> HttpResponse"],
+    );
+    get("@interceptor(\"log\")", &["C023", "the interceptor log must be a fn(HttpRequest, fn() -> Json) -> Json"]);
+    get("@filter(\"check\")", &["C023", "the filter check must be a fn(HttpError, HttpRequest) -> HttpResponse"]);
+    get("@filter(\"late\")\n@filter(\"late\")", &["C011", "a filter before late takes the same type"]);
+    get("@limit(\"body\")", &["C022", "@limit takes what and how much"]);
+    get("@limit(\"size\", \"1 KB\")", &["C010", "there are \"body\" and \"time\""]);
+    for text in ["2", "s", "-2 s", "2 h", "0 s", "1.5 s", "99999999999999999999 s"] {
+        get(&format!("@limit(\"time\", \"{text}\")"), &["C022", "\"2 s\", with ms, s or min"]);
+    }
+    get("@limit(\"body\", \"65 MB\")", &["C022", "more than the most", "64 MB"]);
+    get("@limit(\"time\", \"1 s\")\n@limit(\"time\", \"2 s\")", &["C011", "is there twice"]);
+
+    // An interceptor of data has nothing to do where there is none.
+    refused("@page(\"/a\")\n@interceptor(\"wrap\")", "fn f() -> HtmlNode { text(\"a\") }", &["C023", "this handler gives none"]);
+    refused("@ws(\"/a\")\n@middleware(\"log\")", "fn f(ws: WebSocket) { }", &["C023", "@middleware does not go with @ws"]);
+    refused("@middleware(\"log\")\nenum E { A }", "", &["C023", "only goes on `fn` or on a `struct`"]);
+
+    // What looks as if it protects something, and does not.
+    refused("@guard(\"check\")", "fn f() -> Int { 1 }", &["C023", "@guard does nothing on f, which is no route"]);
+    refused("@guard(\"check\")", "struct S {}", &["C023", "@guard on a struct needs @controller"]);
+    let twice = "@controller(\"/a/:id\")\n@guard(\"check\")\nstruct A {}\n@controller(\"/a/{x}/\")\n@guard(\"check\")\nstruct B {}";
+    refused(twice, "", &["C011", "/a/{x}/ has a struct with @controller already, in line 8"]);
+    refused("@controller(\"/a/{rest...}\")\n@guard(\"check\")", "struct A {}", &["C023", "so it has no ..."]);
+}
+
+#[test]
+fn an_error_of_a_handler_has_a_filter() {
+    let of = |place: &str, path: &str| {
+        format!("{HOOKS}@controller(\"{place}\")\n@filter(\"late\")\nstruct P {{}}\n@get(\"{path}\")\nfn f() -> Result<Int, Late> {{ Ok(1) }}\n1")
+    };
+    for (place, path) in [("/", "/a"), ("/a", "/a"), ("/a", "/a/b"), ("/a/", "/a/b"), ("/:x", "/a/b"), ("/:x", "/:y/b")] {
+        common::ok(&of(place, path));
+    }
+    // A place that covers only some of its requests is not enough.
+    for (place, path) in [("/a", "/ab"), ("/a/b", "/a"), ("/a", "/:x"), ("/a", "/{rest...}")] {
+        has(&of(place, path), &["C023", "no filter takes the Late of this Result", "fn(Late, HttpRequest) -> HttpResponse"]);
+    }
+    // These need none.
+    for error in ["HttpError", "HttpResponse"] {
+        common::ok(&format!("@get(\"/a\")\nfn f() -> Result<Int, {error}> {{ Ok(1) }}\n1"));
+    }
+    has("@get(\"/a\")\nfn f() -> Result<Int, Str> { Ok(1) }\n1", &["C023", "no filter takes the Str"]);
+}
+
+#[test]
+fn what_stands_around_a_route_is_asked_for_too() {
+    let code = "needs listen(\"0\")\n@controller(\"/\")\n@middleware(\"log\")\nstruct App {}\n\
+         fn log(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse { append(\"log\", req.path); next(req) }\n\
+         web_serve(\"0\")";
+    has(code, &["C060", "write"]);
+    // The routes may do anything, so this is no contract.
+    has("fn f() -> Int requires web_ask(\"GET\", \"/\", \"\", {:}).status == 200 { 1 }\nf()", &["C061"]);
+    common::ok("web_ask(\"GET\", \"/\", \"\", {:}).status");
 }
 
 /// SQL that stands in the program is compared with what it is given.
