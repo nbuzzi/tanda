@@ -8,6 +8,21 @@ fn one(source: &str, expected: &str) {
 }
 
 #[test]
+fn a_word_of_the_language_is_no_name() {
+    let taken = |word: &str| format!("`{word}` is a word of the language: take another name");
+    for (source, at, word) in [
+        ("fn match(x: Int) -> Int { x }", "1:4", "match"),
+        ("let loop = 1;", "1:5", "loop"),
+        ("fn f(for: Int) -> Int { 1 }", "1:6", "for"),
+        ("struct if { x: Int }", "1:8", "if"),
+        ("const while = 1", "1:7", "while"),
+        ("enum E { return }", "1:10", "return"),
+    ] {
+        one(source, &format!("P001 {at} {}", taken(word)));
+    }
+}
+
+#[test]
 fn says_what_was_expected() {
     one("let x = ;", "P001 1:9 expected a value, found `;`");
     one("let x 5;", "P001 1:7 expected `=` and a value, found `5`");

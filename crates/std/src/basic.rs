@@ -123,7 +123,8 @@ fn whole(x: f64) -> Result<Value, Error> {
     if (-TWO_63..TWO_63).contains(&x) {
         return Ok(Value::Int(x as i64));
     }
-    Err(out_of_range(&x.to_string()))
+    // `{:?}` writes a large number with its exponent: `1e300` and not three hundred zeros.
+    Err(out_of_range(&if x.is_finite() { format!("{x:?}") } else { x.to_string() }))
 }
 
 fn power(base: i64, exponent: i64) -> Result<i64, Error> {

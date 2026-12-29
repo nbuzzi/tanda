@@ -5,6 +5,9 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- **Breaking:** a map that is written with the same key twice, as `{"a": 1, "a": 2}`, is C011. Before, one of the values was left out without a word. Write the key once.
+- Names from other languages are answered with what to write: `parse_int`, `substring`, `push_back`, `range(n)`, `console.log`, `Math.floor`, `exit` and many more. Repairs that were offered and then refused are gone, such as `.pairs()` for `m.contains(k)`, `"get"` for `.set`, `"edit"` for `exit` and `1.sleep()`. A method of another kind of value no longer finds a function that takes something else, so `xs.window(2)` does not speak of windows.
+- A word of the language where a name belongs, as in `fn match`, is said to be one.
 - Views: files of HTML with values and logic, `use "views/shop.tanda.html";`. `@view shop(items: [Item])` makes a function that gives an `HtmlNode`, with `{values}`, `@if`, `@for`, `@match`, components as `<Card title="...">`, layouts and sections. The checker knows every type in them and says the line in the HTML. Values are
   escaped by their place: text, attributes, addresses, styles and JSON. New code P011. The example is `examples/tickets/`.
 - **Breaking:** an `HtmlNode` can no longer be read from JSON or a form (C023), because its markup is sent as it stands. Read a Str, and show it with `text(...)`.

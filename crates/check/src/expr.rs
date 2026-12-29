@@ -1,14 +1,17 @@
 //! Expressions, statements and places.
 use crate::calls::{is_mathematics, mistaken, Arg};
 use crate::effects;
+use crate::habits;
 use crate::settle::Job;
 use crate::typing::{bad, cst, ex, is_postfix, list, option, same_names, two_names, unit, Kind, Loop, HOLE};
 use crate::wants::Want;
 use crate::Cx;
+use std::collections::HashSet;
 use std::sync::Arc;
 use tanda_core::ast::{self, BinOp, Block, ExprKind as A, Name, PatKind, Stmt, UnOp};
 use tanda_core::hir::{Arm, Expr, ExprKind, Lambda, Part, Pat, Place, Step};
 use tanda_core::types::Shape;
+use tanda_core::value::Key;
 use tanda_core::{closest, Diag, Fix, Span, Type, Value};
 
 /// Values that become one: the items of a list, the arms of a match.
@@ -150,6 +153,7 @@ impl Cx<'_> {
                     self.error("C023", span, msg);
                 }
                 self.want(Want::Key, &k, span);
+                self.twice(&keys);
                 let ty = Type::Map(Box::new(k), Box::new(v));
                 ex(ExprKind::Map(keys.into_iter().zip(values).collect()), ty, span)
             }
@@ -646,7 +650,13 @@ impl Cx<'_> {
                             (self.check(value, &ty), ty)
                         }
                         None => {
+                            let lambda = matches!(value.kind, A::Lambda { .. });
+                            self.binding = match &pat.kind {
+                                PatKind::Bind(name) if lambda => Some(name.clone()),
+                                _ => None,
+                            };
                             let value = self.expr(value, None);
+                            self.binding = None;
                             let ty = value.ty.clone();
                             (value, ty)
                         }
@@ -745,7 +755,24 @@ impl Cx<'_> {
         bad(span)
     }
 
+    /// The same key written twice would leave one of the values out without a word.
+    fn twice(&mut self, keys: &[Expr]) {
+        let mut seen = HashSet::new();
+        for key in keys {
+            if let ExprKind::Const(value) = &key.kind {
+                if !seen.insert(Key(value.clone())) {
+                    let text = self.text(key.span).to_string();
+                    self.error("C011", key.span, format!("the key {text} is there twice"));
+                }
+            }
+        }
+    }
+
     fn no_name(&mut self, name: &str, span: Span) {
+        if let Some(hint) = habits::name(name) {
+            self.unknown("C010", &format!("no name \"{name}\""), name, span, &[], hint);
+            return;
+        }
         let mut names: Vec<String> = self.f.frames.iter().flat_map(|f| f.locals.iter().map(|l| l.name.clone())).collect();
         names.extend(self.const_names());
         names.extend(self.funcs.keys().chain(self.externs.keys()).map(|n| n.to_string()));
@@ -821,7 +848,6 @@ impl Cx<'_> {
                 return None;
             }
             Type::Json => return Some((Walk::Json(Arc::from(&*name.text)), Type::Json)),
-            Type::Map(k, _) if **k == Type::Str => format!("write [\"{}\"] for a key of a map", name.text),
             Type::Option(t) | Type::Result(t, _) if matches!(self.shallow(t), Type::Record(_) | Type::Json) => {
                 format!("take the {} out first with ? or .or(...)", self.full(t))
             }
@@ -830,6 +856,7 @@ impl Cx<'_> {
             }
             Type::Tuple(_) => "the parts of a tuple are .0, .1 and so on".to_string(),
             _ if self.has_method(ty, &name.text) => format!("it is a method: write {}()", name.text),
+            Type::Map(k, _) if **k == Type::Str => format!("write [\"{}\"] for a key of a map", name.text),
             _ => String::new(),
         };
         let ty = self.full(ty);

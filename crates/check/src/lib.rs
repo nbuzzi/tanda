@@ -3,6 +3,7 @@ mod calls;
 mod consts;
 mod effects;
 mod expr;
+mod habits;
 mod pattern;
 mod routes;
 mod settle;
@@ -90,6 +91,8 @@ pub(crate) struct Cx<'a> {
     pub discard: bool,
     /// The label of the loop that is checked next
     pub label: Option<String>,
+    /// The name that a `let` gives the lambda that is checked now
+    pub binding: Option<String>,
 }
 
 impl<'a> Cx<'a> {
@@ -108,6 +111,7 @@ impl<'a> Cx<'a> {
             f: Fun::default(),
             discard: false,
             label: None,
+            binding: None,
         }
     }
 
