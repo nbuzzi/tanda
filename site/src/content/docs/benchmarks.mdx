@@ -1,6 +1,6 @@
 ---
 title: Benchmarks
-description: How fast programs in Tanda run and how much memory they take, beside other languages. Where it wins, where it loses and why. And what is not measured yet.
+description: How fast programs in Tanda run and how much memory they take, beside other languages. Where it wins, where it loses and why. And whether an agent needs fewer tokens with it.
 ---
 import HttpBenchmark from "../../components/HttpBenchmark.astro";
 import State from "../../components/State.astro";
@@ -13,7 +13,7 @@ After this page you know how fast programs in Tanda run, where they are slower t
 - [HTTP JSON](#http-json): Tanda, Express, and FastAPI on the same route.
 - [Pages from the server](/ssr/#how-long-it-takes): **measured**, beside React, Vue, Angular and others.
 - [Speed](#speed): **measured**, on one Linux machine and one with Windows. Tanda has an interpreter today, and an experiment with [native code](#native-code-on-windows).
-- [Tokens](#tokens): **not measured yet.** Whether an agent needs fewer of them is a claim, and the test for it is written.
+- [Tokens](#tokens): **measured, and the claim does not hold.** An agent that is not told to use the language rarely does.
 
 ## HTTP JSON
 
