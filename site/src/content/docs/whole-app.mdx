@@ -1,0 +1,101 @@
+---
+title: A whole application
+description: "A walk through an application in Tanda from the database to the page: accounts, forms, search, permissions, parts that come later, and tests that ask the whole server."
+---
+
+After this page you know how the pieces of the other pages fit together in one application: where the database goes, who may do what, and how it is all tested without a browser.
+
+The application keeps tickets. People make an account, write tickets and notes, and change what is theirs. It is in <Repo path="tree/main/examples/tickets">`examples/tickets`</Repo>, and every piece of code on this page is cut out of it.
+
+:::note[Not in the download yet]
+What this page shows is in the main branch of the repository, and not in version 0.3.0 that you can download. Until the next version, [build Tanda from its source](/install/).
+:::
+
+```sh
+tanda --watch --allow-listen=8080 examples/tickets/app.tanda -- 127.0.0.1:8080
+```
+
+## The files
+
+| File | What is in it |
+|---|---|
+| `models.tanda` | The types, and the rules for what people send |
+| `store.tanda` | The database. No other file has SQL |
+| `views/*.tanda.html` | The pages |
+| `app.tanda` | The addresses, who may do what, and the tests |
+
+`app.tanda` says `needs listen, write("tickets.db")`, so the program can write that file and no other.
+
+## The database
+
+The table is made when it is not there. `@words` is what the visitor typed: a value beside the SQL, never a part of it.
+
+<Source file="examples/tickets/store.tanda" part="find_tickets" />
+
+The text of the SQL is put together from words of the program only. The checker refuses a text with a value in it that goes directly into `query`: [C023](/error-codes/#c023).
+
+## The page
+
+A handler takes what it needs from the address, asks the database and gives a [view](/views/):
+
+<Source file="examples/tickets/app.tanda" part="home" />
+
+<Source file="examples/tickets/views/tickets.tanda.html" part="ticket_list" />
+
+The list does not wait for the sums of the hours: `@later` sends them behind the page, and `@cache` keeps them for a minute. A new ticket calls `html_forget("hours")`, so nobody sees an old sum.
+
+## A form
+
+`Result<NewTicket, Form>` is the ticket, or what was typed with its mistakes. The rules that types cannot say are in `looked_at`:
+
+<Source file="examples/tickets/models.tanda" part="looked_at" />
+
+<Source file="examples/tickets/app.tanda" part="add_ticket" />
+
+It works without JavaScript too. With it, only what is different on the page changes. See [Forms](/forms/).
+
+## Who may do what
+
+`@guard("signed_in")` stops visitors without an account. That is not enough for a ticket of somebody else, so each action that changes one asks for the owner:
+
+<Source file="examples/tickets/app.tanda" part="mine, remove" />
+
+The page shows these buttons only to the owner, but that is comfort and no protection: anybody can send a request without the page.
+
+After signing in, people go back to where they wanted to go. That address comes from outside, so it may only be a path of this site:
+
+<Source file="examples/tickets/models.tanda" part="own_place" />
+
+[Protect an app](/security/) explains passwords, sessions and the limit of tries.
+
+## When something goes wrong
+
+One [filter](/middleware/) makes the page for every error. The visitor reads what was done wrong, and nothing about the inside of the server:
+
+<Source file="examples/tickets/app.tanda" part="problem" />
+
+## The tests
+
+`web_ask` sends a request through the whole server: the route, the guard, the form, the database and the view. Nothing listens and no file changes.
+
+```sh
+tanda test examples/tickets/app.tanda
+```
+
+```text
+6 passed, 0 failed
+```
+
+One of the tests is an attack. It writes `<script>` and `javascript:` into every field, and looks for them in the pages:
+
+```tanda fragment title="app.tanda"
+visit("POST", "/tickets", eve, {"title": bad, "website": "javascript:alert(1)", "hours": "1"});
+```
+
+In the repository, a real Chromium also opens a view that shows one text in more than 30 places: text, attributes, addresses, styles, SVG, a part that comes later and JSON. With 31 hostile texts, the elements of the page stay the same and no script runs, even without the [policy](/security/) that would stop it as well.
+
+## What it does not have
+
+- Mails. So there is no way back for somebody who forgot the password.
+- Several servers. Sessions and the cache are in the memory of one program.
+- Tests on Windows, macOS, Firefox and Safari. It was tried on Linux with Chromium.

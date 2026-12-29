@@ -8,13 +8,23 @@ struct Ticket {
   website: Option<Str>,
   state: State,
   hours: Float,
-  notes: [Note],
 }
 
 struct Note { author: Str, text: Str }
 
+/// What `/` was asked: `/?only_open=true&words=printer&page=2`
+struct Search { only_open: Bool, words: Str, page: Int }
+
+/// One page of a longer list
+struct Found { tickets: [Ticket], total: Int, pages: Int }
+
+struct Hours { author: Str, tickets: Int, hours: Float }
+
 // What the forms send. A field that is missing or is no number is told to the visitor, beside the field.
-struct NewTicket { title: Str, author: Str, website: Option<Str>, hours: Float }
+struct NewTicket { title: Str, website: Option<Str>, hours: Float }
+struct NewNote { text: Str }
+struct NewState { state: Str, waiting_for: Option<Str> }
+struct Login { name: Str, password: Str, next: Option<Str> }
 
 fn is_open(ticket: Ticket) -> Bool {
   match ticket.state { State::Done => false, _ => true }
@@ -22,18 +32,46 @@ fn is_open(ticket: Ticket) -> Bool {
 
 fn empty_form() -> Form { Form { values: {:}, errors: {:} } }
 
-// The rules that types cannot say. What it gives has the errors, if there are any.
+// The rules that types cannot say. What each one gives has the errors, if there are any.
 fn looked_at(new: NewTicket) -> Form {
   let mut form = form(new);
   if new.title.trim().is_empty() { form.errors["title"] = "Say what it is about"; }
   if new.title.len() > 80 { form.errors["title"] = "At most 80 letters"; }
-  if new.author.trim().is_empty() { form.errors["author"] = "Who are you?"; }
   if new.hours < 0.0 { form.errors["hours"] = "Not less than 0"; }
   form
 }
 
-test "a form is looked at" {
-  let new = NewTicket { title: " ", author: "Ana", website: None, hours: -1.0 };
+fn new_account(new: Login) -> Form {
+  let mut form = form(new);
+  // A password never goes back into a page.
+  form.values.remove("password");
+  if !new.name.matches("^[a-z][a-z0-9_]{1,19}$") { form.errors["name"] = "2 to 20 small letters, digits and _"; }
+  if new.password.len() < 12 { form.errors["password"] = "At least 12 letters"; }
+  form
+}
+
+/// Where to go after signing in. An address of another site would make this one a help for thieves.
+fn own_place(next: Option<Str>) -> Str {
+  match next {
+    Some(place) if place.matches("^/([a-z0-9][a-z0-9/_-]*)?$") => place,
+    _ => "/",
+  }
+}
+
+test "a ticket is looked at" {
+  let new = NewTicket { title: " ", website: None, hours: -1.0 };
   assert looked_at(new).errors.keys() == ["title", "hours"];
   assert looked_at(NewTicket { title: "Tea", hours: 2.0, ..new }).errors.is_empty();
+}
+
+test "an account is looked at, and its password is not repeated" {
+  let form = new_account(Login { name: "Ana!", password: "short", next: None });
+  assert form.errors.keys() == ["name", "password"] && form.values.get("password") == None;
+}
+
+test "nobody is sent to another site" {
+  for place in ["https://evil.example", "//evil.example", "/\\evil.example", "javascript:alert(1)", "/a\r\nSet-Cookie: x=1", ""] {
+    assert own_place(Some(place)) == "/";
+  }
+  assert own_place(Some("/tickets/new")) == "/tickets/new" && own_place(None) == "/";
 }
