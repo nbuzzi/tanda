@@ -389,41 +389,6 @@ pub fn nested(value: &Value, above: usize, cost: &mut usize) -> Result<(), Fault
     found.map(drop).ok_or_else(|| error("R004", too_deep()))
 }
 
-/// Whether every list and map in it, at any depth, has at most `most` values. Adds to `cost` the work of looking.
-pub fn keeps_to(most: usize, value: &Value, cost: &mut usize) -> bool {
-    let mut left = vec![value];
-    let mut looked = 0;
-    let mut fits = true;
-    while let Some(value) = left.pop() {
-        // Numbers and texts have nothing inside, so they do not wait here.
-        let compound = |v: &&Value| {
-            use Value::*;
-            matches!(v, List(_) | Map(_) | Record(_) | Tuple(_) | Enum(_) | Some(_) | Ok(_) | Err(_))
-        };
-        match value {
-            Value::List(items) => {
-                (fits, looked) = (items.len() <= most, looked + items.len().min(most));
-                left.extend(items.iter().take(most).filter(compound));
-            }
-            Value::Map(map) => {
-                (fits, looked) = (map.len() <= most, looked + map.len().min(most));
-                left.extend(map.values().take(most).filter(compound));
-            }
-            Value::Record(record) => left.extend(record.fields.iter().filter(compound)),
-            Value::Tuple(items) => left.extend(items.iter().filter(compound)),
-            Value::Enum(of) => left.extend(of.args.iter().filter(compound)),
-            Value::Some(v) | Value::Ok(v) | Value::Err(v) => left.extend([&**v]),
-            _ => {}
-        }
-        if !fits {
-            break;
-        }
-        looked += 1;
-    }
-    *cost += looked / 32;
-    fits
-}
-
 /// The end of `sort_by` and its relatives, when the key of every item is known.
 pub fn combine(how: How, list: Arc<Vec<Value>>, keys: Arc<Vec<Value>>) -> Result<Value, Fault> {
     if list.len() != keys.len() {

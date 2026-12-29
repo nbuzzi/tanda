@@ -5,6 +5,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Fixed: `--native` gave R009 where the interpreter gives R004, for Json data nested deeper than 256 levels and for a list that is too long because of the text that was cut, so `try` did not catch it.
 - `web_serve` answers the requests that it has before it ends, after Ctrl+C or a signal such as the one of `docker stop` and systemd. It takes nobody new, and waits for up to 8 s (2 s on Windows). A second Ctrl+C ends it at once.
 - Fixed: SQL could open or write any file when the name was not a text in the SQL itself, as in `attach @path` or `vacuum into @path`, and `pragma temp_store_directory` chose a folder.
 - Fixed: a view wrote a refused address or style as it was when it had the same length as what replaces it, such as `javascript:alert(123)` in `href` or `</style` in a style.

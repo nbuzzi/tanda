@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use std::fmt::{self, Write};
 use std::sync::Arc;
 use tanda_core::ast::BinOp;
-use tanda_core::value::{Key, Map, Measure, MAX_LEVELS};
+use tanda_core::value::{too_deep, Key, Map, Measure, MAX_LEVELS};
 use tanda_core::{Error, Value};
 
 /// An error in a box, so that the result of what cannot fail most of the time stays small.
@@ -282,7 +282,7 @@ pub fn nested(value: &Value, above: usize, cost: &mut usize) -> Result<(), Fault
     let mut measure = Measure::default();
     let found = measure.of(value, MAX_LEVELS.saturating_sub(above));
     *cost += measure.looked / 32;
-    found.map(drop).ok_or_else(|| error("R009", format!("data nested more than {MAX_LEVELS} levels")))
+    found.map(drop).ok_or_else(|| error("R004", too_deep()))
 }
 
 /// None when a value of this type does not have the form of Json data yet. Otherwise whether there is Json inside, so that only the

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use tanda_core::ast::BinOp;
 use tanda_core::builtins::{self, Cost};
 use tanda_core::clock::{self, Instant};
+use tanda_core::value::keeps_to;
 use tanda_core::{Host, Value};
 use tanda_std::Lib;
 

@@ -8,6 +8,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 use tanda_core::ast::BinOp;
 use tanda_core::builtins::{self, Cost, Run};
+use tanda_core::value::keeps_to;
 use tanda_core::{Type, Value};
 use tanda_ir::{Mem, HEAD, LEN};
 use tanda_layout::{Call, Form, How, Step, What};
@@ -147,7 +148,7 @@ impl Rt<'_> {
 
     unsafe fn builtin(&self, ready: &Ready, call: &Call, types: &[Type], words: &[u64]) -> Result<Words, Fault> {
         if let Some(result) = ready.fast.and_then(|fast| self.fast(fast, call, types, words)) {
-            return result;
+            return result.map_err(|error| self.of_the_text(ready.name, error));
         }
         if let Some(result) = self.whole_map(ready, call, words).or_else(|| self.direct(ready.name, call, words)) {
             return result;
@@ -158,6 +159,15 @@ impl Rt<'_> {
             None if ready.host => self.run.host.call(ready.name, &args, types)?,
             _ => return Err(fault("a builtin")),
         };
+        // The library keeps to its own limit, at any depth. A host may allow less.
+        if builtins::cuts(ready.name) && self.run.limits.items < tanda_std::MAX_ITEMS {
+            let mut cost = 0;
+            let keeps = keeps_to(self.run.limits.items, &value, &mut cost);
+            self.hurry(cost);
+            if !keeps {
+                return Err(builtins::too_many(ready.name, self.run.limits.items).into());
+            }
+        }
         self.fits(&value)?;
         if ready.cost != Cost::Free {
             self.pay(args.iter().map(weight).sum::<usize>() + weight(&value))?;
@@ -166,6 +176,15 @@ impl Rt<'_> {
             self.look()?;
         }
         self.run.words_of(call.result, &value)
+    }
+
+    /// A list that is too long because of the text that was cut is a mistake of that text, not a limit of the run.
+    fn of_the_text(&self, name: &str, error: Fault) -> Fault {
+        let most = [self.run.limits.items, tanda_std::MAX_ITEMS].into_iter().find(|most| error == too_large(*most));
+        match most.filter(|_| builtins::cuts(name)) {
+            Some(most) => builtins::too_many(name, most).into(),
+            None => error,
+        }
     }
 
     /// Builtins that look at one place. They are free, so they may not copy a list or data to do it.

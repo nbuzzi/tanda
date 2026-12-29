@@ -22,6 +22,41 @@ pub fn too_deep() -> String {
     format!("data nested deeper than {MAX_LEVELS} levels")
 }
 
+/// Whether every list and map in it, at any depth, has at most `most` values. Adds to `cost` the work of looking.
+pub fn keeps_to(most: usize, value: &Value, cost: &mut usize) -> bool {
+    let mut left = vec![value];
+    let mut looked = 0;
+    let mut fits = true;
+    while let Some(value) = left.pop() {
+        // Numbers and texts have nothing inside, so they do not wait here.
+        let compound = |v: &&Value| {
+            use Value::*;
+            matches!(v, List(_) | Map(_) | Record(_) | Tuple(_) | Enum(_) | Some(_) | Ok(_) | Err(_))
+        };
+        match value {
+            Value::List(items) => {
+                (fits, looked) = (items.len() <= most, looked + items.len().min(most));
+                left.extend(items.iter().take(most).filter(compound));
+            }
+            Value::Map(map) => {
+                (fits, looked) = (map.len() <= most, looked + map.len().min(most));
+                left.extend(map.values().take(most).filter(compound));
+            }
+            Value::Record(record) => left.extend(record.fields.iter().filter(compound)),
+            Value::Tuple(items) => left.extend(items.iter().filter(compound)),
+            Value::Enum(of) => left.extend(of.args.iter().filter(compound)),
+            Value::Some(v) | Value::Ok(v) | Value::Err(v) => left.extend([&**v]),
+            _ => {}
+        }
+        if !fits {
+            break;
+        }
+        looked += 1;
+    }
+    *cost += looked / 32;
+    fits
+}
+
 /// What is known already about the parts of a value that are there more than once. `[x, x]` inside of itself again and again is small in memory
 /// and endless for whoever looks at each part of it.
 pub type Seen<T> = HashMap<*const (), T, foldhash::fast::RandomState>;

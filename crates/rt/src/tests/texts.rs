@@ -381,7 +381,7 @@ fn builtins_without_values() {
                     let weight = |v: &Value| crate::value::weight(v) as u64;
                     let larger = match &want {
                         Ok(Value::Str(s)) if s.len() > limits.bytes => Some(format!("R009 a text of more than {} bytes", limits.bytes)),
-                        Ok(Value::List(l)) if l.len() > limits.items => Some(format!("R009 a list of more than {} values", limits.items)),
+                        Ok(Value::List(l)) if l.len() > limits.items => Some(builtins::too_many(name, limits.items).to_string()),
                         _ => None,
                     };
                     match larger.map_or(want, Err) {
