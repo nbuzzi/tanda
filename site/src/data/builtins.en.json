@@ -317,5 +317,7 @@
   "refresh_start": "A random token that gets a new one: `refresh_start({\"user\": \"7\"}, 1209600)` keeps the map on the server, and the token counts for so many seconds. Error R001 for more than 4096 bytes or 30 days.",
   "refresh_next": "The next token and the map that was kept, or None. Each token works once. When one comes back later, somebody has a copy, so its whole sign-in ends. All of them end when the program does.",
   "refresh_end": "Ends the sign-in of this token, also with an old one. It says whether there was one.",
+  "oidc_start": "Sends a visitor to sign in with another service (OpenID Connect): `oidc_start(\"https://accounts.google.com\", client_id, \"https://my.site/back\", \"email\")` is the answer for the address behind the button. The third text is where they come back to. Needs `net` for the hosts of the service. Error R001 for an address without https, apart from this computer, and R013 when the service cannot be reached.",
+  "oidc_finish": "For the address where they come back: `oidc_finish(req, client_secret)` gives who they are, as the service says it, or `Err` with why nobody is signed in. `who.sub` is what stays the same for a person. Then make a session with `session_start`. Needs `net`. Error R013 when the service does not take the secret of the app.",
   "rate_limit": "Whether something may be done once more. `rate_limit(f\"signin {name}\", 5, 300)` is true five times at once, and then once a minute. The key says what is counted. It counts in the memory of this program."
 }

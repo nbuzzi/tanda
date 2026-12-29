@@ -1,6 +1,6 @@
 # 056: Signed tokens, and tokens that get new ones
 
-**Status: accepted.** Builds on [055](055-protecting-a-web-app.md). Signing people in with another service (OpenID Connect) follows in 058, on top of this.
+**Status: accepted.** Builds on [055](055-protecting-a-web-app.md). Signing people in with another service (OpenID Connect) is in [058](058-sign-in-with-another-service.md), on top of this.
 
 **Question.** An app on a phone, or another program, has no cookies, so a session does not help it. The owner asked for JWT and the standards around it. JWT has a long list of ways to use it wrongly, and most of the known holes were not in the mathematics. How does Tanda have it without that list?
 

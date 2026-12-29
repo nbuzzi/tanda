@@ -64,7 +64,7 @@ const given = ["args", "stdin", "wait", "udp"];
 const windows = (b) => ["window", "gamepad", "image", "picture", "image.size"].includes(b.name) || b.name.startsWith("window.") || b.name.startsWith("gl_");
 const sounds = (b) => /^(sound|tone|playing)(\.|$)/.test(b.name);
 const databases = (b) => ["sqlite", "postgres"].includes(b.name) || /^(db|cursor)\./.test(b.name);
-const visitors = (b) => /^(session|password_|random_|jwt_|refresh_)/.test(b.name) || ["http_cookies", "http_bearer", "http_set_cookie", "web_allow_origin", "hmac_sha256", "same_secret", "rate_limit"].includes(b.name);
+const visitors = (b) => /^(session|password_|random_|jwt_|refresh_|oidc_)/.test(b.name) || ["http_cookies", "http_bearer", "http_set_cookie", "web_allow_origin", "hmac_sha256", "same_secret", "rate_limit"].includes(b.name);
 const groups = [
   { id: "files", en: "Files", es: "Archivos", has: (b) => ["read", "write"].includes(b.effect) && !b.name.includes(".") && !given.includes(b.name) && !windows(b) && !sounds(b) && !databases(b) && !visitors(b) },
   { id: "databases", en: "Databases: Db and Cursor", es: "Bases de datos: Db y Cursor", has: databases },
