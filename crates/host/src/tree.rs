@@ -21,6 +21,8 @@ const COUNTED: u64 = 1 << 20;
 const SEEN: usize = 100_000;
 /// So many files changed by the parts before a `save` are named at the end.
 const NAMED: usize = 10_000;
+/// So many files that others changed are named in the note about them.
+const OUTSIDE: usize = 10;
 
 #[derive(Debug, Clone)]
 pub enum Data {
@@ -183,7 +185,28 @@ pub struct Tree {
     saved: Saved,
     /// The run was stopped, and nothing is written any more.
     closed: bool,
+    outside: Outside,
     pub run: Run,
+}
+
+/// What is kept to say at the end that somebody else changed a file that the run had read.
+#[derive(Default)]
+struct Outside {
+    /// Files that a search showed lines of. They are not in `base`, which decides what may be written.
+    searched: HashMap<PathBuf, Seal>,
+    /// Looked at again by a `save` or before a program. Only the end of the run looks at them once more.
+    checked: HashSet<PathBuf>,
+    /// Written by the run before a `save`, so what is there now is not what it read.
+    own: HashSet<PathBuf>,
+    /// The changed ones, and whether that was said
+    changed: BTreeMap<PathBuf, bool>,
+    /// The run wrote at least one file.
+    wrote: bool,
+}
+
+/// Is this file still the one that was read? One that is the same file with the same time of its last change is not read again.
+fn as_read(path: &Path, seal: &Seal) -> bool {
+    seal.unmoved(path) || seal.holds(path).unwrap_or(true)
 }
 
 /// What the parts of a run did that ended with a `save`: one line per file, and no contents, so it stays small.
@@ -321,6 +344,7 @@ impl Tree {
             held: vec![],
             saved: Saved::default(),
             closed: false,
+            outside: Outside::default(),
             run: Run::new(root),
         }
     }
@@ -393,11 +417,76 @@ impl Tree {
             return Err(self.run.refused(&source));
         }
         self.stale.remove(&*at);
-        self.base.insert(at.into_owned(), seal);
+        let at = at.into_owned();
+        let ours = self.outside.own.remove(&at);
+        self.outside.checked.remove(&at);
+        // Two reads of one file that do not agree: somebody changed it between them.
+        if let Some(old) = self.base.insert(at.clone(), seal) {
+            if !ours && old.is_file() && self.nodes.at(&source).is_none() && self.base.get(&at).is_some_and(|new| !old.agrees(new)) {
+                self.outside.changed.entry(at).or_insert(false);
+            }
+        }
         if self.base.len() > SEEN {
             self.forget();
         }
         Ok(())
+    }
+
+    /// A search has shown lines of these files.
+    pub fn searched(&mut self, files: Vec<(PathBuf, Seal)>) {
+        for (path, seal) in files {
+            let at = key(&path).into_owned();
+            self.outside.checked.remove(&at);
+            if self.outside.searched.len() < SEEN {
+                self.outside.searched.insert(at, seal);
+            }
+        }
+    }
+
+    /// Looks again at what was read and is not written by the program itself. Without `all`, only at what no earlier look has seen, so
+    /// that a program which saves again and again does not look at everything each time.
+    fn look_again(&mut self, all: bool) {
+        let outside = &mut self.outside;
+        let read: Vec<(&PathBuf, &Seal)> = self
+            .base
+            .iter()
+            .chain(&outside.searched)
+            .filter(|(at, seal)| seal.is_file() && (all || !outside.checked.contains(*at)))
+            .filter(|(at, _)| !self.nodes.contains_key(*at) && !outside.own.contains(*at))
+            .collect();
+        // One after the other: each is one look at the file, and several threads were slower on a busy computer.
+        for (path, _) in read.iter().filter(|(path, seal)| !as_read(path, seal)) {
+            outside.changed.entry((*path).clone()).or_insert(false);
+        }
+        if !all {
+            outside.checked.extend(read.into_iter().map(|(path, _)| path.clone()));
+        }
+    }
+
+    /// Names the files that somebody else changed after the run read them, each one once, and only for a run that wrote.
+    pub fn changed_note(&mut self) -> Option<String> {
+        if !self.outside.wrote && self.saved.lines.is_empty() {
+            return None;
+        }
+        let new: Vec<PathBuf> = self.outside.changed.iter().filter(|(_, said)| !**said).map(|(path, _)| path.clone()).collect();
+        if new.is_empty() {
+            return None;
+        }
+        self.outside.changed.values_mut().for_each(|said| *said = true);
+        // Where names are kept without their case, the disk says how the file is written.
+        // For one that is gone, at least the project is taken off the front.
+        let written = |path: &PathBuf| match cfg!(windows) {
+            true => dunce::canonicalize(path)
+                .unwrap_or_else(|_| path.strip_prefix(key(&self.root)).map_or_else(|_| path.clone(), |rest| self.root.join(rest))),
+            false => path.clone(),
+        };
+        let mut names = new.iter().take(OUTSIDE).map(|path| self.shown(&written(path))).collect::<Vec<_>>().join(", ");
+        if new.len() > OUTSIDE {
+            names.push_str(&format!(" and {} more", new.len() - OUTSIDE));
+        }
+        Some(format!(
+            "note: changed by someone else during the run, after it was read: {names}; what was written may come from the old contents"
+        ))
     }
 
     /// The bytes of a file that is about to change, or None when there is none.
@@ -424,6 +513,7 @@ impl Tree {
                     self.stale.remove(&*key(path));
                     return Err(self.run.refused(path));
                 }
+                self.outside.checked.remove(&*key(path));
                 self.base.insert(key(path).into_owned(), seal);
             } else {
                 self.saw(source, seal)?;
@@ -745,6 +835,7 @@ impl Tree {
                 self.base = base;
                 for entry in entries {
                     let at = key(&self.root.join(&entry.path)).into_owned();
+                    self.outside.own.insert(at.clone());
                     match entry.after.is_file() {
                         true => drop(self.base.insert(at, entry.after)),
                         false => drop(self.base.remove(&at)),
@@ -884,6 +975,8 @@ impl Tree {
             })
             .collect();
         self.base.retain(|path, _| nodes.contains_key(path) || sources.contains(path) || self.stale.contains_key(path));
+        self.outside.searched.clear();
+        self.outside.checked.clear();
     }
 
     /// Writes what is pending, so that a program that is started sees it.
@@ -899,6 +992,11 @@ impl Tree {
     /// Writes what is pending, so that the program or library that is started next sees it. `started_ended` follows whatever happens.
     pub fn starts(&mut self, going: Going) -> Result<(), Error> {
         let events = self.history.len();
+        // What the program changes is not told apart from what others do, so what was read is looked at before. With something to
+        // write, `flush` does that under the lock.
+        if !self.run.is_open() && self.nodes.iter().all(|(at, node)| self.is_same(at, node)) {
+            self.look_again(false);
+        }
         self.flush(going)?;
         if let Some(edited) = self.run.look_before() {
             let flushed = self.history[events..].iter().find_map(|e| if let Event::Flush { base, .. } = e { Some(base) } else { None });
@@ -930,6 +1028,8 @@ impl Tree {
             return Ok(None);
         }
         let lock = Lock::take(&self.root, going)?;
+        // No other run can write from here on.
+        self.look_again(!more_follows);
         self.know_contents()?;
         let (work, raws) = self.plan(!more_follows)?;
         if work.take.is_empty() && work.make.is_empty() && work.drop.is_empty() && work.put.is_empty() {
@@ -969,6 +1069,7 @@ impl Tree {
         } else {
             self.changes(raws, diffs)
         };
+        self.outside.wrote |= !changes.is_empty();
         self.nodes = Nodes::default();
         self.base.clear();
         let mut note = self.run.finish();

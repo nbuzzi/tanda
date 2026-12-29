@@ -440,7 +440,11 @@ impl LocalHost {
 
     /// A line about the run, beside what the program prints
     fn say(&self, note: Option<String>) {
-        let note = note.filter(|note| self.options.undo || !note.contains("undo"));
+        self.tell(note.filter(|note| self.options.undo || !note.contains("undo")));
+    }
+
+    /// As `say`, for a note that names files of the project, whatever their names are.
+    fn tell(&self, note: Option<String>) {
         let mut printed = lock(&self.printed);
         // The same one may come after each `save()`.
         if let Some(note) = note.filter(|note| !printed.notes.contains(note)) {
@@ -820,7 +824,10 @@ impl LocalHost {
             }
             "search" => {
                 let items = self.files(text(args, 0)?)?;
-                let hits = find::search(items, text(args, 1)?, self.options.file_bytes, &|| self.left().map(drop))?;
+                let (hits, shown) = find::search(items, text(args, 1)?, self.options.file_bytes, &|| self.left().map(drop))?;
+                if !shown.is_empty() {
+                    self.change().searched(shown);
+                }
                 Ok(Value::list(
                     hits.into_iter().map(|h| record("Hit", vec![Value::str(h.path), count(h.line), Value::str(h.text)])).collect(),
                 ))
@@ -863,6 +870,8 @@ impl LocalHost {
             "save" => {
                 let note = self.change().save(self.options.plan || self.options.hold, &|| self.left().map(drop))?;
                 self.say(note);
+                let changed = self.change().changed_note();
+                self.tell(changed);
                 Ok(Value::Unit)
             }
             "exec" => self.exec(args, None, true),
@@ -940,6 +949,8 @@ impl Host for LocalHost {
             let _patience = self.patience();
             let (changes, note) = self.change().commit(self.options.diffs, &|| self.left().map(drop))?;
             self.say(note);
+            let changed = self.change().changed_note();
+            self.tell(changed);
             changes
         };
         // Whoever is at the other end finds the files written.
