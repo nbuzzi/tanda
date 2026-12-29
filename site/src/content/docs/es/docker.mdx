@@ -1,0 +1,208 @@
+---
+title: Tanda en Docker
+description: Construir la imagen de Tanda, meter tu API en un contenedor chico y sin root, con chequeo de salud, y levantarla con Docker Compose.
+---
+
+Después de esta página tenés una API en Tanda corriendo en un contenedor, que se revisa sola, guarda sus datos en un volumen y se apaga en orden.
+
+<When open>
+
+## La imagen de Tanda
+
+Todavía no hay una imagen publicada para descargar. Se construye con un comando, sin clonar nada:
+
+```sh
+docker build -t tanda https://github.com/nbuzzi/tanda.git
+docker run --rm tanda -e '(1..=10).sum()'
+```
+
+La primera vez compila Tanda desde el código y tarda unos minutos. La segunda línea muestra `55`.
+
+La imagen ocupa unos 16 MB para bajar y 46 MB en el disco. Adentro están `tanda`, las bibliotecas de C y los certificados. No tiene shell ni gestor de paquetes, y corre con un usuario sin privilegios.
+
+</When>
+
+## Tu API
+
+Esta guarda notas en un archivo. Para agregar una hace falta una clave, y `/health` dice si el servidor está vivo:
+
+```tanda title="api.tanda" listens
+// A small API to deploy: it keeps notes in a file of the project folder.
+needs listen, write("notes.json"), env("API_TOKEN")
+import web;
+
+struct Note { id: Int, text: Str }
+struct NewNote { text: Str }
+
+fn load() -> [Note] {
+  if exists("notes.json") { read("notes.json").json() } else { [] }
+}
+
+fn signed_in(req: HttpRequest) -> Option<HttpResponse> {
+  let token = env("API_TOKEN").expect("the server has no API_TOKEN");
+  if req.headers.get("authorization") == Some(f"Bearer {token}") {
+    None
+  } else {
+    Some(http_json(401, {error: "sign in first"}))
+  }
+}
+
+@get("/health")
+fn health() -> HttpResponse {
+  http_json(200, {ok: true})
+}
+
+@get("/notes")
+fn list_notes() -> [Note] {
+  load()
+}
+
+@post("/notes")
+@status(201)
+@guard("signed_in")
+fn add_note(new: NewNote) -> Note {
+  let mut notes = load();
+  let note = Note { id: notes.len() + 1, text: new.text };
+  notes.push(note);
+  write("notes.json", notes.to_json_pretty() + "\n");
+  save();
+  note
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```http ask
+GET /health
+```
+
+```http answer
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"ok":true}
+```
+
+```http ask
+POST /notes
+Authorization: Bearer demo
+Content-Type: application/json
+
+{"text": "hello"}
+```
+
+```http answer
+HTTP/1.1 201 Created
+Content-Type: application/json
+
+{"id":1,"text":"hello"}
+```
+
+Como la imagen no tiene `curl`, el chequeo de salud también es un programa en Tanda:
+
+```tanda title="health.tanda" check
+// Ends well when the server answers, and with an error when it does not. Docker and update.sh call it, with a port when it is not 8080.
+// What it may reach is said by whoever starts it: --allow-net=127.0.0.1:8080
+needs net
+let answer = get(f"http://127.0.0.1:{args().first().or("8080")}/health");
+assert answer.status == 200, f"status {answer.status}";
+```
+
+Ponelos en una carpeta con este `Dockerfile`:
+
+```dockerfile title="Dockerfile"
+# The sample API in a container. `tanda` is the image of the Dockerfile at the root of the repository.
+FROM tanda
+COPY api.tanda health.tanda /app/
+EXPOSE 8080
+# tanda ends on SIGTERM: it stops the program and closes the connections.
+STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+  CMD ["/usr/local/bin/tanda", "/app/health.tanda", "--read-only", "--allow-net=127.0.0.1:8080"]
+# 0.0.0.0 is inside of the container. Who reaches it from outside is decided by `docker run -p`.
+CMD ["/app/api.tanda", "--allow-listen=0.0.0.0:8080", "--allow-env=API_TOKEN", "--seconds", "0", "--", "0.0.0.0:8080"]
+```
+
+`--allow-listen=0.0.0.0:8080` hace falta porque el `127.0.0.1` de un contenedor es solo de ese contenedor. Quién llega desde afuera lo decidís al publicar el puerto.
+
+## Levantarla con Compose
+
+```yaml title="compose.yaml"
+# API_TOKEN=... docker compose up --build
+services:
+  api:
+    build: .
+    environment:
+      API_TOKEN: ${API_TOKEN:?set API_TOKEN}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - notes:/data
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+volumes:
+  notes:
+```
+
+```sh
+export API_TOKEN=$(openssl rand -hex 32)
+docker compose up --build --detach
+docker compose ps
+curl http://127.0.0.1:8080/health
+```
+
+`docker compose ps` dice `healthy` a los pocos segundos. Agregá una nota y pedí la lista:
+
+```sh
+curl -H "Authorization: Bearer $API_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"text":"hello"}' http://127.0.0.1:8080/notes
+curl http://127.0.0.1:8080/notes
+```
+
+Qué hace cada límite del archivo:
+
+- **`127.0.0.1:8080:8080`** publica el puerto solo en esa computadora. Docker abre los puertos aunque un firewall como `ufw` los cierre, así que no lo cambies por `8080:8080` en un servidor.
+- **`read_only`, `cap_drop` y `no-new-privileges`** dejan al programa escribir solo en `/data`, que es el volumen `notes`.
+- **`mem_limit: 128m`** sobra: en reposo este contenedor usa unos 2 MB.
+
+## Actualizar, mirar y borrar
+
+```sh
+docker compose up --build --detach   # la versión nueva reemplaza a la vieja
+docker compose logs --follow         # lo que imprime el programa
+docker compose down                  # para y borra el contenedor. Las notas quedan
+docker compose down --volumes        # borra también las notas
+```
+
+- `docker compose stop` termina en menos de un segundo. El contenedor muestra `Exited (130)`, que es como `tanda` dice que lo pararon.
+- Al parar, se corta el pedido que se esté atendiendo. Para cambiar de versión sin que nadie lo note, seguí [la guía del VPS](/es/vps/#actualizar-sin-corte).
+- Tanda no escribe una línea por cada pedido. Ese registro lo lleva el servidor que está adelante.
+
+## Con HTTPS
+
+Un contenedor de Caddy adelante alcanza. Agregalo en `compose.yaml`, sacá `ports` de `api`, y poné tu dominio, que ya tiene que apuntar a ese servidor:
+
+```yaml title="compose.yaml"
+services:
+  caddy:
+    image: caddy:2
+    command: caddy reverse-proxy --from api.example.com --to api:8080
+    ports: ["80:80", "443:443"]
+    volumes: ["caddy:/data"]
+    restart: unless-stopped
+
+volumes:
+  caddy:
+```
+
+## Qué se probó
+
+El 29 de diciembre de 2026, con Docker 29.10 en Linux x86-64: construir la imagen, levantar el Compose, el chequeo, guardar notas, parar y volver a levantar sin perderlas. **No se probó** en ARM64, ni pedir un certificado para un dominio real.

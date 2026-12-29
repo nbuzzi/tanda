@@ -10,6 +10,7 @@ export const groups = [
     es: "Qué hacer",
     pages: ["tools", "web", "apis", "web-api", "ssr", "views", "desktop-apps", "games", "games-2d", "games-3d", "godot", "examples"],
   },
+  { label: "Deploy", es: "Producción", pages: ["deploy", "docker", "wsl", "vps"] },
   { label: "Tools", es: "Herramientas", pages: ["playground", "ide", "vscode", "command", "mcp"] },
   {
     label: "Guide",

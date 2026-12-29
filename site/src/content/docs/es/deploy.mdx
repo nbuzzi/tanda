@@ -1,0 +1,44 @@
+---
+title: Dónde corre Tanda
+description: El mismo lenguaje en un servidor, en un contenedor, en un archivo para entregar y en el navegador con WebAssembly, y qué guía seguir para llevar una API a producción.
+---
+
+Después de esta página sabés dónde podés correr un programa en Tanda, y qué guía te lleva de tu computadora a un servidor.
+
+## Un lenguaje, cuatro lugares
+
+| Dónde | Cómo | Qué corre ahí |
+|---|---|---|
+| Un servidor o tu computadora | `tanda api.tanda` | Un solo archivo hecho en Rust, directo sobre el sistema. No instala nada más |
+| Un contenedor | [La imagen de Docker](/es/docker/) | Lo mismo, sin shell y sin root |
+| La computadora de otra persona | [`tanda build`](/es/build/) | Un archivo con tu programa adentro, que no necesita `tanda` |
+| El navegador | `tanda wasm`, o el [playground](/es/playground/) | El mismo lenguaje como WebAssembly |
+
+Una función que calcula un precio puede estar en la API y en la página, escrita una sola vez.
+
+### ¿Por qué el servidor no usa WebAssembly?
+
+Porque lo medimos, y directo sobre el sistema anda mejor. Hicimos la prueba con el mismo código compilado de las dos maneras: con WebAssembly el servidor respondió menos pedidos en los tres casos y usó unas cuatro veces la memoria. <When open><Repo path="blob/main/docs/decisions/050-tanda-as-wasi.md">Los números y cómo repetirlos</Repo> están en el repositorio.</When>
+
+En el navegador es al revés: WebAssembly es lo que permite que Tanda corra ahí.
+
+## Qué guía seguir
+
+| Querés | Seguí |
+|---|---|
+| Probar en Windows lo mismo que va a correr en el servidor | [WSL](/es/wsl/) |
+| Una imagen que corre en cualquier lado | [Docker](/es/docker/) |
+| Un servidor propio, con dominio y HTTPS | [Un VPS](/es/vps/) |
+
+Las guías usan la misma API de ejemplo, y todos sus archivos están en la carpeta <Repo path="tree/main/deploy">`deploy`</Repo> del repositorio.
+
+:::note[Todavía no está en la descarga]
+Las guías usan la rama principal del repositorio, y no la versión 0.3.0 que se puede descargar: la API de ejemplo necesita cosas que se agregaron después. Cada guía dice cómo compilarla.
+:::
+
+## Antes de ponerla en internet
+
+- **Tanda no cifra.** Adelante va un servidor como Caddy o nginx, o el de la nube, que pone el HTTPS.
+- **Atiende un pedido a la vez.** Las conexiones abiertas son muchas, pero un handler lento hace esperar a los demás.
+- **Lo que tiene que durar va a un archivo, con `save()`.** La memoria del programa se pierde cuando termina.
+- **Es la versión 0.3 y nadie de afuera la auditó.** Los permisos de `tanda` limitan errores. Por eso las guías suman los límites del sistema: un usuario sin privilegios, un contenedor o las opciones de systemd.
