@@ -30,6 +30,9 @@ pub const SET_COOKIE: &str = "Set-Cookie#";
 /// paths, so no other server of the same domain can put one in its place.
 pub const SESSION: &str = "__Host-session";
 
+/// The cookie of a visitor who is on the way to sign in with another service, and comes back in a moment.
+pub const SIGN_IN: &str = "__Host-signin";
+
 /// A cookie as it should be when nobody says otherwise: no script reads it, it goes over a safe connection only, and other sites cannot
 /// send it with a form. Browsers take `http://localhost` for safe.
 pub fn guarded(name: &str, value: &str, seconds: i64) -> SetCookie {

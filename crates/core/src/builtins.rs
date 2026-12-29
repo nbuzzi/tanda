@@ -488,6 +488,18 @@ pub const ALL: &[Builtin] = &[
         "the next token and the map, once for each token; one that comes back a second time ends its sign-in",
     ),
     host("refresh_end", "(Str) -> Bool", Read, "ends the sign-in of this token; was there one?"),
+    host(
+        "oidc_start",
+        "(Str, Str, Str, Str) -> HttpResponse",
+        Net,
+        "sends a visitor to sign in with another service: oidc_start(issuer, client_id, \"https://my.site/back\", \"email\")",
+    ),
+    host(
+        "oidc_finish",
+        "(HttpRequest, Str) -> Result<Json, Str>",
+        Net,
+        "oidc_finish(req, client_secret) where they come back: who they are (sub, email ...), or why not",
+    ),
     host("rate_limit", "(Str, Int, Int) -> Bool", Read, "rate_limit(key, times, seconds): may this be done once more?"),
     // What a view does with its values, by the place where they stand. No program can write these names: see `is_inner`.
     pure("html.value", "(T) -> Str", "between tags"),

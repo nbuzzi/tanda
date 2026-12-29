@@ -73,6 +73,8 @@ pub struct Ask<'a> {
     pub headers: &'a [(&'a str, &'a str)],
     /// A status of 400 or more is an answer as any other.
     pub any_status: bool,
+    /// An answer that leads elsewhere is an error, because what is sent is for this address alone.
+    pub only_here: bool,
 }
 
 const METHODS: [Method; 7] = [Method::GET, Method::HEAD, Method::POST, Method::PUT, Method::PATCH, Method::DELETE, Method::OPTIONS];
@@ -114,7 +116,7 @@ pub fn fetch<'a>(
     max: u64,
     time: Option<Duration>,
 ) -> Result<Resp, Error> {
-    let Ask { mut method, mut body, headers: given, any_status } = ask;
+    let Ask { mut method, mut body, headers: given, any_status, only_here } = ask;
     let fail = |method: &Method, url: &Url, why: String| Error::new("R013", format!("{method} {url}: {why}"));
     let mut url = parse(address)?;
     if method == Method::HEAD && body.is_some() {
@@ -154,6 +156,9 @@ pub fn fetch<'a>(
         let status = response.status().as_u16();
         let next = response.headers().get("location").filter(|_| [301, 302, 303, 307, 308].contains(&status));
         if let Some(next) = next {
+            if only_here {
+                return Err(fail(&method, &url, format!("it leads elsewhere, with status {status}")));
+            }
             let next = leads(&url, next).map_err(|why| fail(&method, &url, why))?;
             let (then, again) = redirected(status, &method);
             method = then;
