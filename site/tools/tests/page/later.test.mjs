@@ -69,7 +69,13 @@ test("the page is there before its slow parts, and they come into their places",
   assert.deepEqual(await seen(page), wanted);
   assert.deepEqual(await page.evaluate(() => told), [["tanda:update", "TBODY"], ["tanda:update", "BODY"], ["tanda:error", "BODY"], ["tanda:update", "P"]]);
   assert.equal(await page.locator("template").count(), 0);
-  assert.ok(!(await page.content()).includes("tanda-later"));
+  // Only the place of the part that failed is still marked.
+  const marks = await page.evaluate(() => {
+    const [walk, all] = [document.createTreeWalker(document.body, NodeFilter.SHOW_COMMENT), []];
+    while (walk.nextNode()) all.push(walk.currentNode.data);
+    return all;
+  });
+  assert.deepEqual(marks, ["tanda-later 3", "/tanda-later 3"]);
   assert.deepEqual(wrong, []);
   await page.close();
 });
