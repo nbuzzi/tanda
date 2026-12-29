@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 325 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 326 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 325. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 326. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -166,6 +166,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-str-sha256">Str.<b>sha256</b>() <i>-&#62;</i> Str</code> | El SHA-256 del texto en UTF-8, en hexadecimal con minúsculas. `"a".sha256()[..8]` da `"ca978112"`. |
 | <code id="fn-str-base64">Str.<b>base64</b>() <i>-&#62;</i> Str</code> | El texto en UTF-8 como Base64. `"hi".base64()` da `"aGk="`. |
 | <code id="fn-str-unbase64">Str.<b>unbase64</b>() <i>-&#62;</i> Bytes</code> | Los bytes que hay detrás de un texto en Base64. También lee la forma para direcciones, con `-` y `_`, y un texto sin `=` al final. Cualquier otra cosa es error R004. `"aGk=".unbase64().text()` da `"hi"`. |
+| <code id="fn-str-url_encode">Str.<b>url_encode</b>() <i>-&#62;</i> Str</code> | El texto como una sola parte de una ruta o de una consulta, así no puede agregar otra: solo quedan letras, dígitos y `- _ . ~`, y los demás bytes de su UTF-8 se escriben con `%` y 2 dígitos. `"a b&c".url_encode()` da `"a%20b%26c"`. En una [vista](/es/views/) pasa solo. |
 | <code id="fn-str-unhex">Str.<b>unhex</b>() <i>-&#62;</i> Bytes</code> | Los bytes que hay detrás de un texto en hexadecimal, con 2 dígitos por cada uno, en minúscula o mayúscula. Los espacios y saltos de línea entre bytes se saltean. `"6869".unhex().text()` da `"hi"`. Cualquier otra cosa es error R004, también un `0x` al principio. |
 | <code id="fn-str-json">Str.<b>json</b>() <i>-&#62;</i> T</code> | Lee JSON como el tipo que le pidas, o como Json. `"[1, 2]".json::<[Int]>()` da `[1, 2]`. Un campo que falta, un valor de otra clase y un texto que no es JSON son error R004, con la ruta o la línea. Los campos que el tipo no tiene se ignoran. Los comentarios, una coma al final y una clave repetida se rechazan. |
 | <code id="fn-str-jsonl">Str.<b>jsonl</b>() <i>-&#62;</i> [T]</code> | Lee un valor JSON de cada línea y saltea las vacías. `"1\n\n2\n".jsonl::<Int>()` da `[1, 2]`. Error R004 con el número de la línea. Un texto vacío da una lista vacía. |

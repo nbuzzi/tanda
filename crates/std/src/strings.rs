@@ -70,6 +70,14 @@ pub const TABLE: Table = &[
     ("str.sha256", Lib::Pure(|a, _| Ok(sha256(string(a, 0)?.as_bytes())))),
     ("str.base64", Lib::Pure(|a, _| base64(string(a, 0)?.as_bytes()))),
     ("str.unbase64", Lib::Pure(|a, _| unbase64(string(a, 0)?))),
+    (
+        "str.url_encode",
+        Lib::Pure(|a, _| {
+            let text = string(a, 0)?;
+            room(text.len() * 3)?;
+            Ok(Value::str(crate::view::encoded(text)))
+        }),
+    ),
     ("bytes.len", Lib::Pure(|a, _| Ok(Value::Int(bytes(a, 0)?.len() as i64)))),
     (
         "bytes.text",
