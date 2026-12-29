@@ -329,6 +329,7 @@ pub const ALL: &[Builtin] = &[
     pure("str.sha256", "(Str) -> Str", "in hex"),
     pure("str.base64", "(Str) -> Str", ""),
     pure("str.unbase64", "(Str) -> Bytes", ""),
+    pure("str.url_encode", "(Str) -> Str", "one part of an address: \"a b&c\" is \"a%20b%26c\""),
     pure("str.unhex", "(Str) -> Bytes", "from 2 hex digits for each byte"),
     // Data. T is what was asked for: text.json::<[Row]>(). Without it, Json.
     pure("str.json", "(Str) -> T", "reads JSON; a missing or extra kind of value is an error with its path"),

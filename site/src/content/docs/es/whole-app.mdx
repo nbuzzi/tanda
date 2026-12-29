@@ -1,0 +1,101 @@
+---
+title: Una aplicación completa
+description: "Un recorrido por una aplicación en Tanda, de la base de datos a la página: cuentas, formularios, búsqueda, permisos, partes que llegan después y tests que le preguntan a todo el servidor."
+---
+
+Después de esta página sabés cómo encajan en una aplicación las piezas de las otras páginas: dónde va la base de datos, quién puede hacer qué y cómo se prueba todo sin un navegador.
+
+La aplicación guarda tickets. La gente se crea una cuenta, escribe tickets y notas, y cambia lo que es suyo. Está en <Repo path="tree/main/examples/tickets">`examples/tickets`</Repo>, y cada trozo de código de esta página sale de ahí.
+
+:::note[Todavía no está en la descarga]
+Lo que muestra esta página está en la rama principal del repositorio, y no en la versión 0.3.0 que podés descargar. Hasta la próxima versión, [compilá Tanda desde el código fuente](/es/install/).
+:::
+
+```sh
+tanda --watch --allow-listen=8080 examples/tickets/app.tanda -- 127.0.0.1:8080
+```
+
+## Los archivos
+
+| Archivo | Qué tiene |
+|---|---|
+| `models.tanda` | Los tipos, y las reglas para lo que manda la gente |
+| `store.tanda` | La base de datos. Ningún otro archivo tiene SQL |
+| `views/*.tanda.html` | Las páginas |
+| `app.tanda` | Las direcciones, quién puede hacer qué, y los tests |
+
+`app.tanda` dice `needs listen, write("tickets.db")`, así que el programa puede escribir ese archivo y ningún otro.
+
+## La base de datos
+
+La tabla se crea cuando no está. `@words` es lo que escribió el visitante: un valor al lado del SQL, nunca una parte de él.
+
+<Source file="examples/tickets/store.tanda" part="find_tickets" />
+
+El texto del SQL se arma solo con palabras del programa. El verificador rechaza un texto con un valor adentro que va directo a `query`: [C023](/es/error-codes/#c023).
+
+## La página
+
+Un handler toma de la dirección lo que necesita, le pregunta a la base de datos y devuelve una [vista](/es/views/):
+
+<Source file="examples/tickets/app.tanda" part="home" />
+
+<Source file="examples/tickets/views/tickets.tanda.html" part="ticket_list" />
+
+La lista no espera la suma de las horas: `@later` la manda detrás de la página, y `@cache` la guarda un minuto. Un ticket nuevo llama a `html_forget("hours")`, así nadie ve una suma vieja.
+
+## Un formulario
+
+`Result<NewTicket, Form>` es el ticket, o lo que se escribió con sus errores. Las reglas que los tipos no pueden decir están en `looked_at`:
+
+<Source file="examples/tickets/models.tanda" part="looked_at" />
+
+<Source file="examples/tickets/app.tanda" part="add_ticket" />
+
+También funciona sin JavaScript. Con JavaScript cambia solo lo que es distinto en la página. Mirá [Formularios](/es/forms/).
+
+## Quién puede hacer qué
+
+`@guard("signed_in")` frena a los visitantes sin cuenta. Para el ticket de otra persona eso no alcanza, así que cada acción que cambia uno pregunta por el dueño:
+
+<Source file="examples/tickets/app.tanda" part="mine, remove" />
+
+La página muestra esos botones solo al dueño, pero eso es comodidad y no protección: cualquiera puede mandar un pedido sin la página.
+
+Después de entrar, cada persona vuelve a donde quería ir. Esa dirección viene de afuera, así que solo puede ser una ruta de este sitio:
+
+<Source file="examples/tickets/models.tanda" part="own_place" />
+
+[Proteger una app](/es/security/) explica las contraseñas, las sesiones y el límite de intentos.
+
+## Cuando algo sale mal
+
+Un [filtro](/es/middleware/) hace la página de todos los errores. El visitante lee qué hizo mal, y nada sobre el interior del servidor:
+
+<Source file="examples/tickets/app.tanda" part="problem" />
+
+## Los tests
+
+`web_ask` manda un pedido por todo el servidor: la ruta, el guard, el formulario, la base de datos y la vista. Nada escucha en un puerto y ningún archivo cambia.
+
+```sh
+tanda test examples/tickets/app.tanda
+```
+
+```text
+6 passed, 0 failed
+```
+
+Uno de los tests es un ataque. Escribe `<script>` y `javascript:` en todos los campos, y los busca en las páginas:
+
+```tanda fragment title="app.tanda"
+visit("POST", "/tickets", eve, {"title": bad, "website": "javascript:alert(1)", "hours": "1"});
+```
+
+En el repositorio, además, un Chromium real abre una vista que muestra un texto en más de 30 lugares: texto, atributos, direcciones, estilos, SVG, una parte que llega después y JSON. Con 31 textos hostiles, los elementos de la página siguen siendo los mismos y no corre ningún script, ni siquiera sin la [política](/es/security/) que también lo frenaría.
+
+## Qué no tiene
+
+- Mails. Por eso no hay vuelta para quien se olvidó la contraseña.
+- Varios servidores. Las sesiones y la caché están en la memoria de un solo programa.
+- Pruebas en Windows, macOS, Firefox y Safari. Se probó en Linux con Chromium.

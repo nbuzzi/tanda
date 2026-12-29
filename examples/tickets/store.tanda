@@ -1,0 +1,98 @@
+// The tickets and the people in a database. Nothing else knows how they are kept.
+use "models.tanda";
+needs write("tickets.db")
+
+const PER_PAGE: Int = 20;
+
+struct Row { id: Int, title: Str, author: Str, website: Option<Str>, state: Str, waiting_for: Option<Str>, hours: Float }
+
+fn db() -> Db {
+  // The same file is opened only once, so each request may ask for it.
+  let db = sqlite("tickets.db");
+  if db.one::<Int>("pragma user_version") == Some(0) {
+    db.transaction(|tx| {
+      tx.run("create table people (name text primary key, password text not null)");
+      tx.run("create table tickets (id integer primary key, title text not null, author text not null references people(name), website text,
+        state text not null default 'open' check (state in ('open', 'waiting', 'done')), waiting_for text, hours real not null)");
+      tx.run("create table notes (id integer primary key, ticket integer not null references tickets(id) on delete cascade, author text not null, text text not null)");
+      tx.run("create index notes_of on notes (ticket)");
+      tx.run("pragma user_version = 1");
+    });
+  }
+  db
+}
+
+fn ticket_of(row: Row) -> Ticket {
+  let state = match row.state {
+    "waiting" => State::Waiting(row.waiting_for.or("somebody")),
+    "done" => State::Done,
+    _ => State::Open,
+  };
+  Ticket { id: row.id, title: row.title, author: row.author, website: row.website, state, hours: row.hours }
+}
+
+fn find_tickets(search: Search) -> Found {
+  // Only the program's own words are put together here. What was asked goes beside the SQL, in `asked`.
+  let which = "from tickets where (not @only_open or state <> 'done') and (@words = '' or instr(lower(title), lower(@words)) > 0)";
+  let (count, list) = (f"select count(*) {which}", f"select * {which} order by id desc limit @count offset @skip");
+  let page = max(1, min(search.page, 1000000));
+  let asked = {only_open: search.only_open, words: search.words, count: PER_PAGE, skip: (page - 1) * PER_PAGE};
+  let total = db().one::<Int>(count, asked).or(0);
+  let rows = db().query::<Row>(list, asked);
+  Found { tickets: rows.map(ticket_of), total, pages: max(1, (total + PER_PAGE - 1) / PER_PAGE) }
+}
+
+fn find_ticket(id: Int) -> Option<Ticket> {
+  db().one::<Row>("select * from tickets where id = @id", id).map(ticket_of)
+}
+
+fn add_ticket_of(author: Str, new: NewTicket) -> Int {
+  // A field that was left empty is sent as an empty text.
+  let website = match new.website { Some("") => None, other => other };
+  let row = {title: new.title.trim(), author, website, hours: new.hours};
+  db().one::<Int>("insert into tickets (title, author, website, hours) values (@title, @author, @website, @hours) returning id", row).expect("a number")
+}
+
+fn set_state(id: Int, new: NewState) {
+  db().run("update tickets set state = @state, waiting_for = @waiting_for where id = @id", {id, state: new.state, waiting_for: new.waiting_for});
+}
+
+fn remove_ticket(id: Int) { db().run("delete from tickets where id = @id", id); }
+
+fn notes_of(id: Int) -> [Note] {
+  db().query("select author, text from notes where ticket = @id order by id", id)
+}
+
+fn add_note_of(id: Int, author: Str, text: Str) {
+  db().run("insert into notes (ticket, author, text) values (@id, @author, @text)", {id, author, text});
+}
+
+fn hours_of_all() -> [Hours] {
+  db().query("select author, count(*) as tickets, sum(hours) as hours from tickets group by author order by hours desc limit 5")
+}
+
+/// The hash of a password. For a name that nobody has it is empty, and checking against it takes as long.
+fn password_of(name: Str) -> Str {
+  db().one::<Str>("select password from people where name = @name", name).or("")
+}
+
+/// False when the name is taken
+fn add_person(name: Str, password: Str) -> Bool {
+  db().run("insert into people (name, password) values (@name, @hash) on conflict do nothing", {name, hash: password_hash(password)}) == 1
+}
+
+test "tickets are found by their words and in pages" {
+  assert add_person("ana", "correct horse battery") && !add_person("ana", "another long password");
+  for i in 1..=45 { add_ticket_of("ana", NewTicket { title: f"Printer {i}", website: Some(""), hours: 0.5 }); }
+  let id = add_ticket_of("ana", NewTicket { title: "Mate's 100% ' or 1=1 --", website: None, hours: 2.0 });
+  let all = Search { only_open: false, words: "", page: 1 };
+  let found = find_tickets(all);
+  assert found.total == 46 && found.pages == 3 && found.tickets.len() == 20;
+  assert find_tickets(Search { page: 3, ..all }).tickets.len() == 6;
+  assert find_tickets(Search { page: -5, ..all }).tickets.len() == 20;
+  // What people type is a value, and never a part of the SQL.
+  assert find_tickets(Search { words: "' or 1=1 --", ..all }).total == 1;
+  assert find_tickets(Search { words: "%", ..all }).total == 1;
+  set_state(id, NewState { state: "done", waiting_for: None });
+  assert find_tickets(Search { words: "mate", only_open: true, ..all }).total == 0;
+}

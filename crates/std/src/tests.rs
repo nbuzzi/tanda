@@ -421,6 +421,7 @@ fn bytes() {
         assert!(error("str.unbase64", &[s(text)]).starts_with("R004 not base64"), "{text}");
     }
     assert_eq!(call("str.unbase64", &[s("")]), b(b""));
+    assert_eq!(call("str.url_encode", &[s("a b&c=/ñ%~\r\n")]), s("a%20b%26c%3D%2F%C3%B1%25~%0D%0A"));
     assert_eq!(call("bytes.text", &[b("ñ".as_bytes())]), s("ñ"));
     assert_eq!(error("bytes.text", &[b(b"ab\xff")]), "R004 not UTF-8 at byte 2");
     assert_eq!(call("bytes.hex", &[b(b"\x00\x7f\xff")]), s("007fff"));

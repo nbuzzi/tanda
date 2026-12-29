@@ -192,6 +192,7 @@
   "str.sha256": "El SHA-256 del texto en UTF-8, en hexadecimal con minúsculas. `\"a\".sha256()[..8]` da `\"ca978112\"`.",
   "str.base64": "El texto en UTF-8 como Base64. `\"hi\".base64()` da `\"aGk=\"`.",
   "str.unbase64": "Los bytes que hay detrás de un texto en Base64. También lee la forma para direcciones, con `-` y `_`, y un texto sin `=` al final. Cualquier otra cosa es error R004. `\"aGk=\".unbase64().text()` da `\"hi\"`.",
+  "str.url_encode": "El texto como una sola parte de una ruta o de una consulta, así no puede agregar otra: solo quedan letras, dígitos y `- _ . ~`, y los demás bytes de su UTF-8 se escriben con `%` y 2 dígitos. `\"a b&c\".url_encode()` da `\"a%20b%26c\"`. En una [vista](/es/views/) pasa solo.",
   "str.unhex": "Los bytes que hay detrás de un texto en hexadecimal, con 2 dígitos por cada uno, en minúscula o mayúscula. Los espacios y saltos de línea entre bytes se saltean. `\"6869\".unhex().text()` da `\"hi\"`. Cualquier otra cosa es error R004, también un `0x` al principio.",
   "str.json": "Lee JSON como el tipo que le pidas, o como Json. `\"[1, 2]\".json::<[Int]>()` da `[1, 2]`. Un campo que falta, un valor de otra clase y un texto que no es JSON son error R004, con la ruta o la línea. Los campos que el tipo no tiene se ignoran. Los comentarios, una coma al final y una clave repetida se rechazan.",
   "str.jsonl": "Lee un valor JSON de cada línea y saltea las vacías. `\"1\\n\\n2\\n\".jsonl::<Int>()` da `[1, 2]`. Error R004 con el número de la línea. Un texto vacío da una lista vacía.",
