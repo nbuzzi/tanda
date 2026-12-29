@@ -63,6 +63,9 @@ pub fn complete(doc: &Doc, at: usize, trigger: Option<&str>, snippets: bool) -> 
         Place::New => {}
         Place::Member(of) => match marked.types(piece).of(of) {
             Some(ty) => list.members(ty),
+            None if marked.names().is_type(marked.text.get(of.start as usize..of.end as usize).unwrap_or("")) => {
+                list.cases(&marked.text[of.start as usize..of.end as usize]);
+            }
             None => list.every_method(),
         },
         Place::Case(of) => list.cases(&of),
@@ -89,6 +92,9 @@ pub fn complete(doc: &Doc, at: usize, trigger: Option<&str>, snippets: bool) -> 
             }
         }
         Place::Value => {
+            if let Some((f, skip)) = crate::help::called(&marked, start).filter(|_| matches!(before, "(" | ",")) {
+                list.arguments(f, skip);
+            }
             list.variables(piece, start);
             if marked.names().ensures.iter().any(|s| s.start as usize <= start && start <= s.end as usize) {
                 list.add("result", 6, "the value that the function gives back", "", "1", "result".into());
@@ -419,6 +425,14 @@ impl List<'_> {
         let (text, _) = show::call_text(&f.name.text, &params[before..], &result);
         let new = self.call(&f.name.text, &vec![Type::Unit; (params.len() - f.defaults.len()).max(before) - before]);
         self.add(&f.name.text, if f.owner.is_some() { 2 } else { 3 }, &text, "", rank, new);
+    }
+
+    /// `size: ` in a call
+    fn arguments(&mut self, f: &FnDecl, before: usize) {
+        for (name, ty) in f.params.iter().skip(before).filter(|(name, _)| !marks(&name.text)) {
+            let new = if self.snippets { format!("{}: $0", name.text) } else { format!("{}: ", name.text) };
+            self.add(&format!("{}:", name.text), 5, &show::type_text(ty), "", "2", new);
+        }
     }
 
     fn interfaces(&mut self) {

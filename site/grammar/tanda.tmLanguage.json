@@ -54,6 +54,10 @@
           "match": "\\b(struct|enum)\\s+([A-Za-z_]\\w*)",
           "captures": { "1": { "name": "storage.type.tanda" }, "2": { "name": "entity.name.type.tanda" } }
         },
+        {
+          "match": "^\\s*(interface|type)\\s+([A-Z]\\w*)",
+          "captures": { "1": { "name": "storage.type.tanda" }, "2": { "name": "entity.name.type.tanda" } }
+        },
         { "match": "\\b(test)(?=\\s+\")", "name": "storage.type.test.tanda" },
         { "match": "\\b(extern)(?=\\s+\")", "name": "storage.type.extern.tanda" },
         { "match": "^\\s*(requires|ensures)\\b", "captures": { "1": { "name": "keyword.control.contract.tanda" } } }
@@ -135,7 +139,7 @@
     },
     "operators": {
       "patterns": [
-        { "name": "keyword.operator.tanda", "match": "->|=>|\\.\\.=?|[=!<>]=|&&|\\|\\||[-+*/%]=?|[=<>!?|&]" },
+        { "name": "keyword.operator.tanda", "match": "->|=>|\\?\\?|\\.\\.=?|[=!<>]=|&&|\\|\\||[-+*/%]=?|[=<>!?|&]" },
         { "name": "punctuation.tanda", "match": "[{}()\\[\\],;:.]" }
       ]
     }

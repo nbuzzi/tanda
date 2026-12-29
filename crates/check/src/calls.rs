@@ -259,7 +259,7 @@ impl Cx<'_> {
                         continue;
                     };
                     last = Some(name.text.clone());
-                    (at, Arg::Ast(&**value), name.span)
+                    (at, Arg::Ast(value), name.span)
                 }
                 arg => {
                     let at = match &arg {

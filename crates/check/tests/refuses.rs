@@ -19,7 +19,10 @@ fn unknown_names() {
     has("let x: Strr = \"a\"; x", &["C010", "no type \"Strr\"", "fix: Str"]);
     has("struct Row { a: Int }\nlet r = Rwo { a: 1 }; r", &["C010", "fix: Row"]);
     has("enum Shape { Circle, Box }\nShape::Circel", &["C010", "fix: Circle"]);
-    has("enum Shape { Circle, Box }\nenum Round { Circle }\nCircle", &["C010", "Circle is a case of several enums: write Round::Circle or Shape::Circle"]);
+    has(
+        "enum Shape { Circle, Box }\nenum Round { Circle }\nCircle",
+        &["C010", "Circle is a case of several enums: write Round::Circle or Shape::Circle"],
+    );
     has("needs wirte(\"a\")\n1", &["C010", "fix: write"]);
     has("let xs = [1, 2]; len(xs)", &["C010", "is a method", "fix: xs.len()"]);
     has("let x = null; x", &["C010", "None"]);

@@ -1,9 +1,9 @@
 # tanda for agents
 
-A small typed language close to Rust, for programs that you write, run once and throw away. One program does what would take many tool calls. It is checked before
+A small typed language close to Rust, for programs that you write, run once and throw away. One replaces many tool calls. It is checked before
 it runs, and the files it changes are written all together when it ends well. After any error, no file has changed.
 
-`tanda FILE`, `tanda -e 'CODE'`, `tanda -` (stdin). `tanda plan FILE` shows the diffs and writes nothing, `tanda check` only checks, `tanda test` runs the tests (of a file or folder), `tanda undo` takes
+`tanda FILE`, `tanda -e 'CODE'`, `tanda -` (stdin). `tanda plan FILE` shows the diffs and writes nothing, `tanda check` only checks, `tanda test` runs the tests, `tanda undo` takes
 back the last run that wrote files, `tanda builtins WORD` finds functions (`tanda builtins regex`). `tanda build FILE -o app` makes one file that
 runs without `tanda`, with what the `--allow` options say.
 
@@ -24,7 +24,7 @@ big(rows, 1000)
 ```
 
 - Declarations (`needs const struct enum fn extern test`) in any order, then statements. The last expression without `;` is the result. No `main`.
-- `fn f(a: Str, n: Int = 2)`: the last parameters may have a constant as their value. Arguments have no names.
+- `fn f(a: Str, n: Int = 2)`: called `f("x")`, `f("x", 3)` or `f("x", n: 3)`. `struct Job { name: Str, times: Int = 1 }` may leave out `times`, and data that is read may too. `type Id = Int;`.
 - `fn largest<T: Ordered>(xs: [T]) -> Option<T>`, `struct Page<T> { items: [T] }`, `enum`: the types are found at the call, or written: `load::<Row>(s)`. Bounds: `Ordered` (`<`, sort), `Number`, `Key` (of a map), `Data` (JSON),
   `Row` (CSV). Every `T` can be compared with `==` and shown.
 - `struct Mem: Store { rows: [Str], fn get(self, i: Int) -> Str { self.rows[i] } fn add(mut self, s: Str) { self.rows.push(s); } }`. `interface Store { fn get(self, i: Int) -> Str; }` is a bound and a type. No classes.
@@ -70,7 +70,7 @@ let conf = read("config.json").json();
 let port = conf.server.port.int();
 let name = conf.get("name").map(|n| n.str()).or("none");
 let hosts = conf["hosts"].list().map(|h| h.str());
-// An object with any names is a map: for (k, v) works on maps, not on Json
+// An object with any names is a map, and for (k, v) needs one
 for (key, value) in conf.server.to::<{Str: Int}>() { print(f"{key}={value}"); }
 let used = servers.map(|s| (s.host, s.port)).to_map();
 print(f"{name} {port} {hosts.len()}");
@@ -102,7 +102,7 @@ db.transaction(|tx| tx.run("delete from users where id = @id", {id: users[0].id}
 
 ## What may be missing, and errors
 
-There is no null. What may be missing is an `Option`: `.or(x)`, `.expect("message")`, `match`, `if let Some(x) = e { }`. What can go wrong needs nothing: a builtin that fails ends the
+There is no null. What may be missing is an `Option`, `Int?`: `x ?? 0`, `x ?? return`, `.expect("message")`, `match`, `if let Some(x) = e && x > 1 { }`. What can go wrong needs nothing: a builtin that fails ends the
 program with its message and place, and no file changes. Use `try { }` only to go on; it gives `Result<T, Str>`, and takes back what the block changed.
 
 ```tanda
@@ -155,24 +155,21 @@ fn area(s: Shape) -> Float
 test "areas" { assert area(Shape::Box(2.0, 3.0)) == 6.0 }
 
 let mut count: {Str: Int} = {:};
-for w in "a b a".words() {
-  count[w] = count.get(w).or(0) + 1;
-}
-for (word, n) in count { print(f"{word:<5}{n:>3}"); }
+for w in "a b a".words() { count[w] = (count.get(w) ?? 0) + 1; }
+for (word, n) in count { print(word, n); }
 let longest = count.keys().fold("", |best, w| if w.len() > best.len() { w } else { best });
 let r = {name: longest, area: area(Shape::Circle(1.5))};
 {name: "x", ..r}
 ```
 
-- Lists `[1, 2]`, maps `{"a": 1}` and `{:}`, records `{a: 1}` or `Row { a: 1 }`, tuples `(1, "x")`, ranges `0..10`. `xs[-1]` is the last, `s[0..5]` a part.
+- Lists `[1, 2]` and `[..xs, 3]`, maps `{"a": 1}` and `{:}`, records `{a: 1}` or `Row { a: 1 }`, tuples `(1, "x")`, ranges `0..10`. `xs[-1]` is the last, `s[0..5]` a part.
 - A lambda takes copies of outside variables and cannot change them: use `for` or `fold`.
 - `if`, `match` and blocks have a value; `match` covers every case. `par_map` runs several at once, for `get` and `exec`.
 - f-strings: `{x:.2}`, `{n:>8}`, `{n:05}`. In a regex use raw text: `r"(\w+)@"`.
 
 ## Not as in Rust
 
-Values are copied when needed, so there is no `&`, `clone()`, `iter()`, `collect()` or lifetime (they are accepted and do nothing). There are no traits, `impl`, macros
-or modules. Nothing is converted silently: `str(n)`, `s.int()`, `n.float()`. `1 == "1"` is an error. Types are `Int Float Str Bool Bytes Json`.
+Values are copied when needed: `&`, `clone()`, `iter()`, `collect()` do nothing. There are no macros or modules. Nothing is converted silently: `str(n)`, `s.int()`, `n.float()`. `1 == "1"` is an error. Types are `Int Float Str Bool Bytes Json`.
 
 ## What comes back
 

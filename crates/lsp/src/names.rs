@@ -753,6 +753,11 @@ impl Names {
         out
     }
 
+    /// Is this the name of a type of the program?
+    pub fn is_type(&self, name: &str) -> bool {
+        self.defs.iter().any(|d| d.name == name && matches!(d.kind, Kind::Struct(_) | Kind::Enum(_) | Kind::Interface(_) | Kind::Alias(_)))
+    }
+
     /// The method of the program that `.name()` is on a type
     pub fn method(&self, ty: &Type, name: &str) -> Option<usize> {
         homes(ty).iter().find_map(|of| self.kin.method(of, name))

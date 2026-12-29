@@ -116,5 +116,8 @@ fn the_rest() {
 
 #[test]
 fn fixes() {
-    assert_eq!(fixed("fn hi(name: Str, times: Int = 2) -> Str { name.repeat(times) }\nhi(\"a\", time: 3)").lines().last(), Some("hi(\"a\", times: 3)"));
+    assert_eq!(
+        fixed("fn hi(name: Str, times: Int = 2) -> Str { name.repeat(times) }\nhi(\"a\", time: 3)").lines().last(),
+        Some("hi(\"a\", times: 3)")
+    );
 }

@@ -16,6 +16,13 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
   `load::<Row>(text)`. The body is checked once, and the bounds `Ordered`, `Number`, `Key`, `Data` and `Row` say what it may do with a `T`. Section 3 of `SPEC.md` has the rules.
 - Methods and interfaces. `struct Memory: Store { rows: {Int: Str}, fn find(self, id: Int) -> Str { ... } }` has functions of its own, and `mut self` changes the variable that a method is called on. `interface Store { fn find(self, id: Int) -> Str; }` says what a type has to have. It is a bound, `<S: Store>`, and a type:
   `[Store]` holds values of several types. `trait`, `impl` and `&mut self` are read as the same. Section 3 of `SPEC.md` has the rules.
+- Shorter ways to write. Section 3 and 4 of `SPEC.md` have the rules, and [decision 031](docs/decisions/031-shorter-ways-to-write.md) the reasons.
+  - `prices.get("tea") ?? 0` is the value or another one, and `x ?? return` leaves the function. `Int?` is `Option<Int>`.
+  - `box(3, unit: "cm")`: an argument can have the name of its parameter, in any order, and any parameter with a value can be left out.
+  - `struct Job { name: Str, times: Int = 3 }`: a field can have a value for whoever leaves it out, also in JSON, YAML, TOML, CSV and the body of a request.
+  - `type Point = (Float, Float);` and `type Rows<T> = [T];` are other names for types.
+  - `if let Some(a) = x && a > 2 && let Some(b) = f(a) { }`, and the same after `while`.
+  - `Open` for `State::Open` wherever only one enum can be meant, `[..xs, 1]`, `print(a, b)`, `x => x + 1` beside `|x| x + 1`, and `fn double(x: Int) -> Int => x * 2;`.
 - Databases with SQL: `sqlite("shop.db")` opens one in a file, and `db.query::<User>("select * from users where age > @min", {min: 18})` gives the rows as structs. `db.one`, `db.run`, `db.many`, `db.cursor` for many rows, and `db.transaction(|tx| ...)`, which takes everything back after an error. The checker compares each `@name` in the SQL with the fields that are given. A plan and a test work on a copy. [Decision 040](docs/decisions/040-databases.md)
 - PostgreSQL: `postgres(env("DATABASE_URL").expect("..."))` with the same functions, and `db.call::<Move>("transfer", {source: 1, target: 2})` for stored procedures and functions. Up to 16 connections are shared, statements stay prepared, and a connection to another computer is encrypted and checked by itself. A plan only reads, and a test takes everything back.
 - New error code R015: a database refused a statement.
