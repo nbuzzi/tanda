@@ -274,12 +274,12 @@ pub fn count(old: &str, new: &str) -> (usize, usize) {
 
 /// How many bytes both begin with, and end with.
 fn same_start(a: &[u8], b: &[u8]) -> usize {
-    let whole = 64 * a.chunks_exact(64).zip(b.chunks_exact(64)).take_while(|(x, y)| x == y).count();
+    let whole = 64 * a.as_chunks::<64>().0.iter().zip(b.as_chunks::<64>().0).take_while(|(x, y)| x == y).count();
     whole + a[whole..].iter().zip(&b[whole..]).take_while(|(x, y)| x == y).count()
 }
 
 fn same_end(a: &[u8], b: &[u8]) -> usize {
-    let whole = 64 * a.rchunks_exact(64).zip(b.rchunks_exact(64)).take_while(|(x, y)| x == y).count();
+    let whole = 64 * a.as_rchunks::<64>().1.iter().rev().zip(b.as_rchunks::<64>().1.iter().rev()).take_while(|(x, y)| x == y).count();
     let (a, b) = (&a[..a.len() - whole], &b[..b.len() - whole]);
     whole + a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count()
 }
