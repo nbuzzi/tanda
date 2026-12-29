@@ -1360,10 +1360,16 @@ impl<'a> Vm<'a> {
                     if call.cost == Cost::Place {
                         price = weight(place);
                     }
+                    let count = |place: &Value| match place {
+                        Value::List(items) => items.len(),
+                        Value::Map(map) => map.len(),
+                        _ => 0,
+                    };
+                    let before = count(place);
                     let value = run(place, &regs[start as usize..start as usize + call.args])?;
                     match &*place {
-                        Value::List(items) if items.len() > self.limits.items => Err(too_large(self.limits.items)),
-                        Value::Map(map) if map.len() > self.limits.items => Err(too_large(self.limits.items)),
+                        // Only what grows can go over the limit: taking away from a list that is over it already is allowed.
+                        place if count(place) > self.limits.items && count(place) > before => Err(too_large(self.limits.items)),
                         _ => Ok(value),
                     }
                 });
