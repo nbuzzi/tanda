@@ -272,9 +272,10 @@ test "it wants a please" {
 | `@limit("time", "2 s")` | Not built in | `AddRequestTimeouts` |
 | `web_ask` | `supertest` | `WebApplicationFactory` |
 
+These functions take [services](/services/) too, after their own parameters.
+
 What both have and Tanda does not have yet:
 
-- **Injection.** These functions take the request, and no services. That is the next step.
 - **Work at the same time.** One handler runs at a time, so a slow one holds up the others for as long as its limit allows.
 
 There is no container that puts the parts together when the server starts. They are functions, and the checker looks at their names, their types and what they touch before it runs.

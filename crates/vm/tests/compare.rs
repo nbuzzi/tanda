@@ -1435,6 +1435,7 @@ fn make(seed: u64) -> Program {
         externs: vec![Arc::new(mix)],
         routes: vec![],
         places: vec![],
+        services: vec![],
         funcs: maker.funcs,
         main,
         tests: vec![],

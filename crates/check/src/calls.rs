@@ -57,6 +57,7 @@ fn prefix(ty: &Type) -> &'static str {
         Type::Option(_) => "option",
         Type::Result(..) => "result",
         Type::Open(kind) => kind.word(),
+        Type::Shared(_) => "shared",
         _ => "",
     }
 }
@@ -662,6 +663,8 @@ impl Cx<'_> {
             if let Some(near) = closest(word, names.iter().copied()) {
                 diag.msg.push_str(&format!(", did you mean \"{near}\"?"));
                 diag.fix = Some(Fix { span: name.span, text: near.to_string() });
+            } else if matches!(ty, Type::Shared(_)) {
+                diag.msg.push_str(&format!(": it has {}, and .get() gives what is inside", names.join(", ")));
             } else if word == "set" {
                 diag.msg.push_str(": write x[i] = value");
             } else if let Type::Own(own) = ty {
@@ -710,6 +713,7 @@ impl Cx<'_> {
             },
             Type::List(t) => Type::List(go(t)),
             Type::Option(t) => Type::Option(go(t)),
+            Type::Shared(t) => Type::Shared(go(t)),
             Type::Map(k, v) => Type::Map(go(k), go(v)),
             Type::Result(t, e) => Type::Result(go(t), go(e)),
             Type::Tuple(items) => Type::Tuple(items.iter().map(|t| *go(t)).collect()),
@@ -841,7 +845,7 @@ impl Cx<'_> {
                 }
             }
         }
-        if b.effect != Effect::None || matches!(b.name, "web_serve" | "web_ask") {
+        if b.effect != Effect::None || matches!(b.name, "web_serve" | "web_ask") || b.name.starts_with("shared") {
             for scope in effects::scopes(b.name, &args) {
                 self.use_effect(effects::Use { effect: scope.0, scope: scope.1, span, lent: false });
             }
@@ -915,6 +919,7 @@ impl Cx<'_> {
             "list.contains" | "list.index_of" | "list.unique" => (Want::Same, 'T'),
             "print" | "str" => (Want::Show, 'T'),
             "to_json" | "to_json_pretty" | "to_yaml" | "jwt_sign" => (Want::Data, 'T'),
+            "shared" => (Want::Kept, 'T'),
             "tcp.write" | "udp.send_to" | "udp.reply" => (Want::Sent, 'T'),
             "form" => (Want::Fields, 'T'),
             "html.value" => (Want::Content, 'T'),
@@ -961,7 +966,7 @@ fn result_letters(ty: &Type) -> Vec<char> {
     fn walk(ty: &Type, out: &mut Vec<char>) {
         match ty {
             Type::Param(c) if !out.contains(c) => out.push(*c),
-            Type::List(t) | Type::Option(t) => walk(t, out),
+            Type::List(t) | Type::Option(t) | Type::Shared(t) => walk(t, out),
             Type::Map(a, b) | Type::Result(a, b) => {
                 walk(a, out);
                 walk(b, out);

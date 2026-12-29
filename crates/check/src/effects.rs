@@ -62,6 +62,8 @@ pub fn scopes(name: &str, args: &[Expr]) -> Vec<(Effect, Option<String>)> {
         "sound.play" | "sound.play_loop" => vec![(Effect::Sound, None)],
         // What the handlers touch is asked for anyway. Like reading, it cannot stand in a contract.
         "web_ask" => vec![(Effect::Read, None)],
+        // What is inside can be different each time, so it is no part of a contract either.
+        name if name.starts_with("shared") => vec![(Effect::Read, None)],
         // They only make data, and the first text is no path.
         "sound" | "tone" => vec![],
         // Its argument is the diff, and the paths are inside of it.
@@ -213,7 +215,14 @@ fn written(effect: Effect, scope: &[String]) -> String {
 
 impl Cx<'_> {
     /// What the program declares, after reporting what is missing in it.
-    pub fn effects(&mut self, p: &ast::Program, uses: &Uses, routes: &[hir::Route], places: &[hir::Area]) -> Vec<Need> {
+    pub fn effects(
+        &mut self,
+        p: &ast::Program,
+        uses: &Uses,
+        routes: &[hir::Route],
+        places: &[hir::Area],
+        services: &[hir::Service],
+    ) -> Vec<Need> {
         let mut needs: Vec<Need> = vec![];
         let mut lent: Vec<Use> = vec![];
         for decl in &p.needs {
@@ -260,6 +269,7 @@ impl Cx<'_> {
             open.extend(route.around.funcs());
         }
         open.extend(places.iter().flat_map(|place| place.around.funcs()));
+        open.extend(services.iter().map(|service| service.func));
         while let Some(index) = open.pop() {
             if seen.insert(index) {
                 let touch = &uses.funcs[index as usize];

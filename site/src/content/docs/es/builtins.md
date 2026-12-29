@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 328 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 338 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 328. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 338. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -89,6 +89,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-to_json"><b>to_json</b>(T) <i>-&#62;</i> Str</code> | Cualquier valor como JSON en una línea, con los campos y claves en su orden. `[1, 2].to_json()` da `"[1,2]"`. None es null, y las claves que no son texto pasan a texto. `inf` y `NaN` son error R004. Las funciones y los Bytes los rechaza el verificador. |
 | <code id="fn-to_json_pretty"><b>to_json_pretty</b>(T) <i>-&#62;</i> Str</code> | Lo mismo que `to_json`, en varias líneas con 2 espacios. No termina con un salto de línea: `write("a.json", data.to_json_pretty() + "\n")`. |
 | <code id="fn-to_yaml"><b>to_yaml</b>(T) <i>-&#62;</i> Str</code> | Cualquier valor como YAML. Un texto que se podría leer como otra cosa, como `"yes"` o `"007"`, va entre comillas. No conserva los comentarios de un archivo leído. |
+| <code id="fn-shared"><b>shared</b>(T) <i>-&#62;</i> Shared&#60;T&#62;</code> | Crea un lugar que todos los que lo tienen leen y cambian juntos. Cualquier otro valor del lenguaje se copia, así que esto es lo que un servidor guarda entre pedidos: `let hits = shared(0);`. Adentro puede haber cualquier dato, pero ninguna función y ningún otro `Shared` (C023). [Services y estado](/es/services/) lo muestra. |
 | <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | Escucha en una dirección como `"127.0.0.1:8080"` y llama a la función cuya annotation corresponde a cada pedido: `@get`, `@post`, `@page`, `@ws` y las demás. Muestra `listening http://...` cuando está listo, y termina cuando se detiene el programa. Necesita `listen`, y `--seconds 0` para seguir más de un minuto. Puede haber muchas conexiones abiertas a la vez, y corre un handler por vez. [Hacer una API web](/es/web-api/) lo muestra. |
 | <code id="fn-web_ask"><b>web_ask</b>(Str, Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> HttpResponse</code> | Manda un pedido a las rutas del mismo programa y da la respuesta, sin abrir un puerto: `web_ask("GET", "/hello/Ana", "", {:}).status`. También corre todo lo que está alrededor del handler, así que un `test` puede probar una API entera. Los nombres de los encabezados van en minúsculas. Error R004 para un método que no existe o una dirección que no empieza con `/`. [Alrededor de tus handlers](/es/middleware/) lo muestra. |
 | <code id="fn-http_json"><b>http_json</b>(Int, T) <i>-&#62;</i> HttpResponse</code> | Una respuesta con un valor como JSON, y su `Content-Type`. `http_json(404, {error: "no such order"})`. El estado es un número de 100 a 599. |
@@ -335,6 +336,20 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-result-ok">Result&#60;T, E&#62;.<b>ok</b>() <i>-&#62;</i> Option&#60;T&#62;</code> | El valor de `Ok` como Option, y None si es `Err`. Para quedarte con lo que funcionó: `xs.filter_map(\|t\| (try { t.int() }).ok())`. |
 | <code id="fn-result-err">Result&#60;T, E&#62;.<b>err</b>() <i>-&#62;</i> Option&#60;E&#62;</code> | El motivo de `Err` como Option, y None si es `Ok`. Después de `try` es el mensaje: `(try { fail("no") }).err()` da `Some("no")`. |
 | <code id="fn-result-map">Result&#60;T, E&#62;.<b>map</b>(fn(T) <i>-&#62;</i> U) <i>-&#62;</i> Result&#60;U, E&#62;</code> | Cambia el valor de `Ok`, y deja `Err` como está. `(try { "4".int() }).map(\|n\| n * 2)` da `Ok(8)`. |
+
+## Un valor para todos: Shared<T>
+
+| Forma | Qué hace |
+|---|---|
+| <code id="fn-shared-get">Shared&#60;T&#62;.<b>get</b>() <i>-&#62;</i> T</code> | Lo que hay adentro ahora. Es una copia como cualquier otro valor, así que un cambio posterior del `Shared` no la cambia. |
+| <code id="fn-shared-set">Shared&#60;T&#62;.<b>set</b>(T)</code> | Pone otro valor en lugar del anterior. Error R010 dentro de una función que `update` o `change` llama para el mismo `Shared`. |
+| <code id="fn-shared-update">Shared&#60;T&#62;.<b>update</b>(fn(T) <i>-&#62;</i> T) <i>-&#62;</i> T</code> | Llama a la función con el valor que hay, guarda lo que da y lo devuelve: `let n = hits.update(\|n\| n + 1);`. Si la función falla, no cambia nada. La función no puede cambiar el mismo `Shared` de otra manera, que es el error R010. Para una lista o un mapa que crece, `push`, `put` y `update_at` no lo copian entero. |
+| <code id="fn-shared-change">Shared&#60;T&#62;.<b>change</b>(fn(T) <i>-&#62;</i> (T, U)) <i>-&#62;</i> U</code> | Como `update` para una función que da dos valores: el primero se guarda, y el segundo vuelve. Así se puede mirar y sacar en un solo paso: `queue.change(\|all\| (all.skip(1), all.first()))`. |
+| <code id="fn-shared-push">Shared&#60;[T]&#62;.<b>push</b>(T)</code> | Agrega un valor al final de la lista que hay adentro. |
+| <code id="fn-shared-put">Shared&#60;&#123;K: V&#125;&#62;.<b>put</b>(K, V)</code> | Pone un valor bajo una clave del mapa que hay adentro, en lugar del que estaba. |
+| <code id="fn-shared-find">Shared&#60;&#123;K: V&#125;&#62;.<b>find</b>(K) <i>-&#62;</i> Option&#60;V&#62;</code> | Lo que hay bajo esta clave del mapa que hay adentro, o None. |
+| <code id="fn-shared-remove">Shared&#60;&#123;K: V&#125;&#62;.<b>remove</b>(K) <i>-&#62;</i> Option&#60;V&#62;</code> | Saca una clave del mapa que hay adentro, y da lo que había bajo ella, o None. |
+| <code id="fn-shared-update_at">Shared&#60;&#123;K: V&#125;&#62;.<b>update_at</b>(K, V, fn(V) <i>-&#62;</i> V) <i>-&#62;</i> V</code> | `update` para una sola clave del mapa que hay adentro. Si no hay nada bajo ella, la función recibe el valor que se le da: `hits.update_at("/", 0, \|n\| n + 1)`. |
 
 ## Conexiones WebSocket
 

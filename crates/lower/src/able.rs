@@ -11,7 +11,7 @@ fn uses_vm_only(program: &hir::Program) -> bool {
     use tanda_core::Type;
     fn ty_vm(ty: &Type) -> bool {
         match ty {
-            Type::Ptr | Type::Open(_) => true,
+            Type::Ptr | Type::Open(_) | Type::Shared(_) => true,
             Type::List(a) | Type::Option(a) => ty_vm(a),
             Type::Map(a, b) | Type::Result(a, b) => ty_vm(a) || ty_vm(b),
             Type::Tuple(items) => items.iter().any(ty_vm),

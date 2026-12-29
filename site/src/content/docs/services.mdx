@@ -1,0 +1,213 @@
+---
+title: Services and state
+description: Give your handlers in Tanda a database, settings and the person who is signed in, by the type of a parameter. Once for the server or once for each request, and values that requests change together.
+---
+import Features from "../../components/Features.astro";
+
+After this page your handlers get what they need by asking for it: the database, the settings, who is signed in. And requests can count and remember together. You should know the handlers of [Build a web API](/web-api/).
+
+<Features lang="en" only={["services", "pipeline"]} />
+
+**Newer than the download 0.3.0:** all of this page is in the main branch, so [build Tanda yourself](/install/) or wait for the next version.
+
+## A service is a function
+
+A function with `@singleton` or `@scoped` makes a value. Whoever has a parameter of that type gets it:
+
+```tanda title="notes.tanda" listens
+needs listen, write("notes.db"), env("API_TOKEN")
+import web;
+
+struct Note { id: Int, author: Str, text: Str }
+struct NewNote { text: Str }
+struct User { name: Str }
+/// How often each address was asked for
+struct Visits { of: Shared<{Str: Int}> }
+
+@singleton
+fn open_db() -> Db {
+  let db = sqlite("notes.db");
+  db.run("create table if not exists notes (id integer primary key, author text not null, text text not null)");
+  db
+}
+
+@singleton
+fn visits() -> Visits {
+  Visits { of: shared({:}) }
+}
+
+@scoped
+fn who(req: HttpRequest) -> Result<User, HttpError> {
+  let token = env("API_TOKEN").expect("the server has no API_TOKEN");
+  if req.http_bearer() == Some(token) {
+    Ok(User { name: "ana" })
+  } else {
+    Err(HttpError { status: 401, code: "sign_in", message: "sign in first" })
+  }
+}
+
+@controller("/")
+@middleware("counted")
+struct App {}
+
+fn counted(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse, visits: Visits) -> HttpResponse {
+  visits.of.update_at(req.path, 0, |n| n + 1);
+  next(req)
+}
+
+@get("/notes")
+fn all(db: Db) -> [Note] {
+  db.query("select id, author, text from notes order by id")
+}
+
+@post("/notes")
+@status(201)
+fn add(new: NewNote, user: User, db: Db) -> Note {
+  let row = {author: user.name, text: new.text};
+  db.one::<Note>("insert into notes (author, text) values (@author, @text) returning id, author, text", row).expect("the new note")
+}
+
+@get("/visits")
+fn how_many(visits: Visits) -> {Str: Int} {
+  visits.of.get()
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+`add` has three parameters, and each comes from another place. `new` is the body, `user` and `db` are services. The names do not matter for services, only the types.
+
+```http ask
+POST /notes
+Content-Type: application/json
+Authorization: Bearer demo
+
+{"text": "buy mate"}
+```
+
+```http answer
+HTTP/1.1 201 Created
+Content-Type: application/json
+
+{"id":1,"author":"ana","text":"buy mate"}
+```
+
+```http ask
+GET /visits
+```
+
+```http answer
+HTTP/1.1 200 OK
+
+{"/notes":1,"/visits":1}
+```
+
+## Nobody forgets who may enter
+
+`who` gives a `Result`. When it is an `Err`, that is the answer, and `add` never runs. A handler with a `User` runs only for somebody who is signed in, so there is no check to forget:
+
+```http ask
+POST /notes
+Content-Type: application/json
+
+not even JSON
+```
+
+```http answer
+HTTP/1.1 401 Unauthorized
+Content-Type: application/json
+
+{"error":"sign in first","code":"sign_in"}
+```
+
+The answer says nothing about the broken body, because services are made before the body is read. [Security](/security/) has sessions for browsers, and [Tokens](/tokens/) has tokens for apps: both fit into a function like `who`.
+
+## How long they live
+
+| | Made | For |
+|---|---|---|
+| `@singleton` | Once, before the server listens | Database, settings, caches, counters |
+| `@scoped` | Once for each request that needs it. The guard and the handler get the same one | Who is signed in, an id for the log |
+| no annotation | Each time you call the function | Everything else |
+
+- A service can take other services as parameters, and a `@scoped` one the `HttpRequest` too.
+- Handlers take them in any place. The functions of `@middleware`, `@guard`, `@interceptor` and `@filter` take them after their own parameters, and a `@ws` handler after its `WebSocket`.
+- A `@singleton` can give a `Result` too. With an `Err` the server does not start, and says why.
+
+## What the checker finds
+
+A service that lives for the whole server cannot be made from one that belongs to a visitor. Otherwise the first visitor would stay signed in for everybody:
+
+```tanda error=C023
+import web;
+struct User { name: Str }
+struct Cart { owner: Str }
+
+@scoped
+fn who(req: HttpRequest) -> User { User { name: req.query.get("name").or("") } }
+
+@singleton
+fn cart(user: User) -> Cart { Cart { owner: user.name } }
+```
+
+```text output
+C023 9:4 @singleton cart: it is made once, and who for each request: the first one would stay in it for everybody. Use @scoped
+fn cart(user: User) -> Cart { Cart { owner: user.name } }
+```
+
+Two functions that give the same type, a circle, and a type that no function gives are found in the same way, before the server starts.
+
+A service needs a type that says what it is. An `Int` or a `Str` could be anything, so put it into a struct: `struct Port { number: Int }`.
+
+:::caution
+A parameter whose type no service gives is the body of the request. If you delete `who`, a handler that takes only a `User` would read it from what the visitor sends. Keep the type and its service together in one file.
+:::
+
+## State that requests change together
+
+Every value in Tanda is copied. That is why no function changes your data behind your back, and why a normal variable cannot count visitors. `shared(value)` makes the one exception, and its type says so:
+
+```tanda
+let stock = shared({"lamp": 2});
+let same = stock;
+
+let sell = |what: Str| stock.change(|all| {
+  let mut all = all;
+  let left = all.get(what).or(0);
+  if left > 0 { all[what] = left - 1; }
+  (all, left > 0)
+});
+
+print([sell("lamp"), sell("lamp"), sell("lamp")]);
+print(same.get());
+```
+
+```text output
+[true,true,false]
+{"lamp":0}
+```
+
+| | |
+|---|---|
+| `s.get()`, `s.set(x)` | Its value now, as a copy. Another value |
+| `s.update(\|n\| n + 1)` | The new value from the old one. Nobody comes between |
+| `s.change(\|x\| (new, answer))` | The same, and gives something back |
+| `list.push(x)` | For a `Shared<[T]>` |
+| `map.put(k, v)`, `map.find(k)`, `map.remove(k)`, `map.update_at(k, first, f)` | For a `Shared<{K: V}>`, without a copy of the whole map |
+
+- **It is the memory of one server.** After a restart it is empty, and two servers have two. What has to stay goes into the [database](/databases/).
+- **An error takes nothing back from it,** so failed tries stay counted. What must be right together, such as money, goes into a [transaction](/databases/).
+- **A map with a key that visitors choose grows with them.** Remove what is old, or use `rate_limit(key, times, seconds)`, which forgets by itself.
+
+## Next to others
+
+| Tanda | NestJS | ASP.NET Core |
+|---|---|---|
+| `@singleton fn db() -> Db` | `@Injectable()` and `providers: [Db]` | `AddSingleton<Db>()` |
+| `@scoped` | `Scope.REQUEST` | `AddScoped<User>()` |
+| a call of the function | `Scope.TRANSIENT` | `AddTransient<Id>()` |
+| a parameter with the type | the constructor of a class | constructor, or a parameter of the endpoint |
+| found by the checker | found when the server starts | found when it starts or at the first request |
+| `shared(0)` | a field of a provider | a field of a singleton, with a lock of your own |
+
+What both have and Tanda does not have yet: a service behind an interface, and putting another one in its place in a test. Both are planned. <Repo path="blob/main/docs/decisions/036-services-and-state.md">Decision 036</Repo> has the reasons.
