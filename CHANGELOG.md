@@ -48,6 +48,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Cookies: `req.http_cookies()` reads them, and `res.http_set_cookie(name, value, seconds)` sets one, safe by default. An answer can set several.
 - Each answer of a server has `X-Content-Type-Options: nosniff`, a referrer policy, and a content policy when it is HTML. What the program sets itself stays. [What Tanda protects and what not](https://tandalang.dev/security/).
 - A `Dockerfile` for the command, 18 MB to download and without root, and guides with all their files for Docker, WSL, a server with Ubuntu, AWS, Azure and Google Cloud: `deploy/`.
+- Faster: a text that grows piece by piece, as every view does, is no longer made anew for each short piece. On Windows the command has an allocator of its own, because the one of the system made programs that build many values take about twice as long; a program starts a few milliseconds later there.
 
 ## 0.3.0
 
