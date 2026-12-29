@@ -39,6 +39,8 @@ const WRITE_WAIT: Duration = Duration::from_secs(10);
 const WRITE_TOTAL: Duration = Duration::from_secs(60);
 /// Answers that wait for slow connections are kept up to this many bytes. After that the one that waited longest is closed.
 const BACKLOG: usize = 64 << 20;
+/// The same for WebSockets, open or closing. It is larger, because one message to a room waits once for each member.
+const WS_BACKLOG: usize = 256 << 20;
 /// Connections of one server. The rest of what may be open at once is for the program.
 const MAX_CONNECTIONS: usize = 900;
 const MAX_WEBSOCKETS: usize = 800;
@@ -74,6 +76,8 @@ impl Outbox {
     }
 
     fn push(&mut self, bytes: Vec<u8>) {
+        // A second for each 16 KiB that is new: what waited already has its time.
+        let more = Duration::from_micros(bytes.len() as u64 * 1_000_000 / (16 * 1024));
         if self.is_empty() {
             (self.moved, self.sent, self.bytes) = (Instant::now(), 0, bytes);
             self.end = self.moved + WRITE_TOTAL;
@@ -81,7 +85,7 @@ impl Outbox {
             self.bytes.drain(..std::mem::take(&mut self.sent));
             self.bytes.extend_from_slice(&bytes);
         }
-        self.end += Duration::from_secs((self.len() >> 14) as u64);
+        self.end += more;
     }
 
     fn stalled(&self) -> bool {
@@ -340,6 +344,7 @@ impl Vm<'_> {
 
                 self.drain_leaving();
                 self.bound_backlog(&mut pending_http);
+                self.bound_ws_backlog();
 
                 if !progressed && (!pending_http.is_empty() || !fibers.is_empty() || !self.ws_leaving.is_empty()) {
                     // What waits to be sent is looked at again soon: nothing tells when there is room.
@@ -574,11 +579,44 @@ impl Vm<'_> {
     fn bound_backlog(&mut self, pending: &mut Vec<PendingHttp>) {
         let mut held: usize = pending.iter().map(|conn| conn.out.len()).sum();
         while held > BACKLOG {
-            let waiting = pending.iter().enumerate().filter(|(_, conn)| !conn.out.is_empty());
-            let Some((at, _)) = waiting.min_by_key(|(_, conn)| conn.out.moved) else { return };
+            // The only one stays, however large it is: else an answer of more than the limit could never arrive.
+            let mut waiting = pending.iter().enumerate().filter(|(_, conn)| !conn.out.is_empty());
+            if waiting.clone().nth(1).is_none() {
+                return;
+            }
+            let Some((at, _)) = waiting.by_ref().min_by_key(|(_, conn)| conn.out.moved) else { return };
             let gone = pending.swap_remove(at);
             held -= gone.out.len();
             let _ = clock::paused(|| self.host.call("open.close", &[gone.tcp], &[]));
+        }
+    }
+
+    /// Who does not read its messages is let go, the one that took nothing for the longest first, until the rest fits.
+    fn bound_ws_backlog(&mut self) {
+        loop {
+            let open = self.websockets.iter().map(|(id, ws)| (&ws.out, Ok(*id)));
+            let leaving = self.ws_leaving.iter().enumerate().map(|(at, (_, out))| (out, Err(at)));
+            let (mut held, mut waiting, mut oldest) = (0, 0, None);
+            for (out, who) in open.chain(leaving).filter(|(out, _)| !out.is_empty()) {
+                held += out.len();
+                waiting += 1;
+                if oldest.is_none_or(|(moved, _)| out.moved < moved) {
+                    oldest = Some((out.moved, who));
+                }
+            }
+            match oldest {
+                Some((_, Ok(id))) if held > WS_BACKLOG && waiting > 1 => {
+                    self.ws_remove_from_all_rooms(id);
+                    if let Some(state) = self.websockets.get_mut(&id) {
+                        (state.closed, state.out) = (true, Outbox::default());
+                    }
+                }
+                Some((_, Err(at))) if held > WS_BACKLOG && waiting > 1 => {
+                    let (tcp, _) = self.ws_leaving.swap_remove(at);
+                    let _ = clock::paused(|| self.host.call("open.close", &[tcp], &[]));
+                }
+                _ => return,
+            }
         }
     }
 
@@ -1320,4 +1358,20 @@ fn now() -> u64 {
 fn longest_waiting(pending: &[PendingHttp]) -> Option<usize> {
     let waiting = pending.iter().enumerate().filter(|(_, conn)| conn.out.is_empty());
     waiting.min_by_key(|(_, conn)| conn.since).map(|(at, _)| at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_messages_do_not_push_the_end_far_away() {
+        let mut out = Outbox::default();
+        out.push(vec![0; WS_MOST]);
+        for _ in 0..1000 {
+            out.push(vec![0; 10]);
+        }
+        let allowed = WRITE_TOTAL + Duration::from_secs((out.len() >> 14) as u64 + 1);
+        assert!(out.end - Instant::now() <= allowed, "{:?} for {} bytes", out.end - Instant::now(), out.len());
+    }
 }

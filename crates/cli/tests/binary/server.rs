@@ -10,6 +10,7 @@ const APP: &str = "\
 needs listen
 @get(\"/health\") fn health() -> {ok: Bool} { {ok: true} }
 @get(\"/big\") fn big() -> Str { \"x\".repeat(8000000) }
+@get(\"/huge\") fn huge() -> Str { \"x\".repeat(80000000) }
 @ws(\"/room\") fn room(ws: WebSocket) {
   ws.join(\"r\")
   ws.send(\"in\")
@@ -110,9 +111,12 @@ fn a_request_that_never_ends_is_cut() {
     slow.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
     let begun = Instant::now();
     let mut got = Vec::new();
-    // One byte every half second, well inside of the time that silence may take.
+    // One byte every half second, well inside of the time that silence may take. It stops shortly before the 30 s are over: a byte that
+    // meets the closed connection resets it, and the reset can throw the 408 away before it is read.
     loop {
-        let _ = slow.write_all(b"a");
+        if begun.elapsed() < Duration::from_secs(28) {
+            let _ = slow.write_all(b"a");
+        }
         let mut buffer = [0; 1024];
         match slow.read(&mut buffer) {
             Ok(0) => break,
@@ -181,4 +185,39 @@ fn what_was_sent_before_a_close_still_arrives() {
     let (opcode, data) = ws_read_server_frame(&mut ws);
     assert_eq!((opcode, data.len()), (1, 16_000_000));
     assert_eq!(ws_read_server_frame(&mut ws), (8, vec![3, 232]));
+}
+
+/// What may wait for slow connections has a limit, but one answer that is larger than that still arrives.
+#[test]
+fn an_answer_larger_than_the_backlog_arrives() {
+    let server = Server::new();
+    let mut stream = server.connect();
+    stream.write_all(b"GET /huge HTTP/1.1\r\nHost: a\r\n\r\n").unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let (status, body) = answer(&mut BufReader::new(stream));
+    assert_eq!((status.as_str(), body.len()), ("HTTP/1.1 200 OK", 80_000_002));
+}
+
+/// 24 times 16 MB that nobody reads must not all be kept.
+#[test]
+fn what_waits_for_deaf_websockets_has_a_limit() {
+    let server = Server::new();
+    let deaf: Vec<TcpStream> = (0..24).map(|_| ws_connect(server.port, "/farewell", "dGhlIHNhbXBsZSBub25jZQ==")).collect();
+    std::thread::sleep(Duration::from_millis(1000));
+    let whole = deaf
+        .into_iter()
+        .filter(|ws| {
+            let mut ws = ws;
+            let mut got = 0;
+            let mut buffer = vec![0; 1 << 16];
+            while let Ok(n @ 1..) = ws.read(&mut buffer) {
+                got += n;
+                if got >= 16_000_000 {
+                    break;
+                }
+            }
+            got >= 16_000_000
+        })
+        .count();
+    assert!((1..24).contains(&whole), "{whole} of 24 got everything");
 }
