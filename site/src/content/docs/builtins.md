@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 321 builtin functions and methods, with their types and what they touch.
+description: All 322 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 321. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 322. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -87,6 +87,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-to_json_pretty"><b>to_json_pretty</b>(T) <i>-&#62;</i> Str</code> | The same as `to_json`, over several lines with 2 spaces. It has no line break at the end: `write("a.json", data.to_json_pretty() + "\n")`. |
 | <code id="fn-to_yaml"><b>to_yaml</b>(T) <i>-&#62;</i> Str</code> | Any value as YAML. Text that could be read as something else, such as `"yes"` or `"007"`, gets quotes. Comments of a file that was read are not kept. |
 | <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | Listens on an address such as `"127.0.0.1:8080"` and calls the function whose annotation fits each request: `@get`, `@post`, `@page`, `@ws` and the others. Prints `listening http://...` when it is ready, and ends when the program is stopped. Needs `listen`, and `--seconds 0` to go on for more than a minute. Many connections can be open together, and one handler runs at a time. [Build a web API](/web-api/) shows it. |
+| <code id="fn-web_ask"><b>web_ask</b>(Str, Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> HttpResponse</code> | Sends a request to the routes of the program itself and gives the answer, without a port: `web_ask("GET", "/hello/Ana", "", {:}).status`. Everything around the handler runs too, so a `test` can try a whole API. The names of the headers are in small letters. Error R004 for a method that there is not, or an address that does not begin with `/`. [Around your handlers](/middleware/) shows it. |
 | <code id="fn-http_json"><b>http_json</b>(Int, T) <i>-&#62;</i> HttpResponse</code> | An answer with a value as JSON, and its `Content-Type`. `http_json(404, {error: "no such order"})`. The status is a number from 100 to 599. |
 | <code id="fn-http_text"><b>http_text</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | An answer with plain text in UTF-8. |
 | <code id="fn-http_html"><b>http_html</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | An answer with a text that is HTML already. What comes from a visitor has to be escaped before: `text` and `render_html` do that. |
@@ -451,6 +452,7 @@ These are ordinary records with a name.
 | <span id="record-gamepad">`Gamepad`</span> | `left: (Float, Float), right: (Float, Float), triggers: (Float, Float), held: [Str], pressed: [Str]` |
 | <span id="record-httprequest">`HttpRequest`</span> | `method: Str, path: Str, body: Str, query: {Str: Str}, headers: {Str: Str}, params: {Str: Str}` |
 | <span id="record-httpresponse">`HttpResponse`</span> | `status: Int, body: Str, headers: {Str: Str}` |
+| <span id="record-httperror">`HttpError`</span> | `status: Int, code: Str, message: Str` |
 | <span id="record-htmlnode">`HtmlNode`</span> | `node: Json` |
 | <span id="record-form">`Form`</span> | `values: {Str: Str}, errors: {Str: Str}` |
 

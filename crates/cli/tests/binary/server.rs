@@ -1,0 +1,160 @@
+//! A server on a real port, asked by visitors who mean it badly. What needs no port is in `cases/web.txt`.
+use super::ecosystem::{header_val, sent, serve, ws_read_server_frame, ws_write_client_frame};
+use super::project;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::process::Child;
+use std::time::{Duration, Instant};
+
+struct Server(Child, u16, #[allow(dead_code)] tempfile::TempDir);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn start(code: &str) -> Server {
+    let dir = project();
+    let (child, port) = serve(dir.path(), &format!("needs listen\n{code}\nweb_serve(\"127.0.0.1:0\")\n"));
+    Server(child, port, dir)
+}
+
+impl Server {
+    fn open(&self) -> TcpStream {
+        let stream = TcpStream::connect(("127.0.0.1", self.1)).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        stream
+    }
+
+    /// Everything that comes back until the server closes
+    fn raw(&self, bytes: &[u8]) -> String {
+        let mut stream = self.open();
+        stream.write_all(bytes).unwrap();
+        let mut all = vec![];
+        let _ = stream.read_to_end(&mut all);
+        String::from_utf8_lossy(&all).into_owned()
+    }
+
+    fn get(&self, path: &str) -> (u16, String) {
+        let (status, _, body) = sent(self.1, "GET", path, "", "");
+        (status, body)
+    }
+}
+
+const SHOP: &str = "\
+@controller(\"/\") @middleware(\"safe\") @filter(\"problem\") struct App {}
+@controller(\"/admin\") @guard(\"signed_in\") @limit(\"body\", \"100 B\") struct Admin {}
+fn safe(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse {
+  let mut res = next(req);
+  res.headers[\"X-Content-Type-Options\"] = \"nosniff\";
+  res
+}
+fn problem(e: HttpError, req: HttpRequest) -> HttpResponse { http_json(e.status, {title: e.message}) }
+fn signed_in(req: HttpRequest) -> Option<HttpResponse> {
+  if req.headers.get(\"authorization\") == Some(\"Bearer demo\") { None } else { Some(http_json(401, {title: \"sign in\"})) }
+}
+@get(\"/ok\") fn ok() -> Str { \"ok\" }
+@post(\"/admin/up\") fn up(x: Json) -> Int { 1 }
+@get(\"/cookie\") fn cookie(req: HttpRequest) -> Str { req.headers.get(\"cookie\").or(\"\") }
+@ws(\"/admin/live\") fn live(ws: WebSocket) { while let Some(m) = ws.recv() { if m == \"loop\" { while true { } } ws.send(m); } }
+";
+
+#[test]
+fn what_stands_around_handlers_on_a_port() {
+    let server = start(SHOP);
+    let (status, headers, body) = sent(server.1, "GET", "/nope", "", "");
+    assert_eq!((status, body.as_str()), (404, r#"{"title":"not found"}"#));
+    assert_eq!(header_val(&headers, "x-content-type-options"), Some("nosniff"));
+    let (status, headers, _) = sent(server.1, "PUT", "/ok", "", "");
+    assert_eq!((status, header_val(&headers, "allow")), (405, Some("GET, HEAD")));
+    assert_eq!(sent(server.1, "GET", "/cookie", "Cookie: a=1\r\nCookie: b=2\r\n", "").2, r#""a=1; b=2""#);
+}
+
+#[test]
+fn a_body_is_refused_before_it_is_sent() {
+    let server = start(SHOP);
+    // Only the head is sent. The limit of the place counts, and not the usual one.
+    let answer = server.raw(b"POST /admin/up HTTP/1.1\r\nHost: a\r\nContent-Length: 101\r\n\r\n");
+    assert!(answer.starts_with("HTTP/1.1 413 ") && answer.contains("limit of 100 bytes"), "{answer}");
+    // Other ways to write the same path have the same limit.
+    let answer = server.raw(b"POST /x/../%61dmin/up HTTP/1.1\r\nHost: a\r\nContent-Length: 101\r\n\r\n");
+    assert!(answer.starts_with("HTTP/1.1 413 "), "{answer}");
+    let answer = server.raw(b"POST /admin/up HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n65\r\n");
+    assert!(answer.starts_with("HTTP/1.1 413 "), "{answer}");
+    let answer = server.raw(b"POST /else HTTP/1.1\r\nHost: a\r\nContent-Length: 1048577\r\n\r\n");
+    assert!(answer.starts_with("HTTP/1.1 413 "), "{answer}");
+    assert_eq!(server.get("/ok").0, 200);
+}
+
+fn upgrade(server: &Server, headers: &str) -> (TcpStream, String) {
+    let mut ws = server.open();
+    write!(ws, "GET /admin/live HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{headers}\r\n").unwrap();
+    let (mut head, mut byte) = (vec![], [0u8; 1]);
+    while !head.ends_with(b"\r\n\r\n") && ws.read(&mut byte).unwrap() == 1 {
+        head.push(byte[0]);
+    }
+    (ws, String::from_utf8(head).unwrap())
+}
+
+#[test]
+fn a_guard_is_asked_before_a_web_socket_opens() {
+    let server = start(&SHOP.replace("\"100 B\")", "\"100 B\") @limit(\"time\", \"300 ms\")"));
+    let (_, head) = upgrade(&server, "");
+    assert!(head.starts_with("HTTP/1.1 401 ") && head.contains("Connection: close"), "{head}");
+    let (mut ws, head) = upgrade(&server, "Authorization: Bearer demo\r\n");
+    assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+    ws_write_client_frame(&mut ws, 1, b"hi", [1, 2, 3, 4]);
+    assert_eq!(ws_read_server_frame(&mut ws), (1, b"hi".to_vec()));
+    // Longer than its time without a message does nothing to it. Working longer does.
+    std::thread::sleep(Duration::from_millis(400));
+    ws_write_client_frame(&mut ws, 1, b"there", [1, 2, 3, 4]);
+    assert_eq!(ws_read_server_frame(&mut ws), (1, b"there".to_vec()));
+    ws_write_client_frame(&mut ws, 1, b"loop", [1, 2, 3, 4]);
+    assert_eq!(ws_read_server_frame(&mut ws), (8, 1011u16.to_be_bytes().to_vec()));
+    assert_eq!(server.get("/ok").0, 200);
+}
+
+#[test]
+fn a_handler_without_an_end_ends() {
+    let server =
+        start("@get(\"/loop\") @limit(\"time\", \"200 ms\") fn f() -> Int { while true { } 1 }\n@get(\"/ok\") fn ok() -> Int { 1 }");
+    let began = Instant::now();
+    assert_eq!(server.get("/loop"), (503, r#"{"error":"it took too long"}"#.into()));
+    assert!(began.elapsed() < Duration::from_secs(3));
+    assert_eq!(server.get("/ok").0, 200);
+}
+
+/// Damaged requests get a refusal or an answer, never silence, and the server is there afterwards.
+#[test]
+fn nothing_that_is_sent_stops_the_server() {
+    let server = start(SHOP);
+    let good = b"POST /admin/up?a=b HTTP/1.1\r\nHost: a\r\nAuthorization: Bearer demo\r\nContent-Type: application/json\r\nContent-Length: 7\r\n\r\n[1,2,3]";
+    let mut seed = 7u64;
+    let mut next = |n: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) as usize % n
+    };
+    for _ in 0..300 {
+        let mut bytes = good.to_vec();
+        for _ in 0..=next(3) {
+            let at = next(bytes.len());
+            match next(4) {
+                0 => bytes[at] = b"\r\n\0 :%{\"\xff/."[next(11)],
+                1 => drop(bytes.remove(at)),
+                2 => bytes.insert(at, next(256) as u8),
+                _ => bytes[at] ^= 1 << next(8),
+            }
+        }
+        let mut stream = server.open();
+        stream.write_all(&bytes).unwrap();
+        // Nothing more comes, so a request that waits for more is over at once.
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        let _ = stream.read_to_end(&mut vec![]);
+    }
+    let deep = format!("{}{}", "[".repeat(45), "]".repeat(45));
+    let (status, _, body) = sent(server.1, "POST", "/admin/up", "Authorization: Bearer demo\r\n", &deep);
+    assert_eq!((status, body.as_str()), (200, "1"));
+    assert_eq!(server.get("/ok").0, 200);
+}

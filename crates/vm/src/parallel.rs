@@ -110,6 +110,7 @@ impl Job<'_, '_> {
         vm.depth = self.vm.depth;
         vm.alone(self.vm.maps);
         vm.inside = true;
+        vm.origins = self.vm.origins.clone();
         let mut stack = vec![];
         host::works_for(Some(self.failed.clone()));
         loop {

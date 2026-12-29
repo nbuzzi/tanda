@@ -1,7 +1,7 @@
 //! Files of views, `x.tanda.html`: what they show, what they refuse, and what comes in from outside.
 use super::ecosystem::http_request_full;
 use super::{command, project, put, tanda, Out};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, Stdio};
 
@@ -343,6 +343,66 @@ web_serve(\"127.0.0.1:0\")";
     }
     let (status, _, body) = server.ask("GET", "/forged", "", "");
     assert_eq!((status, body.as_str()), (200, "x"));
+}
+
+/// What stands around a handler sees which status and headers the file has, and nothing changes its bytes.
+#[test]
+fn a_file_forms_and_permissions_with_middleware_around() {
+    let dir = project();
+    let root = dir.path();
+    let picture = [0x89, b'P', 0, 255, 254, b'\n'];
+    put(root, "public/gone.html", "<b>gone</b>");
+    std::fs::write(root.join("public/a.png"), picture).unwrap();
+    let app = "needs listen\nimport web;
+struct New { title: Str, hours: Int }
+@controller(\"/\") @middleware(\"mark\") @filter(\"problem\") struct App {}
+@controller(\"/admin\") @guard(\"may\", \"admin\", \"read\") struct Admin {}
+fn mark(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse {
+  let mut answer = next(req);
+  answer.headers[\"X-Seen\"] = f\"{answer.status}\";
+  answer
+}
+fn problem(e: HttpError, req: HttpRequest) -> HttpResponse {
+  let mut page = http_file(\"public\", \"gone.html\");
+  page.status = e.status;
+  page
+}
+fn may(req: HttpRequest, role: Str, what: Str) -> Option<HttpResponse> {
+  if req.query.get(\"as\") == Some(role) { None } else { Some(http_text(403, f\"{role} {what}\")) }
+}
+fn plus(req: HttpRequest, next: fn() -> Json) -> Json { [next()] }
+@get(\"/static/{path...}\") fn files_of(path: Str) -> HttpResponse { http_file(\"public\", path) }
+@get(\"/admin/a\") fn a() -> Str { \"in\" }
+@get(\"/lent\") @guard(\"may\", \"x\", \"y\") fn lent() -> Str { \"in\" }
+@post(\"/new\") @interceptor(\"plus\") fn new(new: Result<New, Form>) -> [Str] { match new { Ok(n) => [n.title], Err(form) => form.errors.keys() } }
+web_serve(\"127.0.0.1:0\")";
+    put(root, "app.tanda", app);
+    let server = Server::start(root, &["--allow-listen=127.0.0.1:0", "--seconds", "0", "app.tanda"]);
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    stream.write_all(b"GET /static/a.png HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").unwrap();
+    let mut raw = vec![];
+    stream.read_to_end(&mut raw).unwrap();
+    let at = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&raw[..at]).to_lowercase();
+    assert_eq!(raw[at + 4..], picture);
+    assert!(head.starts_with("http/1.1 200") && head.contains("x-seen: 200") && head.contains("content-type: image/png"), "{head}");
+    assert!(!head.contains("tanda-file"), "{head}");
+    let (status, _, body) = server.ask("GET", "/nowhere", "", "");
+    assert_eq!((status, body.as_str()), (404, "<b>gone</b>"));
+    for (path, status, body) in [
+        ("/admin/a", 403, "admin read"),
+        ("/admin/a?as=admin", 200, "\"in\""),
+        ("/lent?as=admin", 403, "x y"),
+        ("/lent?as=x", 200, "\"in\""),
+    ] {
+        let (found, _, text) = server.ask("GET", path, "", "");
+        assert_eq!((found, text.as_str()), (status, body), "{path}");
+    }
+    let json = |body: &str| server.ask("POST", "/new", body, "");
+    let (status, _, body) = json(r#"{"title":"a","hours":2}"#);
+    assert_eq!((status, body.as_str()), (200, r#"[["a"]]"#));
+    let (status, _, body) = json(r#"{"title":"a"}"#);
+    assert_eq!((status, body.as_str()), (422, r#"[["hours"]]"#));
 }
 
 /// The policy of a page names each script by its hash. A script of a view may have end tags of others in it, and `>` in its attributes.

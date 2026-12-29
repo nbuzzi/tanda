@@ -214,7 +214,7 @@ The keys are asked for once and kept for 10 minutes. When a token comes with a n
 | Signing in with Google and others, in a browser (OpenID Connect) | [Sign in with another service](/signin/). `jwt_from` is for a token that the app brings |
 | Taking back a signed token before its time | Not possible. Make it short |
 | Refresh tokens after a restart, or for several servers | They are in memory. After a restart everybody signs in again |
-| `@guard` on `@ws` | Not yet. Check the token in the first message |
+| A token for a `@ws` from a browser | A browser sends no `Authorization` there. Use a session with `@guard`, or check the token in the first message |
 | Encrypted tokens (JWE) | Not there. Put nothing secret in a token |
 | Your own tokens with a public key | Not there. `jwt_sign` has a shared key, so whoever can check a token can also make one |
 

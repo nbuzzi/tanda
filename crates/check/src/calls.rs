@@ -837,7 +837,7 @@ impl Cx<'_> {
                 }
             }
         }
-        if b.effect != Effect::None || b.name == "web_serve" {
+        if b.effect != Effect::None || matches!(b.name, "web_serve" | "web_ask") {
             for scope in effects::scopes(b.name, &args) {
                 self.use_effect(effects::Use { effect: scope.0, scope: scope.1, span, lent: false });
             }

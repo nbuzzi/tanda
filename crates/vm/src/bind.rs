@@ -193,7 +193,7 @@ pub(crate) fn answer(route: &CompiledRoute, request: &Request, value: &Value, re
         RouteGives::Response => extract_http_response(value),
         RouteGives::Nothing => Ok(Response::new(status(204))),
         RouteGives::Data => match value {
-            Value::None => Ok(refusal(404, "not found")),
+            Value::None => Ok(refusal(404, "not found", "")),
             value => {
                 let Value::Str(text) = call("to_json", std::slice::from_ref(value), &[]).map_err(|e| e.msg)? else {
                     return Err("to_json gave no text".into());
@@ -228,9 +228,13 @@ pub(crate) fn answer(route: &CompiledRoute, request: &Request, value: &Value, re
     }
 }
 
-pub(crate) fn refusal(status: u16, why: &str) -> Response {
+/// `{"error": "..."}`, and the code when there is one
+pub(crate) fn refusal(status: u16, why: &str, code: &str) -> Response {
     let mut map = Map::default();
     map.insert(Key(Value::str("error")), Value::str(why));
+    if !code.is_empty() {
+        map.insert(Key(Value::str("code")), Value::str(code));
+    }
     let text = match call("to_json", &[Value::Map(Arc::new(map))], &[]) {
         Ok(Value::Str(text)) => text.as_bytes().to_vec(),
         _ => b"{}".to_vec(),
