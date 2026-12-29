@@ -34,6 +34,21 @@ const node = (code, ...more) => spawnSync(process.execPath, ["-e", code, ...more
 /** The address in the pages. Here the server gets a port that is free. */
 const SHOWN = "localhost:8787";
 
+/** Lets this program stand still, when it waits for nothing else. */
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** Deletes the folder of a program. Windows does not allow it until a server that was just stopped is gone, which takes a moment. */
+function remove(folder) {
+  for (let tries = 0; ; tries++) {
+    try {
+      return rmSync(folder, { recursive: true, force: true });
+    } catch (error) {
+      if (tries === 100 || !["EBUSY", "EPERM", "ENOTEMPTY"].includes(error.code)) throw error;
+      pause(50);
+    }
+  }
+}
+
 /** Starts a server that the page shows, and comes back when it answers. */
 function serve(file, folder) {
   const port = node('const s = require("net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })').stdout.trim();
@@ -68,8 +83,7 @@ function listen(program, folder, extra) {
     if (port) return { port, said, stop };
     // An error ends it, and nothing more comes.
     if (/^[PCR]\d{3} /m.test(said())) break;
-    // This program waits for nothing else, so it can stand still.
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    pause(50);
   }
   const text = clean(said());
   stop();
@@ -106,7 +120,7 @@ function page(file) {
   let answer;
   const down = () => {
     up?.stop?.();
-    if (up) rmSync(up.folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    if (up) remove(up.folder);
     up = answer = undefined;
   };
 
@@ -141,7 +155,7 @@ function page(file) {
       return { code: result.status, out: [out, err].filter(Boolean).join("\n"), all: `${out}\n${err}` };
     } finally {
       up?.stop();
-      rmSync(folder, { recursive: true, force: true });
+      remove(folder);
     }
   }
 
