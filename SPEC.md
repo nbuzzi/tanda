@@ -471,7 +471,7 @@ canvas from its left upper corner, also those of the mouse. What lies outside is
 - `gl_light(w, x, y, z, rest)` sets where the sun stands, seen from the scene, and the part of each color that is seen without it (`0.0..=1.0`). `gl_fog(w, from, to)`: from one distance to the camera on, a mesh takes the color of `gl_clear`, and at the other nothing else is left (`0 <= from < to`). Both stay until they are changed, and are for meshes only: cubes and `gl_triangles` keep the
   colors that they were given. A triangle has light on the side where its corners go against the clock. Fog is worked out at the corners, with the camera and the background that were set last, so `gl_clear` and `gl_camera` come before `gl_draw`.
 - `gl_text(w, x, y, size, text, color)` writes in front of the scene. Places are in pixels of the size that `gl_open` was given, from the left upper corner, and the text grows with the window. The letters and the colors are those of `w.text`, without transparency.
-- `gl_show(w) -> Float` renders and swaps buffers, returning seconds since the previous frame.
+- `gl_show(w) -> Float` renders and swaps buffers, returning seconds since the previous frame, and 0 at the first one, as `w.show()` does.
 - `gl_key_held(w, name) -> Bool` checks whether a key (same names as 2D windows) is held down.
 - `gl_key_pressed(w, name) -> Bool` says whether it went down since the last frame, also when it is up again.
 - `gl_mouse(w) -> (Float, Float)` is where the mouse is, in the places of `gl_text`; it can lie outside. `gl_clicked(w, button)` says whether a button of the mouse went down since the last frame, also when it is up again, and `gl_dragging(w, button)` whether it is down.

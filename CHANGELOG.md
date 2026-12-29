@@ -59,6 +59,9 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Faster: a view writes each value straight at the end of its page, without making a text for it first, and `render_html` gives the HTML of a node without copying it. Text with little to escape is escaped and written as JSON sixteen bytes at a time. The steps a program counts are the same as before, and so is what it gives, apart from the repair below.
 - Fixed in views: an address or a style that is refused was written as it stands when it was exactly as long as what replaces it, such as `javascript:alert(123)` in `href="{url}..."` or `</style` in a `<style>`.
 - `tanda --native` starts programs with loops sooner: it looks at each function in fewer rounds. A function with many loops one after the other, such as more than about 18 that count up to a number, got no checks removed at all before.
+- A 3D window on Linux: a key that is held is pressed once, and not again each time the system repeats it. A window that somebody destroys, or whose connection to the screen is cut, closes, and no longer ends the whole run.
+- The first `gl_show` gives 0, as the first `w.show()` does, and not the time that the program took until then.
+- Drawing takes less work: scenes of many triangles, and sprites in their own size.
 
 ## 0.3.0
 
