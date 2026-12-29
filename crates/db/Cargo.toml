@@ -11,5 +11,15 @@ foldhash = "0.2"
 # SQLite itself, with one version for all systems
 libsqlite3-sys = { version = "0.41", features = ["bundled"] }
 
+# PostgreSQL. The protocol is ours, and encryption and passwords are the work of others: the TLS that HTTP uses too, and the usual hashes.
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+webpki-roots = "1"
+sha2 = "0.10"
+hmac = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+md-5 = "0.10"
+base64 = "0.22"
+getrandom = "0.4"
+
 [dev-dependencies]
 tempfile = "3"

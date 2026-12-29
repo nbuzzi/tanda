@@ -68,7 +68,7 @@ const visitors = (b) => /^(session|password_|random_|jwt_|refresh_)/.test(b.name
 const groups = [
   { id: "files", en: "Files", es: "Archivos", has: (b) => ["read", "write"].includes(b.effect) && !b.name.includes(".") && !given.includes(b.name) && !windows(b) && !sounds(b) && !databases(b) && !visitors(b) },
   { id: "databases", en: "Databases: Db and Cursor", es: "Bases de datos: Db y Cursor", has: databases },
-  { id: "programs", en: "Programs, network and environment", es: "Programas, red y entorno", has: (b) => (["exec", "net", "listen", "env"].includes(b.effect) && !b.name.includes(".") && !visitors(b)) || given.includes(b.name) },
+  { id: "programs", en: "Programs, network and environment", es: "Programas, red y entorno", has: (b) => (["exec", "net", "listen", "env"].includes(b.effect) && !b.name.includes(".") && !visitors(b) && !databases(b)) || given.includes(b.name) },
   { id: "anywhere", en: "Everywhere", es: "En todas partes", has: (b) => !b.effect && !b.name.includes(".") && !visitors(b) },
   { id: "visitors", en: "Servers and their visitors", es: "Servidores y sus visitantes", has: visitors },
   ...[
