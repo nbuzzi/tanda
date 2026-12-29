@@ -232,7 +232,7 @@ function page(file) {
         else last = { got, block, command, extra };
         continue;
       }
-      if (flag(meta, "test")) {
+      if (flag(meta, "test") && !flag(meta, "postgres")) {
         count.tested++;
         // In a test a window has no screen, so it can be allowed here.
         const extra = effects.includes("window") ? ["--allow-window"] : [];

@@ -408,3 +408,23 @@ fn what_a_test_writes_is_taken_back() {
     drop(trial);
     assert_eq!(db.q(count, Value::Unit, Type::Int).unwrap(), "[0]");
 }
+
+#[test]
+fn a_server_without_encryption_gets_no_password() {
+    use std::io::{Read, Write};
+    let there = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = there.local_addr().unwrap().port();
+    let heard = std::thread::spawn(move || {
+        let (mut stream, _) = there.accept().unwrap();
+        let mut ask = [0; 8];
+        stream.read_exact(&mut ask).unwrap();
+        stream.write_all(b"N").unwrap();
+        let mut rest = vec![];
+        let _ = stream.read_to_end(&mut rest);
+        (ask, rest)
+    });
+    let at = Address::parse(&format!("postgres://me:secret@127.0.0.1:{port}/x?sslmode=require")).unwrap();
+    fails(Database::postgres(at, None, false, &go).map(drop), "R013", "encrypt");
+    let (ask, rest) = heard.join().unwrap();
+    assert_eq!((ask, rest.len()), ([0, 0, 0, 8, 4, 210, 22, 47], 0));
+}

@@ -1,6 +1,6 @@
 ---
 title: Databases
-description: Use SQL from Tanda in the way of Dapper. Rows become structs, parameters are checked before the program runs, and a transaction is a function. SQLite works now.
+description: Use SQL from Tanda in the way of Dapper. Rows become structs, parameters are checked before the program runs, and a transaction is a function. For SQLite and PostgreSQL.
 ---
 import Features from "../../components/Features.astro";
 
@@ -8,7 +8,7 @@ After this page you can keep data in a database, read it back as structs, and ch
 
 <Features lang="en" only={["databases"]} />
 
-You write the SQL, and Tanda does the rest: it puts the parameters in safely and turns the rows into your types. Who knows [Dapper](https://github.com/DapperLib/Dapper) from .NET knows the idea.
+You write the SQL, and Tanda does the rest: it puts the parameters in safely and turns the rows into your types. Who knows [Dapper](https://github.com/DapperLib/Dapper) from .NET knows the idea. This page uses SQLite, which needs no server, and [PostgreSQL](/postgres/) works the same.
 
 :::note
 This is in the main version of Tanda and not yet in 0.3.0, the one to download. To try it today, [build it from the source](/install/).
@@ -286,6 +286,7 @@ Everything else is an error with the row and the column, and never a value that 
 | `Query(..., buffered: false)` | `db.cursor` |
 | `where id in @ids` | the same |
 | `BeginTransaction`, `Commit`, `Rollback` | `db.transaction(\|tx\| ...)` |
+| `commandType: StoredProcedure` | `db.call(name, params)` |
 | `commandTimeout` | `db.limit(seconds)` |
 
-What is not there yet: PostgreSQL and other servers, stored procedures, migrations, and joins that fill a struct inside of a struct. The [roadmap](/roadmap/) has what comes next.
+What is not there yet: MySQL and SQL Server, migrations, and joins that fill a struct inside of a struct. The [roadmap](/roadmap/) has what comes next.
