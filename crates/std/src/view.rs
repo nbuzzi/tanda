@@ -157,7 +157,7 @@ fn leads_out(url: &str) -> bool {
 }
 
 /// One part of a path or of a query, which cannot become two
-fn encoded(text: &str) -> String {
+pub fn encoded(text: &str) -> String {
     use std::fmt::Write;
     let mut out = String::with_capacity(text.len());
     for b in text.bytes() {

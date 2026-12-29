@@ -1,0 +1,14 @@
+@use "layout.tanda.html"
+@use "forms.tanda.html"
+
+@* Signing in and making an account are the same form. *@
+@view people_page(new: Bool, form: Form)
+@layout layout(title: if new { "Sign up" } else { "Sign in" }, active: "signin")
+<h1>{if new { "Sign up" } else { "Sign in" }}</h1>
+<form id="person" on:submit={if new { "/signup" } else { "/signin" }}>
+  <Field name="name" label="Name" form={form} needed auto="username"/>
+  <Field name="password" label="Password" form={form} kind="password" needed auto={Some(if new { "new-password" } else { "current-password" })}/>
+  <input type="hidden" name="next" value={form.values.get("next")}>
+  <button>{if new { "Sign up" } else { "Sign in" }}</button>
+</form>
+@if new { <p>You have an account? <a href="/signin">Sign in</a></p> } @else { <p>New here? <a href="/signup">Sign up</a></p> }

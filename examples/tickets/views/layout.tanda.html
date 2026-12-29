@@ -1,5 +1,5 @@
 @* The page around every other one *@
-@view layout(title: Str, children: HtmlNode, active: Str = "", aside: Option<HtmlNode> = None)
+@view layout(title: Str, children: HtmlNode, who: Option<Str> = None, active: Str = "", aside: Option<HtmlNode> = None)
 <!doctype html>
 <html lang="en">
 <head>
@@ -13,6 +13,11 @@
     <a href="/" aria-current={active == "all"}>All</a>
     <a href="/?only_open=true" aria-current={active == "open"}>Open</a>
     <a href="/tickets/new" aria-current={active == "new"}>New</a>
+    @if let Some(name) = who {
+      <form method="post" action="/signout"><button class="link">Sign out {name}</button></form>
+    } @else {
+      <a class="end" href="/signin" aria-current={active == "signin"}>Sign in</a>
+    }
   </nav>
   <main>{children}</main>
   @if let Some(more) = aside {
@@ -27,3 +32,8 @@
   State::Waiting(who) => { <span class="badge waiting">waiting for {who}</span> }
   State::Done => { <span class="badge done">done</span> }
 }
+
+@view problem_page(status: Int, why: Str)
+@layout layout(title: "Sorry")
+<h1>{why}</h1>
+<p><small>Error {status}.</small> <a href="/">Back to the tickets</a></p>

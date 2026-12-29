@@ -2,16 +2,19 @@
 @use "layout.tanda.html"
 @use "forms.tanda.html"
 
-@view ticket_list(tickets: [Ticket], only_open: Bool)
-@layout layout(title: "All tickets", active: if only_open { "open" } else { "all" })
-
-@let hours = tickets.map(|t| t.hours).sum();
-<h1>{tickets.len()} tickets, {hours:.1} hours</h1>
-@if tickets.is_empty() {
-  <p>Nothing to do.</p>
+@view ticket_list(who: Option<Str>, search: Search, found: Found)
+@layout layout(title: "Tickets", who: who, active: if search.only_open { "open" } else { "all" })
+<h1>{found.total} {if found.total == 1 { "ticket" } else { "tickets" }}</h1>
+<form action="/">
+  <input type="search" name="words" value={search.words} placeholder="Words in the title" aria-label="Words in the title">
+  @if search.only_open { <input type="hidden" name="only_open" value="true"> }
+  <button>Search</button>
+</form>
+@if found.tickets.is_empty() {
+  <p>Nothing here.</p>
 } @else {
-  <ul>
-    @for ticket in tickets {
+  <ul class="tickets">
+    @for ticket in found.tickets {
       <li class={["ticket", if is_open(ticket) { "" } else { "old" }]}>
         <a href="/tickets/{ticket.id}">{ticket.title}</a>
         <Badge state={ticket.state}/>
@@ -19,34 +22,63 @@
     }
   </ul>
 }
+@if found.pages > 1 {
+  <p class="pages">
+    @if search.page > 1 { <a rel="prev" href="/?only_open={str(search.only_open)}&words={search.words}&page={search.page - 1}">Newer</a> }
+    Page {search.page} of {found.pages}
+    @if search.page < found.pages { <a rel="next" href="/?only_open={str(search.only_open)}&words={search.words}&page={search.page + 1}">Older</a> }
+  </p>
+}
+@section aside {
+  @* The list does not wait for the sums, and they are made at most once a minute. *@
+  @later { @cache "hours", 60 { <HoursTable rows={hours_of_all()}/> } } @else { <p>Adding up the hours</p> }
+}
 
-@view new_ticket_page(form: Form)
-@layout layout(title: "New ticket", active: "new")
+@view hours_table(rows: [Hours])
+<table>
+  <caption>Hours</caption>
+  <tr><th>Name</th><th>Tickets</th><th>Hours</th></tr>
+  @for row in rows { <tr><th>{row.author}</th><td>{row.tickets}</td><td>{row.hours:.1} h</td></tr> }
+</table>
+
+@view new_ticket_page(who: Option<Str>, form: Form)
+@layout layout(title: "New ticket", who: who, active: "new")
 <h1>New ticket</h1>
-<TicketForm form={form}/>
+<form id="new-ticket" on:submit="/tickets">
+  <Field name="title" label="What is it about?" form={form} needed/>
+  <Field name="website" label="A website, if there is one" form={form} kind="url"/>
+  <Field name="hours" label="Hours so far" form={form} kind="number" needed/>
+  <button>Add ticket</button>
+</form>
 
-@view note_list(ticket: Ticket)
-<section id="notes">
-  @for note in ticket.notes {
+@view ticket_page(who: Option<Str>, ticket: Ticket, notes: [Note])
+@layout layout(title: ticket.title, who: who)
+<article id="ticket">
+  <h1>{ticket.title}</h1>
+  <p>
+    From {ticket.author}, {ticket.hours:.1} hours
+    @if let Some(site) = ticket.website { (<a href={site} rel="nofollow ugc">website</a>) }
+    <Badge state={ticket.state}/>
+  </p>
+  @for note in notes {
     <blockquote>{note.text}<footer>{note.author}</footer></blockquote>
   }
-  @if is_open(ticket) {
-    <form on:submit="/tickets/{ticket.id}/notes" data-tanda-target="#notes">
-      <input name="author" placeholder="Name" aria-label="Name" required>
+  @if who.is_some() && is_open(ticket) {
+    <form on:submit="/tickets/{ticket.id}/notes" data-tanda-target="#ticket">
       <input name="text" placeholder="Note" aria-label="Note" required>
       <button>Add note</button>
     </form>
   }
-</section>
+  @if who == Some(ticket.author) { <Tools ticket={ticket}/> }
+</article>
 
-@view ticket_page(ticket: Ticket)
-@layout layout(title: ticket.title)
-
-<h1>{ticket.title}</h1>
-<p>
-  From {ticket.author}
-  @if let Some(site) = ticket.website { (<a href={site} rel="nofollow">website</a>) }
-  <Badge state={ticket.state}/>
-</p>
-<NoteList ticket={ticket}/>
-@section aside { <p>{ticket.hours:.1} hours so far</p> }
+@view tools(ticket: Ticket)
+@let now = match ticket.state { State::Open => "open", State::Waiting(_) => "waiting", State::Done => "done" };
+<form on:submit="/tickets/{ticket.id}/state" data-tanda-target="#ticket">
+  <select name="state" aria-label="State">
+    @for state in ["open", "waiting", "done"] { <option value={state} selected={state == now}>{state}</option> }
+  </select>
+  <input name="waiting_for" placeholder="Waiting for" aria-label="Waiting for" value={match ticket.state { State::Waiting(who) => Some(who), _ => None }}>
+  <button>Change</button>
+</form>
+<form method="post" action="/tickets/{ticket.id}/remove"><button>Remove this ticket</button></form>

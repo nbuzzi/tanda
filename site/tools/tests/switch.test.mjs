@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { source } from "../../src/lib/source.mjs";
 import { settle } from "../../src/lib/switch.mjs";
 
 test("parts of a page are there or not", () => {
@@ -11,6 +12,15 @@ test("parts of a page are there or not", () => {
   assert.equal(settle(page, true), "a\nnow\nb x [`bench`](https://github.com/nbuzzi/tanda/tree/main/bench)\n```\n<When open>\n```");
   assert.equal(settle(page, false), "a\nsoon\nb y `bench`\n```\n<When open>\n```");
   assert.throws(() => settle("<When open>\nx", true), /has no end/);
+});
+
+test("a page shows a part of a file as it stands there", () => {
+  const files = { "a.tanda": '// no\n@page("/")\n@guard("in")\nfn home() -> Int {\n  if a {\n  }\n}\n\nfn missing() -> Int { 1 }\nstruct A {}\n', "b.tanda.html": "@view one(a: Str)\n<p>\n\n</p>\n\n@* two *@\n@view two()\nx\n" };
+  const read = (name) => files[name];
+  assert.equal(source("a.tanda", "home, missing", read), '```tanda fragment title="a.tanda"\n@page("/")\n@guard("in")\nfn home() -> Int {\n  if a {\n  }\n}\n\nfn missing() -> Int { 1 }\n```');
+  assert.equal(source("b.tanda.html", "one", read), '```html title="b.tanda.html"\n@view one(a: Str)\n<p>\n\n</p>\n```');
+  assert.throws(() => source("a.tanda", "gone", read), /there is no gone/);
+  assert.match(settle('<Source file="examples/tickets/app.tanda" part="home" />', true), /^```tanda fragment title="app.tanda"\n@page/);
 });
 
 test("parts of a page depend on what works", () => {

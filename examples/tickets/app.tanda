@@ -1,86 +1,208 @@
-// Pages, forms and files from a folder. The tickets are kept in tickets.json, beside the project.
-// tanda --allow-listen=8080 --seconds 0 examples/tickets/app.tanda -- 127.0.0.1:8080
-needs listen, write("tickets.json")
+// A whole application: pages, forms, accounts, a database and files. The tickets are kept in tickets.db, beside the project.
+// tanda --watch --allow-listen=8080 examples/tickets/app.tanda -- 127.0.0.1:8080
+needs listen, write("tickets.db")
 import web;
+use "store.tanda";
 use "views/tickets.tanda.html";
+use "views/people.tanda.html";
 
-fn tickets() -> [Ticket] {
-  if exists("tickets.json") { return read("tickets.json").json::<[Ticket]>(); }
-  [
-    {id: 1, title: "The printer is on fire", author: "Ana", website: Some("https://example.com/ana"), state: State::Open, hours: 1.5,
-     notes: [{author: "Leo", text: "Is <blink> still a thing?"}]},
-    {id: 2, title: "Order more <mate>", author: "Leo", website: None, state: State::Waiting("the shop"), hours: 0.5, notes: []},
-    // Somebody tried something with the address.
-    {id: 3, title: "Old one", author: "Eve", website: Some("javascript:alert(1)"), state: State::Done, hours: 4.0, notes: []},
-  ]
+@controller("/")
+@filter("problem")
+struct App {}
+
+/// The visitor reads a page, and what is wrong inside of the server is only printed.
+fn problem(e: HttpError, req: HttpRequest) -> HttpResponse {
+  let why = if e.status < 500 { e.message } else { "Something is wrong here. It is not your fault." };
+  HttpResponse { status: e.status, ..http_page("Sorry", problem_page(e.status, why)) }
 }
 
-fn keep(tickets: [Ticket]) {
-  write("tickets.json", tickets.to_json());
-  save();
+fn missing() -> HttpError { HttpError { status: 404, code: "missing", message: "There is no such ticket" } }
+
+fn go(place: Str) -> HttpResponse { http_response(303, "", {"Location": place}) }
+
+/// The whole page again with its mistakes: a browser without JavaScript shows it, and the script takes the form out of it.
+fn again(title: Str, page: HtmlNode) -> HttpResponse { HttpResponse { status: 422, ..http_page(title, page) } }
+
+fn who(req: HttpRequest) -> Option<Str> { session(req).and_then(|s| s.get("user")) }
+
+fn signed_in(req: HttpRequest) -> Option<HttpResponse> {
+  if who(req).is_some() { return None; }
+  Some(go(if req.method == "GET" { f"/signin?next={own_place(Some(req.path))}" } else { "/signin" }))
 }
 
-fn missing() -> HttpResponse { http_text(404, "There is no such ticket\n") }
+// ---- tickets ----
 
 @page("/")
-fn home(only_open: Bool = false) -> HtmlNode {
-  ticket_list(tickets().filter(|t| !only_open || is_open(t)), only_open)
+fn home(req: HttpRequest, only_open: Bool = false, words: Str = "", page: Int = 1) -> HtmlNode {
+  let search = Search { only_open, words, page };
+  ticket_list(who(req), search, find_tickets(search))
 }
 
 @page("/tickets/new")
-fn new_ticket() -> HtmlNode { new_ticket_page(empty_form()) }
+@guard("signed_in")
+fn new_ticket(req: HttpRequest) -> HtmlNode { new_ticket_page(who(req), empty_form()) }
 
-@page("/tickets/:id")
-fn one_ticket(id: Int) -> HttpResponse {
-  match tickets().find(|t| t.id == id) {
-    Some(ticket) => http_page(ticket.title, ticket_page(ticket)),
-    None => missing(),
-  }
-}
-
-// The whole page comes back when something is wrong: a browser without JavaScript shows it, and the script takes the form out of it.
 @action("/tickets")
-fn add_ticket(new: Result<NewTicket, Form>) -> HttpResponse {
+@guard("signed_in")
+fn add_ticket(req: HttpRequest, new: Result<NewTicket, Form>) -> HttpResponse {
   let form = match new { Ok(new) => looked_at(new), Err(form) => form };
   match new {
     Ok(new) if form.errors.is_empty() => {
-      let mut all = tickets();
-      let id = all.map(|t| t.id).fold(0, |a, b| max(a, b)) + 1;
-      // A field that was left empty is sent as an empty text.
-      let website = match new.website { Some("") => None, other => other };
-      all.push({id, title: new.title.trim(), author: new.author.trim(), website, state: State::Open, hours: new.hours, notes: []});
-      keep(all);
-      http_response(303, "", {"Location": f"/tickets/{id}"})
+      let id = add_ticket_of(who(req).expect("a guard looked"), new);
+      html_forget("hours");
+      go(f"/tickets/{id}")
     }
-    _ => HttpResponse { status: 422, ..http_page("New ticket", new_ticket_page(form)) },
+    _ => again("New ticket", new_ticket_page(who(req), form)),
   }
 }
 
-@action("/tickets/:id/notes")
-fn add_note(id: Int, new: Note) -> HttpResponse {
-  let mut all = tickets();
-  let Some(at) = all.map(|t| t.id).index_of(id) else { return missing(); };
-  all[at].notes.push(new);
-  keep(all);
-  http_page(all[at].title, ticket_page(all[at]))
+@page("/tickets/:id")
+fn one_ticket(req: HttpRequest, id: Int) -> Result<HttpResponse, HttpError> {
+  let ticket = find_ticket(id).ok_or(missing())?;
+  Ok(http_page(ticket.title, ticket_page(who(req), ticket, notes_of(id))))
 }
+
+@action("/tickets/:id/notes")
+@guard("signed_in")
+fn add_note(req: HttpRequest, id: Int, new: NewNote) -> Result<HttpResponse, HttpError> {
+  let ticket = find_ticket(id).ok_or(missing())?;
+  if !is_open(ticket) { return Err(HttpError { status: 409, code: "done", message: "This ticket is done" }); }
+  if !new.text.trim().is_empty() { add_note_of(id, who(req).expect("a guard looked"), new.text.trim()); }
+  one_ticket(req, id)
+}
+
+/// The ticket, when it belongs to the visitor. Hiding a button in the page protects nothing, so each action asks this.
+fn mine(req: HttpRequest, id: Int) -> Result<Ticket, HttpError> {
+  let ticket = find_ticket(id).ok_or(missing())?;
+  if who(req) == Some(ticket.author) { Ok(ticket) } else { Err(HttpError { status: 403, code: "not yours", message: "This ticket is not yours" }) }
+}
+
+@action("/tickets/:id/state")
+@guard("signed_in")
+fn change_state(req: HttpRequest, id: Int, new: NewState) -> Result<HttpResponse, HttpError> {
+  mine(req, id)?;
+  if !["open", "waiting", "done"].contains(new.state) { return Err(HttpError { status: 422, code: "state", message: "There is no such state" }); }
+  set_state(id, new);
+  one_ticket(req, id)
+}
+
+@action("/tickets/:id/remove")
+@guard("signed_in")
+fn remove(req: HttpRequest, id: Int) -> Result<HttpResponse, HttpError> {
+  mine(req, id)?;
+  remove_ticket(id);
+  html_forget("hours");
+  Ok(go("/"))
+}
+
+// ---- people ----
+
+@page("/signin")
+fn signin_page(next: Option<Str> = None) -> HtmlNode { people_page(false, Form { values: {"next": own_place(next)}, errors: {:} }) }
+
+@page("/signup")
+fn signup_page() -> HtmlNode { people_page(true, empty_form()) }
+
+@action("/signin")
+fn signin(req: HttpRequest, new: Login) -> HttpResponse {
+  let wrong = |why| again("Sign in", people_page(false, Form { values: {"name": new.name, "next": own_place(new.next)}, errors: {"name": why} }));
+  if !rate_limit(f"signin {new.name}", 5, 300) { return wrong("Too many tries. Wait a few minutes"); }
+  if !password_check(new.password, password_of(new.name)) { return wrong("Wrong name or password"); }
+  session_start(req, go(own_place(new.next)), {"user": new.name}, 3600)
+}
+
+@action("/signup")
+fn signup(req: HttpRequest, new: Result<Login, Form>) -> HttpResponse {
+  let mut form = match new { Ok(new) => new_account(new), Err(form) => form };
+  if let Ok(new) = new {
+    if form.errors.is_empty() {
+      if add_person(new.name, new.password) { return session_start(req, go("/"), {"user": new.name}, 3600); }
+      form.errors["name"] = "This name is taken";
+    }
+  }
+  again("Sign up", people_page(true, form))
+}
+
+@action("/signout")
+fn signout(req: HttpRequest) -> HttpResponse { session_end(req, go("/")) }
 
 @get("/static/{path...}")
 fn files_of_the_site(path: Str) -> HttpResponse { http_file("examples/tickets/public", path) }
 
-test "a page shows what is open" {
-  let html = render_html(home(true));
-  assert html.contains("The printer is on fire") && !html.contains("Old one");
+// ---- tests: they ask the whole server, without a port, and change no file ----
+
+fn visit(method: Str, path: Str, cookie: Str, fields: {Str: Str}) -> HttpResponse {
+  let body = fields.entries().map(|(name, value)| f"{name}={value.url_encode()}").join("&");
+  web_ask(method, path, body, {"Content-Type": "application/x-www-form-urlencoded", "Cookie": cookie})
 }
 
-test "what people write stays text" {
-  assert render_html(home(false)).contains("Order more &lt;mate&gt;");
-  assert !render_html(ticket_page(tickets()[2])).contains("javascript:");
+/// Makes an account and gives the cookie of its session.
+fn enter(name: Str) -> Str {
+  let res = visit("POST", "/signup", "", {"name": name, "password": "correct horse battery"});
+  assert res.status == 303;
+  res.headers["set-cookie#__Host-session"].split(";")[0]
+}
+
+test "from an account to a ticket that is done" {
+  let ana = enter("ana");
+  assert visit("POST", "/tickets", ana, {"title": "The printer", "website": "", "hours": "1.5"}).headers["location"] == "/tickets/1";
+  assert visit("POST", "/tickets/1/notes", ana, {"text": "Who was it?"}).body.contains("Who was it?");
+  assert visit("POST", "/tickets/1/state", ana, {"state": "waiting", "waiting_for": "the shop"}).body.contains("waiting for the shop");
+  assert visit("POST", "/tickets/1/state", ana, {"state": "done"}).body.contains("badge done");
+  assert visit("POST", "/tickets/1/notes", ana, {"text": "More"}).status == 409;
+  assert visit("GET", "/?only_open=true", "", {:}).body.contains("0 tickets");
 }
 
 test "a form that is wrong comes back with what was typed" {
-  let answer = add_ticket(Err(Form { values: {"title": "Tea", "hours": "many"}, errors: {"hours": "\"many\" is not a number"} }));
-  assert answer.status == 422 && answer.body.contains("value=\"Tea\"") && answer.body.contains("&quot;many&quot; is not a number");
+  let ana = enter("ana");
+  let res = visit("POST", "/tickets", ana, {"title": "Tea \"now\"", "hours": "many"});
+  assert res.status == 422 && res.body.contains("value=\"Tea &quot;now&quot;\"") && res.body.contains("is not a number");
+  let short = visit("POST", "/signup", "", {"name": "leo", "password": "secret"});
+  assert short.status == 422 && short.body.contains("At least 12 letters") && !short.body.contains("secret");
+}
+
+test "a visitor without an account only reads" {
+  enter("ana");
+  for path in ["/tickets", "/tickets/1/notes", "/tickets/1/state", "/tickets/1/remove"] {
+    let res = visit("POST", path, "", {"title": "x", "hours": "1", "text": "x", "state": "done"});
+    assert res.status == 303 && res.headers["location"] == "/signin";
+  }
+  assert visit("GET", "/tickets/new", "", {:}).headers["location"] == "/signin?next=/tickets/new";
+  assert visit("GET", "/tickets/9", "", {:}).status == 404;
+}
+
+test "a ticket belongs to who wrote it" {
+  let (ana, eve) = (enter("ana"), enter("eve"));
+  visit("POST", "/tickets", ana, {"title": "Mine", "hours": "1"});
+  assert !visit("GET", "/tickets/1", eve, {:}).body.contains("Remove");
+  assert visit("POST", "/tickets/1/remove", eve, {:}).status == 403;
+  assert visit("POST", "/tickets/1/state", eve, {"state": "done"}).status == 403;
+  assert visit("GET", "/tickets/1", ana, {:}).body.contains("Remove");
+  assert visit("POST", "/tickets/1/remove", ana, {:}).status == 303 && visit("GET", "/tickets/1", ana, {:}).status == 404;
+}
+
+test "what people type stays text, wherever it stands" {
+  let eve = enter("eve");
+  let bad = "</title><script>alert(1)</script>\"' onload=alert(1) {ticket}";
+  visit("POST", "/tickets", eve, {"title": bad, "website": "javascript:alert(1)", "hours": "1"});
+  visit("POST", "/tickets/1/notes", eve, {"text": bad});
+  visit("POST", "/tickets/1/state", eve, {"state": "waiting", "waiting_for": "\"><img src=x onerror=alert(1)>"});
+  for path in ["/", "/tickets/1", f"/?words={bad.url_encode()}"] {
+    let page = visit("GET", path, eve, {:}).body;
+    assert !page.contains("<script>alert") && !page.contains("javascript:") && !page.contains("<img") && page.contains("&lt;script&gt;");
+  }
+}
+
+test "signing in" {
+  enter("ana");
+  let known = |next| {"name": "ana", "password": "correct horse battery", "next": next};
+  assert visit("POST", "/signin", "", known("/tickets/new")).headers["location"] == "/tickets/new";
+  assert visit("POST", "/signin", "", known("//evil.example")).headers["location"] == "/";
+  assert visit("POST", "/signin", "", {"name": "nobody", "password": "x"}).status == 422;
+  // Five tries for a name. The right password is one of them.
+  for _ in 0..3 { assert visit("POST", "/signin", "", {"name": "ana", "password": "guess"}).body.contains("Wrong name"); }
+  assert visit("POST", "/signin", "", known("/")).body.contains("Too many tries");
+  assert web_ask("POST", "/signin", "name=ana", {"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}).status == 403;
 }
 
 web_serve(args().first().or("127.0.0.1:0"))
