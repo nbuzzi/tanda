@@ -1,0 +1,49 @@
+// Sign in with Google, Microsoft, Keycloak or any other service that speaks OpenID Connect.
+//
+// The service gives out CLIENT_ID and CLIENT_SECRET, and wants to know the address to come back to: http://localhost:8080/back
+// tanda --allow-listen=8080 --allow-net --allow-env --seconds 0 examples/web_signin.tanda -- 127.0.0.1:8080
+needs listen, net, env("ISSUER", "CLIENT_ID", "CLIENT_SECRET", "BACK")
+import web;
+
+fn setting(name: Str) -> Str {
+  env(name).expect(f"set {name}")
+}
+
+fn go(place: Str) -> HttpResponse {
+  http_response(303, "", {"Location": place})
+}
+
+@page("/", "Hello")
+fn home(req: HttpRequest) -> HtmlNode {
+  match session(req) {
+    Some(who) => el("main", {:}, [
+      el("h1", {:}, [text(f"Hello {who["name"]}")]),
+      el("form", {"method": "post", "action": "/signout"}, [el("button", {"type": "submit"}, [text("Sign out")])]),
+    ]),
+    None => el("main", {:}, [el("a", {"href": "/signin", "class": "primary"}, [text("Sign in")])]),
+  }
+}
+
+@get("/signin")
+fn signin() -> HttpResponse {
+  oidc_start(setting("ISSUER"), setting("CLIENT_ID"), setting("BACK"), "email profile")
+}
+
+@get("/back")
+fn back(req: HttpRequest) -> HttpResponse {
+  match oidc_finish(req, setting("CLIENT_SECRET")) {
+    Ok(who) => {
+      // `sub` is what stays the same. A name or an address can go to somebody else.
+      let name = if who.has("name") { who.name.to::<Str>() } else { who.sub.to::<Str>() };
+      session_start(req, go("/"), {"id": who.sub.to::<Str>(), "name": name}, 3600)
+    },
+    Err(why) => http_text(401, f"not signed in: {why}"),
+  }
+}
+
+@post("/signout")
+fn signout(req: HttpRequest) -> HttpResponse {
+  session_end(req, go("/"))
+}
+
+web_serve(args().first().or("127.0.0.1:0"))

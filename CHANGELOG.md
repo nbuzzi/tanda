@@ -5,6 +5,14 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Fixed: SQL could open or write any file when the name was not a text in the SQL itself, as in `attach @path` or `vacuum into @path`, and `pragma temp_store_directory` chose a folder.
+- Fixed: a view wrote a refused address or style as it was when it had the same length as what replaces it, such as `javascript:alert(123)` in `href` or `</style` in a style.
+- `tanda --watch app.tanda` starts a program again when one of its files is saved, and the pages that are open in a browser follow. A mistake is shown over the page, and the program from before goes on.
+- An action changes only what is different in the page. The focus, what is being typed in other fields and what is open stay. `data-key` names the rows of a list, and `data-tanda-keep` leaves an element to a script.
+- `tanda check views/shop.tanda.html` checks a view by itself.
+- `@later { ... } @else { ... }` in a view sends a page before its slow part is ready, and the part follows. `@cache "menu", 60 { ... }` keeps a part for all visitors. As functions they are `later`, `html_cached` and `html_forget`.
+- Functions, structs and enums of a program can have type parameters: `fn largest<T: Ordered>(items: [T]) -> Option<T>`, `struct Page<T> { items: [T], total: Int }`, `enum Found<T> { One(T), Nothing }`. The types are found from the arguments, or written, as in
+  `load::<Row>(text)`. The body is checked once, and the bounds `Ordered`, `Number`, `Key`, `Data` and `Row` say what it may do with a `T`. Section 3 of `SPEC.md` has the rules.
 - Databases with SQL: `sqlite("shop.db")` opens one in a file, and `db.query::<User>("select * from users where age > @min", {min: 18})` gives the rows as structs. `db.one`, `db.run`, `db.many`, `db.cursor` for many rows, and `db.transaction(|tx| ...)`, which takes everything back after an error. The checker compares each `@name` in the SQL with the fields that are given. A plan and a test work on a copy. [Decision 040](docs/decisions/040-databases.md)
 - PostgreSQL: `postgres(env("DATABASE_URL").expect("..."))` with the same functions, and `db.call::<Move>("transfer", {source: 1, target: 2})` for stored procedures and functions. Up to 16 connections are shared, statements stay prepared, and a connection to another computer is encrypted and checked by itself. A plan only reads, and a test takes everything back.
 - Migrations: files with SQL in `migrations/`, with `-- up` and `-- down`. `tanda db new add_email` makes one, `state` says what has run, `plan` shows the SQL, `up` runs it and `down` takes it back. `db.migrate("migrations")` does it when a program starts.
@@ -24,23 +32,31 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Pictures from PNG files: `picture(read_bytes("hero.png"))` makes an Image, and `img.size()` is its width and height. `w.sprite(image, part, place, flip)` draws a part of it in any size, so one file can hold all pictures of a game.
 - A handler of `@get`, `@post` and the others takes what it needs as parameters with types: `fn one(id: Int)` for `/orders/:id`, `page: Int = 1` for `?page=2`, and a struct for the body, as JSON or as a form. What does not fit is answered with 400, and the
   handler is not called. It may give any value that JSON can hold, None is 404, and `@status(201)` sets the status. Handlers with `HttpRequest` and `HttpResponse` work as before.
-- `@guard("signed_in")` asks a function before a handler, for example whether the visitor may do this.
+- `@guard("signed_in")` asks a function before a handler, for example whether the visitor may do this. It works with `@ws` too.
+- What a server does around many handlers: `@middleware("log")` runs before and after, `@interceptor("envelope")` changes what a handler gave, and `@filter("problem")` makes the answer for errors. They stand on a handler, or on a struct with `@controller("/api")`, and
+  then hold for every path below it. [docs/decisions/035-the-way-of-a-request.md](docs/decisions/035-the-way-of-a-request.md) has the order, and what NestJS and ASP.NET call the same.
+- A handler can give `Result<T, E>`. `Err(HttpError { status: 409, code: "taken", message: "..." })` is an answer with that status, and a type of your own goes to the `@filter` that takes it.
+- `@limit("body", "5 MB")` and `@limit("time", "2 s")` for a handler or for all below a path. Without them a body has at most 1 MB, and a request is worked on for 30 seconds at most, so a handler without an end no longer stops the server.
+- `web_ask("GET", "/orders/1", "", {:})` asks the routes of the program itself, without a port. So a `test` can try a whole API.
+- The description of the MCP tool names the builtins for servers only when the user allows `listen`.
+- **Breaking:** the message of an error in a handler is not sent to the visitor any more, because it can have paths and data in it. It is printed, and the answer is `{"error": "internal error"}`. For the text of before, write a `@filter` that sends `e.message`.
 - `@page("/", "Title")` has a title, and a page that begins with `el("html", ...)` decides about its whole document and still has actions.
 - A form with `on:submit` works without JavaScript, and a submit button with a name is sent with its form.
 - A server keeps many connections open at once, so an idle one no longer holds up the others. WebSockets have rooms: `ws.join(room)`, `ws.leave(room)` and `ws.broadcast(room, text)`.
 - 3D with OpenGL on Linux too, with X11 or Xwayland.
 - Pages from the server are made several times faster: a node holds its finished HTML and no tree. A wrong tag is an error at its `el` now, and not at `render_html`.
 - **Breaking:** a server is closed to the pages of other sites. A browser that sends a `@post`, `@put`, `@patch`, `@delete`, `@action` or a WebSocket from another site gets 403, and `OPTIONS` no longer allows every site. `web_allow_origin("https://app.example.com")` lets one in, and `"*"` all of them, without cookies.
-- **Breaking:** an error in a handler answers `{"error":"internal error"}`. Its message is only in the output of the server.
 - **Breaking:** a page of `http_page` or `@page` runs only the scripts that the program put into it with `el("script", ...)`, so an attribute such as `onclick` does nothing. The name of an attribute with a space, a quote or a slash is error R001: before, a name from a visitor could bring an attribute of its own.
 - Passwords: `password_hash(password)` gives what to keep, with Argon2id, and `password_check(password, kept)` says if it fits.
 - Sessions: `session_start(req, res, {"user": id}, seconds)` signs in, `session(req)` says who asks, and `session_end(req, res)` signs out. The browser gets a random number in a cookie that no script and no other site can use.
 - `random_token()` and `random_bytes(n)`, `hmac_sha256(key, text)` for webhooks, `same_secret(a, b)`, and `rate_limit(key, times, seconds)` against many tries.
 - Signed tokens for APIs (JWT): `jwt_sign(claims, key, seconds)` and `jwt_check(token, [key], issuer, audience)`, and `jwt_from(token, url, issuer, audience)` for tokens of another service, by its public keys. Issuer, audience, time and signature are always checked. `refresh_start`, `refresh_next` and `refresh_end` give tokens that work
   once and get a new one, and `req.http_bearer()` reads the token of a request. The example is `examples/web_tokens.tanda`.
+- Sign in with Google, Microsoft, Keycloak and others (OpenID Connect): `oidc_start(issuer, client_id, back, scope)` sends the visitor there, and `oidc_finish(req, client_secret)` says who came back. PKCE, state and nonce are always checked. The example is `examples/web_signin.tanda`.
 - `@guard("may", "orders:write")` gives the function of a guard a text more, so one function can guard many handlers.
 - Cookies: `req.http_cookies()` reads them, and `res.http_set_cookie(name, value, seconds)` sets one, safe by default. An answer can set several.
 - Each answer of a server has `X-Content-Type-Options: nosniff`, a referrer policy, and a content policy when it is HTML. What the program sets itself stays. [What Tanda protects and what not](https://tandalang.dev/security/).
+- A `Dockerfile` for the command, 18 MB to download and without root, and guides with all their files for Docker, WSL, a server with Ubuntu, AWS, Azure and Google Cloud: `deploy/`.
 
 ## 0.3.0
 

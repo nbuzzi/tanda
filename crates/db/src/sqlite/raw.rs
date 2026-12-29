@@ -105,7 +105,12 @@ unsafe extern "C" fn authorize(
     _: *const c_char,
 ) -> c_int {
     match action {
-        ffi::SQLITE_ATTACH if !matches!(text(first).as_str(), "" | ":memory:") => ffi::SQLITE_DENY,
+        // No name is one that is not written as a text, as in `attach @path`: it is known only when the statement runs.
+        ffi::SQLITE_ATTACH if first.is_null() || !matches!(text(first).as_str(), "" | ":memory:") => ffi::SQLITE_DENY,
+        // These say in which folder SQLite makes files of its own.
+        ffi::SQLITE_PRAGMA if matches!(text(first).to_ascii_lowercase().as_str(), "temp_store_directory" | "data_store_directory") => {
+            ffi::SQLITE_DENY
+        }
         _ => ffi::SQLITE_OK,
     }
 }

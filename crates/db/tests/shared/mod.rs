@@ -18,7 +18,7 @@ pub fn record(fields: &[(&str, Value)]) -> Value {
 }
 
 pub fn shape(fields: &[(&str, Type)]) -> Type {
-    Type::Record(Arc::new(Shape { name: None, fields: fields.iter().map(|(n, t)| (Arc::from(*n), t.clone())).collect() }))
+    Type::Record(Arc::new(Shape { name: None, args: vec![], fields: fields.iter().map(|(n, t)| (Arc::from(*n), t.clone())).collect() }))
 }
 
 pub fn option(ty: Type) -> Type {

@@ -51,7 +51,9 @@ pub fn check_all(program: &Program, source: &str) -> Result<Types, Vec<Diag>> {
         Ok(hir) => {
             let mut types = Types::default();
             let tests = hir.tests.iter().map(|t| &t.1);
-            hir.funcs.iter().chain(tests).chain([&hir.main]).for_each(|f| types.func(f));
+            // A generic function is shown as it was written, and not as one of its uses.
+            let used = |f: &&hir::Func| hir.generics.iter().any(|g| g.span == f.span);
+            hir.generics.iter().chain(hir.funcs.iter().filter(|f| !used(f))).chain(tests).chain([&hir.main]).for_each(|f| types.func(f));
             return Ok(types);
         }
         Err(errors) if errors.len() < CHECKER_STOPS => return Err(errors),
@@ -80,7 +82,8 @@ pub fn types(program: &Program, source: &str, piece: Piece) -> Types {
     for _ in 0..MOST_ROUNDS {
         let errors = match check(&program, source) {
             Ok(hir) => {
-                out.collect(&hir, piece);
+                let place = if let Piece::Func(i) = piece { program.funcs.get(i).map(|f| f.span) } else { None };
+                out.collect(&hir, piece, place);
                 return out;
             }
             Err(errors) => errors,
@@ -130,6 +133,7 @@ fn alone(program: &Program, piece: Piece) -> Program {
         FnDecl {
             attrs: f.attrs.clone(),
             name,
+            generics: f.generics.clone(),
             params,
             defaults,
             result,
@@ -189,6 +193,15 @@ impl Doctor<'_> {
         }
         let twice = self.e.code == "C011";
         let new = |name: &mut Name| name.text.push_str(&format!("'{}", at.start));
+        let params = p.funcs.iter_mut().map(|f| &mut f.generics).chain(p.structs.iter_mut().map(|s| &mut s.generics));
+        for param in params.chain(p.enums.iter_mut().map(|e| &mut e.generics)).flatten() {
+            if param.name.span == at {
+                return new(&mut param.name);
+            }
+            if param.bounds.iter().any(|b| b.span == at) {
+                return param.bounds.retain(|b| b.span != at);
+            }
+        }
         for s in &mut p.structs {
             if s.name.span == at {
                 return new(&mut s.name);
@@ -431,10 +444,10 @@ fn wrap(e: &mut Expr) {
 // ---- from the finished tree ----
 
 impl Types {
-    fn collect(&mut self, p: &hir::Program, piece: Piece) {
+    fn collect(&mut self, p: &hir::Program, piece: Piece, place: Option<Span>) {
         match piece {
             Piece::Main => self.func(&p.main),
-            Piece::Func(i) => p.funcs.get(i).into_iter().for_each(|f| self.func(f)),
+            Piece::Func(_) => p.generics.iter().chain(&p.funcs).find(|f| Some(f.span) == place).into_iter().for_each(|f| self.func(f)),
             Piece::Test(_) => p.tests.iter().for_each(|t| self.func(&t.1)),
         }
     }

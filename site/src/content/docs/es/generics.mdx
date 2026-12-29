@@ -1,0 +1,177 @@
+---
+title: Generics
+description: Funciones, structs y enums que sirven para cualquier tipo, y cómo decir qué tiene que poder hacer un tipo.
+---
+
+Después de esta página podés escribir una función una sola vez y usarla con todos los tipos, y crear tipos como `Page<T>` que guardan cualquier cosa.
+
+:::note[Más nuevo que la descarga]
+Los generics están en la rama principal, y no en la versión 0.3.0 que se puede descargar. [Compilá Tanda](/es/install/) o esperá la próxima versión.
+:::
+
+## Una función para cualquier tipo
+
+`<T>` después del nombre dice que la función tiene un parámetro de tipo. Quien la llama decide qué es `T`:
+
+```tanda
+fn ends<T>(items: [T]) -> Option<(T, T)> {
+  if items.is_empty() { return None; }
+  Some((items[0], items[-1]))
+}
+
+print(f"{ends([3, 1, 4])} {ends(["ana", "leo"])}");
+```
+
+```text output
+[3,4] ["ana","leo"]
+```
+
+Nadie escribe `T` en la llamada: se deduce de los argumentos. Primero se miran los valores y después las lambdas, así una lambda sabe qué recibe:
+
+```tanda
+fn index<K: Key, V>(items: [V], by: fn(V) -> K) -> {K: V} {
+  let mut out = {:};
+  for item in items { out[by(item)] = item; }
+  out
+}
+
+let users = [{id: 7, name: "ana"}, {id: 9, name: "leo"}];
+index(users, |u| u.id)[9].name
+```
+
+```text output
+leo
+```
+
+## Structs y enums
+
+Una página de una lista es igual sin importar qué tenga adentro:
+
+```tanda
+struct Page<T> { items: [T], total: Int }
+
+fn page<T>(items: [T], number: Int, size: Int = 2) -> Page<T> {
+  Page { items: items.skip((number - 1) * size).take(size), total: items.len() }
+}
+
+let words = page(["a", "b", "c"], 2);
+let empty: Page<Int> = page([], 1);
+print(words.to_json());
+empty.to_json()
+```
+
+```text output
+{"items":["c"],"total":3}
+{"items":[],"total":0}
+```
+
+Como tipo se escribe con lo que guarda: `Page<Int>`, `Page<Page<Str>>`. Un enum funciona igual, y `match` tiene que cubrir sus casos, como siempre:
+
+```tanda
+enum Found<T> { One(T), Many([T]), Nothing }
+
+fn look<T>(items: [T], test_item: fn(T) -> Bool) -> Found<T> {
+  let hits = items.filter(test_item);
+  match hits.len() {
+    0 => Found::Nothing,
+    1 => Found::One(hits[0]),
+    _ => Found::Many(hits),
+  }
+}
+
+match look([4, 8, 15], |n| n > 5) {
+  Found::One(n) => f"only {n}",
+  Found::Many(ns) => f"{ns.len()} of them",
+  Found::Nothing => "nothing",
+}
+```
+
+```text output
+2 of them
+```
+
+## Qué puede hacer un `T`
+
+Adentro de la función un `T` puede ser de cualquier tipo, así que se sabe poco de él. Se puede guardar, pasar, comparar con `==` y mostrar en un texto. Para todo lo demás, la función dice qué necesita con un **bound**:
+
+```tanda
+fn largest<T: Ordered>(items: [T]) -> Option<T> {
+  let mut best = None;
+  for x in items {
+    best = match best { Some(b) if b >= x => Some(b), _ => Some(x) };
+  }
+  best
+}
+
+print(f"{largest([3, 9, 2])} {largest(["b", "c"])} {largest([1.5])}");
+```
+
+```text output
+9 c 1.5
+```
+
+| Bound | Qué tipos | Qué permite |
+|---|---|---|
+| `Ordered` | Int, Float, Str, Bool, y tuplas y listas de estos | `<`, `sort`, `min`, `max` |
+| `Number` | Int y Float | `+ - * / %`, `sum`, `.float()`, y todo lo de `Ordered` |
+| `Key` | Bool, Int, Str, y tuplas de estos | claves de mapas, y todo lo de `Ordered` |
+| `Data` | lo que JSON puede guardar y devolver | `to_json()`, `json::<T>()` |
+| `Row` | registros con campos simples | `csv::<T>()`, `rows.csv()`, `db.query::<T>(sql)` |
+
+Varios se unen con `+`, como en `T: Key + Data`. Cuando falta uno, el mensaje dice cuál y trae el arreglo:
+
+```tanda error=C023
+fn smallest<T>(items: [T]) -> [T] { items.sort().take(1) }
+smallest([2, 1])
+```
+
+```text output
+C023 1:37 T may have no order: write T: Ordered fix: : Ordered
+fn smallest<T>(items: [T]) -> [T] { items.sort().take(1) }
+```
+
+El mensaje habla de la función, y no de la llamada. El cuerpo se verifica una sola vez, donde está escrito. Por eso una función que pasa sirve para todos los tipos que permiten sus bounds.
+
+Una llamada con un tipo que no puede hacerlo se rechaza antes de que corra algo:
+
+```tanda error=C023
+fn smallest<T: Ordered>(items: [T]) -> [T] { items.sort().take(1) }
+smallest([{size: 2}])
+```
+
+```text output
+C023 2:1 {size: Int} is not Ordered, which smallest asks of T: that is Int, Float, Str, Bool, and tuples and lists of these
+smallest([{size: 2}])
+```
+
+## Escribir el tipo en la llamada
+
+Cuando ningún argumento dice qué es `T`, escribilo entre `::<` y `>`, o en el lugar adonde va el resultado. Esto lee cualquier tipo desde JSON, y nombra el campo que está mal:
+
+```tanda
+struct User { name: Str, age: Int }
+
+fn load<T: Data>(text: Str) -> Result<T, Str> {
+  try { text.json::<T>() }
+}
+
+let ana = load::<User>("""{"name": "ana", "age": 36}""");
+let sizes: Result<[Int], Str> = load("[1, 2]");
+print(f"{ana?.name} {sizes?.sum()}");
+load::<User>("""{"name": "leo", "age": "x"}""")
+```
+
+```text output
+ana 3
+{"Err":"age: expected Int, found \"x\""}
+```
+
+En TypeScript los tipos ya no están cuando el programa corre, así que esto necesita una segunda descripción de `User`. Acá cada uso con otro tipo se vuelve una función propia, que conoce su tipo.
+
+## Para tener en cuenta
+
+- **No hay conversiones.** Dos parámetros con un mismo `T` reciben valores de un solo tipo: `pair(1, 2.5)` es un error, y `pair(1.0, 2.5)` está bien.
+- **No cuesta pasos.** Una función genérica hace el mismo trabajo que una escrita para un solo tipo.
+- **Una función no se puede comparar ni mostrar,** así que no puede ocupar el lugar de un `T` que se compara o se muestra.
+- **Lo que no hay:** métodos, interfaces y clases. Se están [construyendo](/es/roadmap/). Un parámetro de tipo no tiene un valor propio, como `<T = Int>` en TypeScript, y las lambdas no tienen parámetros de tipo.
+- **De otros lenguajes** se acepta `where T: Ordered`, `T extends Ordered`, `Ord` por `Ordered`, `Hash` por `Key`, y `Clone`, `Debug` y similares, que acá todos los tipos pueden hacer.

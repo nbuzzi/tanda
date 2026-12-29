@@ -1,4 +1,5 @@
 //! What a signature cannot say about its types, such as "these can be put in order". Checked when every type is known.
+use crate::generics::own_holds;
 use crate::Cx;
 use tanda_core::Type;
 
@@ -45,8 +46,23 @@ pub enum Want {
 impl Cx<'_> {
     /// At the end of a function: every type is as known as it will be.
     pub fn check_wants(&mut self) {
+        let found = std::cell::RefCell::new(vec![]);
         for (want, ty, span) in std::mem::take(&mut self.f.wants) {
             let ty = self.full(&ty);
+            if let (Want::Same | Want::Show, Some(index), true) = (want, self.index, ty.is_generic()) {
+                let plain = self.plain.entry(index).or_default();
+                ty.any(&|t| {
+                    if let Type::Own(own) = t {
+                        found.borrow_mut().push((own.name.clone(), want));
+                    }
+                    false
+                });
+                for one in found.take() {
+                    if !plain.contains(&one) {
+                        plain.push(one);
+                    }
+                }
+            }
             if matches!(want, Want::Number | Want::Adds) {
                 if let Type::Var(_) = ty {
                     self.unify(&ty, &Type::Int);
@@ -123,10 +139,19 @@ impl Cx<'_> {
                 Want::ReadRow => ("C023", format!("a row of CSV is read as a record with simple fields or as {{Str: Str}}, not as {ty}")),
             };
             // The same type is often written in several places.
+            if ty.is_generic() {
+                if let Some(diag) = self.lacks(want, &ty, span) {
+                    if !self.errors.iter().any(|d| d.msg == diag.msg) {
+                        self.errors.push(diag);
+                    }
+                    continue;
+                }
+            }
             if !self.errors.iter().any(|d| d.msg == msg) {
                 self.error(code, span, msg);
             }
         }
+        self.check_asked();
     }
 }
 
@@ -155,6 +180,10 @@ pub(crate) fn holds(want: Want, ty: &Type) -> bool {
     if matches!(ty, Type::Var(_) | Type::Never) {
         return true;
     }
+    if let Type::Own(own) = ty {
+        return own_holds(want, own);
+    }
+    let own = |t: &Type, want| matches!(t, Type::Own(own) if !own_holds(want, own));
     let no_function = |ty| !has(ty, &|t| matches!(t, Type::Fn(..)));
     match want {
         Want::Number => matches!(ty, Type::Int | Type::Float),
@@ -169,8 +198,10 @@ pub(crate) fn holds(want: Want, ty: &Type) -> bool {
             _ => matches!(ty, Type::Int | Type::Str | Type::Bool),
         },
         Want::Same | Want::Show => no_function(ty),
-        Want::Data => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Ptr | Type::Open(_))),
-        Want::Read => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Range | Type::Ptr | Type::Open(_)) || is_node(t)),
+        Want::Data => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Ptr | Type::Open(_)) || own(t, want)),
+        Want::Read => {
+            !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Range | Type::Ptr | Type::Open(_)) || is_node(t) || own(t, want))
+        }
         Want::Fields => matches!(ty, Type::Record(s) if s.fields.iter().all(|(_, t)| cell(t))),
         Want::Content => match ty {
             Type::Option(t) => !matches!(**t, Type::Option(_)) && holds(want, t),
@@ -227,6 +258,7 @@ fn cell(ty: &Type) -> bool {
     match ty {
         Type::Option(t) => cell(t) && !matches!(**t, Type::Option(_)),
         Type::Enum(e) => e.variants.iter().all(|(_, args)| args.is_empty()),
+        Type::Own(_) => crate::generics::is_number(ty),
         _ => *ty == Type::Json || simple(ty),
     }
 }

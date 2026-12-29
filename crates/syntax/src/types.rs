@@ -108,13 +108,13 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// `{Str: Int}` is a map and `{name: Str}` a record. One pair whose name is a type that can be a key is a map.
+    /// `{Str: Int}` is a map and `{name: Str}` a record. One pair whose name is a type that can be a key, or a type parameter, is a map.
     fn map_or_record(&mut self) -> P<TypeKind> {
         let open = self.at;
         if matches!(self.peek(1), Tok::Name(n) if n != "_") && self.is_ahead(2, ":") || self.is_ahead(1, "}") || self.is_word_field() {
             let mut fields = self.typed_fields()?;
             let key = |name: &str| matches!(type_word(name), "Str" | "Int" | "Bool" | "Float");
-            if fields.len() == 1 && key(&fields[0].0.text) {
+            if fields.len() == 1 && (key(&fields[0].0.text) || self.type_names.contains(&fields[0].0.text)) {
                 let (name, value) = fields.remove(0);
                 let key = TypeExpr { kind: TypeKind::Name(type_word(&name.text).into(), vec![]), span: name.span };
                 return Ok(TypeKind::Map(Box::new(key), Box::new(value)));

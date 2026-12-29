@@ -1,0 +1,5 @@
+// Ends well when the server answers, and with an error when it does not. Docker and update.sh call it, with a port when it is not 8080.
+// What it may reach is said by whoever starts it: --allow-net=127.0.0.1:8080
+needs net
+let answer = get(f"http://127.0.0.1:{args().first().or("8080")}/health");
+assert answer.status == 200, f"status {answer.status}";

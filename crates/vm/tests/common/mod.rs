@@ -121,11 +121,11 @@ pub fn tuple(items: Vec<Expr>) -> Expr {
     e(ExprKind::Tuple(items), ty)
 }
 pub fn point() -> Type {
-    Type::Record(Arc::new(Shape { name: Some("P".into()), fields: vec![("x".into(), Int), ("y".into(), Int)] }))
+    Type::Record(Arc::new(Shape { name: Some("P".into()), args: vec![], fields: vec![("x".into(), Int), ("y".into(), Int)] }))
 }
 pub fn shape() -> Type {
     let variants = vec![("Dot".into(), vec![]), ("Circle".into(), vec![Int]), ("Box".into(), vec![Int, Int])];
-    Type::Enum(Arc::new(EnumType { name: "Shape".into(), variants }))
+    Type::Enum(Arc::new(EnumType { name: "Shape".into(), args: vec![], variants }))
 }
 pub fn field(a: Expr, at: u32, ty: Type) -> Expr {
     e(ExprKind::Field(Box::new(a), at), ty)
@@ -197,7 +197,16 @@ pub fn func(name: &str, params: u32, slots: u32, body: Expr) -> Func {
 }
 /// A program with these functions, whose statements give the value of the last one.
 pub fn program(funcs: Vec<Func>, slots: u32, main: Vec<Expr>) -> Program {
-    Program { needs: vec![], externs: vec![], routes: vec![], funcs, main: func("the program", 0, slots, block(main)), tests: vec![] }
+    Program {
+        generics: vec![],
+        needs: vec![],
+        externs: vec![],
+        routes: vec![],
+        places: vec![],
+        funcs,
+        main: func("the program", 0, slots, block(main)),
+        tests: vec![],
+    }
 }
 
 fn answer(body: Value) -> Value {

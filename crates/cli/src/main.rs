@@ -14,6 +14,7 @@ mod report;
 mod run;
 mod tools;
 mod wasm;
+mod watch;
 
 use args::{Command, Settings, Source};
 use output::Cut;
@@ -81,7 +82,12 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
         Command::Version => drop(show(concat!("tanda ", env!("CARGO_PKG_VERSION")))),
         Command::Guide => drop(show(GUIDE)),
         Command::Builtins(word) => drop(show(&tools::builtins(word.as_deref()).map_err(|msg| Stop(1, msg))?)),
+        Command::Run(Source::File(path)) if set.watch => return watch::watch(&path, &set),
+        Command::Run(Source::File(path)) if is_view(&path) => {
+            return Err(Stop(2, format!("{0} is a view, and a program uses it. `tanda check {0}` checks it", path.display())));
+        }
         Command::Run(from) => return run(&source(&from)?, &set, from != Source::Stdin),
+        Command::Check(Source::File(path)) if is_view(&path) && !set.fix => return check(&Source::Text(only(&path, &set)?), &set),
         Command::Check(from) => return check(&from, &set),
         Command::Test(from) => return test(&from, &set),
         Command::Build(from) => return build(&source(&from)?, &set),
@@ -227,6 +233,21 @@ fn source(from: &Source) -> Result<Script, Stop> {
     let text = String::from_utf8(bytes).map_err(|_| Stop(2, "the program is not UTF-8 text".into()))?;
     let text = text.strip_prefix('\u{feff}').map(String::from).unwrap_or(text);
     Ok(Script { text, file: if let Source::File(path) = from { Some(path.clone()) } else { None }, pack: None })
+}
+
+fn is_view(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".tanda.html"))
+}
+
+/// A program that uses this file and does nothing else, to check a view by itself
+fn only(path: &Path, set: &Settings) -> Result<String, Stop> {
+    let real = |path: &Path| std::fs::canonicalize(path).map_err(|e| Stop(2, format!("{}: {e}", path.display())));
+    let (root, file) = (real(&set.root)?, real(path)?);
+    let Ok(inside) = file.strip_prefix(&root) else {
+        return Err(Stop(2, format!("{} lies outside of the project, and --root says which folder that is", path.display())));
+    };
+    let parts: Vec<_> = inside.iter().map(|part| part.to_string_lossy()).collect();
+    Ok(format!("use {};\n", serde_json::Value::from(parts.join("/"))))
 }
 
 fn exit_code(failure: &Failure) -> i32 {

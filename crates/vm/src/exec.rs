@@ -48,10 +48,16 @@ pub struct Vm<'a> {
     pub(crate) websockets: std::collections::HashMap<u64, crate::web::WsState>,
     pub(crate) ws_rooms: std::collections::HashMap<Arc<str>, std::collections::HashSet<u64>>,
     pub(crate) next_ws: u64,
+    /// The requests that are being answered
+    pub(crate) way: crate::way::Way,
     /// The sites whose pages may use this server, from `web_allow_origin`
     pub(crate) origins: Vec<String>,
     /// The output said how to let another site in.
     pub(crate) told_origin: bool,
+    /// The parts of a page that come later
+    pub(crate) later: crate::parts::Later,
+    /// The parts of pages that `html_cached` keeps
+    pub(crate) cache: crate::parts::Cache,
 }
 
 /// What the debugger tells the VM to do after pausing at a stop point.
@@ -179,7 +185,10 @@ impl<'a> Vm<'a> {
             ws_rooms: std::collections::HashMap::new(),
             origins: Vec::new(),
             told_origin: false,
+            later: Default::default(),
+            cache: Default::default(),
             next_ws: 1,
+            way: crate::way::Way::default(),
         }
     }
 
@@ -198,6 +207,11 @@ impl<'a> Vm<'a> {
     /// The steps that were counted so far. When the limit was passed, this is the limit.
     pub fn used(&self) -> u64 {
         self.limits.steps - self.left - self.rest
+    }
+
+    /// No step is left of the limit.
+    pub fn is_spent(&self) -> bool {
+        self.left + self.rest == 0
     }
 
     pub fn look(&mut self) -> Result<(), Fault> {
@@ -870,6 +884,28 @@ impl<'a> Vm<'a> {
                             regs = &mut stack[base..base + proto.regs];
                             r!(d) = ok!(result);
                         }
+                        Op::Later { d, f, a, to } => {
+                            if let Some(place) = self.later.place(at!(f), at!(a)) {
+                                r!(d) = place;
+                                go!(to);
+                            }
+                        }
+                        Op::CacheGet { d, key, to } => match self.cache.get(at!(key)) {
+                            Some(part) => {
+                                r!(d) = part;
+                                go!(to);
+                            }
+                            // What is kept cannot have a place in it that belongs to one visitor.
+                            None => self.later.hold(),
+                        },
+                        Op::CachePut { key, seconds, a } => {
+                            self.later.go_on();
+                            self.cache.put(at!(key), at!(seconds), at!(a));
+                        }
+                        Op::CacheForget { d, key } => {
+                            self.cache.forget(at!(key));
+                            r!(d) = Value::Unit;
+                        }
                         Op::WebAllowOrigin { d, origin } => {
                             let origin = at!(origin).clone();
                             r!(d) = ok!(self.web_allow_origin(origin));
@@ -943,6 +979,36 @@ impl<'a> Vm<'a> {
                         Op::WsClose { d, ws } => {
                             let ws = at!(ws).clone();
                             r!(d) = ok!(self.ws_close(ws));
+                        }
+                        Op::WebAsk { d, start } => {
+                            let args: [Value; 4] = std::array::from_fn(|i| take_value(&mut r!(start as usize + i)));
+                            let outer = self.depth;
+                            self.depth += frames.len() + 1;
+                            let result = self.web_ask(stack, base + proto.regs, args);
+                            self.depth = outer;
+                            size = stack.len();
+                            regs = &mut stack[base..base + proto.regs];
+                            r!(d) = ok!(result);
+                        }
+                        Op::WebNext { d, req, id } => {
+                            let (req, id) = (take_value(&mut r!(req)), at!(id).clone());
+                            let outer = self.depth;
+                            self.depth += frames.len() + 1;
+                            let result = self.web_next(stack, base + proto.regs, req, id);
+                            self.depth = outer;
+                            size = stack.len();
+                            regs = &mut stack[base..base + proto.regs];
+                            r!(d) = ok!(result);
+                        }
+                        Op::WebInner { d, id } => {
+                            let id = at!(id).clone();
+                            let outer = self.depth;
+                            self.depth += frames.len() + 1;
+                            let result = self.web_inner(stack, base + proto.regs, id);
+                            self.depth = outer;
+                            size = stack.len();
+                            regs = &mut stack[base..base + proto.regs];
+                            r!(d) = ok!(result);
                         }
                         Op::Begin { d, a } => {
                             let tx = ok!(clock::paused(|| self.host.call("db.begin", &regs[a as usize..=a as usize], &[])));

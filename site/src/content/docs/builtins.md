@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 322 builtin functions and methods, with their types and what they touch.
+description: All 328 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 322. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 328. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -49,7 +49,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-db-call">Db.<b>call</b>(Str, P) <i>-&#62;</i> [T]</code> | `read` | Calls a stored procedure or a function of PostgreSQL by its name, with its arguments by their names, and gives its rows: `db.call::<Move>("bank.transfer", {source: 1, target: 2})`. SQLite has none, and says so with error R015. |
 | <code id="fn-db-insert">Db.<b>insert</b>(Str, P) <i>-&#62;</i> Int</code> | `read` | Writes one struct, record or map as a new row, or a list of them, and says how many: `db.insert("users", User { id: None, name: "Ana" })`. The names of the fields are the columns. A field that is None in all of them is left out, so the database gives an `id` or what the table says. A list is written whole or not at all. |
 | <code id="fn-db-update">Db.<b>update</b>(Str, P, Str) <i>-&#62;</i> Int</code> | `read` | Changes the row whose key has the value of that field, and says how many rows there were: `db.update("users", {id: 7, name: "Ana"}, "id")`. The other fields are the columns that change, and None writes null. It takes a list too, all of them or none. |
-| <code id="fn-db-migrate">Db.<b>migrate</b>(Str) <i>-&#62;</i> [Str]</code> | `read` | Runs the files with SQL of a folder that this database does not have yet, in their order, and gives their names: `db.migrate("migrations")`. Each is a transaction of its own. The program needs `read` for the folder when it says what it reads. Error R015 when one fails or has changed after it ran, and R010 when the folder is not there. See [Migrations](/migrations/). |
+| <code id="fn-db-migrate">Db.<b>migrate</b>(Str) <i>-&#62;</i> [Str]</code> | `read` | Runs the files with SQL of a folder that this database does not have yet, in their order, and gives their names: `db.migrate("migrations")`. Each is a transaction of its own. A folder outside of the project needs `read`, as with `read(...)`. Error R015 when one fails or has changed after it ran, and R010 when the folder is not there. See [Migrations](/migrations/). |
 | <code id="fn-db-cursor">Db.<b>cursor</b>(Str, P) <i>-&#62;</i> Cursor</code> | `read` | The rows of a statement one by one, for more of them than should be in memory: `let rows = db.cursor("select * from log"); while let Some(r) = rows.next::<Entry>() { }`. It keeps a connection for itself until its last row, or until `close()`. |
 | <code id="fn-db-transaction">Db.<b>transaction</b>(fn(Db) <i>-&#62;</i> T) <i>-&#62;</i> T</code> | `undefined` | All or nothing. The function gets the transaction, which is a `Db` too, and everything that it does with it is written when it ends. An error, or an `Err` as its value, takes all of it back. The value of the function is the value of the call. One inside of another can be taken back alone. Using `db` itself inside of its own transaction is error R015. |
 | <code id="fn-db-limit">Db.<b>limit</b>(Float)</code> | `read` | The most seconds that one statement of this database may take from now on. After that it is stopped, with error R015. Without it only the end of the run stops a statement. |
@@ -90,6 +90,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-to_json_pretty"><b>to_json_pretty</b>(T) <i>-&#62;</i> Str</code> | The same as `to_json`, over several lines with 2 spaces. It has no line break at the end: `write("a.json", data.to_json_pretty() + "\n")`. |
 | <code id="fn-to_yaml"><b>to_yaml</b>(T) <i>-&#62;</i> Str</code> | Any value as YAML. Text that could be read as something else, such as `"yes"` or `"007"`, gets quotes. Comments of a file that was read are not kept. |
 | <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | Listens on an address such as `"127.0.0.1:8080"` and calls the function whose annotation fits each request: `@get`, `@post`, `@page`, `@ws` and the others. Prints `listening http://...` when it is ready, and ends when the program is stopped. Needs `listen`, and `--seconds 0` to go on for more than a minute. Many connections can be open together, and one handler runs at a time. [Build a web API](/web-api/) shows it. |
+| <code id="fn-web_ask"><b>web_ask</b>(Str, Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> HttpResponse</code> | Sends a request to the routes of the program itself and gives the answer, without a port: `web_ask("GET", "/hello/Ana", "", {:}).status`. Everything around the handler runs too, so a `test` can try a whole API. The names of the headers are in small letters. Error R004 for a method that there is not, or an address that does not begin with `/`. [Around your handlers](/middleware/) shows it. |
 | <code id="fn-http_json"><b>http_json</b>(Int, T) <i>-&#62;</i> HttpResponse</code> | An answer with a value as JSON, and its `Content-Type`. `http_json(404, {error: "no such order"})`. The status is a number from 100 to 599. |
 | <code id="fn-http_text"><b>http_text</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | An answer with plain text in UTF-8. |
 | <code id="fn-http_html"><b>http_html</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | An answer with a text that is HTML already. What comes from a visitor has to be escaped before: `text` and `render_html` do that. |
@@ -102,6 +103,9 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-form"><b>form</b>(T) <i>-&#62;</i> Form</code> | A `Form` from a struct: each field as text in `values`, and no `errors`. A page shows a [form](/forms/) with it, and rules add what is wrong: `form.errors["seats"] = "From 1 to 8"`. |
 | <code id="fn-http_cors"><b>http_cors</b>(HttpResponse, Str) <i>-&#62;</i> HttpResponse</code> | The same answer, with the headers that let the pages of another site read it: `http_json(200, 1).http_cors("https://shop.example")`. `"*"` is for all sites. It only adds headers to this answer: to let another site send something too, use `web_allow_origin`. |
 | <code id="fn-mime_type"><b>mime_type</b>(Str) <i>-&#62;</i> Str</code> | The `Content-Type` for the name of a file, by its ending. `mime_type("a.css")` gives `text/css; charset=utf-8`, and an ending that it does not know `application/octet-stream`. |
+| <code id="fn-later"><b>later</b>(fn() <i>-&#62;</i> HtmlNode, HtmlNode) <i>-&#62;</i> HtmlNode</code> | A part of a page that takes time: `later(\|\| reviews(id), text("One moment..."))`. The page is sent with the second one in its place, and the first follows when it is ready. Outside of a page it is made at once. In a [view](/views/#parts-that-take-time) it is `@later`. |
+| <code id="fn-html_cached"><b>html_cached</b>(Str, Float, fn() <i>-&#62;</i> HtmlNode) <i>-&#62;</i> HtmlNode</code> | Makes a part of a page and keeps it: `html_cached("menu", 60, \|\| menu())`. For so many seconds, the same key gives the same part without calling the function, for all visitors. Up to 64 MB are kept, in memory. In a [view](/views/#parts-that-take-time) it is `@cache`. |
+| <code id="fn-html_forget"><b>html_forget</b>(Str)</code> | Takes the part with this key out of what `html_cached` keeps, so that the next one is made anew. For a key that is not there it does nothing. |
 | <code id="fn-service_run"><b>service_run</b>(Str, fn() <i>-&#62;</i> Bool)</code> | Calls the function again and again until it gives false or somebody stops the program. When Windows started the program as a service with this name, it talks to the service manager; otherwise it runs in the terminal. |
 
 ## Servers and their visitors
@@ -127,6 +131,8 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-refresh_start"><b>refresh_start</b>(&#123;Str: Str&#125;, Int) <i>-&#62;</i> Str</code> | A random token that gets a new one: `refresh_start({"user": "7"}, 1209600)` keeps the map on the server, and the token counts for so many seconds. Error R001 for more than 4096 bytes or 30 days. |
 | <code id="fn-refresh_next"><b>refresh_next</b>(Str) <i>-&#62;</i> Option&#60;(Str, &#123;Str: Str&#125;)&#62;</code> | The next token and the map that was kept, or None. Each token works once. When one comes back later, somebody has a copy, so its whole sign-in ends. All of them end when the program does. |
 | <code id="fn-refresh_end"><b>refresh_end</b>(Str) <i>-&#62;</i> Bool</code> | Ends the sign-in of this token, also with an old one. It says whether there was one. |
+| <code id="fn-oidc_start"><b>oidc_start</b>(Str, Str, Str, Str) <i>-&#62;</i> HttpResponse</code> | Sends a visitor to sign in with another service (OpenID Connect): `oidc_start("https://accounts.google.com", client_id, "https://my.site/back", "email")` is the answer for the address behind the button. The third text is where they come back to. Needs `net` for the hosts of the service. Error R001 for an address without https, apart from this computer, and R013 when the service cannot be reached. |
+| <code id="fn-oidc_finish"><b>oidc_finish</b>(HttpRequest, Str) <i>-&#62;</i> Result&#60;Json, Str&#62;</code> | For the address where they come back: `oidc_finish(req, client_secret)` gives who they are, as the service says it, or `Err` with why nobody is signed in. `who.sub` is what stays the same for a person. Then make a session with `session_start`. Needs `net`. Error R013 when the service does not take the secret of the app. |
 | <code id="fn-rate_limit"><b>rate_limit</b>(Str, Int, Int) <i>-&#62;</i> Bool</code> | Whether something may be done once more. `rate_limit(f"signin {name}", 5, 300)` is true five times at once, and then once a minute. The key says what is counted. It counts in the memory of this program. |
 
 ## Text: Str
@@ -452,6 +458,7 @@ These are ordinary records with a name.
 | <span id="record-gamepad">`Gamepad`</span> | `left: (Float, Float), right: (Float, Float), triggers: (Float, Float), held: [Str], pressed: [Str]` |
 | <span id="record-httprequest">`HttpRequest`</span> | `method: Str, path: Str, body: Str, query: {Str: Str}, headers: {Str: Str}, params: {Str: Str}` |
 | <span id="record-httpresponse">`HttpResponse`</span> | `status: Int, body: Str, headers: {Str: Str}` |
+| <span id="record-httperror">`HttpError`</span> | `status: Int, code: Str, message: Str` |
 | <span id="record-htmlnode">`HtmlNode`</span> | `node: Json` |
 | <span id="record-form">`Form`</span> | `values: {Str: Str}, errors: {Str: Str}` |
 

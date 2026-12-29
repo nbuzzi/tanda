@@ -240,6 +240,28 @@ pub enum Op {
         d: R,
         addr: R,
     },
+    /// Puts a place into `d` and jumps, when a page is being served that `f` can come into later. `a` is what stands there until then.
+    Later {
+        d: R,
+        f: R,
+        a: R,
+        to: u32,
+    },
+    /// Puts the part with this key into `d` and jumps, when there is one that is not too old
+    CacheGet {
+        d: R,
+        key: R,
+        to: u32,
+    },
+    CachePut {
+        key: R,
+        seconds: R,
+        a: R,
+    },
+    CacheForget {
+        d: R,
+        key: R,
+    },
     WebAllowOrigin {
         d: R,
         origin: R,
@@ -272,6 +294,22 @@ pub enum Op {
     WsClose {
         d: R,
         ws: R,
+    },
+    /// Method, address, body and headers are in four registers from `start` on. It takes them.
+    WebAsk {
+        d: R,
+        start: R,
+    },
+    /// The body of a `next(req)` that a middleware got, with its number
+    WebNext {
+        d: R,
+        req: R,
+        id: R,
+    },
+    /// The body of a `next()` that an interceptor got
+    WebInner {
+        d: R,
+        id: R,
     },
     /// Begins a transaction of the database in `a`, which an error on the way rolls back
     Begin {
@@ -467,6 +505,8 @@ impl Op {
             | JumpNeConst { to, .. }
             | JumpOutside { to, .. }
             | JumpNot { to, .. }
+            | Later { to, .. }
+            | CacheGet { to, .. }
             | NextInt { to, .. }
             | NextItem { to, .. }
             | NextPair { to, .. }
@@ -645,7 +685,10 @@ pub struct CompiledRoute {
     pub wrap: tanda_core::hir::RouteWrap,
     pub status: Option<u16>,
     pub title: Option<String>,
-    pub guards: Vec<(u32, Vec<Value>)>,
+    pub fails: tanda_core::hir::RouteFails,
+    pub error: Option<Type>,
+    /// Its functions are those of the code.
+    pub around: tanda_core::hir::Around,
 }
 
 /// One place where the debugger can pause (`Op::Stop(index)`).
@@ -671,6 +714,10 @@ pub struct Code {
     pub calls: Vec<CallCode>,
     pub foreign: Vec<ForeignCode>,
     pub routes: Vec<CompiledRoute>,
+    /// What stands around the routes, the shortest path first. Their functions are those of the code.
+    pub places: Vec<tanda_core::hir::Area>,
+    /// The functions behind `next(req)` and `next()`
+    pub nexts: (u32, u32),
     pub shapes: Vec<Shape>,
     pub enums: Vec<(Arc<EnumType>, u32, usize)>,
     /// Function, and how many values it captures
@@ -726,12 +773,18 @@ impl Code {
                 CallValue { d, f, .. } => d.max(f),
                 ParMap { d, list, f } => d.max(list).max(f),
                 WebServe { d, addr } => d.max(addr),
+                Later { d, f, a, .. } => d.max(f).max(a),
+                CacheGet { d, key, .. } | CacheForget { d, key } => d.max(key),
+                CachePut { key, seconds, a } => key.max(seconds).max(a),
                 WebAllowOrigin { d, origin } => d.max(origin),
                 WsRecv { d, ws } | WsClose { d, ws } => d.max(ws),
                 WsSend { d, ws, msg } => d.max(ws).max(msg),
                 WsJoin { d, ws, room } | WsLeave { d, ws, room } => d.max(ws).max(room),
                 WsBroadcast { d, ws, room, msg } => d.max(ws).max(room).max(msg),
                 ServiceRun { d, name, tick } => d.max(name).max(tick),
+                WebAsk { d, start } => d.max(start.saturating_add(3)),
+                WebNext { d, req, id } => d.max(req).max(id),
+                WebInner { d, id } => d.max(id),
                 Begin { d, a } => d.max(a),
                 End { a } => a,
                 Field { d, a, .. } => d.max(a),

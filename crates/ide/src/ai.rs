@@ -329,7 +329,7 @@ mod tests {
         assert_eq!(st["hasKey"], true);
         assert!(!st.to_string().contains("secret-xyz-123"));
         assert_eq!(complete(&s, &store, "a.tanda", "let ", ""), json!({ "suggestion": null, "source": "off" }));
-        assert_eq!(store.ai_key_save("   ").unwrap(), false);
+        assert!(!store.ai_key_save("   ").unwrap());
         assert_eq!(status(&s, &store)["hasKey"], false);
     }
 

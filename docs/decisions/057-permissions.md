@@ -21,4 +21,6 @@ fn remove_order(id: Int) { ... }
 
 **Tried:** the checker refuses a wrong number of texts and a wrong type, and `examples/web_tokens.tanda` runs with two roles.
 
-**Not decided.** `@guard` does not go with `@ws`. How a handler gets what the guard found out, without asking for it a second time, is for the services of the backend.
+**Since [035](035-the-way-of-a-request.md)** `@guard` goes with `@ws` too, and on a `struct` with `@controller` for all handlers below its path.
+
+**Not decided.** How a handler gets what the guard found out, without asking for it a second time, is for the services of the backend.

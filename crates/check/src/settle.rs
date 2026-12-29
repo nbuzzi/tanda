@@ -1,6 +1,7 @@
 //! What waits for a type, and the last walk over a body: holes are filled in, slots get their numbers and types are final.
 use crate::calls::{Arg, Recv};
 use crate::expr::arithmetic;
+use crate::generics::{is_number, retyped, Use, GENERIC};
 use crate::typing::{bad, Kind, CAPTURED, HOLE};
 use crate::{pattern, Cx};
 use std::sync::Arc;
@@ -232,6 +233,7 @@ impl Cx<'_> {
     /// The end of a body: every question is answered or reported.
     pub fn close(&mut self, before: usize) {
         self.finish_jobs(before);
+        self.close_uses();
         self.shorten();
         for (id, ty, span) in std::mem::take(&mut self.f.leaving) {
             let ret = self.f.rets[id].clone();
@@ -259,7 +261,14 @@ impl Cx<'_> {
             let known = self.closed(&ty);
             // A type that nobody knows was reported already.
             if clean {
-                if let Err(error) = tanda_std::check_format(&spec, &known) {
+                // A `T` may be any of these.
+                let kinds = [Type::Int, Type::Float, Type::Str];
+                let error = match &known {
+                    Type::Own(_) if is_number(&known) => kinds[..2].iter().find_map(|t| tanda_std::check_format(&spec, t).err()),
+                    Type::Own(_) => kinds.iter().find_map(|t| tanda_std::check_format(&spec, t).err()),
+                    known => tanda_std::check_format(&spec, known).err(),
+                };
+                if let Some(error) = error {
                     self.error("C023", span, error.msg);
                 }
             }
@@ -318,14 +327,23 @@ impl Cx<'_> {
         }
         e.ty = self.closed(&e.ty);
         match &mut e.kind {
-            ExprKind::Const(_) | ExprKind::FuncRef(_) | ExprKind::Break(_) | ExprKind::Continue(_) => {}
+            ExprKind::Const(v) => {
+                if self.f.retype {
+                    *v = retyped(v, &e.ty);
+                }
+            }
+            ExprKind::Break(_) | ExprKind::Continue(_) => {}
+            ExprKind::FuncRef(index) => *index = self.settle_use(*index),
+            ExprKind::Call(index, items) => {
+                *index = self.settle_use(*index);
+                items.iter_mut().for_each(|i| self.settle(i, at));
+            }
             ExprKind::Local(slot) => *slot = self.place(*slot, at),
             ExprKind::Block { items, .. }
             | ExprKind::List(items)
             | ExprKind::Tuple(items)
             | ExprKind::Record(items)
-            | ExprKind::Variant(_, items)
-            | ExprKind::Call(_, items) => items.iter_mut().for_each(|i| self.settle(i, at)),
+            | ExprKind::Variant(_, items) => items.iter_mut().for_each(|i| self.settle(i, at)),
             ExprKind::Let { pat, value } => {
                 self.settle_pat(pat, at);
                 self.settle(value, at);
@@ -429,6 +447,17 @@ impl Cx<'_> {
             }),
         }
         fold(e);
+    }
+
+    /// A use of a generic function gets its final types, and a number that holds for the whole program.
+    fn settle_use(&mut self, index: u32) -> u32 {
+        if index & GENERIC == 0 {
+            return index;
+        }
+        let Use { func, types, span } = &self.f.uses[(index & !GENERIC) as usize];
+        let types = types.iter().map(|t| self.closed(t)).collect();
+        self.uses.push(Use { func: *func, types, span: *span });
+        GENERIC | (self.uses.len() as u32 - 1)
     }
 
     fn settle_place(&mut self, place: &mut Place, at: usize) {

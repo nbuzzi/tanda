@@ -6,8 +6,11 @@ mod compile;
 mod exec;
 mod info;
 mod parallel;
+mod parts;
 mod shield;
 mod values;
+mod watch;
+mod way;
 mod web;
 
 use std::mem::take;

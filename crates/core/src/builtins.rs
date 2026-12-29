@@ -423,6 +423,11 @@ pub const ALL: &[Builtin] = &[
     machine("result.map", "(Result<T, E>, fn(T) -> U) -> Result<U, E>", ""),
     // Web and services
     machine("web_serve", "(Str)", "serves annotated HTTP and WebSocket routes on addr"),
+    machine(
+        "web_ask",
+        "(Str, Str, Str, {Str: Str}) -> HttpResponse",
+        "web_ask(\"GET\", \"/path\", body, headers): what the routes of this program answer, without a port",
+    ),
     machine("ws.recv", "(WebSocket) -> Option<Str>", "next WebSocket text message, or None on close"),
     machine("ws.send", "(WebSocket, Str)", "sends a WebSocket text message"),
     machine("ws.join", "(WebSocket, Str)", "joins a broadcast room"),
@@ -449,6 +454,17 @@ pub const ALL: &[Builtin] = &[
         "(HttpResponse, Str, Str, Int) -> HttpResponse",
         "res.http_set_cookie(name, value, seconds): HttpOnly, Secure and SameSite=Lax; 0 seconds takes it away",
     ),
+    machine(
+        "later",
+        "(fn() -> HtmlNode, HtmlNode) -> HtmlNode",
+        "a part of a page that takes time: a visitor sees the second one until the first is ready, while the rest is there",
+    ),
+    machine(
+        "html_cached",
+        "(Str, Float, fn() -> HtmlNode) -> HtmlNode",
+        "makes a part of a page and keeps it under this key for so many seconds",
+    ),
+    machine("html_forget", "(Str)", "takes the part with this key out of what html_cached keeps"),
     machine("web_allow_origin", "(Str)", "lets pages of this other site call the server: web_allow_origin(\"https://app.example.com\")"),
     // Protecting users. Nobody but the server knows these values, so they come from the host.
     host("random_token", "() -> Str", Read, "43 letters and digits that nobody can guess, for keys and links"),
@@ -491,6 +507,18 @@ pub const ALL: &[Builtin] = &[
         "the next token and the map, once for each token; one that comes back a second time ends its sign-in",
     ),
     host("refresh_end", "(Str) -> Bool", Read, "ends the sign-in of this token; was there one?"),
+    host(
+        "oidc_start",
+        "(Str, Str, Str, Str) -> HttpResponse",
+        Net,
+        "sends a visitor to sign in with another service: oidc_start(issuer, client_id, \"https://my.site/back\", \"email\")",
+    ),
+    host(
+        "oidc_finish",
+        "(HttpRequest, Str) -> Result<Json, Str>",
+        Net,
+        "oidc_finish(req, client_secret) where they come back: who they are (sub, email ...), or why not",
+    ),
     host("rate_limit", "(Str, Int, Int) -> Bool", Read, "rate_limit(key, times, seconds): may this be done once more?"),
     // What a view does with its values, by the place where they stand. No program can write these names: see `is_inner`.
     pure("html.value", "(T) -> Str", "between tags"),

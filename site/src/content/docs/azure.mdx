@@ -1,0 +1,90 @@
+---
+title: Tanda on Azure
+description: Take an API in Tanda to Azure Container Apps, which turns off when nobody uses it, or to a virtual machine, with the commands, the costs and how to delete everything.
+---
+
+After this page your API is on Azure with HTTPS, you know what costs money and what does not, and you can delete everything with one command.
+
+:::caution[Nobody has run these steps in an account yet]
+The commands were checked against the tool `az` and the documentation, without an account. The image and the API were tried, in Docker. If a step fails, say so in the repository.
+:::
+
+## Which one to choose
+
+| | Container Apps | A virtual machine |
+|---|---|---|
+| What costs money | The API, **nothing** up to 2 million requests and 200 hours of use of a quarter of a processor each month. The registry for images, a fixed price | The machine, the disk and the address, always |
+| HTTPS | Comes with an address that is ready | Caddy adds it, with your domain |
+| The files that your program keeps | Are lost | Stay |
+| Without visitors | It turns off, and the next request turns it on | It stays on |
+
+What is free comes from [the documentation of Microsoft](https://learn.microsoft.com/azure/container-apps/billing), read on 28 December 2026. Azure shows prices for your region and we could not check them, so look at them before you begin: [Container Apps](https://azure.microsoft.com/pricing/details/container-apps/), [registry for images](https://azure.microsoft.com/pricing/details/container-registry/) and [virtual machines](https://azure.microsoft.com/pricing/details/virtual-machines/linux/).
+
+## Container Apps
+
+You need [`az`](https://learn.microsoft.com/cli/azure/install-azure-cli) with your account and [the image of Tanda](/docker/) built on your computer, for x86-64 processors.
+
+**1. A group and a place for the image.** The name of the registry is unique in all of Azure, so this makes one up:
+
+```sh
+az login
+az group create --name notes --location eastus
+REGISTRY=notes$(openssl rand -hex 4)
+az acr create --resource-group notes --name $REGISTRY --sku Basic
+az acr login --name $REGISTRY
+```
+
+**2. Send it**, from the folder of the guide for Docker:
+
+```sh
+docker build -t $REGISTRY.azurecr.io/notes:1 .
+docker push $REGISTRY.azurecr.io/notes:1
+```
+
+**3. Deploy it:**
+
+```sh
+az provider register --namespace Microsoft.App --wait
+az containerapp env create --name notes --resource-group notes --location eastus \
+  --logs-destination none
+az containerapp create --name notes --resource-group notes --environment notes \
+  --image $REGISTRY.azurecr.io/notes:1 \
+  --registry-server $REGISTRY.azurecr.io --registry-identity system \
+  --ingress external --target-port 8080 \
+  --cpu 0.25 --memory 0.5Gi --min-replicas 0 --max-replicas 1 \
+  --secrets api-token=$(openssl rand -hex 32) --env-vars API_TOKEN=secretref:api-token \
+  --query properties.configuration.ingress.fqdn --output tsv
+```
+
+It shows the address. Open it with `https://` in front and `/health` at its end.
+
+- **`--min-replicas 0`** turns it off when there are no visitors, and then you pay nothing. The first request after that waits for the start.
+- **`--max-replicas 1`** puts a ceiling on what you spend, and keeps two copies from having different notes.
+- **The notes are lost** each time it turns off. To keep them, take a database or the virtual machine.
+- **`--logs-destination none`** does not keep what the program prints, so that you do not pay for it. While it runs, `az containerapp logs show` shows it.
+
+**To update**, send the image with another number and change to it:
+
+```sh
+az containerapp update --name notes --resource-group notes --image $REGISTRY.azurecr.io/notes:2
+```
+
+## A virtual machine
+
+```sh
+az group create --name notes --location eastus
+az vm create --resource-group notes --name notes --size Standard_B2ats_v2 \
+  --image Canonical:ubuntu-24_04-lts:server:latest \
+  --admin-username ubuntu --generate-ssh-keys --public-ip-sku Standard
+az vm open-port --resource-group notes --name notes --port 80,443
+```
+
+`Standard_B2ats_v2` is one of the smallest with an x86-64 processor. Those with a `p`, such as `B2pts`, are ARM and do not work with this guide. `az vm create` shows `publicIpAddress` at the end: point your domain there and follow [the guide for a VPS](/vps/).
+
+## Delete everything
+
+All of it is in the group `notes`, so it goes together. **Turning the machine off is not enough**: you go on paying for the disk and the address.
+
+```sh
+az group delete --name notes
+```

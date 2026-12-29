@@ -125,6 +125,7 @@ pub fn move_spans(p: &mut Program, to: &dyn Fn(Span) -> Span) {
     }
     for s in &mut p.structs {
         s.name.span = to(s.name.span);
+        move_params(&mut s.generics, to);
         for (name, ty) in &mut s.fields {
             name.span = to(name.span);
             move_node(Node::Type(ty), to);
@@ -132,6 +133,7 @@ pub fn move_spans(p: &mut Program, to: &dyn Fn(Span) -> Span) {
     }
     for e in &mut p.enums {
         e.name.span = to(e.name.span);
+        move_params(&mut e.generics, to);
         for (name, types) in &mut e.variants {
             name.span = to(name.span);
             types.iter_mut().for_each(|t| move_node(Node::Type(t), to));
@@ -139,6 +141,7 @@ pub fn move_spans(p: &mut Program, to: &dyn Fn(Span) -> Span) {
     }
     for f in &mut p.funcs {
         f.name.span = to(f.name.span);
+        move_params(&mut f.generics, to);
         f.span = to(f.span);
         for (name, ty) in &mut f.params {
             name.span = to(name.span);
@@ -160,6 +163,13 @@ pub fn move_spans(p: &mut Program, to: &dyn Fn(Span) -> Span) {
         move_node(Node::Block(&mut t.body), to);
     }
     move_node(Node::Block(&mut p.main), to);
+}
+
+fn move_params(params: &mut [TypeParam], to: &dyn Fn(Span) -> Span) {
+    for p in params {
+        p.name.span = to(p.name.span);
+        p.bounds.iter_mut().for_each(|b| b.span = to(b.span));
+    }
 }
 
 fn move_node(node: Node, to: &dyn Fn(Span) -> Span) {

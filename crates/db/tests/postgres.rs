@@ -54,7 +54,7 @@ fn values_go_in_and_come_out_the_same() {
         Value::Unit,
     )
     .unwrap();
-    let kind = Arc::new(EnumType { name: "Kind".into(), variants: vec![("Admin".into(), vec![]), ("Guest".into(), vec![])] });
+    let kind = Arc::new(EnumType { name: "Kind".into(), args: vec![], variants: vec![("Admin".into(), vec![]), ("Guest".into(), vec![])] });
     let guest = Value::Enum(Arc::new(tanda_core::value::EnumValue { of: kind.clone(), variant: 1, args: vec![] }));
     let given = record(&[
         ("i2", Value::Int(-7)),

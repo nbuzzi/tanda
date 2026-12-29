@@ -40,6 +40,7 @@ En lugar de `FILE`, `plan`, `check`, `test` y `build` también aceptan `-` para 
 | `--json` | el resultado como un objeto JSON, ver [Salida](/es/output/#json) |
 | `--all` | no corta los resultados largos |
 | `--seconds N` | el límite de tiempo; si no se da, 60. Con 0 no hay límite, ver [un programa que se queda](/es/cookbook/#un-programa-que-se-queda) |
+| `--watch` | el programa arranca de nuevo cuando se guarda uno de sus archivos, y [las páginas abiertas lo siguen](/es/views/#editá-con-la-página-abierta). Ahí no hay límite de tiempo, salvo que lo dé `--seconds` |
 | `--steps N` | un límite de pasos: llamadas, vueltas de bucles y trabajo con datos grandes. A diferencia de los segundos, se pasa en el mismo lugar en cualquier computadora. Si no se da, no hay |
 | `--plan` | lo mismo que `tanda plan` |
 | `--fix` | con `tanda check FILE` |

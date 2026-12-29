@@ -56,6 +56,72 @@ pub enum RouteGives {
     Nothing,
 }
 
+/// What a route handler does with the `Err` of its `Result`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouteFails {
+    /// It gives no `Result`
+    Never,
+    /// `Err(HttpResponse)`, sent as it is
+    Response,
+    /// `Err(HttpError)`
+    Error,
+    /// Any other type: a filter takes it
+    Typed,
+}
+
+/// What `@filter` names: a `fn(E, HttpRequest) -> HttpResponse`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Filter {
+    pub func: u32,
+    /// None for `HttpError`, which is everything that no other type stands for
+    pub takes: Option<Type>,
+}
+
+/// What `@interceptor` names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Interceptor {
+    pub func: u32,
+    /// `fn(HttpRequest, fn() -> Json) -> Json`, and not the one with `HttpResponse`
+    pub data: bool,
+}
+
+/// What stands around handlers: on a route, or on a `struct` with `@controller`, for every path below it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Around {
+    /// Functions, from the outside to the inside
+    pub middleware: Vec<u32>,
+    /// Functions of `@guard`, asked in this order before the handler, each with the texts that stand behind its name
+    pub guards: Vec<(u32, Vec<String>)>,
+    pub interceptors: Vec<Interceptor>,
+    pub filters: Vec<Filter>,
+    /// `@limit("body", "5 MB")`, in bytes
+    pub body: Option<u64>,
+    /// `@limit("time", "2 s")`, in milliseconds
+    pub time: Option<u64>,
+}
+
+impl Around {
+    /// Every function that may be called
+    pub fn funcs(&self) -> impl Iterator<Item = u32> + '_ {
+        let interceptors = self.interceptors.iter().map(|i| i.func);
+        let guards = self.guards.iter().map(|(func, _)| *func);
+        self.middleware.iter().copied().chain(guards).chain(interceptors).chain(self.filters.iter().map(|f| f.func))
+    }
+
+    pub fn funcs_mut(&mut self) -> impl Iterator<Item = &mut u32> {
+        let guards = self.guards.iter_mut().map(|(func, _)| func);
+        let interceptors = self.interceptors.iter_mut().map(|i| &mut i.func);
+        self.middleware.iter_mut().chain(guards).chain(interceptors).chain(self.filters.iter_mut().map(|f| &mut f.func))
+    }
+}
+
+/// A `struct` with `@controller("/prefix")`: what holds for every request whose path is there or below.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Area {
+    pub path: String,
+    pub around: Around,
+}
+
 /// A validated HTTP route bound to a function in `Program::funcs`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Route {
@@ -69,19 +135,26 @@ pub struct Route {
     pub status: Option<u16>,
     /// `@page("/", "Title")`
     pub title: Option<String>,
-    /// Functions of `@guard`, asked in this order before the handler, each with the texts that stand behind its name
-    pub guards: Vec<(u32, Vec<String>)>,
+    pub fails: RouteFails,
+    /// The type in the `Err`, for `RouteFails::Typed`
+    pub error: Option<Type>,
+    pub around: Around,
     pub span: Span,
 }
 
 #[derive(Debug, Clone)]
 pub struct Program {
     pub needs: Vec<Need>,
+    /// One for each function, and one for each use of a generic function with other types, with a name such as `largest<Int>`.
     pub funcs: Vec<Func>,
+    /// Generic functions as they were written, with `Type::Own` in them. For editors: nothing runs them, and the numbers of calls in them mean nothing.
+    pub generics: Vec<Func>,
     /// Functions of libraries of the system
     pub externs: Vec<Arc<Extern>>,
     /// Annotated HTTP routes served by `web_serve`.
     pub routes: Vec<Route>,
+    /// What stands around them, by path. The shortest path first
+    pub places: Vec<Area>,
     /// The statements outside of functions. Its value is what the program gives back.
     pub main: Func,
     pub tests: Vec<(String, Func)>,

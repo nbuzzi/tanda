@@ -112,7 +112,9 @@ pub fn main(ask: &Migrate, set: &Settings) -> Result<i32, Stop> {
                 let gone = if all.iter().any(|m| m.name == *name) { "" } else { "  (the file is not there)" };
                 show(&format!("done  {name}  {ran}{gone}"));
             }
-            state.open.iter().for_each(|i| drop(show(&format!("open  {}", all[*i].name))));
+            for i in &state.open {
+                show(&format!("open  {}", all[*i].name));
+            }
             show(&format!("{name}: {} done, {} open", state.done.len(), state.open.len()));
         }
         Ask::Up(most) if set.plan => {

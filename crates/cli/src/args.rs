@@ -121,6 +121,8 @@ pub struct Settings {
     pub args: Vec<String>,
     /// Runs programs as code of the processor. Not in the help yet: it is only tried here and there.
     pub native: bool,
+    /// Starts the program again when one of its files is saved
+    pub watch: bool,
     /// Only for the server: agents may read what is open in the IDE.
     pub ide: bool,
     pub build: Order,
@@ -148,6 +150,7 @@ impl Default for Settings {
             steps: None,
             args: vec![],
             native: false,
+            watch: false,
             ide: false,
             build: Order::default(),
         }
@@ -174,6 +177,7 @@ const OPTIONS: &[&str] = &[
     "--fix",
     "--seconds",
     "--steps",
+    "--watch",
     "--ide",
     "-o",
     "--out",
@@ -221,6 +225,7 @@ Other options:
   --json               the result as one JSON object
   --all                do not cut long results
   --seconds N          time limit (default 60); 0 is none, and lines come out as they are printed
+  --watch              start again when a file of the program is saved; pages that are open follow. No time limit
   --steps N            limit on calls, turns of loops and work on big data, the same on every computer
 
 With tanda build, the options above say what the built program may do. It cannot get more later, and NAME --tanda-needs shows it.
@@ -245,6 +250,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     let mut open_grant: Option<String> = None;
     let mut url: Option<String> = None;
     let mut folder: Option<PathBuf> = None;
+    let mut timed = false;
 
     while let Some(arg) = args.next() {
         if arg == "--" {
@@ -296,6 +302,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
                 let text = needs("a number")?;
                 let seconds: u64 = text.parse().map_err(|_| format!("--seconds needs a whole number from 0, not {text}"))?;
                 set.seconds = Some(seconds).filter(|n| *n > 0);
+                timed = true;
             }
             "--steps" => {
                 let text = needs("a number")?;
@@ -337,6 +344,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             "--all" => set.all = true,
             "--fix" => set.fix = true,
             "--native" => set.native = true,
+            "--watch" => set.watch = true,
             "--ide" => set.ide = true,
             "--own-folder" => set.build.own_folder = true,
             "--no-console" => set.build.no_console = true,
@@ -435,6 +443,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     }
     if set.native && !matches!(command, Command::Run(_) | Command::Test(_)) {
         return Err("--native goes with running or testing a program".into());
+    }
+    if set.watch {
+        if !matches!(command, Command::Run(Source::File(_))) || set.plan || set.json {
+            return Err("--watch goes with running a FILE, and not with --plan or --json".into());
+        }
+        if !timed {
+            set.seconds = None;
+        }
     }
     if set.build != Order::default() && !matches!(command, Command::Build(_)) {
         return Err("-o, --target, --runtime, --own-folder, --no-console, --icon, --name and --app-version go with tanda build".into());

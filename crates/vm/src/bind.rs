@@ -14,7 +14,7 @@ use tanda_web::response::Response;
 /// What a visitor did wrong, with its status
 pub(crate) type Refused = (u16, String);
 
-fn call(name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
+pub(crate) fn call(name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
     match tanda_std::lookup(name) {
         Some(Lib::Pure(run)) => run(args, types),
         _ => Err(Error::new("R004", format!("there is no {name}"))),
@@ -175,7 +175,7 @@ fn fields(pairs: &[(String, Value)], ty: &Type) -> Result<Value, String> {
         let all = Value::Map(Arc::new(map));
         return call("json.to", &[all], std::slice::from_ref(ty)).map_err(|e| e.msg);
     };
-    let Shape { name, fields } = &**shape;
+    let Shape { name, fields, .. } = &**shape;
     let mut values = Vec::with_capacity(fields.len());
     for (name, ty) in fields {
         let sent: Vec<Value> = pairs.iter().filter(|(n, _)| **n == **name).map(|(_, value)| value.clone()).collect();
@@ -193,7 +193,7 @@ pub(crate) fn answer(route: &CompiledRoute, request: &Request, value: &Value, re
         RouteGives::Response => extract_http_response(value),
         RouteGives::Nothing => Ok(Response::new(status(204))),
         RouteGives::Data => match value {
-            Value::None => Ok(refusal(404, "not found")),
+            Value::None => Ok(refusal(404, "not found", "")),
             value => {
                 let Value::Str(text) = call("to_json", std::slice::from_ref(value), &[]).map_err(|e| e.msg)? else {
                     return Err("to_json gave no text".into());
@@ -228,9 +228,13 @@ pub(crate) fn answer(route: &CompiledRoute, request: &Request, value: &Value, re
     }
 }
 
-pub(crate) fn refusal(status: u16, why: &str) -> Response {
+/// `{"error": "..."}`, and the code when there is one
+pub(crate) fn refusal(status: u16, why: &str, code: &str) -> Response {
     let mut map = Map::default();
     map.insert(Key(Value::str("error")), Value::str(why));
+    if !code.is_empty() {
+        map.insert(Key(Value::str("code")), Value::str(code));
+    }
     let text = match call("to_json", &[Value::Map(Arc::new(map))], &[]) {
         Ok(Value::Str(text)) => text.as_bytes().to_vec(),
         _ => b"{}".to_vec(),

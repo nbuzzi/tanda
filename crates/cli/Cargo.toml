@@ -30,4 +30,7 @@ libc = "0.2"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Console", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader"] }
 
 [dev-dependencies]
+aws-lc-rs = "1"
+base64 = "0.22"
+tanda-web.workspace = true
 tempfile = "3"

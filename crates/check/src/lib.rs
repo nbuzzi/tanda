@@ -3,8 +3,11 @@ mod calls;
 mod consts;
 mod effects;
 mod expr;
+mod generics;
+mod mono;
 mod pattern;
 mod routes;
+use routes::On;
 mod settle;
 mod sql;
 mod typing;
@@ -14,7 +17,7 @@ mod wants;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tanda_core::ast::{self, TypeExpr, TypeKind};
-use tanda_core::types::{EnumType, Shape};
+use tanda_core::types::{EnumType, Own, Shape};
 use tanda_core::{builtins, closest, hir, Diag, Extern, Sources, Span, Type, Value};
 use typing::Fun;
 
@@ -46,6 +49,8 @@ pub fn check_here(program: &ast::Program, sources: &Sources) -> Result<hir::Prog
 /// A function of the program as its callers see it.
 pub(crate) struct Sig {
     pub name: String,
+    /// Its type parameters
+    pub generics: Vec<Arc<Own>>,
     pub params: Vec<(String, Type)>,
     /// The values of the last parameters, for calls that leave them out, and how they are written
     pub defaults: Vec<(Value, String)>,
@@ -83,6 +88,16 @@ pub(crate) struct Cx<'a> {
     pub externs: HashMap<&'a str, u32>,
     pub foreign: Vec<Foreign>,
     pub errors: Vec<Diag>,
+    /// The type parameters that have a meaning here
+    pub own: Vec<Arc<Own>>,
+    /// Where each type parameter was written
+    pub own_places: Vec<(Arc<Own>, Span)>,
+    /// Every use of a generic function, with final types
+    pub uses: Vec<generics::Use>,
+    /// Which type parameters a function compares or shows
+    pub plain: mono::Plain,
+    /// The number of the function that is being checked
+    pub index: Option<u32>,
     /// Unknown names that were already reported
     unknown: HashSet<String>,
     /// The function that is being checked
@@ -105,6 +120,11 @@ impl<'a> Cx<'a> {
             externs: HashMap::new(),
             foreign: vec![],
             errors: vec![],
+            own: vec![],
+            own_places: vec![],
+            uses: vec![],
+            plain: HashMap::new(),
+            index: None,
             unknown: HashSet::new(),
             f: Fun::default(),
             discard: false,
@@ -121,17 +141,20 @@ impl<'a> Cx<'a> {
             self.named(&e.name.text, e.name.span);
         }
         for f in &p.funcs {
-            let mut params: Vec<(String, Type)> = vec![];
-            for (name, ty) in &f.params {
-                if params.iter().any(|(n, _)| *n == name.text) {
-                    self.error("C011", name.span, format!("{} is there twice", name.text));
+            let generics = self.type_params(&f.generics);
+            let (params, result) = self.within(&generics, |cx| {
+                let mut params: Vec<(String, Type)> = vec![];
+                for (name, ty) in &f.params {
+                    if params.iter().any(|(n, _)| *n == name.text) {
+                        cx.error("C011", name.span, format!("{} is there twice", name.text));
+                    }
+                    params.push((name.text.clone(), cx.type_of(ty, false)));
                 }
-                params.push((name.text.clone(), self.type_of(ty, false)));
-            }
-            let result = f.result.as_ref().map_or(Type::Unit, |t| self.type_of(t, false));
+                (params, f.result.as_ref().map_or(Type::Unit, |t| cx.type_of(t, false)))
+            });
             // How many there are has to be known before the first call is looked at.
             let defaults = vec![(Value::Unit, "...".into()); f.defaults.len()];
-            self.sigs.push(Sig { name: f.name.text.clone(), params, defaults, result });
+            self.sigs.push(Sig { name: f.name.text.clone(), generics, params, defaults, result });
         }
         self.check_wants();
         for c in &p.consts {
@@ -152,7 +175,10 @@ impl<'a> Cx<'a> {
         let mut uses = effects::Uses::default();
         let mut funcs = vec![];
         for (i, f) in p.funcs.iter().enumerate() {
-            let func = self.func(f, i);
+            self.index = Some(i as u32);
+            let generics = self.sigs[i].generics.clone();
+            let func = self.within(&generics, |cx| cx.func(f, i));
+            self.index = None;
             uses.funcs.push(std::mem::take(&mut self.f.touch));
             funcs.push(func);
         }
@@ -165,12 +191,28 @@ impl<'a> Cx<'a> {
             tests.push((t.name.clone(), func));
         }
         self.check_imports(p);
-        let routes = self.check_attrs(p);
-        let needs = self.effects(p, &uses, &routes);
+        let (mut routes, mut places) = self.check_attrs(p);
+        let needs = self.effects(p, &uses, &routes, &places);
 
-        if self.errors.is_empty() {
+        let mut main = main;
+        let made = if self.errors.is_empty() {
+            let rest = [&mut main].into_iter().chain(tests.iter_mut().map(|(_, f)| f)).collect();
+            mono::make(&self.sigs, &self.uses, &self.plain, funcs, rest)
+        } else {
+            Err(vec![])
+        };
+        let made = made.map_err(|errors| self.errors.extend(errors));
+        if let Ok(mono::Made { funcs, generics, numbers }) = made {
+            for route in &mut routes {
+                let number = |index: u32| numbers[index as usize].unwrap_or(0);
+                route.func = number(route.func);
+                route.around.funcs_mut().for_each(|func| *func = number(*func));
+            }
+            for func in places.iter_mut().flat_map(|place| place.around.funcs_mut()) {
+                *func = numbers[*func as usize].unwrap_or(0);
+            }
             let externs = self.foreign.into_iter().map(|f| f.what).collect();
-            return Ok(hir::Program { needs, funcs, externs, routes, main, tests });
+            return Ok(hir::Program { needs, funcs, generics, externs, routes, places, main, tests });
         }
         // The missing `needs` goes first: its place is the top of the file.
         self.errors.sort_by_key(|d| (d.code != "C060", d.span.start));
@@ -239,7 +281,7 @@ impl<'a> Cx<'a> {
         self.errors.push(diag);
     }
 
-    /// The type of a struct, an enum or a record of the builtins.
+    /// The type of a struct, an enum or a record of the builtins. A generic one has its type parameters in it, see `opened_named`.
     pub fn named(&mut self, name: &str, span: Span) -> Option<Type> {
         let Some((&key, state)) = self.types.get_key_value(name) else { return tanda_core::types::record(name) };
         let ty = match state {
@@ -255,26 +297,36 @@ impl<'a> Cx<'a> {
             Named::Struct(decl) => {
                 let decl = *decl;
                 self.types.insert(key, Named::Open);
-                let mut fields: Vec<(Arc<str>, Type)> = vec![];
-                for (field, ty) in &decl.fields {
-                    if fields.iter().any(|(n, _)| **n == *field.text) {
-                        self.error("C011", field.span, format!("{} is there twice in {name}", field.text));
+                let own = self.type_params(&decl.generics);
+                let fields = self.within(&own, |cx| {
+                    let mut fields: Vec<(Arc<str>, Type)> = vec![];
+                    for (field, ty) in &decl.fields {
+                        if fields.iter().any(|(n, _)| **n == *field.text) {
+                            cx.error("C011", field.span, format!("{} is there twice in {name}", field.text));
+                        }
+                        fields.push((Arc::from(&*field.text), cx.type_of(ty, false)));
                     }
-                    fields.push((Arc::from(&*field.text), self.type_of(ty, false)));
-                }
-                Type::Record(Arc::new(Shape { name: Some(Arc::from(name)), fields }))
+                    fields
+                });
+                let args = own.into_iter().map(Type::Own).collect();
+                Type::Record(Arc::new(Shape { name: Some(Arc::from(name)), args, fields }))
             }
             Named::Enum(decl) => {
                 let decl = *decl;
                 self.types.insert(key, Named::Open);
-                let mut variants: Vec<(Arc<str>, Vec<Type>)> = vec![];
-                for (variant, args) in &decl.variants {
-                    if variants.iter().any(|(n, _)| **n == *variant.text) {
-                        self.error("C011", variant.span, format!("{} is there twice in {name}", variant.text));
+                let own = self.type_params(&decl.generics);
+                let variants = self.within(&own, |cx| {
+                    let mut variants: Vec<(Arc<str>, Vec<Type>)> = vec![];
+                    for (variant, args) in &decl.variants {
+                        if variants.iter().any(|(n, _)| **n == *variant.text) {
+                            cx.error("C011", variant.span, format!("{} is there twice in {name}", variant.text));
+                        }
+                        variants.push((Arc::from(&*variant.text), args.iter().map(|t| cx.type_of(t, false)).collect()));
                     }
-                    variants.push((Arc::from(&*variant.text), args.iter().map(|t| self.type_of(t, false)).collect()));
-                }
-                Type::Enum(Arc::new(EnumType { name: Arc::from(name), variants }))
+                    variants
+                });
+                let args = own.into_iter().map(Type::Own).collect();
+                Type::Enum(Arc::new(EnumType { name: Arc::from(name), args, variants }))
             }
         };
         self.types.insert(key, Named::Done(ty.clone()));
@@ -298,7 +350,7 @@ impl<'a> Cx<'a> {
                     }
                     out.push((Arc::from(&*name.text), self.type_of(ty, open)));
                 }
-                Type::Record(Arc::new(Shape { name: None, fields: out }))
+                Type::Record(Arc::new(Shape { name: None, args: vec![], fields: out }))
             }
             TypeKind::Tuple(items) if items.is_empty() => Type::Unit,
             TypeKind::Tuple(items) => Type::Tuple(items.iter().map(|t| self.type_of(t, open)).collect()),
@@ -334,9 +386,34 @@ impl<'a> Cx<'a> {
                     }
                     _ => {}
                 }
+                if let Some(own) = self.own.iter().find(|o| *o.name == **name).cloned() {
+                    if count > 0 {
+                        self.error("C022", t.span, format!("{name} takes no types, found {count}"));
+                    }
+                    return Type::Own(own);
+                }
                 let found = if self.types.contains_key(name.as_str()) { self.named(name, t.span) } else { typing::plain_type(name) };
                 match found.or_else(|| self.named(name, t.span)) {
-                    Some(ty) if count == 0 => ty,
+                    Some(ty) if !generics::owns(&ty).is_empty() => {
+                        let own = generics::owns(&ty);
+                        if count == 0 && open {
+                            let types = self.opened(&own, name, t.span);
+                            return ty.with(&own, &types);
+                        }
+                        if count != own.len() {
+                            let names: Vec<&str> = own.iter().map(|o| &*o.name).collect();
+                            let msg = format!(
+                                "{name} takes {}, found {count}: write {name}<{}> with types in their place",
+                                expr::count(own.len(), "type"),
+                                names.join(", ")
+                            );
+                            self.error("C022", t.span, msg);
+                            return Type::Never;
+                        }
+                        self.ask(&own, &args, name, t.span);
+                        ty.with(&own, &args)
+                    }
+                    Some(ty) if count == 0 || ty == Type::Never => ty,
                     Some(_) => {
                         self.error("C022", t.span, format!("{name} takes no types, found {count}"));
                         Type::Never
@@ -365,7 +442,8 @@ impl<'a> Cx<'a> {
                             "Form",
                         ];
                         let open = tanda_core::open::KINDS.iter().map(|k| k.name);
-                        let names: Vec<&str> = own.into_iter().chain(known).chain(open).collect();
+                        let scope: Vec<Arc<str>> = self.own.iter().map(|o| o.name.clone()).collect();
+                        let names: Vec<&str> = own.into_iter().chain(known).chain(open).chain(scope.iter().map(|s| &**s)).collect();
                         let hint = if name.contains("Set") { "there are no sets, a list with .unique() does that" } else { "" };
                         self.unknown("C010", &format!("no type \"{name}\""), name, t.span, &names, hint);
                         Type::Never
@@ -515,7 +593,7 @@ impl<'a> Cx<'a> {
             let own = |index: &&u32| self.files.other(p.funcs[**index as usize].name.span).is_none();
             if let Some(&index) = self.funcs.get("main").filter(own) {
                 let sig = &self.sigs[index as usize];
-                if sig.params.is_empty() {
+                if sig.params.is_empty() && sig.generics.is_empty() {
                     let span = p.funcs[index as usize].span;
                     func.result = sig.result.clone();
                     func.body = hir::Expr { kind: hir::ExprKind::Call(index, vec![]), ty: func.result.clone(), span };
@@ -577,7 +655,7 @@ impl<'a> Cx<'a> {
         }
     }
 
-    fn check_attrs(&mut self, p: &ast::Program) -> Vec<hir::Route> {
+    fn check_attrs(&mut self, p: &ast::Program) -> (Vec<hir::Route>, Vec<hir::Area>) {
         const KNOWN_ATTRS: &[&str] = &[
             "controller",
             "api",
@@ -595,6 +673,10 @@ impl<'a> Cx<'a> {
             "action",
             "guard",
             "status",
+            "middleware",
+            "interceptor",
+            "filter",
+            "limit",
         ];
         const HTTP_METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "head", "options"];
 
@@ -634,9 +716,18 @@ impl<'a> Cx<'a> {
                         cx.error("C023", attr.args[0].1, "@controller path must start with `/`");
                     }
                 }
-                "guard" | "status" if target != "fn" => cx.error("C023", attr.span, format!("@{name} only goes on `fn`")),
+                "status" if target != "fn" => cx.error("C023", attr.span, "@status only goes on `fn`"),
+                "guard" | "middleware" | "interceptor" | "filter" | "limit" if target == "enum" => {
+                    cx.error("C023", attr.span, format!("@{name} only goes on `fn` or on a `struct` with @controller"))
+                }
                 "guard" if attr.args.is_empty() => {
                     cx.error("C022", attr.span, "@guard takes the name of a function, and then what to tell it")
+                }
+                "middleware" | "interceptor" | "filter" if attr.args.len() != 1 => {
+                    cx.error("C022", attr.span, format!("@{name} takes the name of 1 function"))
+                }
+                "limit" if attr.args.len() != 2 => {
+                    cx.error("C022", attr.span, "@limit takes what and how much: @limit(\"body\", \"5 MB\") or @limit(\"time\", \"2 s\")")
                 }
                 "status" => {
                     if attr.args.len() != 1 || !matches!(attr.args[0].0.parse(), Ok(200..=599u16)) {
@@ -670,6 +761,7 @@ impl<'a> Cx<'a> {
             }
         }
 
+        let places = self.places(p);
         let html_ty = tanda_core::types::record("HtmlNode").expect("HtmlNode record");
         let ws_ty = Type::Open(tanda_core::open::Kind::of("WebSocket").expect("WebSocket kind"));
         let mut routes: Vec<hir::Route> = vec![];
@@ -677,6 +769,7 @@ impl<'a> Cx<'a> {
 
         for (i, f) in p.funcs.iter().enumerate() {
             let mut prefix = String::new();
+            self.useless(f);
             for attr in &f.attrs {
                 validate_one(self, attr, "fn");
                 if attr.name.text == "controller" && attr.args.len() == 1 && attr.args[0].0.starts_with('/') {
@@ -685,6 +778,10 @@ impl<'a> Cx<'a> {
             }
             for attr in &f.attrs {
                 let name = attr.name.text.as_str();
+                if !f.generics.is_empty() && (HTTP_METHODS.contains(&name) || matches!(name, "ws" | "page" | "action")) {
+                    self.error("C023", f.name.span, format!("@{name} {} has no caller that says its types: write them", f.name.text));
+                    continue;
+                }
                 let is_ws = name == "ws";
                 if name == "component" && attr.args.is_empty() {
                     let sig = &self.sigs[i];
@@ -708,7 +805,7 @@ impl<'a> Cx<'a> {
                 }
                 let path = join_route_path(&prefix, &attr.args[0].0);
                 let sig = &self.sigs[i];
-                let (params, gives) = if is_ws {
+                let (params, gives, fails) = if is_ws {
                     match sig.params.as_slice() {
                         [(_, ty)] if self.types_match(ty, &ws_ty) => {}
                         _ => {
@@ -720,36 +817,48 @@ impl<'a> Cx<'a> {
                         self.error("C023", f.name.span, format!("@ws handler {} must return (), found {}", f.name.text, sig.result));
                         continue;
                     }
-                    (vec![], hir::RouteGives::Nothing)
+                    (vec![], hir::RouteGives::Nothing, hir::RouteFails::Never)
                 } else {
                     let Some(params) = self.route_params(i, f, name, &method, &path) else { continue };
-                    let Some(gives) = self.route_gives(i, f, name, wrap) else { continue };
-                    (params, gives)
+                    let Some((gives, fails)) = self.route_gives(i, f, name, wrap) else { continue };
+                    (params, gives, fails)
                 };
-                let Some(guards) = self.route_guards(p, f, is_ws) else { continue };
+                let Some(around) = self.around(p, &f.attrs, if is_ws { On::Socket } else { On::Route(gives) }) else { continue };
                 let Some(status) = self.route_status(f, is_ws, gives) else { continue };
+                if fails == hir::RouteFails::Typed && !self.is_taken(i, &path, &around, &places, f.name.span) {
+                    continue;
+                }
+                let error = match &self.sigs[i].result {
+                    Type::Result(_, error) if fails == hir::RouteFails::Typed => Some((**error).clone()),
+                    _ => None,
+                };
                 let norm = normalize_route_key(&path);
                 if let Some(prev) = seen_routes.insert((method.clone(), norm), attr.span) {
                     let (line, _) = self.files.place(prev);
                     self.error("C011", attr.span, format!("route {method} {path} is defined twice, first in line {line}"));
                     continue;
                 }
-                routes.push(hir::Route { method, path, func: i as u32, params, gives, wrap, status, title, guards, span: attr.span });
+                routes.push(hir::Route {
+                    method,
+                    path,
+                    func: i as u32,
+                    params,
+                    gives,
+                    wrap,
+                    status,
+                    title,
+                    fails,
+                    error,
+                    around,
+                    span: attr.span,
+                });
             }
         }
-        routes
+        (routes, places)
     }
 
     fn types_match(&self, a: &Type, b: &Type) -> bool {
-        match (a, b) {
-            (Type::Record(x), Type::Record(y)) => {
-                (x.name.is_none() || y.name.is_none() || x.name == y.name)
-                    && x.fields.len() == y.fields.len()
-                    && x.fields.iter().all(|(n, ty)| y.fields.iter().any(|(m, u)| n == m && self.types_match(ty, u)))
-            }
-            (Type::Map(k1, v1), Type::Map(k2, v2)) => self.types_match(k1, k2) && self.types_match(v1, v2),
-            _ => a == b,
-        }
+        tanda_core::types::alike(a, b)
     }
 }
 

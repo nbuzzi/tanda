@@ -34,11 +34,58 @@ pub enum Type {
     Var(u32),
     /// `T` in a signature. Never leaves the checker.
     Param(char),
+    /// A type parameter of the program, inside of the function that has it: `T` of `fn f<T>(x: T)`. It is only in `hir::Program::generics`.
+    Own(Arc<Own>),
+}
+
+/// A type parameter. It fits only itself.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Own {
+    pub name: Arc<str>,
+    /// What is known about the type, such as `Ordered`
+    pub bounds: Vec<Bound>,
+}
+
+/// What a type parameter has to be able to do: `fn largest<T: Ordered>`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Bound {
+    Ordered,
+    Number,
+    Key,
+    Data,
+    Row,
+}
+
+impl Bound {
+    pub const ALL: [Bound; 5] = [Bound::Ordered, Bound::Number, Bound::Key, Bound::Data, Bound::Row];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Bound::Ordered => "Ordered",
+            Bound::Number => "Number",
+            Bound::Key => "Key",
+            Bound::Data => "Data",
+            Bound::Row => "Row",
+        }
+    }
+
+    /// For people: which types have it
+    pub fn help(self) -> &'static str {
+        match self {
+            Bound::Ordered => "Int, Float, Str, Bool, and tuples and lists of these",
+            Bound::Number => "Int and Float",
+            Bound::Key => "Bool, Int, Str, and tuples of these",
+            Bound::Data => "what JSON can hold and give back",
+            Bound::Row => "records with simple fields, for CSV and databases",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Shape {
     pub name: Option<Arc<str>>,
+    /// The types of a generic struct: `Int` of `Page<Int>`. They are filled in in `fields` too.
+    pub args: Vec<Type>,
     pub fields: Vec<(Arc<str>, Type)>,
 }
 
@@ -46,7 +93,78 @@ pub struct Shape {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EnumType {
     pub name: Arc<str>,
+    /// As in `Shape`
+    pub args: Vec<Type>,
     pub variants: Vec<(Arc<str>, Vec<Type>)>,
+}
+
+impl Type {
+    /// The types that this one is made of
+    pub fn parts(&self) -> Vec<&Type> {
+        match self {
+            Type::List(t) | Type::Option(t) => vec![t],
+            Type::Map(a, b) | Type::Result(a, b) => vec![a, b],
+            Type::Tuple(items) => items.iter().collect(),
+            Type::Fn(params, result) => params.iter().chain([&**result]).collect(),
+            Type::Record(s) => s.args.iter().chain(s.fields.iter().map(|(_, t)| t)).collect(),
+            Type::Enum(e) => e.args.iter().chain(e.variants.iter().flat_map(|(_, types)| types)).collect(),
+            _ => vec![],
+        }
+    }
+
+    pub fn any(&self, test: &dyn Fn(&Type) -> bool) -> bool {
+        test(self) || self.parts().into_iter().any(|t| t.any(test))
+    }
+
+    /// Is there a type parameter in it?
+    pub fn is_generic(&self) -> bool {
+        match self {
+            // What is in a struct or enum of the program is made from its types.
+            Type::Record(s) if s.name.is_some() => s.args.iter().any(Type::is_generic),
+            Type::Enum(e) => e.args.iter().any(Type::is_generic),
+            Type::Own(_) => true,
+            _ => self.parts().into_iter().any(Type::is_generic),
+        }
+    }
+
+    /// The same type with every part that `f` knows in the place of the old one
+    pub fn replace(&self, f: &mut dyn FnMut(&Type) -> Option<Type>) -> Type {
+        if let Some(new) = f(self) {
+            return new;
+        }
+        let mut all = |items: &[Type]| -> Vec<Type> { items.iter().map(|t| t.replace(f)).collect() };
+        match self {
+            Type::Record(s) => {
+                let args = all(&s.args);
+                let fields = s.fields.iter().map(|(n, t)| (n.clone(), t.replace(f))).collect();
+                Type::Record(Arc::new(Shape { name: s.name.clone(), args, fields }))
+            }
+            Type::Enum(e) => {
+                let args = all(&e.args);
+                let variants = e.variants.iter().map(|(n, types)| (n.clone(), all(types))).collect();
+                Type::Enum(Arc::new(EnumType { name: e.name.clone(), args, variants }))
+            }
+            Type::List(t) => Type::List(Box::new(t.replace(f))),
+            Type::Option(t) => Type::Option(Box::new(t.replace(f))),
+            Type::Map(a, b) => Type::Map(Box::new(a.replace(f)), Box::new(b.replace(f))),
+            Type::Result(a, b) => Type::Result(Box::new(a.replace(f)), Box::new(b.replace(f))),
+            Type::Tuple(items) => Type::Tuple(all(items)),
+            Type::Fn(params, result) => Type::Fn(all(params), Box::new(result.replace(f))),
+            other => other.clone(),
+        }
+    }
+
+    /// With types in the place of type parameters
+    pub fn with(&self, params: &[Arc<Own>], types: &[Type]) -> Type {
+        if !self.is_generic() {
+            return self.clone();
+        }
+        self.replace(&mut |t| match t {
+            Type::Own(own) => params.iter().position(|p| p.name == own.name).map(|i| types[i].clone()),
+            t if !t.is_generic() => Some(t.clone()),
+            _ => None,
+        })
+    }
 }
 
 impl Shape {
@@ -62,6 +180,15 @@ impl fmt::Display for Type {
                 write!(f, "{}{item}", if i > 0 { ", " } else { "" })?;
             }
             Ok(())
+        };
+        let named = |f: &mut fmt::Formatter<'_>, name: &str, args: &[Type]| -> fmt::Result {
+            write!(f, "{name}")?;
+            if args.is_empty() {
+                return Ok(());
+            }
+            write!(f, "<")?;
+            list(f, args)?;
+            write!(f, ">")
         };
         match self {
             Type::Unit => write!(f, "()"),
@@ -84,7 +211,7 @@ impl fmt::Display for Type {
                 write!(f, "{}", if items.len() == 1 { ",)" } else { ")" })
             }
             Type::Record(shape) => match &shape.name {
-                Some(name) => write!(f, "{name}"),
+                Some(name) => named(f, name, &shape.args),
                 None => {
                     write!(f, "{{")?;
                     for (i, (name, ty)) in shape.fields.iter().enumerate() {
@@ -93,7 +220,7 @@ impl fmt::Display for Type {
                     write!(f, "}}")
                 }
             },
-            Type::Enum(e) => write!(f, "{}", e.name),
+            Type::Enum(e) => named(f, &e.name, &e.args),
             Type::Fn(params, result) => {
                 write!(f, "fn(")?;
                 list(f, params)?;
@@ -102,7 +229,21 @@ impl fmt::Display for Type {
             Type::Never => write!(f, "!"),
             Type::Var(_) => write!(f, "_"),
             Type::Param(c) => write!(f, "{c}"),
+            Type::Own(own) => write!(f, "{}", own.name),
         }
+    }
+}
+
+/// Is this the same type, also when one of two equal records was written without its name?
+pub fn alike(a: &Type, b: &Type) -> bool {
+    match (a, b) {
+        (Type::Record(x), Type::Record(y)) => {
+            (x.name.is_none() || y.name.is_none() || x.name == y.name)
+                && x.fields.len() == y.fields.len()
+                && x.fields.iter().zip(&y.fields).all(|((n, a), (m, b))| n == m && alike(a, b))
+        }
+        (Type::Map(k1, v1), Type::Map(k2, v2)) => alike(k1, k2) && alike(v1, v2),
+        _ => a == b,
     }
 }
 
@@ -115,6 +256,7 @@ pub const RECORDS: &[(&str, &str)] = &[
     ("Gamepad", "left: (Float, Float), right: (Float, Float), triggers: (Float, Float), held: [Str], pressed: [Str]"),
     ("HttpRequest", "method: Str, path: Str, body: Str, query: {Str: Str}, headers: {Str: Str}, params: {Str: Str}"),
     ("HttpResponse", "status: Int, body: Str, headers: {Str: Str}"),
+    ("HttpError", "status: Int, code: Str, message: Str"),
     ("HtmlNode", "node: Json"),
     ("Form", "values: {Str: Str}, errors: {Str: Str}"),
 ];
@@ -126,7 +268,7 @@ pub fn record(name: &str) -> Option<Type> {
         let (field, ty) = field.split_once(':').expect("field: type");
         (Arc::from(field.trim()), parse(ty))
     });
-    Some(Type::Record(Arc::new(Shape { name: Some(Arc::from(*name)), fields: fields.collect() })))
+    Some(Type::Record(Arc::new(Shape { name: Some(Arc::from(*name)), args: vec![], fields: fields.collect() })))
 }
 
 /// A signature such as `(mut [T], fn(T) -> Bool) -> [T]`.
