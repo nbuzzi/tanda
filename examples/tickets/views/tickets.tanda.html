@@ -1,5 +1,6 @@
 @use "../models.tanda"
 @use "layout.tanda.html"
+@use "forms.tanda.html"
 
 @view ticket_list(tickets: [Ticket], only_open: Bool)
 @layout layout(title: "All tickets", active: if only_open { "open" } else { "all" })
@@ -19,6 +20,25 @@
   </ul>
 }
 
+@view new_ticket_page(form: Form)
+@layout layout(title: "New ticket", active: "new")
+<h1>New ticket</h1>
+<TicketForm form={form}/>
+
+@view note_list(ticket: Ticket)
+<section id="notes">
+  @for note in ticket.notes {
+    <blockquote>{note.text}<footer>{note.author}</footer></blockquote>
+  }
+  @if is_open(ticket) {
+    <form on:submit="/tickets/{ticket.id}/notes" data-tanda-target="#notes">
+      <input name="author" placeholder="Name" aria-label="Name" required>
+      <input name="text" placeholder="Note" aria-label="Note" required>
+      <button>Add note</button>
+    </form>
+  }
+</section>
+
 @view ticket_page(ticket: Ticket)
 @layout layout(title: ticket.title)
 
@@ -28,7 +48,5 @@
   @if let Some(site) = ticket.website { (<a href={site} rel="nofollow">website</a>) }
   <Badge state={ticket.state}/>
 </p>
-@for note in ticket.notes {
-  <blockquote>{note.text}<footer>{note.author}</footer></blockquote>
-}
+<NoteList ticket={ticket}/>
 @section aside { <p>{ticket.hours:.1} hours so far</p> }

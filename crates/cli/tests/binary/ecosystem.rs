@@ -50,8 +50,8 @@ fn every_example_checks_cleanly() {
 
 #[test]
 fn the_tickets_pass_their_tests() {
-    let out = tanda(repo_root(), &["test", "examples/tickets/app.tanda"]);
-    assert_eq!((out.out.as_str(), out.err.as_str()), ("2 passed, 0 failed\n", ""));
+    let out = tanda(repo_root(), &["test", "examples/tickets/app.tanda", "examples/tickets/models.tanda"]);
+    assert_eq!((out.out.as_str(), out.err.as_str()), ("4 passed, 0 failed\n", ""));
 }
 
 /// The rules of the games have tests of their own. In a test a window has no screen, and nothing is heard.
@@ -623,6 +623,8 @@ web_serve(\"127.0.0.1:0\")
     assert_eq!(to("Origin: http://evil.example\r\n").0, 403);
     assert_eq!(to("Origin: null\r\n").0, 403);
     assert_eq!(to("Sec-Fetch-Site: cross-site\r\n").0, 403);
+    assert_eq!(to("Sec-Fetch-Site: same-site\r\n").0, 403);
+    assert_eq!(to("Origin: null\r\n").0, 403);
 
     let _ = child.kill();
     let _ = child.wait();

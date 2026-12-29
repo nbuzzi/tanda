@@ -3,6 +3,8 @@
 use crate::ssr::html_node_record;
 use crate::{arg, bad, room, show, string, text, wrong, Lib, Table};
 use std::borrow::Cow;
+use std::sync::Arc;
+use tanda_core::value::{Key, Map, Record};
 use tanda_core::{Error, Value};
 
 pub const TABLE: Table = &[
@@ -15,6 +17,7 @@ pub const TABLE: Table = &[
     ("html.url_part", Lib::Pure(|a, _| inline(arg(a, 0)?, |text| Ok(Cow::Owned(encoded(text)))))),
     ("html.css", Lib::Pure(|a, _| inline(arg(a, 0)?, |text| Ok(Cow::Borrowed(style(text)))))),
     ("html.data", Lib::Pure(|a, _| data(arg(a, 0)?))),
+    ("form", Lib::Pure(|a, _| form(arg(a, 0)?))),
     ("html.node", Lib::Pure(|a, _| Ok(html_node_record(arg(a, 0)?.clone())))),
 ];
 
@@ -195,6 +198,25 @@ fn data(value: &Value) -> Result<Value, Error> {
     }
     room(out.len())?;
     Ok(Value::str(out))
+}
+
+/// `Form { values, errors }`
+pub fn form_record(values: Map, errors: Map) -> Value {
+    let names: Arc<[Arc<str>]> = Arc::from([Arc::from("values"), Arc::from("errors")]);
+    let fields = vec![Value::Map(Arc::new(values)), Value::Map(Arc::new(errors))];
+    Value::Record(Arc::new(Record { name: Some(Arc::from("Form")), names, fields }))
+}
+
+fn form(value: &Value) -> Result<Value, Error> {
+    let Value::Record(record) = value else { return Err(wrong("a record", Some(value))) };
+    let mut values = Map::default();
+    for (name, value) in record.names.iter().zip(&record.fields) {
+        let value = if let Value::Some(inner) = value { inner } else { value };
+        if !matches!(value, Value::None) {
+            values.insert(Key(Value::Str(name.clone())), Value::str(text(value)));
+        }
+    }
+    Ok(form_record(values, Map::default()))
 }
 
 #[cfg(test)]

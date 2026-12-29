@@ -1,0 +1,17 @@
+@* One field with its label, what was typed, and what is wrong with it *@
+@view field(name: Str, label: Str, form: Form, kind: Str = "text", needed: Bool = false)
+@let error = form.errors.get(name);
+<label class="field">
+  {label}
+  <input type={kind} name={name} value={form.values.get(name)} required={needed} step={if kind == "number" { Some("any") } else { None }} aria-invalid={error.is_some()}>
+  @if let Some(why) = error { <small class="wrong">{why}</small> }
+</label>
+
+@view ticket_form(form: Form)
+<form id="new-ticket" on:submit="/tickets">
+  <Field name="title" label="What is it about?" form={form}/>
+  <Field name="author" label="Your name" form={form}/>
+  <Field name="website" label="Your website, if you have one" form={form} kind="url"/>
+  <Field name="hours" label="Hours so far" form={form} kind="number"/>
+  <button>Add ticket</button>
+</form>

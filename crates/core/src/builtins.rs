@@ -418,6 +418,8 @@ pub const ALL: &[Builtin] = &[
     pure("text", "(Str) -> HtmlNode", "HTML-escaped text node"),
     pure("fragment", "([HtmlNode]) -> HtmlNode", "group of HTML nodes"),
     pure("render_html", "(HtmlNode) -> Str", "renders HTML node to string"),
+    pure("form", "(T) -> Form", "the fields of a record as the texts of a form, without errors"),
+    host("http_file", "(Str, Str) -> HttpResponse", Read, "a file of a folder: http_file(\"public\", path); 404 when it is not there"),
     pure("http_cors", "(HttpResponse, Str) -> HttpResponse", "adds CORS headers for origin"),
     pure("mime_type", "(Str) -> Str", "MIME content type for a file path"),
     pure("http_cookies", "(HttpRequest) -> {Str: Str}", "the cookies that the browser sent"),
