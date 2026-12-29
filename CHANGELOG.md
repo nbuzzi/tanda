@@ -24,7 +24,14 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - A server keeps many connections open at once, so an idle one no longer holds up the others. WebSockets have rooms: `ws.join(room)`, `ws.leave(room)` and `ws.broadcast(room, text)`.
 - 3D with OpenGL on Linux too, with X11 or Xwayland.
 - Pages from the server are made several times faster: a node holds its finished HTML and no tree. A wrong tag is an error at its `el` now, and not at `render_html`.
-- **Breaking:** an `@action` answers 403 when a browser sends the request from another site. For an address that others may use, write `@post`.
+- **Breaking:** a server is closed to the pages of other sites. A browser that sends a `@post`, `@put`, `@patch`, `@delete`, `@action` or a WebSocket from another site gets 403, and `OPTIONS` no longer allows every site. `web_allow_origin("https://app.example.com")` lets one in, and `"*"` all of them, without cookies.
+- **Breaking:** an error in a handler answers `{"error":"internal error"}`. Its message is only in the output of the server.
+- **Breaking:** a page of `http_page` or `@page` runs only the scripts that the program put into it with `el("script", ...)`, so an attribute such as `onclick` does nothing. The name of an attribute with a space, a quote or a slash is error R001: before, a name from a visitor could bring an attribute of its own.
+- Passwords: `password_hash(password)` gives what to keep, with Argon2id, and `password_check(password, kept)` says if it fits.
+- Sessions: `session_start(req, res, {"user": id}, seconds)` signs in, `session(req)` says who asks, and `session_end(req, res)` signs out. The browser gets a random number in a cookie that no script and no other site can use.
+- `random_token()` and `random_bytes(n)`, `hmac_sha256(key, text)` for webhooks, `same_secret(a, b)`, and `rate_limit(key, times, seconds)` against many tries.
+- Cookies: `req.http_cookies()` reads them, and `res.http_set_cookie(name, value, seconds)` sets one, safe by default. An answer can set several.
+- Each answer of a server has `X-Content-Type-Options: nosniff`, a referrer policy, and a content policy when it is HTML. What the program sets itself stays. [What Tanda protects and what not](https://tandalang.dev/security/).
 
 ## 0.3.0
 

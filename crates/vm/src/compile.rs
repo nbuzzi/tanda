@@ -2032,6 +2032,12 @@ impl<'e> Compiler<'e> {
                 self.emit(Op::WebServe { d, addr: o.reg });
                 self.done(o, &addr.ty);
             }
+            ("web_allow_origin", [origin]) => {
+                let o = self.operand(origin, &[]);
+                self.does.host = true;
+                self.emit(Op::WebAllowOrigin { d, origin: o.reg });
+                self.done(o, &origin.ty);
+            }
             ("ws.recv", [ws]) => {
                 let o = self.operand(ws, &[]);
                 self.does.host = true;

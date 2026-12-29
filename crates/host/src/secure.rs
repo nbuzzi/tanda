@@ -1,0 +1,133 @@
+//! Random values, passwords, sessions and limits, for the builtins of a server that protects its users. The work is done in `tanda-secure`.
+use crate::{lock, text, wrong, LocalHost};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tanda_core::value::{Key, Map, Record};
+use tanda_core::{Error, Value};
+use tanda_secure::{Limits, Sessions, Trouble, LONGEST};
+use tanda_web::cookie::{guarded, parse_cookies, SESSION, SET_COOKIE};
+
+/// The most bytes that `random_bytes` gives
+const MOST_RANDOM: i64 = 1 << 20;
+/// The most bytes of names and values in one session. They stay in memory, and there may be many.
+const MOST_DATA: usize = 4096;
+
+/// What the server remembers about its visitors. It is gone when the program ends.
+#[derive(Default)]
+pub struct Visitors {
+    sessions: Mutex<Sessions<Arc<Map>>>,
+    limits: Mutex<Limits>,
+}
+
+fn trouble(e: Trouble) -> Error {
+    Error::new("R001", e.to_string())
+}
+
+fn number(args: &[Value], i: usize) -> Result<i64, Error> {
+    match args.get(i) {
+        Some(Value::Int(n)) => Ok(*n),
+        _ => Err(wrong()),
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// The field with this name of an `HttpRequest` or `HttpResponse`
+fn headers(args: &[Value], i: usize) -> Result<(&Record, usize, &Arc<Map>), Error> {
+    let Some(Value::Record(record)) = args.get(i) else { return Err(wrong()) };
+    let at = record.names.iter().position(|name| &**name == "headers").ok_or_else(wrong)?;
+    match &record.fields[at] {
+        Value::Map(map) => Ok((record, at, map)),
+        _ => Err(wrong()),
+    }
+}
+
+/// The token that the browser of this request sent
+fn brought(args: &[Value]) -> Result<Option<String>, Error> {
+    let (_, _, headers) = headers(args, 0)?;
+    let Some(Value::Str(sent)) = headers.get(&Key(Value::str("cookie"))) else { return Ok(None) };
+    Ok(parse_cookies(sent).into_iter().find(|(name, _)| name == SESSION).map(|(_, value)| value))
+}
+
+/// The same answer, which also gives the browser this session. Without a token it takes the cookie away.
+fn with_session(args: &[Value], token: Option<&str>) -> Result<Value, Error> {
+    let (record, at, headers) = headers(args, 1)?;
+    // The server decides when a session is over, and a cookie that lives longer opens nothing.
+    let seconds = if token.is_some() { LONGEST as i64 } else { 0 };
+    let line = guarded(SESSION, token.unwrap_or(""), seconds).to_header().map_err(|e| Error::new("R001", e.to_string()))?;
+    let mut headers = (**headers).clone();
+    headers.insert(Key(Value::str(format!("{SET_COOKIE}{SESSION}"))), Value::str(line));
+    // What belongs to one visitor is not for the store of a proxy.
+    let cache = |key: &Key| matches!(&key.0, Value::Str(name) if name.eq_ignore_ascii_case("cache-control"));
+    if !headers.keys().any(cache) {
+        headers.insert(Key(Value::str("Cache-Control")), Value::str("no-store"));
+    }
+    let mut fields = record.fields.clone();
+    fields[at] = Value::Map(Arc::new(headers));
+    Ok(Value::Record(Arc::new(Record { name: record.name.clone(), names: record.names.clone(), fields })))
+}
+
+impl LocalHost {
+    pub fn secure(&self, name: &str, args: &[Value]) -> Result<Value, Error> {
+        match name {
+            "random_token" => tanda_secure::token().map(Value::str).map_err(trouble),
+            "random_bytes" => {
+                let size = number(args, 0)?;
+                if !(0..=MOST_RANDOM).contains(&size) {
+                    return Err(Error::new("R001", format!("random_bytes gives 0 to {MOST_RANDOM} bytes, and not {size}")));
+                }
+                tanda_secure::random(size as usize).map(|bytes| Value::Bytes(Arc::new(bytes))).map_err(trouble)
+            }
+            "password_hash" => tanda_secure::hash_password(text(args, 0)?).map(Value::str).map_err(trouble),
+            "password_check" => tanda_secure::check_password(text(args, 0)?, text(args, 1)?).map(Value::Bool).map_err(trouble),
+            "hmac_sha256" => {
+                let key = text(args, 0)?;
+                if key.is_empty() {
+                    return Err(Error::new("R001", "the key is empty, so everybody has it"));
+                }
+                let code = tanda_secure::hmac_sha256(key.as_bytes(), text(args, 1)?.as_bytes());
+                Ok(Value::str(code.iter().map(|b| format!("{b:02x}")).collect::<String>()))
+            }
+            "same_secret" => Ok(Value::Bool(tanda_secure::same(text(args, 0)?.as_bytes(), text(args, 1)?.as_bytes()))),
+            "session_start" => {
+                let Some(Value::Map(data)) = args.get(2) else { return Err(wrong()) };
+                let seconds = number(args, 3)?;
+                if !(1..=LONGEST as i64).contains(&seconds) {
+                    return Err(Error::new("R001", format!("a session lasts 1 to {LONGEST} seconds without use, and not {seconds}")));
+                }
+                let size = |value: &Value| if let Value::Str(text) = value { text.len() } else { 0 };
+                if data.iter().map(|(key, value)| size(&key.0) + size(value)).sum::<usize>() > MOST_DATA {
+                    let msg = format!("a session keeps {MOST_DATA} bytes at most: keep an id in it, and the rest where your data is");
+                    return Err(Error::new("R001", msg));
+                }
+                let before = brought(args)?;
+                let start = lock(&self.visitors.sessions).start(before.as_deref(), data.clone(), seconds as u64, now());
+                with_session(args, Some(&start.map_err(trouble)?))
+            }
+            "session" => {
+                let Some(token) = brought(args)? else { return Ok(Value::None) };
+                Ok(lock(&self.visitors.sessions).get(&token, now()).map_or(Value::None, |data| Value::some(Value::Map(data))))
+            }
+            "session_end" => {
+                if let Some(token) = brought(args)? {
+                    lock(&self.visitors.sessions).end(&token);
+                }
+                with_session(args, None)
+            }
+            "rate_limit" => {
+                let (times, seconds) = (number(args, 1)?, number(args, 2)?);
+                let Some(times) = u32::try_from(times).ok().filter(|&n| n > 0) else {
+                    return Err(Error::new("R001", format!("rate_limit allows a number of times from 1 on, and not {times}")));
+                };
+                if seconds < 1 {
+                    return Err(Error::new("R001", format!("rate_limit counts over 1 second or more, and not {seconds}")));
+                }
+                let now = self.start.elapsed().as_secs_f64();
+                Ok(Value::Bool(lock(&self.visitors.limits).take(text(args, 0)?, times, seconds as f64, now)))
+            }
+            _ => Err(wrong()),
+        }
+    }
+}
