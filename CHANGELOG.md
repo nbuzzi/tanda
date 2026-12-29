@@ -5,6 +5,9 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Fixed: while a cursor was open, the next statement of a database in memory waited forever. Cursors that keep all connections are now an error.
+- Fixed: a WebSocket handler that died inside of a transaction left the database taken.
+- Fixed: `http_file` gave a hidden file when a link with another name led to it.
 - Fixed: many `if` words one after the other ended the parser with a stack overflow instead of a message.
 - A list that is over the limit of a host already can lose items in the interpreter, as with `--native`.
 - Fixed: a misspelled method of the program was answered with its name, but without the repair.
