@@ -1,4 +1,5 @@
 //! Errors while running, and the only door to files, programs and the network.
+use crate::clock::Instant;
 use crate::{Extern, Span, Type, Value};
 use std::cell::{Cell, RefCell};
 use std::fmt;
@@ -138,6 +139,9 @@ pub trait Host: Send + Sync {
     fn going(&self) -> Result<(), Error> {
         Ok(())
     }
+    /// A server says until when the request that it works on may take, or None when it works on none. What waits inside of `call` gives up
+    /// then with R009, as at the end of the time of the run, and the run goes on. A host where nothing waits can leave this out.
+    fn request_until(&self, _until: Option<Instant>) {}
     /// Waits until one of these connections and listeners may have something to read, or for a moment. Too early is no harm, because the
     /// caller looks at each of them. A host that cannot wait for many together lets a little time pass.
     fn wait_any(&self, _open: &[Value], longest: std::time::Duration) {
