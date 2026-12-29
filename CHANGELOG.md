@@ -23,6 +23,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Pages from the server are made several times faster: a node holds its finished HTML and no tree. A wrong tag is an error at its `el` now, and not at `render_html`.
 - **Breaking:** an `@action` answers 403 when a browser sends the request from another site. For an address that others may use, write `@post`.
 - Faster: a text that grows piece by piece, as every view does, is no longer made anew for each short piece. On Windows the command has an allocator of its own, because the one of the system made programs that build many values take about twice as long; a program starts a few milliseconds later there.
+- `tanda --native` starts programs with loops sooner: it looks at each function in fewer rounds. A function with many loops one after the other, such as more than about 18 that count up to a number, got no checks removed at all before.
 
 ## 0.3.0
 

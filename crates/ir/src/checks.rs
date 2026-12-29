@@ -375,17 +375,61 @@ impl<'f> Known<'f> {
         let widened = vec![false; func.kinds.len()];
         let (goes, begins) = (vec![vec![]; func.blocks.len()], vec![None; func.blocks.len()]);
         let ours = ours(func, codes[at]);
-        Known { func, codes, flow, before, place, made, ours, is, widened, goes, begins, seen: BTreeMap::new(), calls: 0, changed: true }
+        let mut known = Known {
+            func,
+            codes,
+            flow,
+            before,
+            place,
+            made,
+            ours,
+            is,
+            widened,
+            goes,
+            begins,
+            seen: BTreeMap::new(),
+            calls: 0,
+            changed: true,
+        };
+        known.counters();
+        known
+    }
+
+    /// What a loop counts up or down is not the number that it begins with, whatever that is. To find this out one loop after the other
+    /// cost a round for each, so it is said before the first one.
+    fn counters(&mut self) {
+        let func = self.func;
+        for &b in &self.flow.order {
+            for &p in &self.before[b as usize] {
+                if self.place[p as usize] < self.place[b as usize] {
+                    continue;
+                }
+                for to in ways_of(&func.blocks[p as usize].end).into_iter().filter(|to| to.block == b) {
+                    for (&param, &arg) in func.blocks[b as usize].params.iter().zip(&to.args) {
+                        let step = match self.op(arg) {
+                            Some(Op::Over(OverOp::Add | OverOp::Sub, x, by) | Op::Bin(IntOp::Add | IntOp::Sub, x, by)) => {
+                                *x == param && matches!(self.op(*by), Some(Op::Int(n)) if *n != 0)
+                            }
+                            _ => false,
+                        };
+                        self.widened[param as usize] |= step;
+                    }
+                }
+            }
+        }
     }
 
     fn settle(&mut self) -> bool {
+        // Without a way back, each block is looked at after all that lead to it, and one round says everything.
+        let turns =
+            self.flow.order.iter().any(|b| self.before[*b as usize].iter().any(|p| self.place[*p as usize] >= self.place[*b as usize]));
         for _ in 0..MOST_ROUNDS {
             self.changed = false;
             self.seen.clear();
             for at in 0..self.flow.order.len() {
                 self.block(self.flow.order[at]);
             }
-            if !self.changed {
+            if !self.changed || !turns {
                 return true;
             }
         }
@@ -461,19 +505,29 @@ impl<'f> Known<'f> {
                 }
             }
             let next = if several { Is::Val(*param) } else { only.unwrap_or(Is::Val(*param)) };
-            if !matches!(self.is[*param as usize], Is::Val(_)) && next == Is::Val(*param) {
+            if self.is[*param as usize] != Is::Val(*param) && next == Is::Val(*param) {
                 self.widened[*param as usize] = true;
                 widened_const = true;
             }
             self.set(*param, next);
         }
-        // When a loop header parameter widens from a constant (e.g. Int(0)) to Val(param),
-        // clear downstream stale facts computed under the constant assumption and never narrow it back.
+        // When a parameter is no more what it came with at first (a number, or another value), what was found in the loop on that
+        // belief is forgotten, and it is never narrowed back.
         let at = self.place[b as usize];
         let has_back = from.iter().any(|(p, _, _)| self.place[*p as usize] >= at);
         if widened_const && has_back && from.iter().any(|(p, _, _)| self.place[*p as usize] < at) {
+            // Only what is inside of this loop. What comes after it is looked at again anyway, and to begin that anew too cost one round
+            // for each loop of the function, until there were none left.
+            let mut inside: Vec<Block> = from.iter().map(|(p, _, _)| *p).filter(|p| self.place[*p as usize] >= at).collect();
+            let mut seen = vec![false; self.goes.len()];
+            seen[b as usize] = true;
+            while let Some(k) = inside.pop() {
+                if !std::mem::replace(&mut seen[k as usize], true) {
+                    inside.extend_from_slice(&self.before[k as usize]);
+                }
+            }
             for (k, goes) in self.goes.iter_mut().enumerate() {
-                if self.place[k] >= at {
+                if seen[k] {
                     goes.clear();
                 }
             }
@@ -520,10 +574,16 @@ impl<'f> Known<'f> {
         }
         let name = |v: Val| new.iter().find(|(is, _)| *is == Is::Val(v)).map_or(v, |(_, p)| *p);
         let is = |is: Is| if let Is::Val(v) = is { Is::Val(name(v)) } else { is };
-        let facts: Vec<Fact> = here.facts.iter().map(|f| f.with(&is)).collect();
+        // Only what has another name by this is new. Most has not, and what is there already would only be looked for.
+        let facts: Vec<Fact> = here.facts.iter().filter_map(|f| Some(f.with(&is)).filter(|new| new != f)).collect();
         facts.into_iter().for_each(|f| here.learn(f));
-        for (mut cell, value) in here.cells.clone() {
-            (cell.root, cell.index) = (name(cell.root), cell.index.map(|(v, size)| (name(v), size)));
+        let named = |(cell, value): &(Cell, Is)| {
+            let mut new = *cell;
+            (new.root, new.index) = (name(cell.root), cell.index.map(|(v, size)| (name(v), size)));
+            (new != *cell || is(*value) != *value).then_some((new, *value))
+        };
+        let cells: Vec<(Cell, Is)> = here.cells.iter().filter_map(named).collect();
+        for (cell, value) in cells {
             here.note(cell, value);
             here.note(cell, is(value));
         }
