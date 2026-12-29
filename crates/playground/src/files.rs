@@ -728,6 +728,10 @@ impl Host for Memory {
                     "{name} does not work here: it is for a server, and a page in the browser keeps no secrets. The command tanda can"
                 )))
             }
+            "sqlite" | "postgres" => {
+                state.refused.insert("server");
+                Err(refused(format!("{name} does not work here: databases are not a part of the page. The command tanda has them")))
+            }
             "clock" => Ok(Value::Float(state.start.elapsed().as_secs_f64())),
             // As on a computer where no variable is set.
             "env" => {

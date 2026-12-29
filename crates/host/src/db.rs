@@ -1,7 +1,7 @@
 //! Databases for programs. The crate `tanda-db` does the work; here is what a program may open, and what a plan and a test do instead.
 //!
 //! What a database has written is not taken back when the program fails, as with a program that `exec` started: others may have seen it.
-use crate::{lock, text, wrong, LocalHost};
+use crate::{lock, refused, text, wrong, LocalHost};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -186,6 +186,10 @@ impl LocalHost {
             }
             _ => Err(Error::new("R010", format!("the host has no function {name}"))),
         };
+        let done = done.map_err(|e| match self.options.plan && e.msg == tanda_db::READS_ONLY {
+            true => refused("this is only a plan, and in a plan a database on a server is only read".into()),
+            false => e,
+        });
         let rows = db.changed();
         if rows > 0 {
             self.changed(number(first), rows);

@@ -20,6 +20,9 @@ use tanda_core::{Error, Type, Value};
 /// Asked every now and then while something takes time. An error ends it.
 pub type Going<'a> = &'a dyn Fn() -> Result<(), Error>;
 
+/// What a database says that was opened to read it
+pub const READS_ONLY: &str = "the database can only be read here";
+
 /// So many rows fit into one list. More is a mistake of the program, and a cursor has no end.
 const MAX_ROWS: usize = 10_000_000;
 /// So many connections one `Db` has at most. More threads than that never run at the same time.

@@ -108,7 +108,7 @@ fn failure(message: &[u8]) -> (Error, String) {
         c if c.starts_with("08") || c.starts_with("28") || c.starts_with("57P") || c.starts_with("53") => {
             network(format!("the database says: {msg}"))
         }
-        c if c == "25006" => refused("the database can only be read here".into()),
+        c if c == "25006" => refused(crate::READS_ONLY.into()),
         _ => refused(msg),
     };
     (error, code)

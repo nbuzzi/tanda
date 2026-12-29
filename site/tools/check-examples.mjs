@@ -129,7 +129,7 @@ function page(file) {
       up = server && serve(server, folder);
       const [there, here] = up ? [(text) => text.replaceAll(SHOWN, up.at), (text) => text.replaceAll(up.at, SHOWN)] : [String, String];
       const input = there(program.endsWith("\n") ? program : `${program}\n`);
-      const result = spawnSync(tanda[0], [...tanda.slice(1), ...command, "-", ...extra.map(there)], { cwd: folder, input, encoding: "utf8", timeout: 30_000 });
+      const result = spawnSync(tanda[0], [...tanda.slice(1), ...command, "-", ...extra.map(there)], { cwd: folder, env: { ...process.env, DATABASE_URL: process.env.TANDA_TEST_POSTGRES }, input, encoding: "utf8", timeout: 30_000 });
       if (result.error) {
         if (result.error.code === "ENOENT") {
           console.error(`${tanda[0]} cannot be started`);
@@ -201,9 +201,11 @@ function page(file) {
       // What this program may do here: ask the server that the page shows, call libraries of this system, or talk to itself.
       const server = value(meta, "serve");
       const at = value(meta, "on");
-      const allowed = server ? [`--allow-net=${SHOWN}`] : at ? ["--allow-lib"] : branch ? (/\blisten\b/.test(text) ? ["--allow-net=localhost", "--allow-listen"] : []) : undefined;
+      // tools/postgres.py in the main folder starts a server and gives its address. Without it these are only checked.
+      const database = flag(meta, "postgres") && process.env.TANDA_TEST_POSTGRES;
+      const allowed = database ? ["--allow-net=localhost", "--allow-env=DATABASE_URL"] : server ? [`--allow-net=${SHOWN}`] : at ? ["--allow-lib"] : branch ? (/\blisten\b/.test(text) ? ["--allow-net=localhost", "--allow-listen"] : []) : undefined;
       if (allowed && !flag(meta, "check") && !inBrowser && (!at || at === system)) {
-        const command = flag(meta, "test") ? ["test"] : [];
+        const command = flag(meta, "test") ? ["test"] : flag(meta, "plan") ? ["plan"] : [];
         const got = start(command, text, allowed, server);
         count[error ? "refused" : flag(meta, "test") ? "tested" : "run"]++;
         if (error ? got.code !== 1 || !new RegExp(`^${error}\\b`, "m").test(got.all) : got.code !== 0) say(block, error ? `should end with ${error}, exit code ${got.code}` : `should end well, exit code ${got.code}`, got.out);
