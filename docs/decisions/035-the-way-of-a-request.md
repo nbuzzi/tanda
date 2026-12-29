@@ -90,6 +90,6 @@ What is different on purpose: in both of them these parts are classes that a con
 
 ## Next checkpoints
 
-- **036, services and state:** functions that make what a handler asks for by type, once for the server (`@singleton`) or once for each request (`@scoped`), with circles and wrong lifetimes found by the checker. A value that requests share and change together. Cookies and sessions with safe defaults. `@cors`.
+- **[036](036-services-and-state.md), services and state:** functions that make what a handler asks for by type, once for the server (`@singleton`) or once for each request (`@scoped`), with circles and wrong lifetimes found by the checker. A value that requests share and change together. Cookies, sessions and other sites are in [055](055-protecting-a-web-app.md).
 - **037, models:** rules for the values of a struct, OpenAPI from the routes, and a complete example.
 - When interfaces come to the language, a service can be asked for by one.

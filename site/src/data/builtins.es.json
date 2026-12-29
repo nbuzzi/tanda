@@ -323,5 +323,15 @@
   "refresh_end": "Termina el inicio de sesión de este token, también con uno viejo. Dice si había uno.",
   "oidc_start": "Manda a un visitante a entrar con otro servicio (OpenID Connect): `oidc_start(\"https://accounts.google.com\", client_id, \"https://my.site/back\", \"email\")` es la respuesta para la dirección del botón. El tercer texto es a dónde vuelve. Necesita `net` para los hosts del servicio. Error R001 si una dirección no es https, salvo esta computadora, y R013 si no se puede llegar al servicio.",
   "oidc_finish": "Para la dirección a la que vuelve: `oidc_finish(req, client_secret)` da quién es, según el servicio, o `Err` con el motivo por el que nadie entró. `who.sub` es lo que no cambia para una persona. Después iniciá una sesión con `session_start`. Necesita `net`. Error R013 si el servicio no acepta el secreto de la app.",
-  "rate_limit": "Si algo se puede hacer una vez más. `rate_limit(f\"signin {name}\", 5, 300)` da true cinco veces seguidas, y después una por minuto. La clave dice qué se cuenta. Cuenta en la memoria de este programa."
+  "rate_limit": "Si algo se puede hacer una vez más. `rate_limit(f\"signin {name}\", 5, 300)` da true cinco veces seguidas, y después una por minuto. La clave dice qué se cuenta. Cuenta en la memoria de este programa.",
+  "shared": "Crea un lugar que todos los que lo tienen leen y cambian juntos. Cualquier otro valor del lenguaje se copia, así que esto es lo que un servidor guarda entre pedidos: `let hits = shared(0);`. Adentro puede haber cualquier dato, pero ninguna función y ningún otro `Shared` (C023). [Services y estado](/es/services/) lo muestra.",
+  "shared.get": "Lo que hay adentro ahora. Es una copia como cualquier otro valor, así que un cambio posterior del `Shared` no la cambia.",
+  "shared.set": "Pone otro valor en lugar del anterior. Error R010 dentro de una función que `update` o `change` llama para el mismo `Shared`.",
+  "shared.update": "Llama a la función con el valor que hay, guarda lo que da y lo devuelve: `let n = hits.update(|n| n + 1);`. Si la función falla, no cambia nada. La función no puede cambiar el mismo `Shared` de otra manera, que es el error R010. Para una lista o un mapa que crece, `push`, `put` y `update_at` no lo copian entero.",
+  "shared.change": "Como `update` para una función que da dos valores: el primero se guarda, y el segundo vuelve. Así se puede mirar y sacar en un solo paso: `queue.change(|all| (all.skip(1), all.first()))`.",
+  "shared.push": "Agrega un valor al final de la lista que hay adentro.",
+  "shared.put": "Pone un valor bajo una clave del mapa que hay adentro, en lugar del que estaba.",
+  "shared.find": "Lo que hay bajo esta clave del mapa que hay adentro, o None.",
+  "shared.remove": "Saca una clave del mapa que hay adentro, y da lo que había bajo ella, o None.",
+  "shared.update_at": "`update` para una sola clave del mapa que hay adentro. Si no hay nada bajo ella, la función recibe el valor que se le da: `hits.update_at(\"/\", 0, |n| n + 1)`."
 }

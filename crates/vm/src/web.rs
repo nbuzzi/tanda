@@ -112,6 +112,8 @@ impl Vm<'_> {
     pub(crate) fn web_serve(&mut self, stack: &mut Vec<Value>, base: usize, addr: Value) -> Result<Value, Fault> {
         let Value::Str(addr_text) = addr else { return Err(fault("Str")) };
         let table = self.table()?;
+        // When one of them cannot be made, no visitor has to find out.
+        self.singletons(stack, base, None)?;
 
         let listener = clock::paused(|| self.host.call("listen", &[Value::Str(addr_text.clone())], &[]))?;
         let port = match clock::paused(|| self.host.call("listener.port", std::slice::from_ref(&listener), &[])) {
@@ -361,8 +363,8 @@ impl Vm<'_> {
                     if handshake::is_upgrade(&request) {
                         if let Found::Match { value: &ws_idx, params } = table.ws.find(request.method, &request.path) {
                             let remaining = conn.pending[offset..].to_vec();
-                            let time = match self.opens(stack, base, table, &request, params, ws_idx) {
-                                Ok(Ok(time)) => time,
+                            let opened = match self.opens(stack, base, table, &request, params, ws_idx) {
+                                Ok(Ok(opened)) => opened,
                                 Ok(Err(answer)) => {
                                     self.send_last(&conn.tcp, &answer);
                                     conn.closed = true;
@@ -373,7 +375,7 @@ impl Vm<'_> {
                                     return (progressed, false, true);
                                 }
                             };
-                            let (upgraded, stop) = self.upgrade_websocket(&conn.tcp, (ws_idx, time), &request, remaining, fibers);
+                            let (upgraded, stop) = self.upgrade_websocket(&conn.tcp, (ws_idx, opened), &request, remaining, fibers);
                             if !upgraded {
                                 conn.closed = true;
                             }
@@ -518,7 +520,7 @@ impl Vm<'_> {
     fn upgrade_websocket(
         &mut self,
         tcp: &Value,
-        (ws_idx, time): (usize, Duration),
+        (ws_idx, (time, services)): (usize, (Duration, Vec<Value>)),
         request: &Request,
         remaining: Vec<u8>,
         fibers: &mut Vec<WsFiber>,
@@ -563,9 +565,12 @@ impl Vm<'_> {
                 closed: false,
             },
         );
-        let regs = self.code.protos[func as usize].regs.max(1);
+        let regs = self.code.protos[func as usize].regs.max(1 + services.len());
         let mut ws_stack = vec![Value::Unit; regs];
         ws_stack[0] = Value::Open(ws_kind, id);
+        for (reg, service) in ws_stack[1..].iter_mut().zip(services) {
+            *reg = service;
+        }
         fibers.push(WsFiber { id, stack: ws_stack, state: FiberState::Starting { func }, time });
         (true, false)
     }

@@ -323,5 +323,15 @@
   "refresh_end": "Ends the sign-in of this token, also with an old one. It says whether there was one.",
   "oidc_start": "Sends a visitor to sign in with another service (OpenID Connect): `oidc_start(\"https://accounts.google.com\", client_id, \"https://my.site/back\", \"email\")` is the answer for the address behind the button. The third text is where they come back to. Needs `net` for the hosts of the service. Error R001 for an address without https, apart from this computer, and R013 when the service cannot be reached.",
   "oidc_finish": "For the address where they come back: `oidc_finish(req, client_secret)` gives who they are, as the service says it, or `Err` with why nobody is signed in. `who.sub` is what stays the same for a person. Then make a session with `session_start`. Needs `net`. Error R013 when the service does not take the secret of the app.",
-  "rate_limit": "Whether something may be done once more. `rate_limit(f\"signin {name}\", 5, 300)` is true five times at once, and then once a minute. The key says what is counted. It counts in the memory of this program."
+  "rate_limit": "Whether something may be done once more. `rate_limit(f\"signin {name}\", 5, 300)` is true five times at once, and then once a minute. The key says what is counted. It counts in the memory of this program.",
+  "shared": "Makes a place that everybody who has it reads and changes together. Every other value of the language is copied, so this is what a server keeps between requests: `let hits = shared(0);`. Inside there can be any data, but no function and no other `Shared` (C023). [Services and state](/services/) shows it.",
+  "shared.get": "What is inside now. It is a copy like any other value, so a later change of the `Shared` does not change it.",
+  "shared.set": "Puts another value in the place of the old one. Error R010 inside of a function that `update` or `change` calls for the same `Shared`.",
+  "shared.update": "Calls the function with the value that is there, keeps what it gives and gives that back: `let n = hits.update(|n| n + 1);`. When the function fails, nothing is changed. The function cannot change the same `Shared` in another way, which is error R010. For a list or a map that grows, `push`, `put` and `update_at` do not copy all of it.",
+  "shared.change": "Like `update` for a function that gives two values: the first one is kept, and the second one comes back. So one can look and take in one step: `queue.change(|all| (all.skip(1), all.first()))`.",
+  "shared.push": "Adds a value at the end of the list that is inside.",
+  "shared.put": "Puts a value under a key of the map that is inside, in the place of the one that was there.",
+  "shared.find": "What is under this key of the map that is inside, or None.",
+  "shared.remove": "Takes a key out of the map that is inside, and gives what was under it, or None.",
+  "shared.update_at": "`update` for one key of the map that is inside. When there is nothing under it, the function gets the value that is given: `hits.update_at(\"/\", 0, |n| n + 1)`."
 }
