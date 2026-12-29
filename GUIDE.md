@@ -1,9 +1,9 @@
 # tanda for agents
 
-A small typed language close to Rust, for programs that you write, run once and throw away. One program does what would take many tool calls. It is checked before
+A small typed language close to Rust, for programs that you write, run once and throw away. One replaces many tool calls. It is checked before
 it runs, and the files it changes are written all together when it ends well. After any error, no file has changed.
 
-`tanda FILE`, `tanda -e 'CODE'`, `tanda -` (stdin). `tanda plan FILE` shows the diffs and writes nothing, `tanda check` only checks, `tanda test` runs the tests (of a file or folder), `tanda undo` takes
+`tanda FILE`, `tanda -e 'CODE'`, `tanda -` (stdin). `tanda plan FILE` shows the diffs and writes nothing, `tanda check` only checks, `tanda test` runs the tests, `tanda undo` takes
 back the last run that wrote files, `tanda builtins WORD` finds functions (`tanda builtins regex`). `tanda build FILE -o app` makes one file that
 runs without `tanda`, with what the `--allow` options say.
 
@@ -70,7 +70,7 @@ let conf = read("config.json").json();
 let port = conf.server.port.int();
 let name = conf.get("name").map(|n| n.str()).or("none");
 let hosts = conf["hosts"].list().map(|h| h.str());
-// An object with any names is a map: for (k, v) works on maps, not on Json
+// An object with any names is a map, and for (k, v) needs one
 for (key, value) in conf.server.to::<{Str: Int}>() { print(f"{key}={value}"); }
 let used = servers.map(|s| (s.host, s.port)).to_map();
 print(f"{name} {port} {hosts.len()}");
@@ -172,8 +172,7 @@ let r = {name: longest, area: area(Shape::Circle(1.5))};
 
 ## Not as in Rust
 
-Values are copied when needed, so there is no `&`, `clone()`, `iter()`, `collect()` or lifetime (they are accepted and do nothing). There are no traits, `impl`, macros
-or modules. Nothing is converted silently: `str(n)`, `s.int()`, `n.float()`. `1 == "1"` is an error. Types are `Int Float Str Bool Bytes Json`.
+Values are copied when needed: `&`, `clone()`, `iter()`, `collect()` do nothing. There are no macros or modules. Nothing is converted silently: `str(n)`, `s.int()`, `n.float()`. `1 == "1"` is an error. Types are `Int Float Str Bool Bytes Json`.
 
 ## What comes back
 
