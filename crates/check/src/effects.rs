@@ -69,6 +69,7 @@ pub fn scopes(name: &str, args: &[Expr]) -> Vec<(Effect, Option<String>)> {
         // Its argument is the diff, and the paths are inside of it.
         "patch" => vec![(Effect::Write, None)],
         "web_serve" => vec![at(0, Effect::Listen)],
+        "db.migrate" => vec![at(1, Effect::Read)],
         // It has no file.
         "sqlite" if matches!(args.first().map(|a| &a.kind), Some(ExprKind::Const(Value::Str(s))) if &**s == ":memory:") => vec![],
         _ => {

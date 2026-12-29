@@ -11,12 +11,15 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `tanda --watch app.tanda` starts a program again when one of its files is saved, and the pages that are open in a browser follow. A mistake is shown over the page, and the program from before goes on.
 - An action changes only what is different in the page. The focus, what is being typed in other fields and what is open stay. `data-key` names the rows of a list, and `data-tanda-keep` leaves an element to a script.
 - `tanda check views/shop.tanda.html` checks a view by itself.
+- `text.url_encode()` makes one part of an address, for example for `Location`. Views do this by themselves.
 - The extension of VS Code colors views, shows their mistakes when they are opened and saved, and has snippets for them. **Tanda: Run This File Again After Each Change** starts `tanda --watch`.
 - `@later { ... } @else { ... }` in a view sends a page before its slow part is ready, and the part follows. `@cache "menu", 60 { ... }` keeps a part for all visitors. As functions they are `later`, `html_cached` and `html_forget`.
 - Functions, structs and enums of a program can have type parameters: `fn largest<T: Ordered>(items: [T]) -> Option<T>`, `struct Page<T> { items: [T], total: Int }`, `enum Found<T> { One(T), Nothing }`. The types are found from the arguments, or written, as in
   `load::<Row>(text)`. The body is checked once, and the bounds `Ordered`, `Number`, `Key`, `Data` and `Row` say what it may do with a `T`. Section 3 of `SPEC.md` has the rules.
 - Databases with SQL: `sqlite("shop.db")` opens one in a file, and `db.query::<User>("select * from users where age > @min", {min: 18})` gives the rows as structs. `db.one`, `db.run`, `db.many`, `db.cursor` for many rows, and `db.transaction(|tx| ...)`, which takes everything back after an error. The checker compares each `@name` in the SQL with the fields that are given. A plan and a test work on a copy. [Decision 040](docs/decisions/040-databases.md)
 - PostgreSQL: `postgres(env("DATABASE_URL").expect("..."))` with the same functions, and `db.call::<Move>("transfer", {source: 1, target: 2})` for stored procedures and functions. Up to 16 connections are shared, statements stay prepared, and a connection to another computer is encrypted and checked by itself. A plan only reads, and a test takes everything back.
+- Migrations: files with SQL in `migrations/`, with `-- up` and `-- down`. `tanda db new add_email` makes one, `state` says what has run, `plan` shows the SQL, `up` runs it and `down` takes it back. `db.migrate("migrations")` does it when a program starts.
+- `db.insert("users", user)` and `db.update("users", user, "id")` write a struct or a list of them without the SQL.
 - New error code R015: a database refused a statement.
 - **Breaking:** `Db` and `Cursor` are types now, so a `struct` or `enum` needs another name.
 - **Breaking:** all that a run holds in memory is at most 4096 MB, and more is R009. Before, a program that kept adding ended without a message, or took the server with it that it was a request of. A program that needs more says `--memory 8192`, or `--memory 0` for no limit. Built programs take the option of `tanda build`.
@@ -27,7 +30,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `--trace`, and `"trace": true` for the MCP tool, say what a run did: the files that it read and wrote, the programs that it started, the hosts that it reached, the variables that it asked for, and how long it took. Names only, never contents, values or more of an address than its host. With `--json` it is a field `trace`.
 
 - Views: files of HTML with values and logic, `use "views/shop.tanda.html";`. `@view shop(items: [Item])` makes a function that gives an `HtmlNode`, with `{values}`, `@if`, `@for`, `@match`, components as `<Card title="...">`, layouts and sections. The checker knows every type in them and says the line in the HTML. Values are
-  escaped by their place: text, attributes, addresses, styles and JSON. New code P011. The example is `examples/tickets/`.
+  escaped by their place: text, attributes, addresses, styles and JSON. New code P011. The example is `examples/tickets/`, an application with accounts and a database.
 - Forms that come back with their mistakes: a handler takes `Result<New, Form>`, and `Err` has what was typed and what is wrong with each field. `form(new)` makes a `Form` for rules of your own. An `@action` may answer 422 with the whole page or 303, and both work with JavaScript and without it.
 - `http_file("public", path)` answers with a file of a folder, and never with one outside of it.
 - **Breaking:** an `HtmlNode` can no longer be read from JSON or a form (C023), because its markup is sent as it stands. Read a Str, and show it with `text(...)`.

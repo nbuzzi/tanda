@@ -14,6 +14,7 @@ After this page you can run, check, test, plan and take back programs from a ter
 | [`tanda test FILE`](#tanda-test) | runs its tests, or those of a folder |
 | [`tanda build FILE`](#tanda-build) | makes one file that runs without `tanda` |
 | [`tanda undo`](#tanda-undo) | takes back the last run that wrote files |
+| [`tanda db`](#tanda-db) | changes the tables of a database, step by step |
 | [`tanda guide`](#tanda-guide-and-tanda-builtins) | prints the language in short, for agents |
 | [`tanda builtins [WORD]`](#tanda-guide-and-tanda-builtins) | prints the functions and methods |
 | `tanda mcp` | serves the language to agents over stdio, see [MCP](/mcp/) |
@@ -187,6 +188,10 @@ fn prices() -> Str { get("https://shop.example.com/prices").body }
 ## tanda undo
 
 Takes back the last run that wrote files, and prints what it changed to do so. It refuses when a file is no longer as that run left it. The rules are in [Effects](/effects/#taking-a-run-back).
+
+## tanda db
+
+Runs the migrations of a project: files with SQL in the folder `migrations`. `tanda db new NAME` makes one, `state` says which have run, `plan` shows the SQL that would run, `up` runs it and `down` takes the last one back. `--url` or the variable `DATABASE_URL` says which database, and `--folder` where the files are. It asks for no `--allow` options, because you type yourself what it does. All of it is in [Migrations](/migrations/).
 
 ## tanda guide and tanda builtins
 

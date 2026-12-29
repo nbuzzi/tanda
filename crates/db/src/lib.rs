@@ -3,10 +3,13 @@
 //! What a program may open is not decided here but in the host, and what `@name` means is in `tanda_core::sql`. Each kind of database is a
 //! `Connection`; the rest, such as transactions and several connections at once, is the same for all of them.
 mod given;
+mod migrate;
 mod pg;
 mod row;
 mod sqlite;
+mod write;
 
+pub use migrate::{number, Migration, State as Migrations};
 pub use pg::Address;
 use row::refused;
 use std::collections::HashMap;
@@ -14,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
-use tanda_core::open::{Kind, Thing};
+use tanda_core::open::Thing;
 use tanda_core::{Error, Type, Value};
 
 /// Asked every now and then while something takes time. An error ends it.
@@ -91,8 +94,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 type Open = Box<dyn Fn(Going) -> Result<Box<dyn Connection>, Error> + Send + Sync>;
 
+/// Whose words of SQL a database knows
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Sqlite,
+    Postgres,
+}
+
 /// The connections of one database. They are opened when they are needed.
 struct Pool {
+    kind: Kind,
     open: Open,
     most: usize,
     state: Mutex<State>,
@@ -101,7 +112,7 @@ struct Pool {
     limit: AtomicU64,
     /// Rows that were changed, and stay so
     changed: AtomicU64,
-    /// The SQL of the procedures that were called, by their names and those of their arguments
+    /// The SQL that was made for `call`, `insert` and `update`, by what it was made of
     calls: Mutex<HashMap<String, Arc<str>>>,
     /// Where there is only one connection, the one that a cursor has: all else runs on it too, meanwhile
     lent: Mutex<Weak<Held>>,
@@ -217,7 +228,7 @@ impl Pool {
 }
 
 fn closed() -> Error {
-    Kind::of("Db").map_or_else(|| Error::new("R010", "closed"), Kind::closed)
+    tanda_core::open::Kind::of("Db").map_or_else(|| Error::new("R010", "closed"), tanda_core::open::Kind::closed)
 }
 
 /// A connection that a transaction or a cursor has for itself. It goes back when the last one lets go of it.
@@ -276,29 +287,29 @@ pub struct Database {
 }
 
 impl Database {
-    fn new(most: usize, open: Open) -> Database {
+    fn new(kind: Kind, most: usize, open: Open) -> Database {
         let (limit, changed) = (AtomicU64::new(0), AtomicU64::new(0));
-        let pool = Pool { open, most, state: Mutex::default(), news: Condvar::new(), limit, changed, calls: Mutex::default(), lent: Mutex::default() };
+        let pool = Pool { kind, open, most, state: Mutex::default(), news: Condvar::new(), limit, changed, calls: Mutex::default(), lent: Mutex::default() };
         Database { pool: Arc::new(pool), transaction: None }
     }
 
     /// The database in this file, which is made when it is not there. It is opened at once, so that a file that is none is an error here.
     pub fn sqlite(path: &str) -> Result<Database, Error> {
         let path = path.to_string();
-        Database::new(MOST, Box::new(move |_| Ok(Box::new(sqlite::Lite::open(&path)?)))).tried()
+        Database::new(Kind::Sqlite, MOST, Box::new(move |_| Ok(Box::new(sqlite::Lite::open(&path)?)))).tried()
     }
 
     /// A copy in memory of the database in this file, or an empty one
     pub fn sqlite_copy(path: Option<&str>) -> Result<Database, Error> {
         let path = path.map(String::from);
-        Database::new(1, Box::new(move |_| Ok(Box::new(sqlite::Lite::copy(path.as_deref())?)))).tried()
+        Database::new(Kind::Sqlite, 1, Box::new(move |_| Ok(Box::new(sqlite::Lite::copy(path.as_deref())?)))).tried()
     }
 
     /// A database of PostgreSQL. `roots` is what the file of `sslrootcert` has. With `reads_only` nothing can be changed.
     pub fn postgres(address: Address, roots: Option<Vec<u8>>, reads_only: bool, going: Going) -> Result<Database, Error> {
         let address = Arc::new(address);
         let open: Open = Box::new(move |going| Ok(Box::new(pg::Pg::open(&address, roots.as_deref(), reads_only, going)?)));
-        let db = Database::new(MOST, open);
+        let db = Database::new(Kind::Postgres, MOST, open);
         db.pool.give(db.pool.take(going)?);
         Ok(db)
     }
@@ -314,7 +325,7 @@ impl Database {
             }
             Ok(Box::new(pg::Trial::open(&address, roots.as_deref(), going)?))
         });
-        let db = Database::new(1, open);
+        let db = Database::new(Kind::Postgres, 1, open);
         db.pool.give(db.pool.take(going)?);
         Ok(db)
     }
@@ -396,6 +407,23 @@ impl Database {
         self.with(going, |conn, going| conn.many(&Ask { sql, given, going }, types)).map(|all| Value::Tuple(Arc::new(all)))
     }
 
+    pub fn kind(&self) -> Kind {
+        self.pool.kind
+    }
+
+    fn known(&self, by: &str) -> Option<Arc<str>> {
+        lock(&self.pool.calls).get(by).cloned()
+    }
+
+    fn learn(&self, by: String, sql: Arc<str>) {
+        let mut all = lock(&self.pool.calls);
+        // Names that a program makes up would never end.
+        if all.len() >= 1000 {
+            all.clear();
+        }
+        all.insert(by, sql);
+    }
+
     /// Calls a stored procedure or a function, and gives its rows.
     pub fn call(&self, name: &str, given: &Value, ty: &Type, going: Going) -> Result<Value, Error> {
         let args: Vec<&str> = match given {
@@ -405,12 +433,11 @@ impl Database {
             _ => return Err(refused(format!("{name} takes its arguments by their names, as in db.call(\"{name}\", {{id: 7}})"))),
         };
         let by = [name, "("].into_iter().chain(args.iter().flat_map(|a| [*a, ","])).collect::<String>();
-        let known = lock(&self.pool.calls).get(&by).cloned();
-        let sql = match known {
+        let sql = match self.known(&by) {
             Some(sql) => sql,
             None => {
                 let sql: Arc<str> = self.with(going, |conn, going| conn.call(name, &args, going))?.into();
-                lock(&self.pool.calls).insert(by, sql.clone());
+                self.learn(by, sql.clone());
                 sql
             }
         };

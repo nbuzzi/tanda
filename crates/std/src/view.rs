@@ -182,6 +182,13 @@ fn leads_out(url: &str) -> bool {
 }
 
 /// One part of a path or of a query, which cannot become two
+pub fn encoded(text: &str) -> String {
+    let mut out = String::new();
+    encode(text, &mut out);
+    out
+}
+
+/// The same, at the end of `out`.
 fn encode(text: &str, out: &mut String) {
     use std::fmt::Write;
     out.reserve(text.len());

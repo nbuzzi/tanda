@@ -71,7 +71,8 @@ test("the cases of the command have the same answer", () => {
   files.push({ path: "binary.dat", base64: Buffer.from([0, 159, 146, 150]).toString("base64") });
   const other = [];
   let count = 0;
-  for (const name of readdirSync(join(folder, "cases"))) {
+  // A page has no databases.
+  for (const name of readdirSync(join(folder, "cases")).filter((name) => name !== "databases.txt")) {
     const text = readFileSync(join(folder, "cases", name), "utf8").replace(/\r\n/g, "\n");
     for (const part of text.replace(/^=== /, "").split("\n=== ")) {
       const [, head, rest] = part.match(/^(.*)\n([\s\S]*)$/);

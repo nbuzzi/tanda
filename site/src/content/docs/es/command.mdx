@@ -14,6 +14,7 @@ Después de esta página podés ejecutar, verificar, probar, planear y deshacer 
 | [`tanda test FILE`](#tanda-test) | ejecuta sus tests, o los de una carpeta |
 | [`tanda build FILE`](#tanda-build) | hace un solo archivo que funciona sin `tanda` |
 | [`tanda undo`](#tanda-undo) | deshace la última ejecución que escribió archivos |
+| [`tanda db`](#tanda-db) | cambia las tablas de una base, paso a paso |
 | [`tanda guide`](#tanda-guide-y-tanda-builtins) | imprime el lenguaje resumido, para agentes |
 | [`tanda builtins [WORD]`](#tanda-guide-y-tanda-builtins) | imprime las funciones y los métodos |
 | `tanda mcp` | ofrece el lenguaje a agentes por stdio, ver [MCP](/es/mcp/) |
@@ -187,6 +188,10 @@ fn prices() -> Str { get("https://shop.example.com/prices").body }
 ## tanda undo
 
 Deshace la última ejecución que escribió archivos, e imprime lo que cambió para hacerlo. Se niega si un archivo ya no está como lo dejó esa ejecución. Las reglas están en [Efectos](/es/effects/#deshacer-una-ejecución).
+
+## tanda db
+
+Corre las migraciones de un proyecto: archivos con SQL en la carpeta `migrations`. `tanda db new NOMBRE` crea uno, `state` dice cuáles corrieron, `plan` muestra el SQL que correría, `up` lo corre y `down` deshace el último. `--url` o la variable `DATABASE_URL` dice qué base, y `--folder` dónde están los archivos. No pide opciones `--allow`, porque lo que hace lo escribís vos. Todo está en [Migraciones](/es/migrations/).
 
 ## tanda guide y tanda builtins
 

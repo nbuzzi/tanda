@@ -5,10 +5,12 @@
 //   <When before="sockets">   only until this part works. <When after="sockets"> only from then on
 //                      All end with </When>. Each tag has a line for itself, or all of it is in one line
 //   <Repo path="bench/speed">text</Repo>     a link into the repository, or only the text
+//   <Source file="examples/tickets/app.tanda" part="home" />   a part of a file of the repository, see source.mjs. A line for itself
 //
 // They are not components: they are gone before the page is read, so the contents of a page never name a heading that is not there.
 import { open as isOpen, repo } from "../brand.mjs";
 import { feature } from "./features.mjs";
+import { source } from "./source.mjs";
 
 const WHEN = '<When (open|closed|(?:before|after)="[\\w-]+")>';
 const begins = new RegExp(`^${WHEN}\\s*$`);
@@ -30,7 +32,10 @@ export function settle(text, open = isOpen, stateOf = (id) => feature(id, "en").
     if (begin && part) throw new Error("<When> inside of <When>");
     if (begin) part = begin;
     else if (!fence && /^<\/When>\s*$/.test(line)) part = undefined;
-    else if (!part || shown(part)) lines.push(line);
+    else if (!part || shown(part)) {
+      const [, file, names] = (!fence && line.match(/^<Source file="([^"]+)" part="([^"]+)" \/>\s*$/)) || [];
+      lines.push(file ? source(file, names) : line);
+    }
   }
   if (part) throw new Error(`<When ${part}> has no end`);
   const one = (_, when, inner) => (shown(when) ? inner : "");

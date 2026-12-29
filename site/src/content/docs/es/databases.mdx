@@ -2,6 +2,7 @@
 title: Bases de datos
 description: Usá SQL desde Tanda al estilo de Dapper. Las filas se vuelven structs, los parámetros se revisan antes de que corra el programa, y una transacción es una función. Para SQLite y PostgreSQL.
 ---
+import DbBenchmark from "../../../components/DbBenchmark.astro";
 import Features from "../../../components/Features.astro";
 
 Después de esta página podés guardar datos en una base, leerlos como structs, y cambiar varias cosas juntas de modo que pase todo o nada.
@@ -149,6 +150,36 @@ id	cents
 
 Un `Err(...)` como valor de la función también deshace todo, para un no que no es un accidente. Una transacción adentro de otra se puede deshacer sola.
 
+## Un struct sin su SQL
+
+Un `insert` con ocho columnas dice cada nombre dos veces. Para un struct entero hay dos ayudas, que toman los nombres de sus campos como columnas:
+
+```tanda
+struct User { id: Option<Int>, name: Str, email: Option<Str> }
+
+let db = sqlite(":memory:");
+db.run("create table users (id integer primary key, name text not null, email text)");
+
+db.insert("users", [
+  User { id: None, name: "Ana", email: Some("ana@example.com") },
+  User { id: None, name: "Leo", email: None },
+]);
+db.update("users", {id: 2, name: "Leonor"}, "id");
+db.query::<User>("select * from users")
+```
+
+```text output
+id	name	email
+1	Ana	ana@example.com
+2	Leonor	
+```
+
+- **`db.insert(tabla, valor)`** deja afuera un `id` que es `None`, así la base crea uno. Para saber cuál, escribí el SQL: `db.one::<Int>("insert into users (name) values (@name) returning id", {name: "Eva"})`.
+- **`db.update(tabla, valor, "id")`** cambia la fila con ese `id`, y solo las columnas de los campos que le das. Un `None` escribe null.
+- Las dos toman un valor o una lista, y dicen cuántas filas cambiaron.
+
+No hay más que eso. Tanda no sigue tus objetos para guardarlos después, ni arma consultas con funciones: para eso el lenguaje es SQL.
+
 ## Muchos de una vez
 
 Una lista de registros corre la misma sentencia para cada uno, en una sola transacción. Una lista después de `in` no lleva paréntesis:
@@ -276,6 +307,22 @@ HTTP/1.1 200 OK
 
 Todo lo demás es un error con la fila y la columna, y nunca un valor adivinado: `row 3, age: expected Int, found "12"`.
 
+## Qué tan rápido es
+
+El mismo trabajo, con los mismos datos, en Tanda, con Dapper, con ADO.NET a mano, con Drizzle para Node.js y con sqlx para Rust. Antes de medir, un programa revisa que todos lean lo mismo.
+
+<DbBenchmark lang="es" />
+
+Qué saber de estos números:
+
+- **La base está en la misma computadora.** Por una red, cada ida y vuelta tarda unos 0,5 ms, y ahí la mayoría de estas diferencias no se nota. Lo que sigue contando es cuántas idas y vueltas hay, como al escribir 1.000 filas.
+- **La mayor parte del tiempo es de la base.** Una consulta que tarda 20 ms ahí tarda 20 ms con todos. Estos números hablan del resto: mandar, leer y armar los valores.
+- **Dapper manda una lista de a uno.** Quien escribe muchas filas con él en PostgreSQL usa `NpgsqlBatch` al lado, y esa es la columna "a mano".
+- **sqlx está hecho para muchas cosas a la vez,** y esto es una después de otra. Con SQLite pasa cada fila de un hilo a otro.
+- **Los valores llegan rápido, tu código no.** Lo que un programa hace después con 10.000 filas corre en el intérprete de Tanda, y ahí .NET, Node.js y Rust son más rápidos. Dejá que la base sume, filtre y ordene.
+
+Los programas, las reglas y los resultados sin procesar están en <Repo path="tree/main/bench/db">`bench/db`</Repo>. Una versión mejor de una tarea es bienvenida, también si deja peor parado a Tanda.
+
 ## Si venís de Dapper
 
 | Dapper | Tanda |
@@ -291,4 +338,4 @@ Todo lo demás es un error con la fila y la columna, y nunca un valor adivinado:
 | `commandType: StoredProcedure` | `db.call(nombre, params)` |
 | `commandTimeout` | `db.limit(segundos)` |
 
-Lo que todavía no está: MySQL y SQL Server, migraciones, y joins que llenen un struct adentro de otro. La [hoja de ruta](/es/roadmap/) dice qué sigue.
+Para cambiar las tablas paso a paso están las [migraciones](/es/migrations/). Lo que todavía no está: MySQL y SQL Server, y joins que llenen un struct adentro de otro. La [hoja de ruta](/es/roadmap/) dice qué sigue.

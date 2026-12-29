@@ -119,6 +119,8 @@ fn sign(i: usize, inside: In) -> String {
 pub struct Lite {
     // Before `conn`, so that they go first.
     ready: HashMap<Arc<str>, Ready, foldhash::fast::RandomState>,
+    /// The statements of texts that have several
+    several: HashMap<Arc<str>, Vec<Ready>, foldhash::fast::RandomState>,
     cursors: HashMap<u64, (Ready, usize)>,
     conn: Conn,
     turn: u64,
@@ -131,7 +133,7 @@ impl Lite {
     }
 
     fn of(conn: Conn) -> Lite {
-        Lite { ready: HashMap::default(), cursors: HashMap::new(), conn, turn: 0, changed: 0 }
+        Lite { ready: HashMap::default(), several: HashMap::default(), cursors: HashMap::new(), conn, turn: 0, changed: 0 }
     }
 
     /// A copy in memory of the file, or an empty database when there is none
@@ -190,6 +192,51 @@ impl Lite {
         };
         self.keep(ask.sql, ready);
         done
+    }
+
+    /// Runs statement after statement, those of `known` or those of the text, and keeps them.
+    fn results(&mut self, ask: &Ask, types: &[Type], known: Option<Vec<Ready>>, text: &str) -> Result<Vec<Value>, Error> {
+        let (mut known, mut used) = (known.map(Vec::into_iter), vec![]);
+        let conn = &self.conn;
+        let done = conn.watched(ask.going, || {
+            let (mut rest, mut out) = (text, vec![]);
+            loop {
+                // Each is read when the ones before it have run, because it may need what they make.
+                let next = match &mut known {
+                    Some(known) => known.next(),
+                    None => {
+                        let (stmt, end) = conn.prepare(rest, true)?;
+                        rest = &rest[end..];
+                        stmt.map(|stmt| Ready::new(stmt, Names::of(ask.sql)))
+                    }
+                };
+                let Some(mut ready) = next else { break };
+                {
+                    let using = Using(&mut ready);
+                    let ready = &mut *using.0;
+                    ready.bind(ask.given, false)?;
+                    if ready.columns.is_empty() {
+                        finish(conn, &ready.stmt)?;
+                    } else {
+                        match types.get(out.len()) {
+                            Some(Type::List(ty)) => out.push(all(ready, ty)?),
+                            Some(Type::Option(ty)) => out.push(only(ready, ty)?),
+                            _ => return Err(crate::other_count(types.len(), out.len() + 1)),
+                        }
+                    }
+                }
+                used.push(ready);
+            }
+            match out.len() == types.len() {
+                true => Ok(out),
+                false => Err(crate::other_count(types.len(), out.len())),
+            }
+        })?;
+        if self.several.len() >= KEPT {
+            self.several.clear();
+        }
+        self.several.insert(ask.sql.clone(), used);
+        Ok(done)
     }
 
     /// Adds what a statement changed.
@@ -289,43 +336,32 @@ impl Connection for Lite {
     }
 
     fn many(&mut self, ask: &Ask, types: &[Type]) -> Result<Vec<Value>, Error> {
-        let (text, _) = sql::rewrite(ask.sql, sign);
-        let conn = &self.conn;
-        conn.watched(ask.going, || {
-            let (mut rest, mut out) = (&text[..], vec![]);
-            loop {
-                let (stmt, end) = conn.prepare(rest, false)?;
-                rest = &rest[end..];
-                let Some(stmt) = stmt else { break };
-                let mut ready = Ready::new(stmt, Names::of(ask.sql));
-                ready.bind(ask.given, false)?;
-                if ready.columns.is_empty() {
-                    finish(conn, &ready.stmt)?;
-                    continue;
-                }
-                match types.get(out.len()) {
-                    Some(Type::List(ty)) => out.push(all(&mut ready, ty)?),
-                    Some(Type::Option(ty)) => out.push(only(&mut ready, ty)?),
-                    _ => return Err(crate::other_count(types.len(), out.len() + 1)),
-                }
-            }
-            match out.len() == types.len() {
-                true => Ok(out),
-                false => Err(crate::other_count(types.len(), out.len())),
-            }
-        })
+        let known = self.several.remove(ask.sql);
+        let text = if known.is_none() { sql::rewrite(ask.sql, sign).0 } else { String::new() };
+        // Statements that only read see the same moment, and look at the file once and not each time.
+        let same = !self.conn.in_transaction()
+            && known.as_ref().is_some_and(|all| all.iter().all(|r| r.stmt.reads_only() && !r.columns.is_empty()));
+        if same {
+            self.quick("begin", ask.going)?;
+        }
+        let done = self.results(ask, types, known, &text);
+        if same {
+            let end = self.quick("commit", &|| Ok(()));
+            return done.and_then(|done| end.map(|()| done));
+        }
+        done
     }
 
     fn begin(&mut self, depth: usize, going: Going) -> Result<(), Error> {
         // Whoever only reads first and writes later could find that somebody else has written between, and would have to begin again.
-        self.simple(&if depth == 0 { "begin immediate".into() } else { format!("savepoint tanda_{depth}") }, going)
+        self.quick(&if depth == 0 { "begin immediate".into() } else { format!("savepoint tanda_{depth}") }, going)
     }
 
     fn commit(&mut self, depth: usize, going: Going) -> Result<(), Error> {
         if !self.conn.in_transaction() {
             return Err(refused("the transaction is over already: an error or the SQL has ended it".into()));
         }
-        self.simple(&if depth == 0 { "commit".into() } else { format!("release tanda_{depth}") }, going)
+        self.quick(&if depth == 0 { "commit".into() } else { format!("release tanda_{depth}") }, going)
     }
 
     fn rollback(&mut self, depth: usize) -> Result<(), Error> {
@@ -377,6 +413,11 @@ impl Connection for Lite {
 
 impl Lite {
     /// Statements without parameters and without rows, each one read once
+    /// One statement without values, which stays ready
+    fn quick(&mut self, sql: &str, going: Going) -> Result<(), Error> {
+        self.with(&Ask { sql: &Arc::from(sql), given: &Value::Unit, going }, |conn, ready| finish(conn, &ready.stmt).map(drop))
+    }
+
     fn simple(&mut self, sql: &str, going: Going) -> Result<(), Error> {
         self.each(&Ask { sql: &Arc::from(sql), given: &Value::Unit, going }).map(drop)
     }

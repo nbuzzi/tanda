@@ -2,6 +2,7 @@
 title: Databases
 description: Use SQL from Tanda in the way of Dapper. Rows become structs, parameters are checked before the program runs, and a transaction is a function. For SQLite and PostgreSQL.
 ---
+import DbBenchmark from "../../components/DbBenchmark.astro";
 import Features from "../../components/Features.astro";
 
 After this page you can keep data in a database, read it back as structs, and change several things together so that either all of it happens or nothing.
@@ -149,6 +150,36 @@ id	cents
 
 An `Err(...)` as the value of the function takes everything back too, for a no that is not an accident. A transaction inside of another one can be taken back alone.
 
+## A struct without its SQL
+
+An `insert` with eight columns says every name twice. For a whole struct there are two helpers, which take the names of its fields as the columns:
+
+```tanda
+struct User { id: Option<Int>, name: Str, email: Option<Str> }
+
+let db = sqlite(":memory:");
+db.run("create table users (id integer primary key, name text not null, email text)");
+
+db.insert("users", [
+  User { id: None, name: "Ana", email: Some("ana@example.com") },
+  User { id: None, name: "Leo", email: None },
+]);
+db.update("users", {id: 2, name: "Leonor"}, "id");
+db.query::<User>("select * from users")
+```
+
+```text output
+id	name	email
+1	Ana	ana@example.com
+2	Leonor	
+```
+
+- **`db.insert(table, value)`** leaves out an `id` that is `None`, so the database makes one. To know which, write the SQL: `db.one::<Int>("insert into users (name) values (@name) returning id", {name: "Eva"})`.
+- **`db.update(table, value, "id")`** changes the row with this `id`, and only the columns of the fields that you give. A `None` writes null.
+- Both take one value or a list, and say how many rows they changed.
+
+There is no more than that. Tanda does not follow your objects to save them later, and does not make queries out of functions: SQL is the language for those.
+
 ## Many at once
 
 A list of records runs the same statement for each of them, in one transaction. A list after `in` needs no brackets:
@@ -276,6 +307,22 @@ HTTP/1.1 200 OK
 
 Everything else is an error with the row and the column, and never a value that was guessed: `row 3, age: expected Int, found "12"`.
 
+## How fast it is
+
+The same work, with the same data, in Tanda, with Dapper, with ADO.NET by hand, with Drizzle for Node.js and with sqlx for Rust. Before anything is measured, a program checks that all of them read the same.
+
+<DbBenchmark lang="en" />
+
+What to know about these numbers:
+
+- **The database is on the same computer.** Over a network each way there and back takes some 0.5 ms, and then most of these differences are too small to notice. What still counts is how many ways there are, as when 1,000 rows are written.
+- **Most of the time belongs to the database.** A query that takes 20 ms there takes 20 ms with everybody. These numbers are about the rest: sending, reading and making the values.
+- **Dapper sends a list one by one.** Whoever writes many rows with it to PostgreSQL uses `NpgsqlBatch` beside it, and that is the column "by hand".
+- **sqlx is made for many things at once,** and this is one after the other. With SQLite it passes each row from one thread to another.
+- **The values are fast, your code is not.** What a program does with 10,000 rows afterwards runs in the interpreter of Tanda, and there .NET, Node.js and Rust are faster. Let the database sum, filter and sort.
+
+The programs, the rules and the raw results are in <Repo path="tree/main/bench/db">`bench/db`</Repo>. A better version of a task is welcome, also when it makes Tanda look worse.
+
 ## Coming from Dapper
 
 | Dapper | Tanda |
@@ -291,4 +338,4 @@ Everything else is an error with the row and the column, and never a value that 
 | `commandType: StoredProcedure` | `db.call(name, params)` |
 | `commandTimeout` | `db.limit(seconds)` |
 
-What is not there yet: MySQL and SQL Server, migrations, and joins that fill a struct inside of a struct. The [roadmap](/roadmap/) has what comes next.
+To change the tables step by step there are [migrations](/migrations/). What is not there yet: MySQL and SQL Server, and joins that fill a struct inside of a struct. The [roadmap](/roadmap/) has what comes next.
