@@ -115,7 +115,7 @@ Put them into a folder with this `Dockerfile`:
 FROM tanda
 COPY api.tanda health.tanda /app/
 EXPOSE 8080
-# tanda ends on SIGTERM: it stops the program and closes the connections.
+# On SIGTERM tanda answers the requests that it has, for up to 8 s, and ends. Docker waits for 10 s.
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD ["/usr/local/bin/tanda", "/app/health.tanda", "--read-only", "--allow-net=127.0.0.1:8080"]
@@ -182,8 +182,9 @@ docker compose down                  # stops and deletes the container. The note
 docker compose down --volumes        # deletes the notes too
 ```
 
-- `docker compose stop` takes less than a second. The container shows `Exited (130)`, which is how `tanda` says that it was stopped.
-- A stop cuts the request that is being answered. To change versions without anybody noticing, follow [the guide for a VPS](/vps/#update-without-a-cut).
+- `docker compose stop` takes about a second. The container shows `Exited (130)`, which is how `tanda` says that it was stopped.
+- Before it stops, `web_serve` answers the requests that it has. After 8 seconds it cuts what is left, because Docker kills it after 10. WebSocket connections are closed.
+- Until the new container answers, nobody does. To change versions without anybody noticing, follow [the guide for a VPS](/vps/#update-without-a-cut).
 - Tanda does not write a line for each request. The server in front of it keeps that log.
 
 ## With HTTPS
