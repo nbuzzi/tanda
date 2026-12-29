@@ -1,0 +1,31 @@
+{
+  "name": "tanda-bench-ssr",
+  "private": true,
+  "type": "module",
+  "description": "The same pages rendered on the server by Tanda and by other frameworks",
+  "scripts": { "build": "node build.mjs", "test": "node --test", "check": "node run.mjs --check" },
+  "dependencies": {
+    "@angular/common": "22.3.4",
+    "@angular/compiler": "22.3.4",
+    "@angular/core": "22.3.4",
+    "@angular/platform-browser": "22.3.4",
+    "@angular/platform-server": "22.3.4",
+    "preact": "11.3.0",
+    "preact-render-to-string": "6.8.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "rxjs": "7.8.2",
+    "solid-js": "1.9.21",
+    "svelte": "5.63.0",
+    "vue": "3.5.48"
+  },
+  "devDependencies": {
+    "@angular/compiler-cli": "22.3.4",
+    "@babel/core": "7.29.21",
+    "babel-preset-solid": "1.9.19",
+    "babel8": "npm:@babel/core@8.1.9",
+    "esbuild": "0.28.2",
+    "parse5": "8.1.1",
+    "typescript": "6.0.3"
+  }
+}

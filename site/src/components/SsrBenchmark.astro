@@ -1,0 +1,88 @@
+---
+// How long pages take on the server, from src/data/ssr.json, which `node report.mjs --site` in bench/ssr puts there. No number is written here.
+import all from "../data/ssr.json";
+const { lang = "en" } = Astro.props as { lang: "en" | "es" };
+const es = lang === "es";
+const names = { tanda: "Tanda", strings: es ? "Node.js a mano" : "Node.js by hand", react: "React", preact: "Preact", vue: "Vue", svelte: "Svelte", solid: "Solid", angular: "Angular" };
+const about = es ? { shop: "Una tienda con 24 tarjetas", table: "Una tabla con 1.000 filas" } : { shop: "A shop with 24 cards", table: "A table with 1,000 rows" };
+const show = (x: number) => new Intl.NumberFormat(es ? "es-AR" : "en", { maximumSignificantDigits: x < 100 ? 3 : 4 }).format(x);
+const join = (list: string[]) => new Intl.ListFormat(es ? "es" : "en", { type: "conjunction" }).format(list);
+const { system, versions, settings } = all;
+const pages = Object.entries(all.pages).map(([page, { apps }]) => {
+  const rows = Object.entries(apps).map(([id, r]) => ({ id, ...r })).sort((a, b) => a.render_ms.median - b.render_ms.median);
+  const own = rows.find((r) => r.id === "tanda")!.render_ms;
+  // Too close to call: the processes of both overlap, or less than 5% apart.
+  const side = (r: typeof own) => (r.min <= own.max && own.min <= r.max) || Math.abs(r.median / own.median - 1) < 0.05 ? "same" : r.median > own.median ? "slower" : "faster";
+  const sides = { slower: [] as string[], same: [] as string[], faster: [] as string[] };
+  for (const r of rows) if (!["tanda", "strings"].includes(r.id)) sides[side(r.render_ms)].push(names[r.id as keyof typeof names]);
+  const say = [
+    sides.slower.length && (es ? `es más rápido que ${join(sides.slower)}` : `is faster than ${join(sides.slower)}`),
+    sides.same.length && (es ? `tarda casi lo mismo que ${join(sides.same)}` : `takes about as long as ${join(sides.same)}`),
+    sides.faster.length && (es ? `es más lento que ${join(sides.faster)}` : `is slower than ${join(sides.faster)}`),
+  ].filter(Boolean) as string[];
+  return { page, rows, most: Math.max(...rows.filter((r) => r.id !== "angular").map((r) => r.render_ms.median)), say: `Tanda ${join(say)}.` };
+});
+---
+
+<div class="ssr-benchmark">
+  {!all.quiet && <p><strong>{es ? "La máquina no estaba tranquila, así que las diferencias chicas no dicen nada." : "The machine was not quiet, so small differences mean nothing."}</strong></p>}
+  {
+    pages.map(({ page, rows, most, say }) => (
+      <section>
+        <p><strong>{about[page as keyof typeof about]}.</strong> {say}</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Framework</th>
+                <th scope="col">{es ? "Hacer la página (ms)" : "Making the page (ms)"}</th>
+                <th scope="col">{es ? "Páginas por segundo, 1 conexión" : "Pages per second, 1 connection"}</th>
+                <th scope="col">{es ? "Con 8 conexiones" : "With 8 connections"}</th>
+                <th scope="col">{es ? "Primera página desde el arranque (ms)" : "First page after the start (ms)"}</th>
+                <th scope="col">{es ? "Memoria (MB)" : "Memory (MB)"}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr class:list={{ own: r.id === "tanda", floor: r.id === "strings" }}>
+                  <th scope="row">{names[r.id as keyof typeof names]} {r.id !== "strings" && <small>{r.id === "tanda" ? (es ? "versión principal" : "main version") : versions[r.id as keyof typeof versions]}</small>}</th>
+                  <td>
+                    <span>{show(r.render_ms.median)}</span>
+                    <span class="bar" style={`--bar-width:${Math.min(100, (r.render_ms.median / most) * 100)}%`} aria-hidden="true" />
+                    {r.render_ms.median > most && <small>{es ? "la barra está cortada" : "the bar is cut"}</small>}
+                  </td>
+                  <td>{show(r.per_second_1.median)}</td>
+                  <td>{show(r.per_second_8.median)}</td>
+                  <td>{show(r.first_page_ms.median)}</td>
+                  <td>{show(r.peak_mb.median)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    ))
+  }
+  <p class="environment">
+    {system.os} · {system.processor}, {system.cores} {es ? "núcleos" : "cores"}{system.virtual_machine && (es ? " de una máquina virtual" : " of a virtual machine")}, {system.memory_gb} GB · Node.js {versions.node} ·
+    Tanda {es ? "después de" : "after"} {versions.tanda}, commit {versions.commit} · <time datetime={all.date}>{all.date}</time>
+  </p>
+  <p>
+    {es
+      ? `Mediana de ${settings.runs} procesos que hacen cada página, con ${show(settings.warm)} s de calentamiento y ${show(settings.seconds)} s que cuentan, y de ${settings.serves} que la sirven, en orden al azar.`
+      : `Median of ${settings.runs} processes that make each page, with ${show(settings.warm)} s of warm-up and ${show(settings.seconds)} s that count, and of ${settings.serves} that serve it, in random order.`}
+  </p>
+</div>
+
+<style>
+  .table-wrap { overflow-x: auto; }
+  table { display: table; width: 100%; min-width: 39rem; font-variant-numeric: tabular-nums; }
+  th[scope="row"] { color: var(--sl-color-white); }
+  small { display: block; color: var(--sl-color-gray-3); font-weight: 400; }
+  td, th { padding: 0.6rem 0.5rem; vertical-align: middle; }
+  td:nth-child(2) { min-width: 7rem; }
+  .bar { display: block; height: 0.25rem; width: var(--bar-width); min-width: 1px; margin-top: 0.3rem; border-radius: 1rem; background: var(--sl-color-gray-3); }
+  .own .bar { background: var(--sl-color-text-accent); }
+  .floor th, .floor td { font-style: italic; }
+  .environment { color: var(--sl-color-gray-3); font-size: 0.89rem; }
+</style>

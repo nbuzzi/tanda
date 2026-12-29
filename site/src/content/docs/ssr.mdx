@@ -2,6 +2,7 @@
 title: Pages from the server (SSR)
 description: How a page is rendered on the server with Tanda, step by step, from the request to the click, and how to build a whole app with it, backend and frontend in one file.
 ---
+import SsrBenchmark from "../../components/SsrBenchmark.astro";
 import Features from "../../components/Features.astro";
 
 After this page you know what happens between a request and a page that reacts, and you can write an app whose backend and frontend are one Tanda program.
@@ -362,6 +363,22 @@ The folder `out` has a page, the program and the language as WebAssembly. A clic
 | A layout for several pages | A function that takes the content: `fn layout(content: HtmlNode) -> HtmlNode` |
 | Bundler, `node_modules` | None. One command and your files |
 | Libraries of components | None |
+
+## How long it takes
+
+The same two pages, from Tanda and from seven others, each built for production with its own compiler. Before anything is measured, a program checks that all of them make the same page.
+
+<SsrBenchmark lang="en" />
+
+What to know about these numbers:
+
+- **They leave out what the others do in the browser.** There, React, Vue, Angular and the others change a page without asking the server. Tanda asks each time. These numbers say how long the server works, and not how an app feels.
+- **The others run in their fastest way,** without the marks for hydration where they can. A site that hydrates needs those, and sends the data a second time.
+- **Tanda starts fast and needs little memory,** because it has no compiler to warm up. In a server that runs for weeks, only the memory of the two matters.
+- **"Node.js by hand"** is no framework. It joins texts, and shows what is left when a framework costs nothing.
+- **Next.js, Nuxt and the like are not measured.** They add routes, caches and streaming around the same renderers.
+
+The programs, the rules and the raw results are in <Repo path="tree/main/bench/ssr">`bench/ssr`</Repo>. A better version of a page is welcome, also when it makes Tanda look worse.
 
 ## What to know before you use it
 
