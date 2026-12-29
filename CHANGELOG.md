@@ -5,6 +5,9 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Databases with SQL: `sqlite("shop.db")` opens one in a file, and `db.query::<User>("select * from users where age > @min", {min: 18})` gives the rows as structs. `db.one`, `db.run`, `db.many`, `db.cursor` for many rows, and `db.transaction(|tx| ...)`, which takes everything back after an error. The checker compares each `@name` in the SQL with the fields that are given. A plan and a test work on a copy. [Decision 040](docs/decisions/040-databases.md)
+- New error code R015: a database refused a statement.
+- **Breaking:** `Db` and `Cursor` are types now, so a `struct` or `enum` needs another name.
 - Views: files of HTML with values and logic, `use "views/shop.tanda.html";`. `@view shop(items: [Item])` makes a function that gives an `HtmlNode`, with `{values}`, `@if`, `@for`, `@match`, components as `<Card title="...">`, layouts and sections. The checker knows every type in them and says the line in the HTML. Values are
   escaped by their place: text, attributes, addresses, styles and JSON. New code P011. The example is `examples/tickets/`.
 - **Breaking:** an `HtmlNode` can no longer be read from JSON or a form (C023), because its markup is sent as it stands. Read a Str, and show it with `text(...)`.

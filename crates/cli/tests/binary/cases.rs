@@ -109,6 +109,11 @@ fn loops() {
     run("loops.txt");
 }
 
+#[test]
+fn databases() {
+    run("databases.txt");
+}
+
 /// The same answers, byte by byte, from code of the processor. With `TANDA_NATIVE=interpreter` they come from the interpreter of the IR.
 #[cfg(target_arch = "x86_64")]
 mod native {
@@ -150,12 +155,16 @@ mod native {
     fn faults_of_the_old_language() {
         compare("old-faults.txt", true);
     }
+    #[test]
+    fn databases() {
+        compare("databases.txt", true);
+    }
 }
 
 /// An agent relies on the codes, so each one is shown at least once with its whole message.
 #[test]
 fn every_code_is_there() {
-    let all = [include_str!("cases/refused.txt"), include_str!("cases/fails.txt")].concat();
+    let all = [include_str!("cases/refused.txt"), include_str!("cases/fails.txt"), include_str!("cases/databases.txt")].concat();
     let parser = ["P001", "P002", "P003", "P004", "P005", "P007", "P008", "P009", "P010"];
     let checker = "C010 C011 C020 C021 C022 C023 C024 C030 C031 C040 C041 C050 C060 C061 C062";
     for code in parser.into_iter().chain(checker.split(' ')).chain(tanda_core::host::CODES.iter().copied()) {

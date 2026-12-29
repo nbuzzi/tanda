@@ -157,7 +157,7 @@ fn compare(programs: Vec<Program>) {
     for program in &programs {
         let result = std::panic::catch_unwind(|| {
             deep(|| {
-                let tree = checked(&program.code)?;
+                let tree = checked(&program.code).filter(tanda_lower::can_run)?;
                 let mains = std::iter::once(None).chain((0..tree.tests.len()).map(Some));
                 let mut differs = String::new();
                 for main in mains {

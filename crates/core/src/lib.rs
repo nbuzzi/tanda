@@ -9,6 +9,7 @@ pub mod host;
 pub mod net;
 pub mod open;
 pub mod sources;
+pub mod sql;
 pub mod types;
 pub mod value;
 pub mod window;

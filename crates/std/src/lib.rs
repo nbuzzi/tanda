@@ -35,6 +35,11 @@ pub use format::{check_format, format};
 pub use show::{float as write_float, text, to_data, to_json};
 pub use strings::{parse_float, parse_int};
 
+/// `text.json::<T>()`, for data that the host finds inside of other data
+pub fn read_json(text: &str, ty: &tanda_core::Type) -> Result<Value, Error> {
+    json::read(text, &read::plan(ty)?)
+}
+
 pub type PureFn = fn(&[Value], &[Type]) -> Result<Value, Error>;
 /// Gets the present value of the changed place, and the other arguments.
 pub type ChangeFn = fn(&mut Value, &[Value]) -> Result<Value, Error>;

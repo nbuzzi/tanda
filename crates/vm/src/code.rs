@@ -273,6 +273,15 @@ pub enum Op {
         d: R,
         ws: R,
     },
+    /// Begins a transaction of the database in `a`, which an error on the way rolls back
+    Begin {
+        d: R,
+        a: R,
+    },
+    /// Ends the transaction that began last, with what its function gave
+    End {
+        a: R,
+    },
     ServiceRun {
         d: R,
         name: R,
@@ -723,6 +732,8 @@ impl Code {
                 WsJoin { d, ws, room } | WsLeave { d, ws, room } => d.max(ws).max(room),
                 WsBroadcast { d, ws, room, msg } => d.max(ws).max(room).max(msg),
                 ServiceRun { d, name, tick } => d.max(name).max(tick),
+                Begin { d, a } => d.max(a),
+                End { a } => a,
                 Field { d, a, .. } => d.max(a),
                 Index { d, a, i } | ItemField { d, a, i, .. } => d.max(a).max(i),
                 SetItemField { slot, at, v, .. } => slot.max(at).max(v),

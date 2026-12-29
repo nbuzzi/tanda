@@ -104,12 +104,13 @@ struct Frame<'a> {
     last_stop: Option<u32>,
 }
 
-/// An open `try`
+/// An open `try`, or an open transaction of a database, which only ends when an error comes by
 struct Handler {
     frames: usize,
     d: R,
     to: usize,
     save: usize,
+    transaction: Option<Value>,
 }
 
 /// Snapshot of a call frame while a WebSocket handler fiber waits for `ws.recv()`.
@@ -128,6 +129,7 @@ pub(crate) struct SavedHandler {
     d: R,
     to: usize,
     save: usize,
+    transaction: Option<Value>,
 }
 
 /// Complete VM execution state suspended at an `Op::WsRecv`.
@@ -356,7 +358,11 @@ impl<'a> Vm<'a> {
                         last_stop: f.last_stop,
                     })
                     .collect();
-                let trys = saved.trys.into_iter().map(|h| Handler { frames: h.frames, d: h.d, to: h.to, save: h.save }).collect();
+                let trys = saved
+                    .trys
+                    .into_iter()
+                    .map(|h| Handler { frames: h.frames, d: h.d, to: h.to, save: h.save, transaction: h.transaction })
+                    .collect();
                 (proto, &ops[saved.pc] as *const Op, frames, trys)
             }
             None => {
@@ -896,7 +902,13 @@ impl<'a> Vm<'a> {
                                         .collect();
                                     let saved_trys = trys
                                         .into_iter()
-                                        .map(|h| SavedHandler { frames: h.frames, d: h.d, to: h.to, save: h.save })
+                                        .map(|h| SavedHandler {
+                                            frames: h.frames,
+                                            d: h.d,
+                                            to: h.to,
+                                            save: h.save,
+                                            transaction: h.transaction,
+                                        })
                                         .collect();
                                     return Ok(RunOutcome::YieldedWs {
                                         state: Suspended {
@@ -931,6 +943,17 @@ impl<'a> Vm<'a> {
                         Op::WsClose { d, ws } => {
                             let ws = at!(ws).clone();
                             r!(d) = ok!(self.ws_close(ws));
+                        }
+                        Op::Begin { d, a } => {
+                            let tx = ok!(clock::paused(|| self.host.call("db.begin", &regs[a as usize..=a as usize], &[])));
+                            r!(d) = tx.clone();
+                            trys.push(Handler { frames: frames.len(), d, to: 0, save: 0, transaction: Some(tx) });
+                        }
+                        Op::End { a } => {
+                            let Some(Handler { transaction: Some(tx), .. }) = trys.pop() else { break 'fail fault("a transaction") };
+                            // An `Err` is a result, and takes back what was done all the same.
+                            let name = if matches!(r!(a), Value::Err(_)) { "db.rollback" } else { "db.commit" };
+                            ok!(clock::paused(|| self.host.call(name, &[tx], &[])));
                         }
                         Op::ServiceRun { d, name, tick } => {
                             let (name, tick) = (at!(name).clone(), at!(tick).clone());
@@ -972,9 +995,13 @@ impl<'a> Vm<'a> {
                             let (Value::List(items), Value::Int(at)) = (at!(a), at!(i)) else { break 'fail fault("a list") };
                             r!(d) = ok!(field(&items[ok!(position(*at, items.len()))], f as usize));
                         }
-                        Op::Try { d, to } => {
-                            trys.push(Handler { frames: frames.len(), d, to: to as usize, save: clock::paused(|| self.host.savepoint()) })
-                        }
+                        Op::Try { d, to } => trys.push(Handler {
+                            frames: frames.len(),
+                            d,
+                            to: to as usize,
+                            save: clock::paused(|| self.host.savepoint()),
+                            transaction: None,
+                        }),
                         Op::EndTry => drop(trys.pop()),
                         Op::Stop(at) => {
                             self.last_stop = Some(at);
@@ -1040,10 +1067,19 @@ impl<'a> Vm<'a> {
             if error.span.is_none() {
                 error.span = Some(code.spans[(next as usize - ops.as_ptr() as usize) / size_of::<Op>() - 1]);
             }
-            if error.code == "R009" {
-                return Err(error);
-            }
-            let Some(handler) = trys.pop() else { return Err(error) };
+            // Transactions end from the inside out, up to the `try` that catches the error, or all of them.
+            let caught = error.code != "R009";
+            let handler = loop {
+                match trys.pop() {
+                    Some(Handler { transaction: Some(tx), .. }) => {
+                        // What it cannot take back any more, the database has already taken back itself.
+                        let _ = clock::paused(|| self.host.call("db.rollback", &[tx], &[]));
+                    }
+                    Some(handler) if caught => break handler,
+                    Some(_) => {}
+                    None => return Err(error),
+                }
+            };
             // A function has its registers from where its arguments are, so they may be among those of its caller.
             let mut above = base + proto.regs;
             while frames.len() > handler.frames {

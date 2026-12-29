@@ -5,6 +5,7 @@
 //! error, which says what could not be taken back. A host that is dropped without either does the same and says it on stderr.
 #[cfg(target_os = "linux")]
 mod appimage;
+mod db;
 mod disk;
 mod exec;
 mod find;
@@ -231,6 +232,7 @@ pub struct LocalHost {
     /// Pixels of what is open
     pixels: Arc<AtomicU64>,
     sounds: sound::Sounds,
+    databases: db::Databases,
     visitors: secure::Visitors,
 }
 
@@ -263,6 +265,7 @@ impl LocalHost {
             pads: Mutex::default(),
             pixels: Arc::default(),
             sounds: sound::Sounds::default(),
+            databases: db::Databases::default(),
             visitors: secure::Visitors::default(),
         })
     }
@@ -808,7 +811,7 @@ impl LocalHost {
 }
 
 impl LocalHost {
-    fn answer(&self, name: &str, args: &[Value], _types: &[Type]) -> Result<Value, Error> {
+    fn answer(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
         let unit = |()| Value::Unit;
         let count = |n: usize| Value::Int(n as i64);
         let _patience = self.patience();
@@ -893,6 +896,8 @@ impl LocalHost {
             "sound.play" => self.play(args, false),
             "sound.play_loop" => self.play(args, true),
             _ if name.starts_with("playing.") => self.playing(name, args),
+            "sqlite" => self.sqlite(args),
+            _ if name.starts_with("db.") || name.starts_with("cursor.") => self.db(name, args, types),
             "env" => self.env(text(args, 0)?),
             "args" => Ok(Value::list(self.options.args.iter().map(Value::str).collect())),
             "wait" => self.wait(args),
@@ -940,6 +945,7 @@ impl Host for LocalHost {
 
     fn commit(&self) -> Result<Vec<Change>, Error> {
         let changes = if self.options.plan {
+            self.plan_of_databases();
             self.tree().preview(self.options.diffs)?
         } else {
             let _patience = self.patience();
