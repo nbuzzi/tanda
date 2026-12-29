@@ -132,3 +132,30 @@ for i in 0..5 { db.transaction(|tx| tx.run("select @i", i)); }
 "done"
 --- 0
 done
+
+=== C010 a database on another computer is the network
+let db = postgres("postgres://me:secret@db.example.com/shop");
+db.query("select 1")
+--- 2
+C060 1:10 the program uses net and does not say so: add needs net("db.example.com") fix: needs net("db.example.com")
+let db = postgres("postgres://me:secret@db.example.com/shop");
+
+=== R011 nobody allowed the computer of the database
+needs net("db.example.com")
+let db = postgres("postgres://me:secret@db.example.com/shop");
+db.query("select 1")
+--- 1
+R011 needs net("db.example.com") is more than what the user allowed; the option --allow-net=db.example.com allows it
+
+=== R013 an address that is none does not show itself | --allow-net=db.example.com
+needs net("db.example.com")
+postgres("postgres://me:secret@db.example.com:x/shop").query("select 1")
+--- 1
+R013 2:1 the address of the database has a port that is not a number: write postgres://user:password@host:5432/database
+postgres("postgres://me:secret@db.example.com:x/shop").query("select 1")
+
+=== R015 SQLite has no procedures
+sqlite(":memory:").call::<Int>("transfer", {source: 1})
+--- 1
+R015 1:1 SQLite has no stored procedures: write the SQL in the program, and use db.query, db.run or db.many
+sqlite(":memory:").call::<Int>("transfer", {source: 1})

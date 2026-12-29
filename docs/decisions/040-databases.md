@@ -44,7 +44,7 @@ There is no language of queries of our own and no object that follows its change
 
 `sqlite(path)` counts as `write(path)`, because it is a file. `postgres(url)` counts as `net("host:port")`, because whoever may reach that port could speak the protocol with `connect` already. So the options that a user knows, `--allow-write` and `--allow-net`, say everything, and a new word would promise a protection that is not there.
 
-- A name and a password come from the environment: `postgres(env("DATABASE_URL")?)` needs `env("DATABASE_URL")` too. No message shows the password.
+- A name and a password come from the environment: `postgres(env("DATABASE_URL").expect("..."))` needs `env("DATABASE_URL")` too. No message shows the password.
 - `sqlite(":memory:")` touches nothing and needs nothing.
 - `attach` and `vacuum into` could reach files that nobody allowed. They are refused with R011. Extensions cannot be loaded.
 
@@ -77,7 +77,7 @@ There is no language of queries of our own and no object that follows its change
 
 A database is written when a statement or transaction ends, and others see it. So a program that fails later leaves it, as with what `exec` did, and the output says so. Holding everything back until the end of the program would lock the database for all others, and a service has no end.
 
-With `--plan` and in `tanda test` nothing is written: SQLite runs on a copy in memory, so the program goes all the way and the plan says how many rows would change. On a server only reading is allowed then.
+With `--plan` and in `tanda test` nothing is written: SQLite runs on a copy in memory, so the program goes all the way and the plan says how many rows would change. On a server a plan can only read, and a test takes back what it wrote.
 
 ### 9. Fast because less happens
 
@@ -91,11 +91,21 @@ Whether it is faster than Dapper is what [bench/db](../../bench/db) measures, wi
 
 [041](041-migrations.md) has them. A model does not make tables: what changes data that exists should be read by a person before.
 
+### 11. What PostgreSQL does differently
+
+- **`db.call(name, params)`** calls a procedure or function by its name. The kind is looked up once, and each field goes to the argument with its name. A name that is more than a name is refused, because it becomes a part of the SQL.
+- **Encrypted unless the server is this computer.** `libpq` prefers encryption, and goes on without it when the server says no, so somebody in between can switch it off. Here another host means `verify-full`, and less has to be written into the address. This is stricter than what others do, and the page says how to loosen it.
+- **A connection can be lost at any time.** Before one is used that was idle, a look at the socket says whether the server has closed it, without asking the server. A prepared statement that no longer fits, because a table has changed, is prepared again when no transaction is open.
+- **Beginning a transaction costs no way of its own.** `begin` travels with the first statement.
+- **A test is one transaction that is never written**, with a savepoint around each statement, because PostgreSQL takes nothing more in a transaction after an error. A copy, as with SQLite, is not to be had there.
+- **An error has the message and not the detail**: `Key (email)=(ana@example.com) already exists` has data of a person in it, and messages end in logs and answers.
+- The crate `postgres` was looked at and not taken: it builds rows of its own before ours, and brings a runtime for tasks that `tanda` does not have.
+
 ## What it costs
 
 | | |
 |---|---|
-| Size of the command | 18.1 MB before and 20.5 MB with SQLite, for Linux on x86-64 (December 2026) |
+| Size of the command | 18.1 MB before, 20.5 MB with SQLite and 21.7 MB with PostgreSQL too, for Linux on x86-64 (December 2026) |
 | Description of the MCP tool | It has the new names, and stays under its limit |
 | New names of types | `Db` and `Cursor`: **Breaking** for a struct with one of them |
 | New code | R015: a database refused a statement, or gave another number of rows than was asked for |

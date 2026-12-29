@@ -1,0 +1,178 @@
+---
+title: PostgreSQL
+description: Conectá Tanda a un PostgreSQL con una línea. Las conexiones se guardan y se comparten, las sentencias quedan listas en el servidor, y los stored procedures se llaman por su nombre.
+---
+import Features from "../../../components/Features.astro";
+
+Después de esta página tu programa trabaja con un PostgreSQL: pide filas como structs, llama a stored procedures y atiende muchos pedidos con pocas conexiones.
+
+<Features lang="es" only={["postgres"]} />
+
+Todo lo de la página [Bases de datos](/es/databases/) funciona igual acá. Solo cambia la primera línea, y hay una función más, `db.call`.
+
+:::note
+Esto está en la versión principal de Tanda y todavía no en la 0.3.0, que es la que se descarga. Para probarlo hoy, [compilala desde el código](/es/install/).
+:::
+
+## Conectarse
+
+```tanda title="shop.tanda" postgres
+needs net("localhost"), env("DATABASE_URL")
+
+struct User { id: Int, name: Str, joined: Str, tags: [Str] }
+
+let db = postgres(env("DATABASE_URL").expect("DATABASE_URL is not set"));
+
+db.run("drop table if exists users;
+        create table users (id serial primary key, name text not null, joined date not null, tags text[] not null)");
+db.run("insert into users (name, joined, tags) values (@name, @joined, @tags)", [
+  {name: "Ana", joined: "2026-03-01", tags: ["admin", "eu"]},
+  {name: "Leo", joined: "2026-11-20", tags: []},
+]);
+
+db.query::<User>("select * from users where joined > @day and id in @ids", {day: "2026-01-01", ids: [1, 2, 3]})
+```
+
+```text output
+id	name	joined	tags
+1	Ana	2026-03-01	["admin","eu"]
+2	Leo	2026-11-20	[]
+```
+
+Dale la dirección en el entorno, así la contraseña no queda en ningún archivo del proyecto:
+
+```sh
+export DATABASE_URL="postgres://user:password@localhost:5432/shop"
+tanda shop.tanda --allow-net=localhost:5432 --allow-env=DATABASE_URL
+```
+
+- **`needs net("localhost")`** es la computadora de la base, como para cualquier otra cosa en la red. No se manda nada antes de que el programa lo declare y vos lo permitas.
+- Un carácter como `@` o `/` en la contraseña se escribe `%40` o `%2F`.
+- Ningún mensaje de Tanda muestra la contraseña.
+
+## Cifrada sin pedirlo
+
+Si la base está en otra computadora, la conexión va cifrada y el certificado tiene que ser de ese nombre. No hace falta pedirlo, y si el servidor no puede, no se saltea en silencio. El final de la dirección lo cambia:
+
+| Al final de la dirección | Qué hace |
+|---|---|
+| nada | `verify-full` para otra computadora, y `disable` para esta |
+| `?sslmode=verify-full` | Cifrada, y se revisa el certificado |
+| `?sslmode=verify-full&sslrootcert=ca.pem` | Lo mismo, para un servidor cuyo certificado firmó tu proveedor o tu empresa |
+| `?sslmode=require` | Cifrada, y nadie revisa quién contesta. Mejor que nada, y no protege de alguien en el medio |
+| `?sslmode=disable` | Sin cifrar: solo adentro de una red en la que confiás |
+
+Inicia sesión con `scram-sha-256`, `md5` o una contraseña, como lo quiera el servidor. La contraseña viaja tal cual solo si la conexión va cifrada.
+
+## Stored procedures y funciones
+
+`db.call` llama a uno por su nombre, con sus argumentos por nombre, y da sus filas. Una función y un procedure se llaman igual:
+
+```tanda postgres
+needs net("localhost"), env("DATABASE_URL")
+
+struct Account { id: Int, cents: Int }
+
+let db = postgres(env("DATABASE_URL").expect("DATABASE_URL is not set"));
+db.run("drop table if exists accounts cascade;
+  create table accounts (id int primary key, cents bigint not null check (cents >= 0));
+  insert into accounts values (1, 1000), (2, 0);
+
+  create or replace procedure transfer(source int, target int, amount bigint) language sql as $$
+    update accounts set cents = cents - amount where id = source;
+    update accounts set cents = cents + amount where id = target;
+  $$;
+
+  create or replace function richer_than(above bigint) returns table (id int, cents bigint) language sql as $$
+    select id, cents from accounts where cents > above order by id
+  $$");
+
+db.call("transfer", {source: 1, target: 2, amount: 300});
+print(try { db.call("transfer", {source: 1, target: 2, amount: 5000}) });
+db.call::<Account>("richer_than", {above: 100})
+```
+
+```text output
+{"Err":"new row for relation \"accounts\" violates check constraint \"accounts_cents_check\""}
+id	cents
+1	700
+2	300
+```
+
+- `bank.transfer` es el que está en el schema `bank`.
+- Lo que da un argumento `inout` u `out` también vuelve como una fila.
+- El mensaje de un error tiene las palabras de PostgreSQL y no sus detalles, porque ahí puede haber datos de otras personas.
+
+## Las conexiones se comparten
+
+Podés llamar a `postgres` todas las veces que quieras con la misma dirección: da el mismo `Db`. Detrás hay hasta 16 conexiones, que se abren cuando hacen falta y quedan para el siguiente. Por eso un servidor la pide en cada pedido:
+
+```tanda title="api.tanda" check
+needs listen, net("localhost"), env("DATABASE_URL")
+import web;
+
+struct Product { id: Int, name: Str, price: Str }
+
+fn db() -> Db { postgres(env("DATABASE_URL").expect("DATABASE_URL is not set")) }
+
+@get("/products/:id")
+fn product(id: Int) -> Option<Product> {
+  db().one("select id, name, price from products where id = @id", id)
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+- Una sentencia se prepara la primera vez que una conexión la ve. Después viajan solo su número y los valores.
+- Si el servidor cerró una conexión mientras tanto, por ejemplo porque se reinició, se nota y se reemplaza.
+- Una transacción y un cursor tienen una conexión para ellos solos hasta que terminan.
+- Un pooler delante de la base, como PgBouncer, tiene que conservar las sentencias preparadas: versión 1.21 o más nueva, con `max_prepared_statements` mayor que 0. Todavía no probamos Tanda con uno.
+
+## Plan y tests
+
+- **`tanda plan`** solo lee. La primera sentencia que cambiaría algo lo termina, con un error que lo dice.
+- **`tanda test`** puede escribir. Todo pasa en una transacción que se deshace al final, así que cada test encuentra la base como estaba y los demás nunca lo ven. Igual usá una base para tests: los números que dio un `serial` no vuelven atrás, y las filas que cambió un test hacen esperar a otros.
+
+```tanda postgres test
+needs net("localhost"), env("DATABASE_URL")
+
+fn db() -> Db { postgres(env("DATABASE_URL").expect("DATABASE_URL is not set")) }
+
+test "a table for a moment" {
+  db().run("create table only_here (n int); insert into only_here values (1), (2)");
+  assert db().one::<Int>("select count(*) from only_here") == Some(2);
+}
+
+test "and it is gone" {
+  assert db().one::<Bool>("select to_regclass('only_here') is null") == Some(true);
+}
+```
+
+## Qué valor va en qué tipo
+
+| En PostgreSQL | Tipos que lo toman |
+|---|---|
+| `smallint`, `integer`, `bigint` | `Int`, `Float` |
+| `real`, `double precision` | `Float` |
+| `numeric` | `Str` con todos los dígitos, o `Int` si es entero. `Float` no, porque redondearía la plata |
+| `text`, `varchar`, `char`, un enum de la base | `Str`, y un `enum` sin valores por su nombre |
+| `boolean` | `Bool` |
+| `date`, `time`, `timestamp` | `Str`: `2026-01-31`, `07:05:00`, `2026-01-31T07:05:00` |
+| `timestamptz` | `Str` en UTC: `2026-01-31T10:05:00Z` |
+| `uuid` | `Str` |
+| `json`, `jsonb` | Un struct, una lista, un mapa o `Json` |
+| `bytea` | `Bytes` |
+| Arrays, como `text[]` e `int[]` | Una lista |
+| Todo lo demás | `Str`, como lo muestra `psql` |
+
+Un valor que das vos hace el mismo camino al revés. Si nada en el SQL dice qué es un parámetro, PostgreSQL lo toma como texto. En ese caso decí el tipo: `select @n::int as n`.
+
+## Si no se conecta
+
+| El mensaje dice | Qué ayuda |
+|---|---|
+| `the user has not allowed it` | `--allow-net=HOST:5432` |
+| `the connection was refused` | Ahí no escucha nadie: ¿PostgreSQL está corriendo, y el puerto es ese? |
+| `password authentication failed` | El usuario o la contraseña de la dirección |
+| `asks for a password, and its address has none` | `postgres://user:PASSWORD@...` |
+| algo sobre un `certificate` | Dar `sslrootcert` con el archivo de tu proveedor |
