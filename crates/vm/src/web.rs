@@ -17,6 +17,8 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tanda_core::hir::RouteFrom;
+use tanda_core::net::FILE_HEADER;
 use tanda_core::open::Kind;
 use tanda_core::value::{Key, Map, Record};
 use tanda_core::{clock, Value};
@@ -883,7 +885,15 @@ impl Vm<'_> {
                         }
                     }
                     match bind::arguments(route, request, &params, whole) {
-                        Ok(args) => Ok(bind::answer(route, request, &self.invoke_func(stack, base, route.func, &args)?)),
+                        Ok(args) => {
+                            let refused =
+                                args.iter().zip(&route.params).any(|(arg, p)| p.from == RouteFrom::Body && matches!(arg, Value::Err(_)));
+                            let value = self.invoke_func(stack, base, route.func, &args)?;
+                            let Some(path) = file_to_send(&value) else { return Ok(bind::answer(route, request, &value, refused)) };
+                            let bytes = clock::paused(|| self.host.call("read_bytes", &[Value::str(path)], &[]))?;
+                            let Value::Bytes(bytes) = bytes else { return Err(fault("Bytes")) };
+                            Ok(extract_http_response(&value).and_then(|r| with_file(r, request, path, &bytes)))
+                        }
                         Err((status, why)) => Ok(Ok(bind::refusal(status, &why))),
                     }
                 })();
@@ -1086,6 +1096,9 @@ pub(crate) fn extract_http_response(value: &Value) -> Result<Response, String> {
     let mut resp = Response::new(status);
     for (k, v) in headers.iter() {
         if let (Value::Str(name), Value::Str(val)) = (&k.0, v) {
+            if name.eq_ignore_ascii_case(FILE_HEADER) {
+                continue;
+            }
             // One line for each cookie: the name in the map also has the name of the cookie, because a map has each name once.
             let cookie = name.get(..SET_COOKIE.len()).is_some_and(|start| start.eq_ignore_ascii_case(SET_COOKIE));
             resp = resp.with(if cookie { "Set-Cookie" } else { name }, val).map_err(|e| e.to_string())?;
@@ -1093,6 +1106,36 @@ pub(crate) fn extract_http_response(value: &Value) -> Result<Response, String> {
     }
     resp.body = body.as_bytes().to_vec();
     Ok(resp)
+}
+
+/// The file that `http_file` meant
+fn file_to_send(value: &Value) -> Option<&str> {
+    let Value::Record(record) = value else { return None };
+    let Some(Value::Map(headers)) = record.fields.get(2).filter(|_| record.name.as_deref() == Some("HttpResponse")) else { return None };
+    match headers.get(&Key(Value::str(FILE_HEADER))) {
+        Some(Value::Str(text)) => text.strip_prefix(tanda_core::net::file_mark()),
+        _ => None,
+    }
+}
+
+/// Puts the file into the answer, or says that the browser has it already.
+fn with_file(mut response: Response, request: &Request, path: &str, bytes: &[u8]) -> Result<Response, String> {
+    use std::hash::Hasher;
+    #[allow(deprecated)]
+    let mut hash = std::hash::SipHasher::new();
+    hash.write(bytes);
+    let tag = format!("\"{:x}-{:016x}\"", bytes.len(), hash.finish());
+    response = response.with("ETag", &tag).map_err(|e| e.to_string())?;
+    if response.header("content-type").is_none() {
+        response = response.with("Content-Type", tanda_std::web::mime_type(path)).map_err(|e| e.to_string())?;
+    }
+    let known = request.headers.get("if-none-match").is_some_and(|all| all.split(',').any(|t| t.trim().trim_start_matches("W/") == tag));
+    if known && response.status == 200 {
+        response.status = 304;
+    } else {
+        response.body = bytes.to_vec();
+    }
+    Ok(response)
 }
 
 fn clear_slice(regs: &mut [Value]) {

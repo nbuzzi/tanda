@@ -13,6 +13,27 @@ struct Ticket {
 
 struct Note { author: Str, text: Str }
 
+// What the forms send. A field that is missing or is no number is told to the visitor, beside the field.
+struct NewTicket { title: Str, author: Str, website: Option<Str>, hours: Float }
+
 fn is_open(ticket: Ticket) -> Bool {
   match ticket.state { State::Done => false, _ => true }
+}
+
+fn empty_form() -> Form { Form { values: {:}, errors: {:} } }
+
+// The rules that types cannot say. What it gives has the errors, if there are any.
+fn looked_at(new: NewTicket) -> Form {
+  let mut form = form(new);
+  if new.title.trim().is_empty() { form.errors["title"] = "Say what it is about"; }
+  if new.title.len() > 80 { form.errors["title"] = "At most 80 letters"; }
+  if new.author.trim().is_empty() { form.errors["author"] = "Who are you?"; }
+  if new.hours < 0.0 { form.errors["hours"] = "Not less than 0"; }
+  form
+}
+
+test "a form is looked at" {
+  let new = NewTicket { title: " ", author: "Ana", website: None, hours: -1.0 };
+  assert looked_at(new).errors.keys() == ["title", "hours"];
+  assert looked_at(NewTicket { title: "Tea", hours: 2.0, ..new }).errors.is_empty();
 }

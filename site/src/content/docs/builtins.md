@@ -34,6 +34,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-copy"><b>copy</b>(Str, Str)</code> | `write` | Copies one file. A file at the new path is replaced, and folders that are missing are created. A folder cannot be copied at once: go through `files(...)`. |
 | <code id="fn-save"><b>save</b>()</code> | `read` | Writes all changes to files so far, together, for a program that goes on for a long time. When it fails, nothing was written. A later error takes back only what came after it, also inside of `try`, and `tanda undo` takes back one `save()` at a time. In a plan and in a test it writes nothing. Inside of `par_map` it is error R011. |
 | <code id="fn-clock"><b>clock</b>() <i>-&#62;</i> Float</code> | `read` | Seconds on a clock that never goes back, to measure: `let start = clock();`, and later `clock() - start`. One value alone says nothing, because where the clock begins is not fixed. For the date there is `now()`. |
+| <code id="fn-http_file"><b>http_file</b>(Str, Str) <i>-&#62;</i> HttpResponse</code> | `read` | An answer with a file of a folder, for styles, pictures and scripts: `http_file("public", path)`. `path` may come from a visitor: what leads out of the folder, names with a dot in front and files that are not there are 404. The type of the file goes by its ending, and a browser that has it already gets 304. |
 
 ## Databases: Db and Cursor
 
@@ -95,6 +96,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-text"><b>text</b>(Str) <i>-&#62;</i> HtmlNode</code> | A text of a page. `<`, `>`, `&` and quotes are escaped, so it never becomes a tag. |
 | <code id="fn-fragment"><b>fragment</b>([HtmlNode]) <i>-&#62;</i> HtmlNode</code> | Several nodes as one, without an element around them. |
 | <code id="fn-render_html"><b>render_html</b>(HtmlNode) <i>-&#62;</i> Str</code> | The HTML of a node. `render_html(el("b", {:}, [text("1 < 2")]))` gives `<b>1 &lt; 2</b>`. |
+| <code id="fn-form"><b>form</b>(T) <i>-&#62;</i> Form</code> | A `Form` from a struct: each field as text in `values`, and no `errors`. A page shows a [form](/forms/) with it, and rules add what is wrong: `form.errors["seats"] = "From 1 to 8"`. |
 | <code id="fn-http_cors"><b>http_cors</b>(HttpResponse, Str) <i>-&#62;</i> HttpResponse</code> | The same answer, with the headers that let the pages of another site read it: `http_json(200, 1).http_cors("https://shop.example")`. `"*"` is for all sites. It only adds headers to this answer: to let another site send something too, use `web_allow_origin`. |
 | <code id="fn-mime_type"><b>mime_type</b>(Str) <i>-&#62;</i> Str</code> | The `Content-Type` for the name of a file, by its ending. `mime_type("a.css")` gives `text/css; charset=utf-8`, and an ending that it does not know `application/octet-stream`. |
 | <code id="fn-service_run"><b>service_run</b>(Str, fn() <i>-&#62;</i> Bool)</code> | Calls the function again and again until it gives false or somebody stops the program. When Windows started the program as a service with this name, it talks to the service manager; otherwise it runs in the terminal. |
@@ -441,6 +443,7 @@ These are ordinary records with a name.
 | <span id="record-httprequest">`HttpRequest`</span> | `method: Str, path: Str, body: Str, query: {Str: Str}, headers: {Str: Str}, params: {Str: Str}` |
 | <span id="record-httpresponse">`HttpResponse`</span> | `status: Int, body: Str, headers: {Str: Str}` |
 | <span id="record-htmlnode">`HtmlNode`</span> | `node: Json` |
+| <span id="record-form">`Form`</span> | `values: {Str: Str}, errors: {Str: Str}` |
 
 ## Names from other languages
 

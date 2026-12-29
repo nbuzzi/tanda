@@ -362,6 +362,7 @@ La carpeta `out` tiene una página, el programa y el lenguaje como WebAssembly. 
 | Rutas a partir de carpetas | `@page("/orders/:id")` arriba de una función |
 | Estado en el navegador, hooks, signals | Falta en las páginas del servidor. Con `tanda wasm`, un valor por cada parte montada |
 | Hidratación | Falta. Una página tiene su script chico, o una parte que corre sola en el navegador |
+| Errores de un formulario al lado de sus campos | `Result<New, Form>` como parámetro: [Formularios](/es/forms/) |
 | Streaming, `Suspense` | Falta. Una página se manda cuando está lista entera |
 | Navegar sin cargar una página | Falta. Un enlace carga la página siguiente |
 | Un layout para varias páginas | Una función que recibe el contenido: `fn layout(content: HtmlNode) -> HtmlNode` |
@@ -387,6 +388,6 @@ Los programas, las reglas y los resultados sin procesar están en <Repo path="tr
 ## Lo que conviene saber antes de usarlo
 
 - **Sin JavaScript solo funcionan los formularios.** Un botón con `on:click` no hace nada en ese caso. Para lo que tiene que andar siempre, usá un formulario con `on:submit`.
-- **Una acción no sabe quién pregunta.** No hay sesiones. Un formulario de otro sitio que manda al tuyo se rechaza con 403, y todo lo demás que importa necesita un [guard](/es/web-api/#guards) tuyo.
-- **Los textos dentro de `<style>` y `<script>` también se escapan**, y eso los rompe. Dales una dirección propia, como `/style.css` más arriba.
+- **Una acción no sabe sola quién pregunta.** Recibí el pedido como parámetro, y [`session(req)`](/es/security/) te lo dice. Un formulario de otro sitio que manda al tuyo se rechaza con 403, y todo lo demás que importa necesita un [guard](/es/web-api/#guards) tuyo.
+- **Los textos dentro de `<style>` y `<script>` también se escapan**, y eso los rompe. Dales una dirección propia, como `/style.css` más arriba, o una carpeta entera con [`http_file`](/es/forms/#archivos-del-sitio).
 - Ejecuta un handler por vez, como [todo servidor en Tanda](/es/web-api/#lo-que-conviene-saber-antes-de-usarlo).
