@@ -1,10 +1,13 @@
 # Tanda for VS Code
 
-For programs in [Tanda](https://tandalang.dev), files that end in `.tanda`.
+For programs in [Tanda](https://tandalang.dev), files that end in `.tanda`, and their views, `.tanda.html`.
 
 - Mistakes while you type, with their repair as a quick fix.
 - Completion, help under the mouse, signatures, definition, references, renaming, outline.
 - **Run**, **Show plan** and **Run test** above programs and tests, and the command **Tanda: Undo the Last Run**.
+- Views: colors, snippets, a link to each used file, and their mistakes when they are opened and saved. For those it starts `tanda check`, because the
+  language server reads no other files.
+- **Tanda: Run This File Again After Each Change** starts `tanda --watch`.
 - Agents in VS Code can use `tanda mcp`, one server for each open folder.
 
 It needs the program `tanda`: [how to install it](https://tandalang.dev/install/). When it is not in `PATH`, set `tanda.path` in your user settings.
@@ -26,5 +29,5 @@ npm test
 npm run package
 ```
 
-`build.mjs` copies the grammar and the logo from `site/`. They are not kept here, so change them there. `icon.png` was drawn once from the same logo.
+`build.mjs` copies the grammars and the logo from `site/`. They are not kept here, so change them there. `icon.png` was drawn once from the same logo.
 `npm run test:editor` starts a real VS Code: it needs a screen and `TANDA=/path/of/tanda`.
