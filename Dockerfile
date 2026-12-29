@@ -3,7 +3,7 @@
 #   docker build -t tanda https://github.com/nbuzzi/tanda.git
 #   docker run --rm tanda -e '(1..=10).sum()'
 #
-# Only the file `tanda`, for a Linux with glibc 2.36 or newer (Ubuntu 24.04, Debian 12):
+# Only the file `tanda`, for a Linux with glibc 2.35 or newer (Ubuntu 22.04, Debian 12):
 #
 #   docker build --target binary --output . https://github.com/nbuzzi/tanda.git
 

@@ -32,7 +32,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `random_token()` and `random_bytes(n)`, `hmac_sha256(key, text)` for webhooks, `same_secret(a, b)`, and `rate_limit(key, times, seconds)` against many tries.
 - Cookies: `req.http_cookies()` reads them, and `res.http_set_cookie(name, value, seconds)` sets one, safe by default. An answer can set several.
 - Each answer of a server has `X-Content-Type-Options: nosniff`, a referrer policy, and a content policy when it is HTML. What the program sets itself stays. [What Tanda protects and what not](https://tandalang.dev/security/).
-- A `Dockerfile` for the command, 16 MB to download and without root, and guides with all their files for Docker, WSL and a server with Ubuntu: `deploy/`.
+- A `Dockerfile` for the command, 18 MB to download and without root, and guides with all their files for Docker, WSL and a server with Ubuntu: `deploy/`.
 
 ## 0.3.0
 

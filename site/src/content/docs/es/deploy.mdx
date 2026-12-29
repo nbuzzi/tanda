@@ -41,4 +41,4 @@ Las guías usan la rama principal del repositorio, y no la versión 0.3.0 que se
 - **Tanda no cifra.** Adelante va un servidor como Caddy o nginx, o el de la nube, que pone el HTTPS.
 - **Atiende un pedido a la vez.** Las conexiones abiertas son muchas, pero un handler lento hace esperar a los demás.
 - **Lo que tiene que durar va a un archivo, con `save()`.** La memoria del programa se pierde cuando termina.
-- **Es la versión 0.3 y nadie de afuera la auditó.** Los permisos de `tanda` limitan errores. Por eso las guías suman los límites del sistema: un usuario sin privilegios, un contenedor o las opciones de systemd.
+- **Es la versión 0.3 y nadie de afuera la auditó.** Usala para algo que se pueda caer un rato, y no para lo que no puede fallar. Los permisos de `tanda` limitan errores. Por eso las guías suman los límites del sistema: un usuario sin privilegios, un contenedor o las opciones de systemd.

@@ -7,7 +7,7 @@
 ## Decided
 
 - **`Dockerfile` at the root is the image of the command**, so `docker build https://github.com/nbuzzi/tanda.git` works without a clone. It compiles in Debian 12 and runs in `distroless/cc`: `tanda`, the libraries of C and certificates, without a shell, as the user
-  65532. The file needs glibc 2.34, which Ubuntu 22.04, Debian 12 and Amazon Linux 2023 have. `--target binary` gives only the file, so nobody compiles on a small server.
+  65532. The file needs glibc 2.35, which Ubuntu 22.04 and Debian 12 have, and Amazon Linux 2023 does not. `--target binary` gives only the file, so nobody compiles on a small server.
 - **No static file.** With musl it would be smaller still, but `extern` could not load libraries, and two kinds of `tanda` would have to be tested.
 - **The health check is a program in Tanda.** The image has no `curl`, and does not get one for this.
 - **`deploy/` has everything that the guides show**, and a test compares the pages with it. The programs of the pages run in `check-examples`.
