@@ -6,6 +6,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 ## Unreleased
 
 - A run that writes says when somebody else changed, during the run, a file that it had only read: `note: changed by someone else during the run, after it was read: config.json; ...`. It is a line of the output, also in `--json` and in the MCP server, and no error.
+- `--trace`, and `"trace": true` for the MCP tool, say what a run did: the files that it read and wrote, the programs that it started, the hosts that it reached, the variables that it asked for, and how long it took. Names only, never contents, values or more of an address than its host. With `--json` it is a field `trace`.
 
 - Views: files of HTML with values and logic, `use "views/shop.tanda.html";`. `@view shop(items: [Item])` makes a function that gives an `HtmlNode`, with `{values}`, `@if`, `@for`, `@match`, components as `<Card title="...">`, layouts and sections. The checker knows every type in them and says the line in the HTML. Values are
   escaped by their place: text, attributes, addresses, styles and JSON. New code P011. The example is `examples/tickets/`.

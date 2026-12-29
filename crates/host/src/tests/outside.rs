@@ -132,3 +132,22 @@ fn what_a_started_program_changes_is_not_said() {
     p.ok("write", &["out", "x"]);
     assert_eq!(notes(&p), Vec::<String>::new());
 }
+
+#[test]
+fn accesses_are_names_and_only_when_asked_for() {
+    let mut p = Project::new(&[("a", "1"), ("b", "2")]);
+    p.text("a");
+    assert_eq!(p.host.accesses(), Accesses::default());
+    p.again(|o| o.trace = true);
+    p.text("a");
+    p.ok("write", &["new", "x"]);
+    p.ok("write", &["b", "3"]);
+    p.ok("edit", &["b", "3", "4"]);
+    p.ok("env", &["TANDA_NOT_THERE"]);
+    let _ = p.call("get", &["http://127.0.0.1:1/private/path?token=abc"]);
+    let _ = p.call("connect", &["127.0.0.1:2"]);
+    let seen = p.host.accesses();
+    assert_eq!(seen.read.iter().collect::<Vec<_>>(), ["a", "b"]);
+    assert_eq!(seen.env.iter().collect::<Vec<_>>(), ["TANDA_NOT_THERE"]);
+    assert_eq!(seen.reached.iter().collect::<Vec<_>>(), ["127.0.0.1:1", "127.0.0.1:2"]);
+}

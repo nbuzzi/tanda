@@ -37,6 +37,7 @@ In place of `FILE`, `plan`, `check`, `test` and `build` also take `-` for a prog
 | `--allow-window` | open windows on your screen. A game also takes `--seconds 0` |
 | `--allow-sound` | play sound |
 | `--json` | the result as one JSON object, see [Output](/output/#json) |
+| `--trace` | also what the run read, wrote, started, reached and asked for, and how long it took, see [Output](/output/#trace). The command writes it to stderr |
 | `--all` | does not cut long results |
 | `--seconds N` | the time limit, 60 without it. 0 is no limit, see [a program that stays](/cookbook/#a-program-that-stays) |
 | `--steps N` | a limit on steps: calls, turns of loops, and work on big data. Unlike seconds, it is passed at the same place on every computer. Without it there is none |

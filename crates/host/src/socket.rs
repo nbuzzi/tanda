@@ -573,6 +573,7 @@ impl LocalHost {
             )));
         }
         self.piece()?;
+        self.traced(|seen| &mut seen.reached, || target.to_string());
         Ok(target)
     }
 

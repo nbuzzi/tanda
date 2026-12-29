@@ -268,6 +268,10 @@ fn run(script: &Script, set: &Settings, stdin: bool) -> Result<i32, Stop> {
         let (text, error) = output::text(&report, set.plan, how);
         show(&text);
         write(std::io::stderr(), &error);
+        // Beside the result, so that stdout stays what the program gave.
+        if let Some(trace) = &report.trace {
+            write(std::io::stderr(), &output::trace(trace, how));
+        }
         report.end.map(|_| ())
     };
     Ok(end.as_ref().err().map_or(0, exit_code))
