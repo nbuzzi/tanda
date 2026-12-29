@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 281 builtin functions and methods, with their types and what they touch.
+description: All 286 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 281. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 286. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -75,10 +75,10 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-http_html"><b>http_html</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | An answer with a text that is HTML already. What comes from a visitor has to be escaped before: `text` and `render_html` do that. |
 | <code id="fn-http_page"><b>http_page</b>(Str, HtmlNode) <i>-&#62;</i> HttpResponse</code> | A whole page from a title and a tree of `el` and `text`, with a small style and the script that makes `on:click` and `on:submit` work. [Pages from the server](/ssr/) goes through it. |
 | <code id="fn-http_response"><b>http_response</b>(Int, Str, &#123;Str: Str&#125;) <i>-&#62;</i> HttpResponse</code> | An answer with everything by hand. To send somebody elsewhere: `http_response(303, "", {"Location": "/"})`. |
-| <code id="fn-el"><b>el</b>(Str, &#123;Str: Str&#125;, [HtmlNode]) <i>-&#62;</i> HtmlNode</code> | An element of a page: its tag, its attributes and what is in it. Nothing is written yet, `render_html` does that. `"on:click": "/path"` as an attribute sends a click to the function with `@action("/path")`. |
+| <code id="fn-el"><b>el</b>(Str, &#123;Str: Str&#125;, [HtmlNode]) <i>-&#62;</i> HtmlNode</code> | An element of a page: its tag, its attributes and what is in it. Error R001 for a tag that is not a plain name. `"on:click": "/path"` as an attribute sends a click to the function with `@action("/path")`. |
 | <code id="fn-text"><b>text</b>(Str) <i>-&#62;</i> HtmlNode</code> | A text of a page. `<`, `>`, `&` and quotes are escaped, so it never becomes a tag. |
 | <code id="fn-fragment"><b>fragment</b>([HtmlNode]) <i>-&#62;</i> HtmlNode</code> | Several nodes as one, without an element around them. |
-| <code id="fn-render_html"><b>render_html</b>(HtmlNode) <i>-&#62;</i> Str</code> | The HTML of a node. `render_html(el("b", {:}, [text("1 < 2")]))` gives `<b>1 &lt; 2</b>`. Error R001 for a tag that is not a plain name. |
+| <code id="fn-render_html"><b>render_html</b>(HtmlNode) <i>-&#62;</i> Str</code> | The HTML of a node. `render_html(el("b", {:}, [text("1 < 2")]))` gives `<b>1 &lt; 2</b>`. |
 | <code id="fn-http_cors"><b>http_cors</b>(HttpResponse, Str) <i>-&#62;</i> HttpResponse</code> | The same answer, with the headers that let the pages of another site read it: `http_json(200, 1).http_cors("https://shop.example")`. `"*"` is for all sites. |
 | <code id="fn-mime_type"><b>mime_type</b>(Str) <i>-&#62;</i> Str</code> | The `Content-Type` for the name of a file, by its ending. `mime_type("a.css")` gives `text/css; charset=utf-8`, and an ending that it does not know `application/octet-stream`. |
 | <code id="fn-service_run"><b>service_run</b>(Str, fn() <i>-&#62;</i> Bool)</code> | Calls the function again and again until it gives false or somebody stops the program. When Windows started the program as a service with this name, it talks to the service manager; otherwise it runs in the terminal. |
@@ -334,6 +334,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | Form | Touches | What it does |
 |---|---|---|
 | <code id="fn-window"><b>window</b>(Str, Int, Int) <i>-&#62;</i> Window</code> | `window` | Opens a window with a canvas of this size in pixels: `window("Stones", 320, 240)`. The window shows the canvas as big as it can. It needs the option `--allow-window`, and in a test it has no screen. Error R012 if there is no screen. |
+| <code id="fn-gamepad"><b>gamepad</b>(Int) <i>-&#62;</i> Option&#60;Gamepad&#62;</code> | `window` | The gamepad 0 to 3, asked once in each frame: its sticks `left` and `right` from -1.0 to 1.0, to the right and down, its `triggers` from 0.0 to 1.0, and the names of the buttons that are `held` and that were `pressed` now, such as `"a"`, `"start"` and `"left_bumper"`. `"a"` is the lower one of the four, whatever is written on it. None when there is no gamepad. |
 | <code id="fn-image"><b>image</b>(Int, Int, Bytes) <i>-&#62;</i> Image</code> | `read` | A picture from Bytes: 4 for each pixel (red, green, blue, alpha), row by row from the top. Error R004 if the number of bytes does not fit. |
 | <code id="fn-picture"><b>picture</b>(Bytes) <i>-&#62;</i> Image</code> | `read` | A picture from a PNG file: `picture(read_bytes("hero.png"))`. Error R004 if the file is damaged or no PNG, and R009 if it is too big. |
 | <code id="fn-window-show">Window.<b>show</b>() <i>-&#62;</i> Float</code> | `read` | Shows what was drawn, waits for the next of 60 frames a second, and takes in what the user did. It gives the seconds since the last frame, to move things equally fast on every computer: `x += 100.0 * dt`. |
@@ -372,6 +373,10 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-gl_show"><b>gl_show</b>(GlWindow) <i>-&#62;</i> Float</code> | `read` | Renders and swaps the 3D frame, returning seconds since the previous frame. Error R010 after closing or 600 frames past user close. |
 | <code id="fn-gl_key_held"><b>gl_key_held</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | True while the named key (same names as 2D windows) is held down in the 3D window. |
 | <code id="fn-gl_key_pressed"><b>gl_key_pressed</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | Whether a key went down since the last frame, also when it is up again. For jumps and menus; `gl_key_held` is for walking. |
+| <code id="fn-gl_mouse"><b>gl_mouse</b>(GlWindow) <i>-&#62;</i> (Float, Float)</code> | `read` | Where the mouse is in a 3D window, in the places of `gl_text`. It can lie outside. |
+| <code id="fn-gl_look"><b>gl_look</b>(GlWindow, Bool) <i>-&#62;</i> (Float, Float)</code> | `read` | To look around with the mouse, in each frame: `true` holds it in the window, unseen, and gives how far it went since the last one, to the right and down. `false` lets it go. When another window has the keyboard, the mouse is free by itself. |
+| <code id="fn-gl_clicked"><b>gl_clicked</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | Whether a button of the mouse went down since the last frame: `"left"`, `"right"`, `"middle"`. |
+| <code id="fn-gl_dragging"><b>gl_dragging</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | True while a button of the mouse is down in a 3D window. |
 | <code id="fn-gl_close"><b>gl_close</b>(GlWindow)</code> | `read` | Closes the 3D window and releases its OpenGL context. |
 
 ## Sound: Sound, Playing
@@ -398,6 +403,7 @@ These are ordinary records with a name.
 | <span id="record-hit">`Hit`</span> | `path: Str, line: Int, text: Str` |
 | <span id="record-out">`Out`</span> | `code: Int, out: Str, err: Str` |
 | <span id="record-resp">`Resp`</span> | `status: Int, body: Str, headers: {Str: Str}` |
+| <span id="record-gamepad">`Gamepad`</span> | `left: (Float, Float), right: (Float, Float), triggers: (Float, Float), held: [Str], pressed: [Str]` |
 | <span id="record-httprequest">`HttpRequest`</span> | `method: Str, path: Str, body: Str, query: {Str: Str}, headers: {Str: Str}, params: {Str: Str}` |
 | <span id="record-httpresponse">`HttpResponse`</span> | `status: Int, body: Str, headers: {Str: Str}` |
 | <span id="record-htmlnode">`HtmlNode`</span> | `node: Json` |

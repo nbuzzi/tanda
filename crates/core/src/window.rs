@@ -37,7 +37,7 @@ impl Word {
         Some(match builtin {
             "tone" => (0, Word::Wave),
             "window.held" | "window.pressed" | "gl_key_held" | "gl_key_pressed" => (1, Word::Key),
-            "window.clicked" | "window.dragging" => (1, Word::Button),
+            "window.clicked" | "window.dragging" | "gl_clicked" | "gl_dragging" => (1, Word::Button),
             "window.clear" => (1, Word::Color),
             "window.polygon" => (2, Word::Color),
             "window.circle" => (4, Word::Color),

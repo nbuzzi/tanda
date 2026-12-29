@@ -28,6 +28,8 @@ mod gl;
 mod input;
 mod keys;
 mod mesh;
+mod pad;
+mod pointer;
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]
@@ -36,6 +38,9 @@ mod win32;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod win32_gl;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod win32_pad;
 mod window;
 #[cfg(all(unix, not(target_vendor = "apple")))]
 mod x11;
@@ -48,6 +53,7 @@ pub use gl::{GlWindow, Mat4, Vec3, MAX_TRIANGLES};
 pub use input::{Button, Event, Input};
 pub use keys::Key;
 pub use mesh::Mesh;
+pub use pad::{Gamepad, Pads, PADS, PAD_BUTTONS};
 #[cfg(windows)]
 pub use window::on_session_end;
 pub use window::{Options, Remote, Size, Window};

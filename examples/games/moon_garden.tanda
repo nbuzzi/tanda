@@ -1,0 +1,281 @@
+needs window, sound
+
+// Moon garden, a game in 3D that is seen through the eyes of who plays. The mouse looks around, w a s d or the arrows walk, shift runs.
+// A gamepad does the same. Find every crystal between the hedges, and then the gate. Escape lets the mouse go and ends it.
+// tanda --seconds 0 --allow-window --allow-sound examples/games/moon_garden.tanda
+
+const CELL = 2.6;
+const EYE = 1.55;
+const HEDGE = 2.5;
+const BODY = 0.42;
+const NIGHT = (0.07, 0.1, 0.2);
+
+// # is a hedge, * a crystal, S the start and E the gate
+const GARDEN = """
+  #################
+  #S..#.....#....*#
+  #.#.#.###.#.###.#
+  #.#...#*#...#...#
+  #.#####.#####.#.#
+  #...#.........#.#
+  ###.#.##.##.###.#
+  #*..#.#...#...#.#
+  #.###.#.*.#.#.#.#
+  #...#.#...#.#...#
+  #.#.#.##.##.###.#
+  #.#...#.....#*..#
+  #*#.#...###...#E#
+  #################
+  """;
+
+struct Shape { points: [(Float, Float, Float)], colors: [(Float, Float, Float)] }
+struct Walker { x: Float, z: Float, yaw: Float, pitch: Float }
+
+fn grain(x: Int, y: Int) -> Float {
+  let a = (x * 7919 + y * 104729).wrapping_mul(6364136223846793005);
+  let b = a.bit_xor(a.shr(32)).wrapping_mul(6364136223846793005);
+  b.shr(40).bit_and(0xffff).float() / 65536.0
+}
+
+fn limit(x: Float, low: Float, high: Float) -> Float { max(min(x, high), low) }
+
+// What is in a place of the garden. Everything around it is hedge.
+fn sign(garden: [[Str]], i: Int, j: Int) -> Str {
+  if j < 0 || j >= garden.len() || i < 0 || i >= garden[j].len() { "#" } else { garden[j][i] }
+}
+
+fn cell_of(x: Float) -> Int { (x / CELL).floor() }
+fn middle(i: Int) -> Float { (i.float() + 0.5) * CELL }
+
+fn places(garden: [[Str]], what: Str) -> [(Int, Int)] {
+  garden.enumerate().flat_map(|(j, row)| row.enumerate().filter(|(_, s)| s == what).map(|(i, _)| (i, j)))
+}
+
+// Would somebody who stands here be inside of a hedge, or in the closed gate?
+fn blocked(garden: [[Str]], x: Float, z: Float, open: Bool) -> Bool {
+  [(-BODY, -BODY), (BODY, -BODY), (-BODY, BODY), (BODY, BODY)].any(|(dx, dz)| {
+    let s = sign(garden, cell_of(x + dx), cell_of(z + dz));
+    s == "#" || s == "E" && !open
+  })
+}
+
+// First along one side and then along the other, so that a hedge is slid along and does not hold.
+fn walk(garden: [[Str]], w: Walker, side: Float, ahead: Float, way: Float, open: Bool) -> Walker {
+  let long = max((side * side + ahead * ahead).sqrt(), 1.0);
+  let (sin, cos) = (w.yaw.sin(), w.yaw.cos());
+  let dx = (side * cos + ahead * sin) / long * way;
+  let dz = (side * sin - ahead * cos) / long * way;
+  let x = if blocked(garden, w.x + dx, w.z, open) { w.x } else { w.x + dx };
+  let z = if blocked(garden, x, w.z + dz, open) { w.z } else { w.z + dz };
+  Walker { x, z, ..w }
+}
+
+fn look(w: Walker, right: Float, down: Float) -> Walker {
+  Walker { yaw: w.yaw + right, pitch: limit(w.pitch - down, -1.2, 1.2), ..w }
+}
+
+// Leaves do not stand in a line. The same corner always moves by the same, so nothing opens between two sides.
+fn leaf(x: Float, y: Float, z: Float) -> (Float, Float, Float) {
+  let (a, b) = ((x * 20.0).round() * 31 + (y * 20.0).round(), (z * 20.0).round());
+  let far = |n: Int| (grain(a + n * 7001, b) - 0.5) * 0.24;
+  (x + far(1), if y <= 0.0 { y } else { y + far(2) }, z + far(3))
+}
+
+// A side of a hedge from a corner along two ways, in pieces of leaves
+fn side(from: (Float, Float, Float), u: (Float, Float, Float), v: (Float, Float, Float), wide: Int, high: Int) -> Shape {
+  let at = |i: Int, j: Int| {
+    let (s, t) = (i.float() / wide.float(), j.float() / high.float());
+    leaf(from.0 + u.0 * s + v.0 * t, from.1 + u.1 * s + v.1 * t, from.2 + u.2 * s + v.2 * t)
+  };
+  let mut all = Shape { points: [], colors: [] };
+  for j in 0..high {
+    for i in 0..wide {
+      let (a, b, c, d) = (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+      all.points.extend([a, b, c, a, c, d]);
+      let shade = |n: Int| {
+        let g = grain((a.0 * 50.0).round() + n, (a.2 * 50.0 + a.1 * 90.0).round());
+        (0.14 + g * 0.14, 0.36 + g * 0.34, 0.22 + g * 0.12)
+      };
+      let (one, two) = (shade(1), shade(2));
+      all.colors.extend([one, one, one, two, two, two]);
+    }
+  }
+  all
+}
+
+// Only the sides that somebody can see
+fn hedges(garden: [[Str]]) -> Shape {
+  let parts = places(garden, "#").flat_map(|(i, j)| {
+    let (x, z, far_x, far_z) = (i.float() * CELL, j.float() * CELL, (i + 1).float() * CELL, (j + 1).float() * CELL);
+    let up = (0.0, HEDGE, 0.0);
+    let mut sides = [side((x, HEDGE, far_z), (CELL, 0.0, 0.0), (0.0, 0.0, -CELL), 7, 7)];
+    if sign(garden, i, j + 1) != "#" { sides.push(side((x, 0.0, far_z), (CELL, 0.0, 0.0), up, 7, 7)); }
+    if sign(garden, i, j - 1) != "#" { sides.push(side((far_x, 0.0, z), (-CELL, 0.0, 0.0), up, 7, 7)); }
+    if sign(garden, i + 1, j) != "#" { sides.push(side((far_x, 0.0, far_z), (0.0, 0.0, -CELL), up, 7, 7)); }
+    if sign(garden, i - 1, j) != "#" { sides.push(side((x, 0.0, z), (0.0, 0.0, CELL), up, 7, 7)); }
+    sides
+  });
+  Shape { points: parts.flat_map(|s| s.points), colors: parts.flat_map(|s| s.colors) }
+}
+
+// Stones to walk on
+fn ground(garden: [[Str]]) -> Shape {
+  let mut all = Shape { points: [], colors: [] };
+  let half = CELL / 2.0;
+  for j in 0..garden.len() * 2 {
+    for i in 0..garden[0].len() * 2 {
+      let (x, z) = (i.float() * half, j.float() * half);
+      all.points.extend([(x, 0.0, z), (x, 0.0, z + half), (x + half, 0.0, z + half), (x, 0.0, z), (x + half, 0.0, z + half), (x + half, 0.0, z)]);
+      let g = 0.34 + grain(i, j + 500) * 0.14;
+      all.colors.extend((0..6).map(|_| (g, g, g * 1.12)));
+    }
+  }
+  all
+}
+
+// Two pyramids, one on its head. Each side has its own brightness, because it shines by itself and gets no light.
+fn crystal(bright: Float) -> Shape {
+  let ring = (0..5).map(|i| ((i.float() * 1.2566).sin(), (i.float() * 1.2566).cos()));
+  let mut all = Shape { points: [], colors: [] };
+  for i in 0..5 {
+    let ((s1, c1), (s2, c2)) = (ring[i], ring[(i + 1) % 5]);
+    let (a, b) = ((s1 * 0.2, 0.0, c1 * 0.2), (s2 * 0.2, 0.0, c2 * 0.2));
+    all.points.extend([a, b, (0.0, 0.42, 0.0), b, a, (0.0, -0.3, 0.0)]);
+    let g = bright * (0.6 + 0.4 * grain(i, 3));
+    all.colors.extend((0..3).map(|_| (g * 0.55, g, g)));
+    all.colors.extend((0..3).map(|_| (g * 0.35, g * 0.7, g * 0.85)));
+  }
+  all
+}
+
+// It is drawn with gl_triangles, which keeps its colors: fog and night do not reach it.
+fn shine(w: GlWindow, s: Shape, x: Float, y: Float, z: Float, turn: Float) {
+  let (sin, cos) = (turn.sin(), turn.cos());
+  gl_triangles(w, s.points.map(|(px, py, pz)| (x + px * cos + pz * sin, y + py, z + pz * cos - px * sin)), s.colors);
+}
+
+let garden = GARDEN.lines().map(|row| row.chars());
+let (start_i, start_j) = places(garden, "S")[0];
+let (gate_i, gate_j) = places(garden, "E")[0];
+let all_crystals = places(garden, "*");
+
+let w = gl_open("Moon garden", 960, 540);
+let green = hedges(garden);
+let hedge_mesh = gl_mesh(green.points, green.colors);
+let stones = ground(garden);
+let ground_mesh = gl_mesh(stones.points, stones.colors);
+let gem = crystal(1.0);
+let found_sound = tone("sine", 880.0, 0.5);
+let open_sound = tone("sine", 440.0, 1.2);
+let step_sound = tone("noise", 260.0, 0.07);
+gl_light(w, 0.45, 0.8, 0.35, 0.34);
+gl_fog(w, 4.0, 26.0);
+
+let mut me = Walker { x: middle(start_i), z: middle(start_j), yaw: 3.14159, pitch: 0.0 };
+let mut left = all_crystals;
+let mut time = 0.0;
+let mut gone = 0.0;
+let mut done = false;
+let mut dt = 0.0;
+while gl_is_open(w) && !gl_key_pressed(w, "escape") {
+  let held = |a: Str, b: Str| if gl_key_held(w, a) || gl_key_held(w, b) { 1.0 } else { 0.0 };
+  let mut side = held("d", "right") - held("a", "left");
+  let mut ahead = held("w", "up") - held("s", "down");
+  let mut runs = gl_key_held(w, "shift");
+  let (right, down) = gl_look(w, true);
+  me = look(me, right * 0.0025, down * 0.0025);
+  if let Some(pad) = gamepad(0) {
+    side += pad.left.0;
+    ahead -= pad.left.1;
+    runs = runs || pad.held.contains("left_stick") || pad.triggers.1 > 0.3;
+    me = look(me, pad.right.0 * 2.6 * dt, pad.right.1 * 1.8 * dt);
+  }
+
+  let before = me;
+  if !done {
+    me = walk(garden, me, side, ahead, if runs { 5.2 } else { 3.1 } * dt, left.is_empty());
+    if time > 0.0 || me != before { time += dt; }
+  }
+  let way = ((me.x - before.x).pow(2.0) + (me.z - before.z).pow(2.0)).sqrt();
+  if (gone / 1.5).floor() != ((gone + way) / 1.5).floor() { step_sound.play(0.12); }
+  gone += way;
+  let near = |(i, j): (Int, Int)| (middle(i) - me.x).pow(2.0) + (middle(j) - me.z).pow(2.0) < 1.0;
+  if left.any(near) {
+    left = left.filter(|c| !near(c));
+    if left.is_empty() { open_sound.play(0.5); } else { found_sound.play(0.4); }
+  }
+  if !done && cell_of(me.x) == gate_i && cell_of(me.z) == gate_j { done = true; }
+
+  gl_clear(w, NIGHT.0, NIGHT.1, NIGHT.2);
+  let eye = EYE + (gone * 4.2).sin() * 0.035;
+  let flat = me.pitch.cos();
+  gl_camera(w, me.x, eye, me.z, me.x + me.yaw.sin() * flat, eye + me.pitch.sin(), me.z - me.yaw.cos() * flat, 68.0);
+  gl_draw(w, ground_mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+  gl_draw(w, hedge_mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+  // The moon and the stars go with who looks, so nobody comes nearer to them.
+  gl_cube(w, me.x + 190.0, 92.0, me.z + 165.0, 0.6, 0.4, 0.2, 20.0, 1.0, 0.97, 0.85);
+  for i in 0..70 {
+    let turn = grain(i, 1) * 6.2832;
+    let (sin, cos) = (turn.sin(), turn.cos());
+    let up = 60.0 + grain(i, 2) * 300.0;
+    let size = 0.7 + grain(i, 3) * 1.2;
+    gl_cube(w, me.x + sin * 300.0, up, me.z + cos * 300.0, 0.5, 0.5, 0.0, size, 0.8, 0.85, 1.0);
+  }
+  for (i, j) in left { shine(w, gem, middle(i), 1.15 + (time * 2.0 + i.float()).sin() * 0.12, middle(j), time * 1.4 + j.float()); }
+  // Fireflies
+  for i in 0..26 {
+    let (x, z) = (grain(i, 11) * 17.0 * CELL + (time * 0.5 + i.float()).sin(), grain(i, 12) * 14.0 * CELL + (time * 0.4 + i.float() * 2.0).cos());
+    let glow = 0.5 + 0.5 * (time * 3.0 + i.float() * 1.7).sin();
+    gl_cube(w, x, 1.0 + grain(i, 13) * 1.6, z, 0.0, 0.0, 0.0, 0.035, 0.5 + glow * 0.5, 0.5 + glow * 0.45, 0.2);
+  }
+  // The gate is a wall of light bars until the last crystal is found.
+  for bar in 0..6 {
+    let (x, z) = (gate_i.float() * CELL + (bar.float() + 0.5) * CELL / 6.0, gate_j.float() * CELL + 0.2);
+    let high = if left.is_empty() { 1 } else { 12 };
+    for k in 0..high { gl_cube(w, x, 0.1 + k.float() * 0.2, z, 0.0, 0.0, 0.0, 0.14, 0.95, if left.is_empty() { 0.9 } else { 0.45 }, 0.3); }
+  }
+
+  gl_text(w, 24.0, 18.0, 28.0, f"crystals {all_crystals.len() - left.len()} / {all_crystals.len()}", "white");
+  let clock = f"{time:.1} s";
+  gl_text(w, 936.0 - clock.len().float() * 13.0, 18.0, 28.0, clock, "white");
+  let line = if done { f"Out of the garden in {time:.1} s. Escape: end" }
+    else if left.is_empty() { "The gate is open" }
+    else if gone < 2.0 { "Find the crystals: mouse and w a s d, or a gamepad" }
+    else { "" };
+  gl_text(w, 480.0 - line.len().float() * 6.0, 470.0, 24.0, line, "#cfe3ff");
+  dt = min(gl_show(w), 0.05);
+}
+gl_close(w);
+if done { f"out in {time:.1} s" } else { f"{all_crystals.len() - left.len()} of {all_crystals.len()} crystals" }
+
+test "every crystal and the gate can be reached" {
+  let g = GARDEN.lines().map(|row| row.chars());
+  let start = places(g, "S")[0];
+  let mut seen = [(start, true)].to_map();
+  let mut edge = [start];
+  while !edge.is_empty() {
+    let next = edge.flat_map(|(i, j)| [(i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)]);
+    edge = next.filter(|(i, j)| sign(g, i, j) != "#" && !seen.has((i, j))).unique();
+    for c in edge { seen.insert(c, true); }
+  }
+  assert (places(g, "*") + places(g, "E")).all(|c| seen.has(c));
+  assert g.all(|row| row.len() == g[0].len());
+}
+
+test "a hedge stops, and is slid along" {
+  let g = ["####", "#..#", "####"].map(|row| row.chars());
+  let me = Walker { x: CELL * 1.5, z: CELL * 1.5, yaw: 0.0, pitch: 0.0 };
+  let far = (0..60).fold(me, |m, _| walk(g, m, 1.0, 1.0, 0.1, false));
+  assert !blocked(g, far.x, far.z, false);
+  assert far.x > CELL * 2.5 && far.z > CELL && far.z < me.z;
+}
+
+test "the gate is closed until it is open" {
+  let g = ["###", "#E#", "###"].map(|row| row.chars());
+  assert blocked(g, CELL * 1.5, CELL * 1.5, false) && !blocked(g, CELL * 1.5, CELL * 1.5, true);
+}
+
+test "nobody looks over their own head" {
+  let me = Walker { x: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0 };
+  assert look(me, 0.5, -9.0) == Walker { yaw: 0.5, pitch: 1.2, ..me };
+}

@@ -62,10 +62,7 @@ fn content(value: &Value) -> Result<Value, Error> {
         Value::Int(_) | Value::Float(_) => Ok(Value::str(text(value))),
         Value::None => Ok(Value::str("")),
         Value::Some(inner) => content(inner),
-        Value::Record(_) => match crate::ssr::plain_node(value) {
-            Some(html) => Ok(html),
-            None => crate::ssr::render_node(value).map(Value::str),
-        },
+        Value::Record(_) => crate::ssr::html(value).map(Value::str),
         Value::List(items) => {
             let mut out = String::new();
             for item in items.iter() {

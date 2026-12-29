@@ -421,8 +421,21 @@ canvas from its left upper corner, also those of the mouse. What lies outside is
 - `gl_show(w) -> Float` renders and swaps buffers, returning seconds since the previous frame.
 - `gl_key_held(w, name) -> Bool` checks whether a key (same names as 2D windows) is held down.
 - `gl_key_pressed(w, name) -> Bool` says whether it went down since the last frame, also when it is up again.
+- `gl_mouse(w) -> (Float, Float)` is where the mouse is, in the places of `gl_text`; it can lie outside. `gl_clicked(w, button)` says whether a button of the mouse went down since the last frame, also when it is up again, and `gl_dragging(w, button)` whether it is down.
+- `gl_look(w, on) -> (Float, Float)` with `true` holds the mouse inside of the window, where nobody sees it, and gives how far it went between the last two frames, in pixels of the screen, to the right and down. With `false` it lets the mouse go and gives `(0.0, 0.0)`. While another window has the keyboard, the mouse is free, and it is held again when this one has it. Closing the window lets it go.
 - `gl_close(w)` closes the window and releases its OpenGL context.
 - On Windows, OpenGL loads `opengl32.dll` dynamically from System32. On other platforms, `gl_open` returns R012. In `tanda test`, `gl_open` creates a headless window without touching a GPU or screen.
+
+### Gamepads
+
+`gamepad(n) -> Option<Gamepad>`, with n from 0 to 3, is what a gamepad says now: `Gamepad {left, right, triggers, held, pressed}`. It is None when there is none, and another n is R001.
+
+- `left` and `right` are the sticks, each (Float, Float) from -1.0 to 1.0, to the right and **down**, as places on a canvas. The middle, where a stick rests, gives 0.0. `triggers` is (Float, Float) from 0.0 to 1.0.
+- `held` are the names of the buttons that are down, and `pressed` of those that went down since this gamepad was asked the last time, so a program asks once in each frame. The names: `"a"`, `"b"`, `"x"`, `"y"`, `"up"`, `"down"`, `"left"`, `"right"`, `"left_bumper"`, `"right_bumper"`, `"left_trigger"`, `"right_trigger"`, `"left_stick"`, `"right_stick"`, `"back"`, `"start"`.
+  They go by the place: `"a"` is the lower one of the four, whatever is written on it. A trigger counts as a button from the half on.
+- A gamepad keeps its number while it is there. A new one is found within a second.
+- It needs `needs window` and `--allow-window`, for 2D and 3D alike, and no window has to be open. With `--plan` it is R011, and so inside of `par_map`. In a `test` there is none.
+- On Windows it is XInput, and on Linux the devices `/dev/input/js*`. Everywhere else there is none.
 
 ### Sound
 

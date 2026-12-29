@@ -295,6 +295,30 @@ fn waiting_with_a_time_of_its_own_is_no_error() {
 }
 
 #[test]
+fn many_are_waited_for_together() {
+    let p = Project::new(&[]);
+    let l = ok(&p, "listen", &[s("0")]);
+    let (a, b) = pair(&p);
+    let all = [l.clone(), a.clone(), n(1)];
+    let time = |open: &[Value], longest: u64| {
+        let start = Instant::now();
+        p.host.wait_any(open, Duration::from_millis(longest));
+        start.elapsed()
+    };
+    assert!(time(&all, 60) >= Duration::from_millis(50), "nothing comes");
+    ok(&p, "tcp.write", &[b, s("x")]);
+    assert!(time(&all, 20_000) < Duration::from_secs(10), "something to read");
+    assert_eq!(data(ok(&p, "tcp.read", &[a.clone(), n(9)])), b"x");
+    let other = TcpStream::connect(("127.0.0.1", port_of(&p, &l) as u16)).unwrap();
+    assert!(time(&all, 20_000) < Duration::from_secs(10), "somebody who connects");
+    ok(&p, "listener.accept", one(&l));
+    drop(other);
+    ok(&p, "open.close", &[a]);
+    ok(&p, "open.close", &[l]);
+    assert!(time(&all, 20_000) < Duration::from_secs(10), "nothing is open any more");
+}
+
+#[test]
 fn closing_ends_every_wait() {
     let p = Project::new(&[]);
     let (a, b) = pair(&p);

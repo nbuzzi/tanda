@@ -16,7 +16,7 @@ SSR is short for server-side rendering: the server sends HTML that can be read a
 
 The browser asks for `/`. `web_serve` looks for the function with `@page("/")` and calls it. The routes were checked before the server began, as for [a web API](/web-api/).
 
-### 2. Components build a tree
+### 2. Components make nodes
 
 A component is a function that gives an `HtmlNode`. It calls others: a list of rows is `tasks.map(task_row)`, and a condition is `if`. Whoever would rather write HTML can do that in [views](/views/), which give an `HtmlNode` too.
 
@@ -46,48 +46,16 @@ render_html(task_row({id: 1, title: "Buy <fresh> bread", done: false}))
 
 `@component` changes nothing when the program runs. It makes the checker insist that the function gives an `HtmlNode`.
 
-What comes back is not HTML yet. It is a tree, and a program can look at it:
+### 3. The nodes become the page
 
-```tanda title="tree.tanda"
-let note = el("p", {"class": "note"}, [
-  text("Hi & bye"),
-  el("br", {:}, []),
-]);
-note.node.to_json_pretty()
-```
-
-```text output
-{
-  "t": "el",
-  "tag": "p",
-  "attrs": {
-    "class": "note"
-  },
-  "children": [
-    {
-      "t": "text",
-      "v": "Hi &amp; bye",
-      "escaped": true
-    },
-    {
-      "t": "el",
-      "tag": "br",
-      "attrs": {},
-      "children": []
-    }
-  ]
-}
-```
-
-### 3. The tree becomes text
-
-`render_html` goes through the tree once, from the outside to the inside, and writes. On the way it takes care that nothing from a visitor becomes part of the page:
+Each node holds its HTML from the moment it is made, so a page grows from the inside out: first the texts, then the elements around them. On the way nothing from a visitor becomes part of the page:
 
 - `<`, `>`, `&` and quotes are escaped, in texts and in attributes. Above, `<fresh>` stayed a text.
 - A tag whose name is not a plain name stops with R001.
 - `br`, `img`, `input` and the others that have no end get none.
+- For HTML that your program has already, and only for that, there is `HtmlNode { node: "<b>...</b>" }`. It goes in as it is, so never put into it what a visitor wrote.
 
-`http_page(title, tree)` does this and puts the rest of a document around it: `<head>`, a small style for light and dark, and a script of some 60 lines. A function with `@page` that gives an `HtmlNode` gets the same, with the title of `@page("/", "Tasks")`.
+`render_html(node)` gives the text of a node. `http_page(title, node)` puts the rest of a document around it: `<head>`, a small style for light and dark, and a script of some 60 lines. A function with `@page` that gives an `HtmlNode` gets the same, with the title of `@page("/", "Tasks")`.
 
 ### 4. The browser shows it
 
@@ -307,7 +275,7 @@ test "an empty list says so" {
 
 ## A document of your own
 
-The page of `@page` has a `<head>` that is the same for all. For your own style or language, give the whole document: when a tree begins with `html`, nothing is put around it.
+The page of `@page` has a `<head>` that is the same for all. For your own style or language, give the whole document: when a page begins with `html`, nothing is put around it.
 
 ```tanda title="own.tanda" listens
 needs listen
