@@ -28,7 +28,15 @@ fn alone(name: &str, args: &[Value]) -> Result<Value, Error> {
     let write = writer(name).ok_or_else(|| bad(format!("{name} writes nothing")))?;
     let mut out = String::new();
     write(args, &mut out)?;
-    Ok(Value::str(out))
+    // Nothing in the text had to change: the two share it.
+    let given = args.last().map(|value| match value {
+        Value::Some(inner) => &**inner,
+        value => value,
+    });
+    Ok(match given {
+        Some(Value::Str(text)) if **text == *out => Value::Str(text.clone()),
+        _ => Value::str(out),
+    })
 }
 
 pub const TABLE: Table = &[
@@ -219,6 +227,19 @@ mod tests {
         match run(args, &[]).unwrap() {
             Value::Str(text) => text.to_string(),
             other => panic!("{other:?}"),
+        }
+    }
+
+    /// Native code calls these builtins for their value. A long text that needs no escaping is not there twice then.
+    #[test]
+    fn text_that_needs_no_change_is_shared() {
+        let given = Value::str("plain ".repeat(100));
+        for name in ["html.value", "html.part", "html.css"] {
+            for value in [given.clone(), Value::some(given.clone())] {
+                let Some(Lib::Pure(run)) = TABLE.iter().find(|(n, _)| *n == name).map(|(_, lib)| *lib) else { panic!("{name}") };
+                let (Ok(Value::Str(out)), Value::Str(text)) = (run(&[value], &[]), &given) else { panic!("{name}") };
+                assert!(std::sync::Arc::ptr_eq(&out, text), "{name}");
+            }
         }
     }
 
