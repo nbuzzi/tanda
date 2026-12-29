@@ -6,6 +6,7 @@ import { Image } from "astro:assets";
 import Game from "../../../components/Game.astro";
 import cube from "../../../assets/games/cube.png";
 import road from "../../../assets/games/snow-road.png";
+import garden from "../../../assets/games/moon-garden.png";
 import flight from "../../../assets/games/island-flight.png";
 
 Al terminar esta página podés poner formas en un espacio, mirarlas con una cámara y darles luz. Ya conocés el bucle de un juego: si no, leé antes [Juegos en 2D](/es/games-2d/).
@@ -130,6 +131,46 @@ tanda --seconds 0 --allow-window --allow-sound examples/games/island_flight.tand
 
 <Game name="island_flight" lang="es" />
 
+## Mouse y gamepad
+
+<figure class="shot">
+  <Image src={garden} alt="Un camino de piedras grises entre setos verde oscuro, de noche. Al fondo flota un cristal celeste, bajo estrellas chicas." />
+  <figcaption>Moon garden: encontrá los cristales entre los setos, y después la salida. El programa corriendo, en Linux con una placa de video por software.</figcaption>
+</figure>
+
+Esta parte es más nueva que la descarga 0.3.0. Para mirar alrededor, el mouse no puede frenarse en el borde de la pantalla. `gl_look(w, true)` lo retiene en la ventana, sin que se vea, y da cuánto se movió desde el último cuadro:
+
+```tanda fragment
+let (right, down) = gl_look(w, true);
+yaw += right * 0.0025;
+pitch = limit(pitch - down * 0.0025, -1.2, 1.2);
+gl_camera(w, x, eye, z, x + yaw.sin() * pitch.cos(), eye + pitch.sin(), z - yaw.cos() * pitch.cos(), 68.0);
+```
+
+- **`yaw` y `pitch`** son hacia dónde se mira, al costado y para arriba. `limit` evita que alguien mire por encima de su propia cabeza.
+- **`gl_look(w, false)`** devuelve el mouse, para un menú. Ahí `gl_mouse(w)` dice dónde está, y `gl_clicked(w, "left")` si se hizo clic. Cuando quien juega pasa a otra ventana, el mouse queda libre solo.
+
+Un gamepad se consulta una vez por cuadro, en 2D igual que en 3D. Cuando no hay, es `None`, y las teclas siguen andando:
+
+```tanda fragment
+if let Some(pad) = gamepad(0) {
+  side += pad.left.0;
+  ahead -= pad.left.1;
+  yaw += pad.right.0 * 2.6 * dt;
+  if pad.pressed.contains("a") { jump(); }
+}
+```
+
+**Multiplicá una palanca por `dt`, y el mouse no.** Una palanca dice qué tan rápido, y el mouse dice cuánto.
+
+```sh
+tanda --seconds 0 --allow-window --allow-sound examples/games/moon_garden.tanda
+```
+
+Qué vale la pena mirar: `walk` avanza primero en un sentido y después en el otro, así uno se desliza a lo largo de un seto. `leaf` mueve cada punta al azar, y siempre lo mismo, así no se abre nada entre dos lados. Uno de sus tests busca un camino a cada cristal.
+
+<Game name="moon_garden" lang="es" />
+
 ## Llamar a OpenGL por tu cuenta
 
 Una ventana de `gl_open` tiene lo de arriba y nada más: ni texturas ni shaders. Quien los necesite puede llamar a la biblioteca del sistema con `extern`, como en C. Este programa declara una parte, y `tanda check` revisa los tipos:
@@ -157,4 +198,4 @@ Es más trabajo de lo que parece. El contexto lo armás vos, en una hija de una 
 
 ## Lo que el 3D no tiene
 
-Ni texturas, ni transparencia, ni sombras, ni bordes suaves, ni modelos desde archivos, ni mouse. [Tanda y Godot](/es/godot/) dice qué viene primero.
+Ni texturas, ni transparencia, ni sombras, ni bordes suaves, ni modelos desde archivos. [Tanda y Godot](/es/godot/) dice qué viene primero.

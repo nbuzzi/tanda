@@ -195,7 +195,7 @@ fn names(set: &Settings) -> String {
 }
 
 fn is_of_windows(builtin: &Builtin) -> bool {
-    matches!(builtin.name, "window" | "image" | "picture" | "image.size")
+    matches!(builtin.name, "window" | "gamepad" | "image" | "picture" | "image.size")
         || builtin.name.starts_with("window.")
         || builtin.name.starts_with("gl_")
 }
@@ -255,7 +255,7 @@ mod tests {
         }
         // Who cannot open a window does not pay for it.
         assert!(!text.contains("Window") && !text.contains("window") && !text.contains(" image"), "{text}");
-        assert!(with_windows.contains("Window: show is_open held") && with_windows.contains(" window image "), "{with_windows}");
+        assert!(with_windows.contains("Window: show is_open held") && with_windows.contains(" window gamepad image "), "{with_windows}");
         assert!(with_windows.contains("no env; window: while w.is_open()"), "{with_windows}");
         // The same for sound, each without the other.
         let with_sound = about(&Settings { sound: true, ..Settings::default() });

@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 281 builtin functions and methods, with their types and what they touch.
+description: All 286 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 281. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 286. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -334,6 +334,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | Form | Touches | What it does |
 |---|---|---|
 | <code id="fn-window"><b>window</b>(Str, Int, Int) <i>-&#62;</i> Window</code> | `window` | Opens a window with a canvas of this size in pixels: `window("Stones", 320, 240)`. The window shows the canvas as big as it can. It needs the option `--allow-window`, and in a test it has no screen. Error R012 if there is no screen. |
+| <code id="fn-gamepad"><b>gamepad</b>(Int) <i>-&#62;</i> Option&#60;Gamepad&#62;</code> | `window` | The gamepad 0 to 3, asked once in each frame: its sticks `left` and `right` from -1.0 to 1.0, to the right and down, its `triggers` from 0.0 to 1.0, and the names of the buttons that are `held` and that were `pressed` now, such as `"a"`, `"start"` and `"left_bumper"`. `"a"` is the lower one of the four, whatever is written on it. None when there is no gamepad. |
 | <code id="fn-image"><b>image</b>(Int, Int, Bytes) <i>-&#62;</i> Image</code> | `read` | A picture from Bytes: 4 for each pixel (red, green, blue, alpha), row by row from the top. Error R004 if the number of bytes does not fit. |
 | <code id="fn-picture"><b>picture</b>(Bytes) <i>-&#62;</i> Image</code> | `read` | A picture from a PNG file: `picture(read_bytes("hero.png"))`. Error R004 if the file is damaged or no PNG, and R009 if it is too big. |
 | <code id="fn-window-show">Window.<b>show</b>() <i>-&#62;</i> Float</code> | `read` | Shows what was drawn, waits for the next of 60 frames a second, and takes in what the user did. It gives the seconds since the last frame, to move things equally fast on every computer: `x += 100.0 * dt`. |
@@ -372,6 +373,10 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-gl_show"><b>gl_show</b>(GlWindow) <i>-&#62;</i> Float</code> | `read` | Renders and swaps the 3D frame, returning seconds since the previous frame. Error R010 after closing or 600 frames past user close. |
 | <code id="fn-gl_key_held"><b>gl_key_held</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | True while the named key (same names as 2D windows) is held down in the 3D window. |
 | <code id="fn-gl_key_pressed"><b>gl_key_pressed</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | Whether a key went down since the last frame, also when it is up again. For jumps and menus; `gl_key_held` is for walking. |
+| <code id="fn-gl_mouse"><b>gl_mouse</b>(GlWindow) <i>-&#62;</i> (Float, Float)</code> | `read` | Where the mouse is in a 3D window, in the places of `gl_text`. It can lie outside. |
+| <code id="fn-gl_look"><b>gl_look</b>(GlWindow, Bool) <i>-&#62;</i> (Float, Float)</code> | `read` | To look around with the mouse, in each frame: `true` holds it in the window, unseen, and gives how far it went since the last one, to the right and down. `false` lets it go. When another window has the keyboard, the mouse is free by itself. |
+| <code id="fn-gl_clicked"><b>gl_clicked</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | Whether a button of the mouse went down since the last frame: `"left"`, `"right"`, `"middle"`. |
+| <code id="fn-gl_dragging"><b>gl_dragging</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | True while a button of the mouse is down in a 3D window. |
 | <code id="fn-gl_close"><b>gl_close</b>(GlWindow)</code> | `read` | Closes the 3D window and releases its OpenGL context. |
 
 ## Sound: Sound, Playing
@@ -398,6 +403,7 @@ These are ordinary records with a name.
 | <span id="record-hit">`Hit`</span> | `path: Str, line: Int, text: Str` |
 | <span id="record-out">`Out`</span> | `code: Int, out: Str, err: Str` |
 | <span id="record-resp">`Resp`</span> | `status: Int, body: Str, headers: {Str: Str}` |
+| <span id="record-gamepad">`Gamepad`</span> | `left: (Float, Float), right: (Float, Float), triggers: (Float, Float), held: [Str], pressed: [Str]` |
 | <span id="record-httprequest">`HttpRequest`</span> | `method: Str, path: Str, body: Str, query: {Str: Str}, headers: {Str: Str}, params: {Str: Str}` |
 | <span id="record-httpresponse">`HttpResponse`</span> | `status: Int, body: Str, headers: {Str: Str}` |
 | <span id="record-htmlnode">`HtmlNode`</span> | `node: Json` |
