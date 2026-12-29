@@ -51,6 +51,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Faster: a text that grows piece by piece, as every view does, is no longer made anew for each short piece. On Windows the command has an allocator of its own, because the one of the system made programs that build many values take about twice as long; a program starts a few milliseconds later there.
 - Faster: a view writes each value straight at the end of its page, without making a text for it first, and `render_html` gives the HTML of a node without copying it. Text with little to escape is escaped and written as JSON sixteen bytes at a time. The steps a program counts are the same as before, and so is what it gives, apart from the repair below.
 - Fixed in views: an address or a style that is refused was written as it stands when it was exactly as long as what replaces it, such as `javascript:alert(123)` in `href="{url}..."` or `</style` in a `<style>`.
+- `tanda --native` starts programs with loops sooner: it looks at each function in fewer rounds. A function with many loops one after the other, such as more than about 18 that count up to a number, got no checks removed at all before.
 
 ## 0.3.0
 
