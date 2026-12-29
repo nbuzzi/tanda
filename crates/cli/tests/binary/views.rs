@@ -409,3 +409,19 @@ fn a_program_is_started_again_when_it_is_saved() {
     let wrong = tanda(dir.path(), &["--watch", "-e", "1"]);
     assert_eq!((wrong.code, wrong.err.trim()), (2, "tanda: --watch goes with running a FILE, and not with --plan or --json"));
 }
+
+/// The machine writes each value straight at the end of the page. What that costs in steps is what it costs to make the text of the value
+/// and then add it, as SPEC.md counts it: the same on every computer, and in every version.
+#[test]
+fn a_value_counts_the_same_however_it_is_written() {
+    let dir = project();
+    put(dir.path(), "v.tanda.html", "@view page(s: Str, xs: [Str])\n<b title={s}>{s}@for x in xs {{x}}</b>\n");
+    let run = |steps: &str| {
+        let program = "use \"v.tanda.html\";\nlet s = \"<\".repeat(3000);\nprint(render_html(page(s, [s, s])).len())";
+        tanda(dir.path(), &["--steps", steps, "-e", program])
+    };
+    let enough = run("239");
+    assert_eq!((enough.err.as_str(), enough.out.trim_end()), ("", "48016"));
+    let short = run("238");
+    assert!(short.err.contains("R009") && short.out.is_empty(), "{}{}", short.err, short.out);
+}
