@@ -6,7 +6,7 @@ An agent that searches, reads, edits and tests through tools makes many calls, a
 The program is checked before anything runs, files change all together or not at all, and it touches only what it declares and you allow.
 
 **Status: 0.3, early.** It works on the examples and tests of this repository, and no long use has tested it yet. Syntax, names and output can change until 1.0. Whether
-it saves tokens is [measured by a benchmark](bench/agents/README.md) that has no results yet, so nothing is claimed here.
+it saves tokens was [measured by a benchmark](bench/agents/README.md), and the answer so far is no: an agent that is not told to use it rarely does.
 
 ## A program
 

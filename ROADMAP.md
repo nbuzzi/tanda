@@ -24,7 +24,7 @@ Pages from the server are measured beside React, Vue, Angular and others in [ben
 
 ## Near
 
-- **Know if it is worth it.** The benchmark with agents was never run to its end. Done when `bench/agents` has a result with a verdict, also when it is a no, and the website shows it.
+- **Get agents to use it.** The benchmark with agents says no: they rarely use the language when nothing tells them to. Done when `bench/agents` measures whether it saves tokens when it is the only tool, and what makes an agent choose it.
 - **Large files.** A file is read whole, and over 100 MB it is refused, without an option. Measurements and logs are often larger. Done when the limit can be set, and a program can go through the lines of a file that does not fit in memory.
 
 ## Next
