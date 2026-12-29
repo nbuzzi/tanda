@@ -189,6 +189,27 @@ use "lib/size.tanda";
 The path begins at the file that has the `use`. The other reasons are in the message: the path is absolute, has `\\` or leads out of the project, also through a link; the file is a folder, larger than 100 MB or not UTF-8; files use each other in a
 circle; or the program itself lies outside of the project, which `--root` changes. Put what two files of a circle share into a third one.
 
+### P011
+
+The markup of a [view](/views/) is wrong, or a value stands where it would be code.
+
+```html title="views/open.tanda.html"
+@view open(name: Str)
+<div><p>Hello {name}</div>
+```
+
+```tanda error=P011
+use "views/open.tanda.html";
+1
+```
+
+```text output
+views/open.tanda.html: P011 2:21 expected </p>, found </div>: the <p> is from line 2
+<div><p>Hello {name}</div>
+```
+
+Close each tag inside of the element or block where it was opened. A value for a script goes into `<script type="application/json">` or a `data-` attribute, and not into `onclick`.
+
 ## Checker
 
 ### C010

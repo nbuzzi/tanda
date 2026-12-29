@@ -1,4 +1,5 @@
 //! `use "lib/vec.tanda";`: finds the files of a program, each of them once, and makes one tree of all.
+use crate::html::{self, Signatures};
 use crate::lexer::{lex, Lexed, Maybe, Tok, Token};
 use crate::parser::{declared, Parser};
 use crate::{line_start, sorted};
@@ -17,20 +18,26 @@ pub fn load(sources: &mut Sources, files: &mut dyn Files) -> Result<Program, Vec
         return parse(sources.text(), 0, first, &HashSet::new());
     }
     let names = declared(&first.tokens).map(String::from).collect();
+    let mut funcs = Signatures::new();
+    html::signatures(&first, &mut funcs);
     drop(first);
     match files.main() {
         Ok(name) => sources.restart(name),
         Err(why) => return Err(vec![Diag::new("P010", uses[0].1, format!("this program cannot use files: {why}"))]),
     }
-    let mut loader = Loader { known: HashMap::from([(sources.name(0).to_string(), 0)]), sources, files, names, errors: vec![] };
+    let mut loader = Loader { known: HashMap::from([(sources.name(0).to_string(), 0)]), sources, files, names, funcs, errors: vec![] };
     loader.all(uses);
-    let Loader { names, mut errors, .. } = loader;
+    let Loader { names, funcs, mut errors, .. } = loader;
 
     let mut whole = Program::default();
     for file in 0..sources.count() {
         let range = sources.range(file);
         let src = &sources.text()[..range.end];
-        match parse(src, range.start, lex(src, range.start), &names) {
+        let read = match html::is_view(sources.name(file)) {
+            true => html::parse(sources.text(), src, range.start, &names, &funcs),
+            false => parse(src, range.start, lex(src, range.start), &names),
+        };
+        match read {
             Err(found) => errors.extend(found),
             Ok(program) if file == 0 => whole = program,
             Ok(program) => {
@@ -149,6 +156,8 @@ struct Loader<'l, 's, 'f> {
     /// By the name that `files` gave them
     known: HashMap<String, usize>,
     names: HashSet<String>,
+    /// The parameters of all functions, for the tags of views
+    funcs: Signatures,
     errors: Vec<Diag>,
 }
 
@@ -244,7 +253,13 @@ impl Loader<'_, '_, '_> {
         }
         let file = self.sources.count() - 1;
         self.known.insert(found.name, file);
+        if html::is_view(self.sources.name(file)) {
+            let (uses, views) = html::outline(self.sources.text(), self.sources.range(file).start, &mut self.funcs);
+            self.names.extend(views);
+            return Some((file, Some(uses)));
+        }
         let lexed = lex(self.sources.text(), self.sources.range(file).start);
+        html::signatures(&lexed, &mut self.funcs);
         self.names.extend(declared(&lexed.tokens).map(String::from));
         Some((file, Some(uses(&lexed))))
     }

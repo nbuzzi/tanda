@@ -19,7 +19,7 @@ The browser asks for `/`. `web_serve` looks for the function with `@page("/")` a
 
 ### 2. Components make nodes
 
-A component is a function that gives an `HtmlNode`. It calls others, and there is no template language: a list of rows is `tasks.map(task_row)`, and a condition is `if`.
+A component is a function that gives an `HtmlNode`. It calls others: a list of rows is `tasks.map(task_row)`, and a condition is `if`. Whoever would rather write HTML can do that in [views](/views/), which give an `HtmlNode` too.
 
 - `el(tag, attributes, children)` makes an element,
 - `text(value)` makes a text,
@@ -352,7 +352,7 @@ The folder `out` has a page, the program and the language as WebAssembly. A clic
 
 | With Next.js, Nuxt or Angular | In Tanda today |
 |---|---|
-| JSX or templates | `el("p", {:}, [text("Hi")])`. Longer, and checked like the rest of the program |
+| JSX or templates | [Views](/views/), files of HTML with values and logic, or `el("p", {:}, [text("Hi")])`. Both are checked like the rest of the program |
 | Props | Parameters with types |
 | Server components, server actions | `@component`, `@action` |
 | Routes from folders | `@page("/orders/:id")` over a function |

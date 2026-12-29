@@ -91,7 +91,7 @@ document.addEventListener('submit',function(e){
 });
 })();"#;
 
-fn html_node_record(node: Value) -> Value {
+pub(crate) fn html_node_record(node: Value) -> Value {
     type Shape = (Arc<str>, Arc<[Arc<str>]>);
     static NAMES: OnceLock<Shape> = OnceLock::new();
     let (label, names) = NAMES
@@ -111,7 +111,7 @@ pub fn is_html_node(value: &Value) -> bool {
     matches!(value, Value::Record(rec) if rec.name.as_deref() == Some("HtmlNode") && rec.fields.len() == 1)
 }
 
-fn html(value: &Value) -> Result<&str, Error> {
+pub(crate) fn html(value: &Value) -> Result<&str, Error> {
     match value {
         Value::Record(rec) if rec.name.as_deref() == Some("HtmlNode") => match rec.fields.as_slice() {
             [Value::Str(html)] => Ok(html),
@@ -242,9 +242,16 @@ fn plain_form(attrs: &Map, out: &mut String) {
     }
 }
 
-/// Is this the whole document, `el("html", ...)`?
+/// Is this the whole document, `el("html", ...)` or a view that begins with it?
 fn is_document(html: &str) -> bool {
+    if has_doctype(html) {
+        return true;
+    }
     html.get(..5).is_some_and(|tag| tag.eq_ignore_ascii_case("<html")) && matches!(html.as_bytes().get(5), Some(b' ' | b'>'))
+}
+
+fn has_doctype(html: &str) -> bool {
+    html.get(..9).is_some_and(|start| start.eq_ignore_ascii_case("<!doctype"))
 }
 
 /// Renders a complete HTML5 document string with minimal dark/light CSS and progressive enhancement JS.
@@ -253,7 +260,8 @@ pub fn render_page_html(title: &str, body: &Value) -> Result<String, Error> {
     if is_document(rendered) {
         // The program decides about all of it. Only the script for actions is added, at the end of the body.
         let at = rendered.rfind("</body>").or_else(|| rendered.rfind("</html>")).unwrap_or(rendered.len());
-        let out = ["<!DOCTYPE html>", &rendered[..at], "<script>", PROGRESSIVE_JS, "</script>", &rendered[at..]].concat();
+        let doctype = if has_doctype(rendered) { "" } else { "<!DOCTYPE html>" };
+        let out = [doctype, &rendered[..at], "<script>", PROGRESSIVE_JS, "</script>", &rendered[at..]].concat();
         room(out.len())?;
         return Ok(out);
     }

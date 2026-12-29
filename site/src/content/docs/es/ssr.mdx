@@ -19,7 +19,7 @@ El navegador pide `/`. `web_serve` busca la función con `@page("/")` y la llama
 
 ### 2. Los componentes hacen nodos
 
-Un componente es una función que da un `HtmlNode`. Llama a otros, y no hay un lenguaje de plantillas: una lista de filas es `tasks.map(task_row)`, y una condición es `if`.
+Un componente es una función que da un `HtmlNode`. Llama a otros: una lista de filas es `tasks.map(task_row)`, y una condición es `if`. Si preferís escribir HTML, lo podés hacer en [vistas](/es/views/), que también dan un `HtmlNode`.
 
 - `el(tag, attributes, children)` hace un elemento,
 - `text(value)` hace un texto,
@@ -352,7 +352,7 @@ La carpeta `out` tiene una página, el programa y el lenguaje como WebAssembly. 
 
 | Con Next.js, Nuxt o Angular | En Tanda hoy |
 |---|---|
-| JSX o plantillas | `el("p", {:}, [text("Hi")])`. Más largo, y verificado como el resto del programa |
+| JSX o plantillas | [Vistas](/es/views/), archivos de HTML con valores y lógica, o `el("p", {:}, [text("Hi")])`. Los dos se verifican como el resto del programa |
 | Props | Parámetros con tipos |
 | Server components, server actions | `@component`, `@action` |
 | Rutas a partir de carpetas | `@page("/orders/:id")` arriba de una función |
