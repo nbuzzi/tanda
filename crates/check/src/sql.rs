@@ -12,7 +12,8 @@ impl Cx<'_> {
         let sql = match &text.kind {
             ExprKind::Const(Value::Str(sql)) => sql.clone(),
             ExprKind::Interp(_) | ExprKind::Binary(BinOp::Add, ..) => {
-                let msg = "a value inside of SQL can change what it does: write @id in the SQL and give {id: id} after it. For the name of a \
+                let msg =
+                    "a value inside of SQL can change what it does: write @id in the SQL and give {id: id} after it. For the name of a \
                     column or table, put the text together in a let before";
                 return self.error("C023", text.span, msg);
             }

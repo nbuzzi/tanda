@@ -26,11 +26,13 @@ const table = (text, name) => {
 const literal = String.raw`"((?:[^"\\]|\\.)*)"`;
 const unescape = (text) => JSON.parse(`"${text.replace(/\\'/g, "'")}"`);
 const all = table(rust, "ALL");
-const builtins = [...all.matchAll(new RegExp(`^ {4}(pure|machine|host)\\(\\s*${literal},\\s*${literal},\\s*(?:(\\w+),\\s*)?${literal},?\\s*\\)`, "gm"))].map(
+const everything = [...all.matchAll(new RegExp(`^ {4}(pure|machine|host)\\(\\s*${literal},\\s*${literal},\\s*(?:(\\w+),\\s*)?${literal},?\\s*\\)`, "gm"))].map(
   ([, run, name, sig, effect, about]) => ({ run, name, sig, effect: effect?.toLowerCase(), about: unescape(about) }),
 );
 const entries = [...all.matchAll(/^ {4}(pure|machine|host)\(/gm)].length;
-if (!entries || entries !== builtins.length) throw new Error(`read ${builtins.length} of ${entries} builtins: the table has a form that this script does not know`);
+if (!entries || entries !== everything.length) throw new Error(`read ${everything.length} of ${entries} builtins: the table has a form that this script does not know`);
+// What the compiler calls for the files of views. No program can write these names.
+const builtins = everything.filter((b) => !b.name.startsWith("html."));
 const pairs = (text) => [...text.matchAll(new RegExp(`\\(${literal}, ${literal}\\)`, "g"))].map(([, a, b]) => [a, b]);
 const same = pairs(table(rust, "SAME"));
 const nothing = [...table(rust, "NOTHING").matchAll(new RegExp(literal, "g"))].map(([, name]) => name);

@@ -32,6 +32,12 @@ pub enum Want {
     DbRow,
     /// The results of several statements
     DbRows,
+    /// Stands between the tags of a view
+    Content,
+    /// Stands beside other text in an attribute
+    Inline,
+    /// Is an attribute, or decides that it is not there
+    Attribute,
 }
 
 impl Cx<'_> {
@@ -70,6 +76,7 @@ impl Cx<'_> {
                 Want::Read if has(&ty, &|t| matches!(t, Type::Open(_))) => {
                     ("C023", format!("{ty} cannot be read from text: only a builtin opens something"))
                 }
+                Want::Read if has(&ty, &is_node) => ("C023", format!("{ty} cannot be read from text: markup is only made by a program")),
                 Want::Read => {
                     ("C023", format!("{ty} cannot be read from text: use Str for bytes, [Int] for a range, and no Ptr or functions"))
                 }
@@ -83,13 +90,30 @@ impl Cx<'_> {
                 Want::Row => ("C023", format!("a row of CSV is a record with simple fields or a map from Str, found {ty}")),
                 Want::Params | Want::ManyParams => (
                     "C023",
-                    format!("{ty} cannot be the parameters of SQL: they are a record such as {{id: 7}}, a map from Str, or one simple value"),
+                    format!(
+                        "{ty} cannot be the parameters of SQL: they are a record such as {{id: 7}}, a map from Str, or one simple value"
+                    ),
                 ),
                 Want::DbRow => {
                     ("C023", format!("a row of a database is a struct, a tuple or one value, and its fields are data, and not {ty}"))
                 }
-                Want::DbRows => {
-                    ("C023", format!("this gives a tuple with a list or an Option for each statement, as in ([User], Option<Order>), and not {ty}"))
+                Want::DbRows => (
+                    "C023",
+                    format!("this gives a tuple with a list or an Option for each statement, as in ([User], Option<Order>), and not {ty}"),
+                ),
+                Want::Content | Want::Inline | Want::Attribute => {
+                    let hint = match &ty {
+                        Type::Bool => ": use @if, or str(...) for the word",
+                        Type::Json => ": take the value out, as in j.a.str() or j.a.int()",
+                        Type::Enum(_) => ": say with @match what each case shows",
+                        Type::List(_) | Type::Map(..) | Type::Range => ": go through it with @for",
+                        t if is_node(t) => ": markup stands between tags",
+                        Type::Record(_) => ": show its fields",
+                        Type::Option(_) => ": use @if let Some(x) = ...",
+                        _ => "",
+                    };
+                    let place = if want == Want::Content { "in a page" } else { "in an attribute" };
+                    ("C023", format!("{ty} cannot be shown {place}{hint}"))
                 }
                 Want::ReadRow => ("C023", format!("a row of CSV is read as a record with simple fields or as {{Str: Str}}, not as {ty}")),
             };
@@ -111,6 +135,11 @@ fn has(ty: &Type, test: &dyn Fn(&Type) -> bool) -> bool {
             Type::Enum(e) => e.variants.iter().any(|(_, args)| args.iter().any(|t| has(t, test))),
             _ => false,
         }
+}
+
+/// Markup of a page. Its text is sent as it stands, so it is never read from what comes from outside.
+fn is_node(ty: &Type) -> bool {
+    matches!(ty, Type::Record(shape) if shape.name.as_deref() == Some("HtmlNode"))
 }
 
 fn simple(ty: &Type) -> bool {
@@ -136,7 +165,21 @@ pub(crate) fn holds(want: Want, ty: &Type) -> bool {
         },
         Want::Same | Want::Show => no_function(ty),
         Want::Data => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Ptr | Type::Open(_))),
-        Want::Read => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Range | Type::Ptr | Type::Open(_))),
+        Want::Read => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Range | Type::Ptr | Type::Open(_)) || is_node(t)),
+        Want::Content => match ty {
+            Type::Option(t) => !matches!(**t, Type::Option(_)) && holds(want, t),
+            Type::List(t) => is_node(t),
+            _ => is_node(ty) || holds(Want::Inline, ty),
+        },
+        Want::Inline => match ty {
+            Type::Option(t) => !matches!(**t, Type::Option(_)) && holds(want, t),
+            _ => matches!(ty, Type::Str | Type::Int | Type::Float),
+        },
+        Want::Attribute => match ty {
+            Type::Option(t) => !matches!(**t, Type::Option(_)) && holds(want, t),
+            Type::List(t) => **t == Type::Str,
+            _ => *ty == Type::Bool || holds(Want::Inline, ty),
+        },
         Want::Sent => matches!(ty, Type::Str | Type::Bytes),
         Want::Row => match ty {
             Type::Record(s) => s.fields.iter().all(|(_, t)| cell(t)),

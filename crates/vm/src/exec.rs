@@ -985,15 +985,13 @@ impl<'a> Vm<'a> {
                             let (Value::List(items), Value::Int(at)) = (at!(a), at!(i)) else { break 'fail fault("a list") };
                             r!(d) = ok!(field(&items[ok!(position(*at, items.len()))], f as usize));
                         }
-                        Op::Try { d, to } => {
-                            trys.push(Handler {
-                                frames: frames.len(),
-                                d,
-                                to: to as usize,
-                                save: clock::paused(|| self.host.savepoint()),
-                                transaction: None,
-                            })
-                        }
+                        Op::Try { d, to } => trys.push(Handler {
+                            frames: frames.len(),
+                            d,
+                            to: to as usize,
+                            save: clock::paused(|| self.host.savepoint()),
+                            transaction: None,
+                        }),
                         Op::EndTry => drop(trys.pop()),
                         Op::Stop(at) => {
                             self.last_stop = Some(at);

@@ -1,0 +1,303 @@
+---
+title: Páginas desde archivos HTML (vistas)
+description: Escribí una página como un archivo HTML con valores, condiciones y listas, dale un modelo con tipos, y dejá que Tanda la verifique antes de que arranque el servidor.
+---
+
+Después de esta página podés escribir las páginas de una app como archivos HTML, con layouts y componentes, y sabés qué hace Tanda con lo que escriben los visitantes.
+
+Si conocés Razor, Vue o Svelte, es la misma idea: la página es HTML, y la lógica está donde hace falta. En Tanda una vista es además una función con tipos, así que un nombre mal escrito en el HTML aparece antes de que arranque el servidor.
+
+:::note[Todavía no está en la descarga]
+Las vistas están en la rama principal del repositorio, y no en la versión 0.3.0 que se puede descargar. Hasta la próxima versión, [compilá Tanda desde el código](/es/install/).
+:::
+
+## Tu primera vista
+
+Los tipos de los datos van en un archivo aparte, para que las vistas y el programa los compartan:
+
+```tanda check title="lib/models.tanda"
+enum Status { Paid, Due(Int) }
+
+struct Line { name: Str, price: Float }
+
+struct Invoice { id: Int, customer: Str, status: Status, lines: [Line] }
+```
+
+Una vista es un archivo que termina en `.tanda.html`. `@view` le da un nombre y dice qué necesita, que es su modelo:
+
+```html title="views/invoice.tanda.html"
+@use "../lib/models.tanda"
+
+@view invoice_page(invoice: Invoice)
+@let total = invoice.lines.map(|line| line.price).sum();
+<h1>Invoice {invoice.id} for {invoice.customer}</h1>
+@match invoice.status {
+  Status::Paid => { <p class="paid">Paid, thank you</p> }
+  Status::Due(days) => { <p>Due in {days} days</p> }
+}
+<ul>
+  @for line in invoice.lines {
+    <li>{line.name}: {line.price:.2}</li>
+  }
+</ul>
+@if total > 100.0 {
+  <p>Total: <b>{total:.2}</b></p>
+}
+```
+
+El programa la llama como a una función:
+
+```tanda title="invoice.tanda"
+use "views/invoice.tanda.html";
+
+let invoice = Invoice {
+  id: 7,
+  customer: "Ana & Co <b>",
+  status: Status::Due(10),
+  lines: [{name: "Coffee", price: 90.0}, {name: "Sugar", price: 12.5}],
+};
+print(render_html(invoice_page(invoice)))
+```
+
+```text output
+<h1>Invoice 7 for Ana &amp; Co &lt;b&gt;</h1>
+ <p>Due in 10 days</p>
+<ul>
+
+<li>Coffee: 90.00</li>
+<li>Sugar: 12.50</li>
+</ul>
+
+<p>Total: <b>102.50</b></p>
+```
+
+El nombre del cliente tiene un `<b>`, y sigue siendo texto. No tuviste que hacer nada para eso.
+
+## Qué podés escribir
+
+| Escribís | Significa |
+|---|---|
+| `{invoice.id}` | un valor. Cualquier expresión de Tanda |
+| `{price:.2}` | un valor con formato, como en `f"..."` |
+| `@if a { } @else if b { } @else { }` | una condición |
+| `@if let Some(x) = value { }` | solo cuando está |
+| `@for x in list { }` | una vez por cada uno |
+| `@match state { State::Done => { } _ => { } }` | uno de varios casos. Si falta uno, es un error |
+| `@let total = a + b;` | un nombre para algo |
+| `<Card title="Hi">...</Card>` | [un componente](#componentes) |
+| `@* solo para vos *@` | un comentario que no se manda |
+| `{"{"}`, `&lt;`, `@@if` | los signos `{`, `<` y `@` |
+
+Las llaves no significan nada dentro de `<script>` y `<style>`, así que el código queda como está.
+
+## Atributos
+
+Un valor sin comillas decide sobre el atributo entero. `None` y `false` lo sacan:
+
+```html title="views/field.tanda.html"
+@view field(value: Str, hint: Option<Str>, locked: Bool)
+<input value={value} title={hint} disabled={locked} class={["field", if locked { "gray" } else { "" }]}>
+```
+
+```tanda title="field.tanda"
+use "views/field.tanda.html";
+print(render_html(field("a \"b\"", None, false)));
+print(render_html(field("x", Some("Your name"), true)))
+```
+
+```text output
+<input value="a &quot;b&quot;" class="field">
+<input value="x" title="Your name" disabled class="field gray">
+```
+
+## Los errores aparecen antes de que arranque el servidor
+
+```html title="views/wrong.tanda.html"
+@use "../lib/models.tanda"
+
+@view wrong(invoice: Invoice)
+<h1>{invoice.custommer}</h1>
+```
+
+```tanda error=C020
+use "views/wrong.tanda.html";
+1
+```
+
+```text output
+views/wrong.tanda.html: C020 4:14 Invoice has no field "custommer", did you mean "customer"? fix: customer
+<h1>{invoice.custommer}</h1>
+```
+
+Una etiqueta sin cerrar, un `match` al que le falta un caso y un componente al que le falta un parámetro aparecen de la misma manera, cada uno con su línea en el HTML.
+
+## Layouts y secciones
+
+Un layout es una vista con un parámetro `children`. Los otros parámetros son lo que cambia de una página a otra:
+
+```html title="views/layout.tanda.html"
+@view layout(title: Str, children: HtmlNode, aside: Option<HtmlNode> = None)
+<!doctype html>
+<html lang="en">
+<head><title>{title}</title></head>
+<body>
+  <main>{children}</main>
+  @if let Some(more) = aside { <aside>{more}</aside> }
+</body>
+</html>
+```
+
+`@layout` pone una vista adentro, y `@section` llena otro parámetro:
+
+```html title="views/home.tanda.html"
+@use "layout.tanda.html"
+
+@view home(name: Str)
+@layout layout(title: f"Hello {name}")
+<h1>Hello {name}</h1>
+@section aside { <p>News</p> }
+```
+
+```tanda title="home.tanda"
+use "views/home.tanda.html";
+print(render_html(home("Ana")))
+```
+
+```text output
+<!doctype html>
+<html lang="en">
+<head><title>Hello Ana</title></head>
+<body>
+<main><h1>Hello Ana</h1></main>
+ <aside> <p>News</p></aside>
+</body>
+</html>
+```
+
+## Componentes
+
+Una etiqueta que empieza con mayúscula llama a una función: `<TodoItem>` es `todo_item`. Puede ser una vista, o una `fn` que da un `HtmlNode`.
+
+```html title="views/parts.tanda.html"
+@view card(title: Str, children: HtmlNode, strong: Bool = false)
+<section class={if strong { "card strong" } else { "card" }}>
+  <h2>{title}</h2>
+  {children}
+</section>
+
+@view board(names: [Str])
+@for name in names {
+  <Card title="For {name}" strong><p>Hello</p></Card>
+}
+```
+
+```tanda title="board.tanda"
+use "views/parts.tanda.html";
+print(render_html(board(["Ana"])))
+```
+
+```text output
+
+<section class="card strong">
+<h2>For Ana</h2>
+<p>Hello</p>
+</section>
+```
+
+Los parámetros van por su nombre y en cualquier orden. Lo que está entre las etiquetas es `children`. Un archivo puede tener varias vistas.
+
+## Lo que escriben los visitantes sigue siendo un dato
+
+Una página muestra lo que la gente escribe, y alguien va a escribir `<script>`. Tanda sabe dónde está cada valor y lo escribe para ese lugar:
+
+| Lugar | Qué pasa |
+|---|---|
+| Entre etiquetas y en atributos | Se escapan `& < > " '` |
+| El comienzo de una dirección: `href={site}` | Solo `http`, `https`, `mailto`, `tel`, `sms` y direcciones de tu propio sitio. `javascript:...` se vuelve `about:invalid#blocked` |
+| Una parte de una dirección: `href="/find?q={text}"` | Se codifica, así que no puede agregar un segundo parámetro |
+| `style="color: {color}"` | Solo lo que puede tener un color, un tamaño o un nombre |
+| `onclick`, `srcdoc`, código en `<script>` | Ahí no se acepta ningún valor: error [P011](/es/error-codes/#p011) |
+
+Para darle datos a un script, escribilos como JSON y leelos desde ahí:
+
+```html title="views/data.tanda.html"
+@view data_page(names: [Str])
+<script type="application/json" id="names">@{names}</script>
+<script>
+  const names = JSON.parse(document.getElementById("names").textContent);
+</script>
+```
+
+```tanda title="data.tanda"
+use "views/data.tanda.html";
+print(render_html(data_page(["Ana", "</script><script>alert(1)"])))
+```
+
+```text output
+<script type="application/json" id="names">["Ana","\u003c/script\u003e\u003cscript\u003ealert(1)"]</script>
+<script>
+  const names = JSON.parse(document.getElementById("names").textContent);
+</script>
+```
+
+Hay una sola puerta que evita todo esto: `HtmlNode { node: text }` manda un texto como está. Usala solo para HTML que hizo tu programa.
+
+## Servila
+
+`@page` puede ir sobre una función que llama a una vista, o justo antes de `@view` cuando no necesita nada:
+
+```html title="views/site.tanda.html"
+@page("/about", "About")
+@view about()
+<p>We sell bread.</p>
+
+@view greeting(name: Str)
+<!doctype html>
+<html lang="en"><body><h1>Hello {name}</h1></body></html>
+```
+
+```tanda title="server.tanda" listens
+needs listen
+import web;
+use "views/site.tanda.html";
+
+@page("/hello/:name")
+fn hello(name: Str) -> HtmlNode { greeting(name) }
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```http ask
+GET /hello/Ana
+```
+
+```http answer
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+
+<!doctype html>
+<html lang="en"><body><h1>Hello Ana</h1><script>...
+```
+
+Una vista que empieza con `<!doctype html>` es el documento entero. Las demás reciben el estilo chico de [`@page`](/es/ssr/). La carpeta [`examples/tickets`](https://github.com/nbuzzi/tanda/tree/main/examples/tickets) tiene una app con una lista, una página de detalle, un layout y tests.
+
+## Al lado de Razor
+
+| En Razor | En Tanda |
+|---|---|
+| `@model Invoice` | `@view invoice_page(invoice: Invoice)`, con todos los parámetros que hagan falta |
+| `@Model.Customer` | `{invoice.customer}` |
+| `@foreach (var x in list) { }` | `@for x in list { }` |
+| `@{ var total = 1; }` | `@let total = 1;` |
+| `Layout = "_Layout"`, `@RenderBody()` | `@layout layout(title: "...")`, `{children}` |
+| `@section Scripts { }`, `@RenderSection` | `@section scripts { }`, y un parámetro del layout |
+| Partial views, tag helpers, view components | Una sola cosa: `<Card title="...">` |
+| `@Html.Raw(text)` | `HtmlNode { node: text }` |
+| `ViewBag` | No hay. Lo que una vista necesita está en sus parámetros |
+
+## Qué saber antes de usarlo
+
+- Después de cambiar una vista hay que arrancar el servidor de nuevo. Todavía no se recarga mientras editás.
+- Los formularios funcionan con [`on:submit` y `@action`](/es/ssr/). Mostrar los errores de un formulario al lado de sus campos todavía se hace a mano.
+- Una página se manda cuando está toda lista.
+- El editor muestra los archivos como HTML. Todavía no ayuda con los valores que tienen adentro.

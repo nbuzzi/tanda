@@ -287,7 +287,9 @@ impl Stmt {
 
     pub fn columns(&self) -> Vec<Arc<str>> {
         // SAFETY: as above
-        (0..unsafe { ffi::sqlite3_column_count(self.stmt) }).map(|i| text(unsafe { ffi::sqlite3_column_name(self.stmt, i) }).into()).collect()
+        (0..unsafe { ffi::sqlite3_column_count(self.stmt) })
+            .map(|i| text(unsafe { ffi::sqlite3_column_name(self.stmt, i) }).into())
+            .collect()
     }
 
     /// How often SQLite has read it again, because somebody changed the tables. Then its columns may be others.

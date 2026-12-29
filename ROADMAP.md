@@ -4,22 +4,36 @@ What comes next, without dates. Reports about damaged files, wrong results and c
 
 A line leaves this page when it is in [CHANGELOG.md](CHANGELOG.md). "Done when" is the test for it.
 
+## Now: a language for whole applications
+
+Decided by the owner on 2026-12-28. Each front has its own decisions and checkpoints, and they go on side by side. A checkpoint goes to `main` when its tests pass, with its pages for the website.
+
+| Front | Checkpoints, in order | Decisions |
+|---|---|---|
+| **Language** | 1. Generics: `struct`, `enum` and `fn` with types of their own. 2. Methods and interfaces. 3. Classes and inheritance, after the owner has chosen how they look. Smaller things in the syntax on the way | 030 to 034 |
+| **Backend** | 1. Middlewares, filters and interceptors. 2. Services, state that lives longer than a request, sessions. 3. Rules for values, a description in OpenAPI, and one whole API as an example | 035 to 039 |
+| **Data** | 1. SQLite with rows as models. 2. PostgreSQL and stored procedures. 3. Migrations. Measured beside Dapper | 040 to 044 |
+| **Templates** | 1. Files with HTML, a model and layouts. 2. Components and forms. 3. Pages that are sent while they are made, and a cache | 045 to 049 |
+| **Deployment** | Docker, WSL, a small server of your own, and the large clouds, each tried before it is written down | 050 to 054 |
+| **Security** | JWT, OAuth and the other standards, and what protects data and sessions without being asked | 055 to 059 |
+| **Games** | The order is in [decision 028](docs/decisions/028-games-and-godot.md) | 028 |
+
+How they depend on each other: services and stores become shorter with generics and interfaces, and no front waits for them. Sessions need state. OAuth needs sessions. A form checks its fields with the same rules as an API.
+
+Pages from the server are measured beside React, Vue, Angular and others in [bench/ssr](bench/ssr). A checkpoint that touches them says what it changes there.
+
 ## Near
 
 - **Know if it is worth it.** The benchmark with agents was never run to its end. Done when `bench/agents` has a result with a verdict, also when it is a no, and the website shows it.
 - **Large files.** A file is read whole, and over 100 MB it is refused, without an option. Measurements and logs are often larger. Done when the limit can be set, and a program can go through the lines of a file that does not fit in memory.
-- **Binaries to download.** `release.yml` makes them, and no version was published with it yet.
 
 ## Next
 
-- **HTTP that is enough for daily work:** headers for `get`, and `PUT`, `PATCH` and `DELETE`.
 - **Dates:** reading a date from text. There is only `now` and `date`, from seconds to text.
 - **CSV with another separator** than the comma.
-- **Bytes:** taking a part, and reading numbers out of them. Today there is only their length, their text, a hash and base64.
 - **Trees:** an enum that contains itself.
 - **A limit on all memory** of a run. Today it is for each value.
 - **A run that was cut off** is noticed by the next one, which offers to take it back.
-- **Colors and messages in editors:** the grammar for colors is in `site/grammar`; a package for editors and a language server are not there.
 
 ## Libraries and the system
 
@@ -41,8 +55,7 @@ Decided by the owner: games, web APIs, services and programs for Windows and Lin
 
 | What | Why, and what to do instead |
 |---|---|
-| Packages from the network | Other files of the project are planned, see [decision 010](docs/decisions/010-libraries-and-the-system.md). What many programs need becomes a builtin |
-| Generics, traits and `impl` of your own | More to know, more to write, and short programs do not need them. Functions of the program can be called as methods |
+| Packages from the network | A program can use other files of its project. What many programs need becomes a builtin |
 | `null`, and conversions that nobody wrote | The most expensive mistake is the one that nobody sees |
 | A shell in `exec` | Quotes inside of quotes, and commands inside of data. Arguments are a list |
 | `async`, threads and locks | `par_map` does several at once |

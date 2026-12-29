@@ -124,7 +124,11 @@ fn shown(raw: Raw) -> String {
 #[derive(Debug, Clone)]
 pub enum Row {
     /// For each field its column and how it is read
-    Record { name: Option<Arc<str>>, names: Arc<[Arc<str>]>, cells: Vec<(usize, Cell)> },
+    Record {
+        name: Option<Arc<str>>,
+        names: Arc<[Arc<str>]>,
+        cells: Vec<(usize, Cell)>,
+    },
     Tuple(Vec<Cell>),
     One(Cell),
     /// Without a type: a map from the names of the columns
@@ -181,9 +185,7 @@ impl Row {
                 }
                 Value::Record(Arc::new(Record { name: name.clone(), names: names.clone(), fields }))
             }
-            Row::Tuple(cells) => {
-                Value::Tuple(Arc::new(cells.iter().enumerate().map(|(i, c)| cell(i, c)).collect::<Result<_, _>>()?))
-            }
+            Row::Tuple(cells) => Value::Tuple(Arc::new(cells.iter().enumerate().map(|(i, c)| cell(i, c)).collect::<Result<_, _>>()?)),
             Row::One(c) => cell(0, c)?,
             Row::Json(names) => {
                 let mut map = Map::with_capacity_and_hasher(names.len(), Default::default());
