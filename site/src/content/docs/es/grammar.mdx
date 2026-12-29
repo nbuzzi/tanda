@@ -63,7 +63,7 @@ test        = "test" text block ;
 
 declaration = const | struct | enum | interface | function | extern ;
 const       = "const" name [ ":" type ] "=" expression end ;
-struct      = "struct" name [ type-params ] [ has ] "{" { ( field-type | method ) [ "," ] } "}" ;
+struct      = "struct" name [ type-params ] [ has ] "{" [ field-type { "," field-type } [ "," ] ] { method } "}" ;
 field-type  = field-name ":" type ;
 enum        = "enum" name [ type-params ] [ has ] "{" [ case { "," case } [ "," ] ] { method } "}" ;
 case        = name [ "(" type { "," type } [ "," ] ")" ] ;
