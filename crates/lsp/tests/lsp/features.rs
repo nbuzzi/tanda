@@ -131,7 +131,7 @@ fn a_type_that_is_not_known_gives_every_method() {
 
 #[test]
 fn names_in_scope() {
-    proposed("let a = 1;\n¦\nlet later = 2;", &["a", "rows", "big", "LIMIT", "read", "Row", "Shape::Circle", "let", "if"], &["later", "r"]);
+    proposed("let a = 1;\n¦\nlet below = 2;", &["a", "rows", "big", "LIMIT", "read", "Row", "Shape::Circle", "let", "if"], &["below", "r"]);
     proposed("fn g(x: Int) -> Int { let y = x; ¦ }", &["x", "y", "LIMIT"], &["rows"]);
     proposed("rows.map(|r| ¦)", &["r", "rows"], &["let"]);
     proposed("for (i, r) in rows.enumerate() { print(¦) }", &["i", "r"], &[]);
