@@ -1501,6 +1501,19 @@ impl<'a> Vm<'a> {
                 r!(slot) = root;
                 result?;
             }
+            Op::Take { d, slot, path } => {
+                let SetCode { path, takes, .. } = &code.sets[path as usize];
+                let mut root = take_value(&mut r!(slot));
+                let mut cost = 0;
+                let value = match (takes, walk(&mut root, path, regs, &mut cost)) {
+                    (true, Ok(place)) => Ok(take_value(place)),
+                    (false, Ok(place)) => Ok(place.clone()),
+                    (_, Err(e)) => Err(e),
+                };
+                self.hurry(cost);
+                r!(slot) = root;
+                r!(d) = value?;
+            }
             Op::SetItemField { op, slot, at, field, v } => {
                 let path = [StepCode::Index(at), StepCode::Field(field as u32)];
                 let value = take_value(&mut r!(v));

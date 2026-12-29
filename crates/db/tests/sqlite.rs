@@ -17,7 +17,12 @@ fn memory() -> Database {
 fn values_go_in_and_come_out_the_same() {
     let db = memory();
     db.r("create table t (n, i integer, f real, s text, b blob, y integer, j text)", Value::Unit).unwrap();
-    let kind = Arc::new(EnumType { name: "Kind".into(), args: vec![], variants: vec![("Admin".into(), vec![]), ("Guest".into(), vec![])] });
+    let kind = Arc::new(EnumType {
+        name: "Kind".into(),
+        args: vec![],
+        interface: false,
+        variants: vec![("Admin".into(), vec![]), ("Guest".into(), vec![])],
+    });
     let guest = Value::Enum(Arc::new(tanda_core::value::EnumValue { of: kind.clone(), variant: 1, args: vec![] }));
     let list = Value::list(vec![Value::Int(1), Value::Int(2)]);
     let long = "ñ€🎈\0x".repeat(5000);

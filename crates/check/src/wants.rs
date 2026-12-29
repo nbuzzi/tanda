@@ -101,6 +101,9 @@ impl Cx<'_> {
                     ("C023", format!("{ty} cannot be read from text: only a builtin opens something"))
                 }
                 Want::Read if has(&ty, &is_node) => ("C023", format!("{ty} cannot be read from text: markup is only made by a program")),
+                Want::Read if has(&ty, &|t| matches!(t, Type::Enum(e) if e.interface)) => {
+                    ("C023", format!("{ty} cannot be read from text: nothing says there which type stands for the interface"))
+                }
                 Want::Read => {
                     ("C023", format!("{ty} cannot be read from text: use Str for bytes, [Int] for a range, and no Ptr or functions"))
                 }
@@ -158,6 +161,7 @@ impl Cx<'_> {
             }
         }
         self.check_asked();
+        self.check_faces();
     }
 }
 
@@ -210,6 +214,7 @@ pub(crate) fn holds(want: Want, ty: &Type) -> bool {
             matches!(t, Type::Fn(..) | Type::Bytes | Type::Range | Type::Ptr | Type::Open(_) | Type::Shared(_))
                 || is_node(t)
                 || own(t, want)
+                || matches!(t, Type::Enum(e) if e.interface)
         }),
         Want::Fields => matches!(ty, Type::Record(s) if s.fields.iter().all(|(_, t)| cell(t))),
         Want::Content => match ty {

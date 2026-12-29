@@ -1,9 +1,9 @@
 # tanda for agents
 
-A small typed language close to Rust, for programs that you write, run once and throw away. One program does what would take many tool calls. It is checked before
+A small typed language close to Rust, for programs that you write, run once and throw away. One replaces many tool calls. It is checked before
 it runs, and the files it changes are written all together when it ends well. After any error, no file has changed.
 
-`tanda FILE`, `tanda -e 'CODE'`, `tanda -` (stdin). `tanda plan FILE` shows the diffs and writes nothing, `tanda check` only checks, `tanda test` runs the tests (of a file or folder), `tanda undo` takes
+`tanda FILE`, `tanda -e 'CODE'`, `tanda -` (stdin). `tanda plan FILE` shows the diffs and writes nothing, `tanda check` only checks, `tanda test` runs the tests, `tanda undo` takes
 back the last run that wrote files, `tanda builtins WORD` finds functions (`tanda builtins regex`). `tanda build FILE -o app` makes one file that
 runs without `tanda`, with what the `--allow` options say.
 
@@ -27,6 +27,7 @@ big(rows, 1000)
 - `fn f(a: Str, n: Int = 2)`: the last parameters may have a constant as their value. Arguments have no names.
 - `fn largest<T: Ordered>(xs: [T]) -> Option<T>`, `struct Page<T> { items: [T] }`, `enum`: the types are found at the call, or written: `load::<Row>(s)`. Bounds: `Ordered` (`<`, sort), `Number`, `Key` (of a map), `Data` (JSON),
   `Row` (CSV). Every `T` can be compared with `==` and shown.
+- `struct Mem: Store { rows: [Str], fn get(self, i: Int) -> Str { self.rows[i] } fn add(mut self, s: Str) { self.rows.push(s); } }`. `interface Store { fn get(self, i: Int) -> Str; }` is a bound and a type. No classes.
 - `use "lib/a.tanda";` brings the `fn struct enum const extern` of another file of the project. The path begins at the file that has the `use`. Such a file has declarations only.
 - `needs` says what a program touches: `write("folder or file")`, `exec("git")`, `net("api.github.com")`, `env("HOME")`, `lib("user32")`. Without arguments it covers everything the user allows.
   Reading inside the project needs nothing. When it is missing, the error shows the line to add.
@@ -69,7 +70,7 @@ let conf = read("config.json").json();
 let port = conf.server.port.int();
 let name = conf.get("name").map(|n| n.str()).or("none");
 let hosts = conf["hosts"].list().map(|h| h.str());
-// An object with any names is a map: for (k, v) works on maps, not on Json
+// An object with any names is a map, and for (k, v) needs one
 for (key, value) in conf.server.to::<{Str: Int}>() { print(f"{key}={value}"); }
 let used = servers.map(|s| (s.host, s.port)).to_map();
 print(f"{name} {port} {hosts.len()}");
@@ -171,8 +172,7 @@ let r = {name: longest, area: area(Shape::Circle(1.5))};
 
 ## Not as in Rust
 
-Values are copied when needed, so there is no `&`, `clone()`, `iter()`, `collect()` or lifetime (they are accepted and do nothing). There are no traits, `impl`, macros
-or modules. Nothing is converted silently: `str(n)`, `s.int()`, `n.float()`. `1 == "1"` is an error. Types are `Int Float Str Bool Bytes Json`.
+Values are copied when needed: `&`, `clone()`, `iter()`, `collect()` do nothing. There are no macros or modules. Nothing is converted silently: `str(n)`, `s.int()`, `n.float()`. `1 == "1"` is an error. Types are `Int Float Str Bool Bytes Json`.
 
 ## What comes back
 

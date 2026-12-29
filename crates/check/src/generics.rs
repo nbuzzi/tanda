@@ -1,12 +1,13 @@
 //! Type parameters: `fn f<T: Ordered>`, `struct Page<T>`. A body is checked once, where `T` is a type that fits only itself. What a call
 //! makes of `T` is written down here, and `mono` makes the functions.
+use crate::methods::AskedFace;
 use crate::typing::cst;
 use crate::wants::{holds, Want};
 use crate::Cx;
 use std::sync::Arc;
-use tanda_core::ast::TypeParam;
+use tanda_core::ast::{TypeKind, TypeParam};
 use tanda_core::hir::{Expr, ExprKind};
-use tanda_core::types::{Bound, Own};
+use tanda_core::types::{Bound, Face, Own};
 use tanda_core::value::EnumValue;
 use tanda_core::{Diag, Span, Type, Value};
 
@@ -76,30 +77,48 @@ pub fn is_number(ty: &Type) -> bool {
 impl Cx<'_> {
     /// The type parameters of a declaration
     pub fn type_params(&mut self, params: &[TypeParam]) -> Vec<Arc<Own>> {
-        let mut out: Vec<Arc<Own>> = vec![];
-        for p in params {
+        let mut out: Vec<Option<Arc<Own>>> = vec![None; params.len()];
+        // `<S: Store<T>, T>`: those that say nothing about others come first.
+        let depends = |p: &TypeParam| p.bounds.iter().any(|b| matches!(&b.kind, TypeKind::Name(_, args) if !args.is_empty()));
+        let order = (0..params.len()).filter(|i| !depends(&params[*i])).chain((0..params.len()).filter(|i| depends(&params[*i])));
+        for i in order {
+            let p = &params[i];
             let name = p.name.text.as_str();
-            if out.iter().any(|o| *o.name == *name) {
+            if out.iter().flatten().any(|o| *o.name == *name) {
                 self.error("C011", p.name.span, format!("{name} is there twice"));
             } else if self.names_type(name) || matches!(name, "Option" | "Result") {
                 self.error("C011", p.name.span, format!("{name} is a type already: take another name, such as T"));
             }
-            let mut bounds = vec![];
+            let (mut bounds, mut faces) = (vec![], vec![]);
             for b in &p.bounds {
-                match Bound::ALL.into_iter().find(|known| known.word() == b.text) {
+                let TypeKind::Name(word, args) = &b.kind else { continue };
+                if let Some(takes) = self.table.interfaces.get(word).map(Vec::len) {
+                    if takes != args.len() {
+                        self.error("C022", b.span, format!("{word} takes {}, found {}", crate::expr::count(takes, "type"), args.len()));
+                        continue;
+                    }
+                    let known: Vec<Arc<Own>> = out.iter().flatten().cloned().collect();
+                    let args = self.within(&known, |cx| args.iter().map(|t| cx.type_of(t, false)).collect());
+                    faces.push(Face { name: Arc::from(&**word), args });
+                    continue;
+                }
+                match Bound::ALL.into_iter().find(|known| known.word() == word) {
                     Some(known) => bounds.push(known),
                     None => {
-                        let words = Bound::ALL.map(Bound::word);
+                        let mut words: Vec<String> = Bound::ALL.iter().map(|b| b.word().to_string()).collect();
+                        words.extend(self.table.interfaces.keys().cloned());
+                        words[Bound::ALL.len()..].sort_unstable();
+                        let words: Vec<&str> = words.iter().map(String::as_str).collect();
                         let hint = format!("there are {}", words.join(", "));
-                        self.unknown("C010", &format!("no bound \"{}\"", b.text), &b.text, b.span, &words, &hint);
+                        self.unknown("C010", &format!("no bound \"{word}\""), word, b.span, &words, &hint);
                     }
                 }
             }
-            let own = Arc::new(Own { name: Arc::from(name), bounds });
+            let own = Arc::new(Own { name: Arc::from(name), bounds, faces });
             self.own_places.push((own.clone(), p.name.span));
-            out.push(own);
+            out[i] = Some(own);
         }
-        out
+        out.into_iter().flatten().collect()
     }
 
     /// Looks at something where these type parameters have a meaning.
@@ -117,10 +136,15 @@ impl Cx<'_> {
         types
     }
 
-    pub fn ask(&mut self, own: &[Arc<Own>], types: &[Type], what: &str, span: Span) {
-        for (own, ty) in own.iter().zip(types) {
+    pub fn ask(&mut self, all: &[Arc<Own>], types: &[Type], what: &str, span: Span) {
+        for (own, ty) in all.iter().zip(types) {
             for bound in &own.bounds {
                 self.f.asked.push(Asked { bound: *bound, ty: ty.clone(), what: format!("{what} asks of {}", own.name), span });
+            }
+            for face in &own.faces {
+                let args = face.args.iter().map(|t| t.with(all, types)).collect();
+                let face = Face { name: face.name.clone(), args };
+                self.f.faces.push(AskedFace { face, ty: ty.clone(), what: format!("{what} asks of {}", own.name), span });
             }
         }
     }
@@ -141,7 +165,7 @@ impl Cx<'_> {
         let sig = &self.sigs[func as usize];
         let (own, name) = (sig.generics.clone(), sig.name.clone());
         let params: Vec<Type> = sig.params.iter().map(|(_, t)| t.clone()).collect();
-        let result = sig.result.clone();
+        let result = sig.gives();
         let types = self.opened(&own, &name, span);
         if !written.is_empty() {
             if written.len() == types.len() {

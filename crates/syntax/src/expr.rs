@@ -431,6 +431,7 @@ impl<'a> Parser<'a> {
             (_, Tok::Word("::")) => return self.path(),
             (_, Tok::Word("{")) if !self.place.head => {
                 let ty = self.name("a name")?;
+                let ty = self.this_name(ty);
                 let kind = self.record(Some(ty))?;
                 return Ok(expr(kind, self.since(span)));
             }
@@ -438,6 +439,14 @@ impl<'a> Parser<'a> {
         }
         self.bump();
         Ok(name_expr(name, span))
+    }
+
+    /// The name of the type for `Self`
+    pub fn this_name(&self, name: Name) -> Name {
+        match &self.this {
+            Some(TypeExpr { kind: TypeKind::Name(this, _), .. }) if name.text == "Self" => Name { text: this.clone(), ..name },
+            _ => name,
+        }
     }
 
     /// `Shape::Circle`, `Vec::new()`, `first::<Int>(xs)`
@@ -459,7 +468,7 @@ impl<'a> Parser<'a> {
             let module = n.text.starts_with(|c: char| c.is_lowercase()) && type_word(&n.text) == n.text;
             !module || self.declared.contains(&n.text[..])
         });
-        let func = match of {
+        let func = match of.map(|of| self.this_name(of)) {
             None => expr(ExprKind::Name(last.text), last.span),
             Some(of) => {
                 if let Some(e) = self.nest(|p| p.known_path(span, &of.text, &last.text))? {

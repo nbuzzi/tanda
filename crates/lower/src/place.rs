@@ -140,6 +140,35 @@ impl<'e> Lower<'e> {
         self.b.set(var, null);
     }
 
+    /// The value of a place that gets a new one before it is read again
+    pub fn take_place(&mut self, place: &'e Place) -> Option<Vec<Val>> {
+        let moves = self.scope.info.moves(place);
+        if place.path.is_empty() {
+            return Some(if moves { self.take(place.slot) } else { self.copy(place.slot) });
+        }
+        let mark = self.held.len();
+        let span = replace(&mut self.span, place.span);
+        let indexes = self.indexes(place, &[])?;
+        let mut spot = self.walk(place, &indexes)?;
+        if !spot.in_reach() {
+            return self.broken("a method of a value in Json data");
+        }
+        let vals = self.spot_values(&mut spot);
+        if moves {
+            for (i, v) in vals.iter().enumerate() {
+                if self.b.counts(*v) {
+                    let null = self.b.zero(Kind::Ptr);
+                    self.put(&mut spot, i, null);
+                }
+            }
+        } else {
+            self.retain(&vals);
+        }
+        self.span = span;
+        self.give_back(mark);
+        Some(vals)
+    }
+
     // Assignments
 
     pub fn assign(&mut self, place: &'e Place, op: Option<BinOp>, value: &'e Expr) -> Option<()> {

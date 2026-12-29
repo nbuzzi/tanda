@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use tanda_core::ast::Stmt;
+use tanda_core::ast::{Name, Stmt};
 use tanda_core::{Diag, Fix, Span, Type};
 
 pub struct Doc {
@@ -228,8 +228,10 @@ impl Doc {
             Kind::Local { .. } | Kind::Param => Some(self.names().defs[def].piece),
             _ => None,
         };
-        let mut out: Vec<Use> = self.names().uses.iter().filter(|u| u.def == def).cloned().collect();
-        out.extend(self.typed_uses(typed).iter().filter(|u| u.def == def).cloned());
+        // The method of an interface and those of the types that have it are one.
+        let all = self.names().family(def);
+        let mut out: Vec<Use> = self.names().uses.iter().filter(|u| all.contains(&u.def)).cloned().collect();
+        out.extend(self.typed_uses(typed).iter().filter(|u| all.contains(&u.def)).cloned());
         out.sort_by_key(|u| u.span.start);
         out.dedup_by_key(|u| u.span);
         out
@@ -257,7 +259,7 @@ impl Doc {
     }
 
     pub fn prepare_rename(&self, at: usize) -> Option<Value> {
-        let u = self.uses_at(at).into_iter().next()?;
+        let u = self.uses_at(at).into_iter().next().filter(|u| self.def(u).name != "self")?;
         Some(json!({"range": self.span(u.span), "placeholder": self.def(&u).name}))
     }
 
@@ -269,6 +271,9 @@ impl Doc {
             return Err(format!("\"{new}\" cannot be a name: a name has the letters a to z, digits and _"));
         }
         let old = &self.def(&u).name;
+        if old == "self" {
+            return Err("self has no other name".into());
+        }
         if new == old {
             return Ok(vec![]);
         }
@@ -276,7 +281,8 @@ impl Doc {
             return Err("the program has a mistake that keeps its names from being read: repair it first".into());
         }
         // Its call is not written in the program, so nothing in the text would show the difference.
-        let alone = matches!(self.def(&u).kind, Kind::Func(i) if self.read().program.funcs[i].params.is_empty());
+        let alone =
+            matches!(self.def(&u).kind, Kind::Func(i) if self.read().program.funcs[i].params.is_empty()) && self.def(&u).owner.is_none();
         if alone && (old == "main" || new == "main") {
             return Err("a function with the name main can run by itself: the program would do something else".into());
         }
@@ -335,10 +341,25 @@ impl Doc {
             )
         };
         let mut out = vec![];
+        // Methods stand in their type, also those of an `impl`.
+        let methods = |of: &Name| -> Vec<Value> {
+            let own = p.funcs.iter().filter(|f| f.owner.as_ref().is_some_and(|o| o.name.text == of.text));
+            own.map(|f| symbol(&f.name.text, 6, show::func_text(f).split_off(f.name.text.len()), f.span, f.name.span, vec![]).1).collect()
+        };
+        for i in &p.interfaces {
+            out.push(symbol(&i.name.text, 11, String::new(), whole(i.name.span, i.name.span), i.name.span, methods(&i.name)));
+        }
         for s in &p.structs {
             let last = s.fields.last().map_or(s.name.span, |f| f.1.span);
             let fields = s.fields.iter().map(|(n, t)| symbol(&n.text, 8, show::type_text(t), n.span.to(t.span), n.span, vec![]).1);
-            out.push(symbol(&s.name.text, 23, String::new(), whole(s.name.span, last), s.name.span, fields.collect()));
+            out.push(symbol(
+                &s.name.text,
+                23,
+                String::new(),
+                whole(s.name.span, last),
+                s.name.span,
+                fields.chain(methods(&s.name)).collect(),
+            ));
         }
         for e in &p.enums {
             let last = e.variants.last().map_or(e.name.span, |v| v.0.span);
@@ -346,12 +367,19 @@ impl Doc {
                 let detail = types.iter().map(show::type_text).collect::<Vec<_>>().join(", ");
                 symbol(&n.text, 22, detail, n.span, n.span, vec![]).1
             });
-            out.push(symbol(&e.name.text, 10, String::new(), whole(e.name.span, last), e.name.span, cases.collect()));
+            out.push(symbol(
+                &e.name.text,
+                10,
+                String::new(),
+                whole(e.name.span, last),
+                e.name.span,
+                cases.chain(methods(&e.name)).collect(),
+            ));
         }
         for c in &p.consts {
             out.push(symbol(&c.name.text, 14, String::new(), whole(c.name.span, c.value.span), c.name.span, vec![]));
         }
-        for f in &p.funcs {
+        for f in p.funcs.iter().filter(|f| f.owner.is_none()) {
             let detail = show::func_text(f).split_off(f.name.text.len());
             out.push(symbol(&f.name.text, 12, detail, f.span, f.name.span, vec![]));
         }
@@ -383,7 +411,7 @@ impl Doc {
             Stmt::Expr(e) => e.span.start,
         });
         let first = first.or(p.main.tail.as_ref().map(|e| e.span.start));
-        let main = p.funcs.iter().find(|f| f.name.text == "main" && f.params.is_empty()).map(|f| f.span.start);
+        let main = p.funcs.iter().find(|f| f.name.text == "main" && f.owner.is_none() && f.params.is_empty()).map(|f| f.span.start);
         let called = p.main.stmts.is_empty();
         let mut out = vec![];
         // `fn main()` runs when there are no statements; its call then has the place of its name.

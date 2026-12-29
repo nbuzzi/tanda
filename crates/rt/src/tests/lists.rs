@@ -129,8 +129,12 @@ fn every_kind_as_in_the_interpreter() {
 
 #[test]
 fn enums_by_their_variants() {
-    let ty =
-        Arc::new(EnumType { name: "Level".into(), args: vec![], variants: ["Low", "Mid", "High"].map(|n| (n.into(), vec![])).to_vec() });
+    let ty = Arc::new(EnumType {
+        name: "Level".into(),
+        args: vec![],
+        interface: false,
+        variants: ["Low", "Mid", "High"].map(|n| (n.into(), vec![])).to_vec(),
+    });
     let level = |variant| Value::Enum(Arc::new(tanda_core::value::EnumValue { of: ty.clone(), variant, args: vec![] }));
     let mut plan = Plan::new();
     let list = plan.tables.types.id(&Type::List(Box::new(Type::Enum(ty.clone()))));

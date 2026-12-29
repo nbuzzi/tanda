@@ -173,5 +173,6 @@ In TypeScript the types are gone when a program runs, so this needs a second des
 - **No conversions.** Two parameters with one `T` get values of one type: `pair(1, 2.5)` is an error, and `pair(1.0, 2.5)` is right.
 - **It costs no steps.** A generic function does the same work as one that you write for a single type.
 - **A function cannot be compared or shown,** so it cannot stand for a `T` that is.
-- **What is not there:** methods, interfaces and classes. They are [being built](/roadmap/). A type parameter has no value of its own, as `<T = Int>` in TypeScript, and lambdas have no type parameters.
+- **An interface is a bound too:** `S: Store`. See [Methods and interfaces](/interfaces/).
+- **What is not there:** a type parameter has no value of its own, as `<T = Int>` in TypeScript, and lambdas have no type parameters.
 - **From other languages** these are accepted: `where T: Ordered`, `T extends Ordered`, `Ord` for `Ordered`, `Hash` for `Key`, and `Clone`, `Debug` and the like, which every type can do here.

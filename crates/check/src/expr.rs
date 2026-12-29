@@ -25,6 +25,7 @@ pub struct Join {
 }
 
 /// One step into a value.
+#[derive(Clone)]
 pub enum Walk {
     Field(u32),
     Json(Arc<str>),
@@ -58,6 +59,32 @@ impl Spot {
             Walk::Index(e) => Step::Index(e),
         });
         Place { slot: self.slot, path: path.collect(), span: self.span }
+    }
+}
+
+impl Spot {
+    /// The same place once more. Its steps are done, see `Cx::steady`.
+    pub fn again(&self) -> Spot {
+        let walks = self.walks.iter().map(|(walk, ty)| (walk.clone(), ty.clone())).collect();
+        Spot { slot: self.slot, root: self.root.clone(), walks, ty: self.ty.clone(), span: self.span, problem: None }
+    }
+}
+
+impl Cx<'_> {
+    /// Takes the steps to a place now, so that it can be read and set later.
+    pub fn steady(&mut self, spot: &mut Spot) -> Vec<Expr> {
+        let mut items = vec![];
+        for (walk, _) in &mut spot.walks {
+            if let Walk::Index(e) = walk {
+                if !matches!(e.kind, ExprKind::Const(_)) {
+                    let slot = self.slot();
+                    let (ty, span) = (e.ty.clone(), e.span);
+                    let value = std::mem::replace(e, ex(ExprKind::Local(slot), ty, span));
+                    items.push(ex(ExprKind::Let { pat: Pat::Bind(slot), value: Box::new(value) }, Type::Unit, span));
+                }
+            }
+        }
+        items
     }
 }
 
@@ -1433,6 +1460,12 @@ impl Cx<'_> {
                     Some(Diag::new("C031", span, msg))
                 } else if local.mutable {
                     None
+                } else if name == "self" && local.param_of.is_some() {
+                    let mut diag = Diag::new("C030", span, "self cannot change here: write mut self in the head of the function");
+                    if self.text(local.span) == "self" {
+                        diag = diag.fix(Span { start: local.span.start, end: local.span.start }, "mut ");
+                    }
+                    Some(diag)
                 } else if let Some(body) = local.param_of {
                     let msg =
                         format!("{name} is a parameter and cannot change: begin with let mut {name} = {name}, and give the new value back");

@@ -46,6 +46,15 @@ pub struct Own {
     pub name: Arc<str>,
     /// What is known about the type, such as `Ordered`
     pub bounds: Vec<Bound>,
+    /// Interfaces that the type has, such as `Store<Int>`
+    pub faces: Vec<Face>,
+}
+
+/// An interface with what stands for its type parameters
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Face {
+    pub name: Arc<str>,
+    pub args: Vec<Type>,
 }
 
 /// What a type parameter has to be able to do: `fn largest<T: Ordered>`
@@ -98,6 +107,9 @@ pub struct EnumType {
     /// As in `Shape`
     pub args: Vec<Type>,
     pub variants: Vec<(Arc<str>, Vec<Type>)>,
+    /// The type of an interface: one variant for each type that has it, with a value of this type and its name. Nobody sees the variant:
+    /// as text and as JSON it is only the value.
+    pub interface: bool,
 }
 
 impl Type {
@@ -144,7 +156,7 @@ impl Type {
             Type::Enum(e) => {
                 let args = all(&e.args);
                 let variants = e.variants.iter().map(|(n, types)| (n.clone(), all(types))).collect();
-                Type::Enum(Arc::new(EnumType { name: e.name.clone(), args, variants }))
+                Type::Enum(Arc::new(EnumType { name: e.name.clone(), args, variants, interface: e.interface }))
             }
             Type::List(t) => Type::List(Box::new(t.replace(f))),
             Type::Option(t) => Type::Option(Box::new(t.replace(f))),
@@ -170,6 +182,30 @@ impl Type {
     }
 }
 
+impl fmt::Display for Face {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        named(f, &self.name, &self.args)
+    }
+}
+
+/// `Page<Int>`
+fn named(f: &mut fmt::Formatter<'_>, name: &str, args: &[Type]) -> fmt::Result {
+    write!(f, "{name}")?;
+    if args.is_empty() {
+        return Ok(());
+    }
+    write!(f, "<")?;
+    list(f, args)?;
+    write!(f, ">")
+}
+
+fn list(f: &mut fmt::Formatter<'_>, items: &[Type]) -> fmt::Result {
+    for (i, item) in items.iter().enumerate() {
+        write!(f, "{}{item}", if i > 0 { ", " } else { "" })?;
+    }
+    Ok(())
+}
+
 impl Shape {
     pub fn index(&self, name: &str) -> Option<usize> {
         self.fields.iter().position(|(n, _)| &**n == name)
@@ -178,21 +214,6 @@ impl Shape {
 
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let list = |f: &mut fmt::Formatter<'_>, items: &[Type]| -> fmt::Result {
-            for (i, item) in items.iter().enumerate() {
-                write!(f, "{}{item}", if i > 0 { ", " } else { "" })?;
-            }
-            Ok(())
-        };
-        let named = |f: &mut fmt::Formatter<'_>, name: &str, args: &[Type]| -> fmt::Result {
-            write!(f, "{name}")?;
-            if args.is_empty() {
-                return Ok(());
-            }
-            write!(f, "<")?;
-            list(f, args)?;
-            write!(f, ">")
-        };
         match self {
             Type::Unit => write!(f, "()"),
             Type::Bool => write!(f, "Bool"),

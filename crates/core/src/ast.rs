@@ -15,6 +15,10 @@ pub struct Program {
     pub consts: Vec<ConstDecl>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
+    pub interfaces: Vec<InterfaceDecl>,
+    /// `impl Store for Memory`: the type, and the interface that it has. The methods are in `funcs`.
+    pub impls: Vec<(Name, TypeExpr)>,
+    /// Methods too, see `FnDecl::owner`
     pub funcs: Vec<FnDecl>,
     /// The functions of every `extern` block, in the order of the text
     pub externs: Vec<ExternDecl>,
@@ -52,11 +56,12 @@ pub struct ConstDecl {
     pub value: Expr,
 }
 
-/// `T: Ordered + Data` in `fn f<T: Ordered + Data>(x: T)`
+/// `T: Ordered + Store<Int>` in `fn f<T: Ordered + Store<Int>>(x: T)`
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeParam {
     pub name: Name,
-    pub bounds: Vec<Name>,
+    /// Each one is a `TypeKind::Name`.
+    pub bounds: Vec<TypeExpr>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,6 +69,8 @@ pub struct StructDecl {
     pub attrs: Vec<Attr>,
     pub name: Name,
     pub generics: Vec<TypeParam>,
+    /// `struct Memory: Store`
+    pub interfaces: Vec<TypeExpr>,
     pub fields: Vec<(Name, TypeExpr)>,
 }
 
@@ -72,8 +79,43 @@ pub struct EnumDecl {
     pub attrs: Vec<Attr>,
     pub name: Name,
     pub generics: Vec<TypeParam>,
+    /// As in `StructDecl`
+    pub interfaces: Vec<TypeExpr>,
     /// Variants carry values by position: `Circle(Float)`.
     pub variants: Vec<(Name, Vec<TypeExpr>)>,
+}
+
+/// `interface Store: Reader { fn find(self, id: Int) -> Str; }`
+#[derive(Debug, Clone, PartialEq)]
+pub struct InterfaceDecl {
+    pub name: Name,
+    pub generics: Vec<TypeParam>,
+    /// Who has this one has these too.
+    pub parents: Vec<TypeExpr>,
+}
+
+/// The type that a method belongs to
+#[derive(Debug, Clone, PartialEq)]
+pub struct Owner {
+    /// The name as it was written at the type or after `impl`
+    pub name: Name,
+    /// It is an interface. The first type parameter is `Self` then, the type that has it.
+    pub interface: bool,
+    /// How many of the type parameters stand at the type. The others belong to the method.
+    pub generics: usize,
+    pub receiver: Receiver,
+    /// A method of an interface that has only a head: its body is empty.
+    pub bare: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Receiver {
+    /// `Memory::open("data")`
+    None,
+    /// `self`, the first parameter
+    Read,
+    /// `mut self`: the variable that it is called on changes
+    Change,
 }
 
 /// One function of `extern "user32" { }`
@@ -90,6 +132,7 @@ pub struct ExternDecl {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnDecl {
     pub attrs: Vec<Attr>,
+    pub owner: Option<Owner>,
     pub name: Name,
     pub generics: Vec<TypeParam>,
     pub params: Vec<(Name, TypeExpr)>,

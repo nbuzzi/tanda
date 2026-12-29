@@ -333,6 +333,10 @@ impl Body<'_> {
                 // The type of the place is the one that later uses see.
                 self.pat(pat, &value.ty, e);
             }
+            ExprKind::Take(place) => {
+                let from = self.place(place, e);
+                self.same(ty, &from, e);
+            }
             ExprKind::Assign { place, op, value } => {
                 self.expr(value);
                 let to = self.place(place, e);
