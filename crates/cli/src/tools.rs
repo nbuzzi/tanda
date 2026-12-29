@@ -115,7 +115,7 @@ pub fn undone(back: &tanda_host::TakenBack) -> String {
 /// The description of the tool: how to write a program, the names of all builtins, and what the user allowed.
 fn about(set: &Settings) -> String {
     include_str!("tool.txt")
-        .replace("{records}", &records())
+        .replace("{records}", &records(set))
         .replace("{names}", &names(set))
         .replace("{allowed}", &allowed(set))
         .trim_end()
@@ -123,9 +123,10 @@ fn about(set: &Settings) -> String {
 }
 
 /// The records of the builtins, without the types: `Hit {path line text}`.
-fn records() -> String {
+fn records(set: &Settings) -> String {
     let names = |fields: &str| fields.split(", ").filter_map(|f| f.split(": ").next()).collect::<Vec<_>>().join(" ");
-    let list = RECORDS.iter().map(|(name, fields)| format!("{name} {{{}}}", names(fields)));
+    let fits = |name: &str| set.listen.is_some() || !name.starts_with("H") || name == "Hit";
+    let list = RECORDS.iter().filter(|(name, _)| fits(name)).map(|(name, fields)| format!("{name} {{{}}}", names(fields)));
     list.collect::<Vec<_>>().join(", ")
 }
 
@@ -167,12 +168,17 @@ fn receiver(builtin: &Builtin) -> (&'static str, &'static str) {
     (of.into_iter().find(|(k, _)| *k == kind).map_or(kind, |(_, shown)| shown), name)
 }
 
-/// All names on one line per receiver. Neighbors that differ only after their last `_` are together: `int_be/_le`. Those of windows
-/// and sound are only for who can use them: everybody else would pay for them in every conversation.
+/// All names on one line per receiver. Neighbors that differ only after their last `_` are together: `int_be/_le`. Those of windows,
+/// sound and web servers are only for who can use them: everybody else would pay for them in every conversation.
 fn names(set: &Settings) -> String {
     let mut groups: Vec<(&str, Vec<&str>)> = vec![("", vec![])];
-    let all = ALL.iter().filter(|b| !is_inner(b.name));
-    for builtin in all.filter(|b| (set.window || !is_of_windows(b)) && (set.sound || !is_of_sound(b))) {
+    let fits = |b: &&Builtin| {
+        !is_inner(b.name)
+            && (set.window || !is_of_windows(b))
+            && (set.sound || !is_of_sound(b))
+            && (set.listen.is_some() || !is_of_servers(b))
+    };
+    for builtin in ALL.iter().filter(fits) {
         let (of, name) = receiver(builtin);
         match groups.iter_mut().find(|(g, _)| *g == of) {
             Some((_, list)) => list.push(name),
@@ -204,6 +210,13 @@ fn is_of_windows(builtin: &Builtin) -> bool {
 fn is_of_sound(builtin: &Builtin) -> bool {
     let kind = builtin.name.split('.').next().unwrap_or_default();
     matches!(kind, "sound" | "tone" | "playing")
+}
+
+/// What only a program that answers others needs: `web_serve`, its answers and pages, and what protects its visitors.
+fn is_of_servers(builtin: &Builtin) -> bool {
+    let starts = ["http_", "web_", "ws.", "password_", "session", "random_"];
+    starts.iter().any(|start| builtin.name.starts_with(start))
+        || matches!(builtin.name, "el" | "text" | "fragment" | "render_html" | "mime_type" | "hmac_sha256" | "same_secret" | "rate_limit")
 }
 
 /// `tanda builtins [word]`: one line each, with the signature. `Err` when nothing fits.
@@ -253,8 +266,14 @@ mod tests {
             let both = name.rsplit_once('_').is_some_and(|(start, end)| {
                 text.split_whitespace().any(|word| word.starts_with(&format!("{start}_")) && word.contains(&format!("/_{end}")))
             });
-            assert!(is_of_windows(builtin) || is_of_sound(builtin) || text.contains(name) || both, "{}", builtin.name);
+            let others = is_of_windows(builtin) || is_of_sound(builtin) || is_of_servers(builtin);
+            assert!(others || text.contains(name) || both, "{}", builtin.name);
         }
+        // Who cannot answer others does not pay for servers.
+        assert!(
+            !text.contains("Http") && !text.contains("web_serve") && !text.contains("WebSocket") && !text.contains("password"),
+            "{text}"
+        );
         // Who cannot open a window does not pay for it.
         assert!(!text.contains("Window") && !text.contains("window") && !text.contains(" image"), "{text}");
         assert!(with_windows.contains("Window: show is_open held") && with_windows.contains(" window gamepad image "), "{with_windows}");
@@ -273,6 +292,15 @@ mod tests {
         assert!(text.contains(" bit_and/_or/_xor/_not ") && text.contains("Tcp: read read_line write wait wait_line\n"), "{text}");
         let listens = about(&Settings { listen: Some(vec!["80".into()]), ..Settings::default() });
         assert!(listens.ends_with("no env; listen 80."), "{listens}");
+        for name in [
+            "HttpRequest {method",
+            " web_serve http_json/_text",
+            " session_start session",
+            "\nWebSocket: recv send",
+            " password_hash/_check ",
+        ] {
+            assert!(listens.contains(name), "{name}: {listens}");
+        }
 
         // The form of a declaration is only there for who allowed a library, and nobody else pays for it.
         assert!(!text.contains("extern"));

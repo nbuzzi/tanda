@@ -5,6 +5,10 @@ description: Hacer un solo archivo para Windows o Linux a partir de un programa 
 
 Después de esta página podés hacer un programa que otros abren sin instalar nada: `app.exe` para Windows, o `app` para Linux.
 
+:::note[Más de lo que tiene la descarga]
+`tanda build` llegó después de la versión 0.3.0. Hasta la próxima versión, [compilá Tanda desde el código](/es/install/) para probarlo.
+:::
+
 ## Hacerlo
 
 ```tanda title="total.tanda"
@@ -93,7 +97,7 @@ tanda build notes.tanda -o Notes --no-console --icon notes.ico --name "My notes"
 
 ## Para el otro sistema
 
-Necesitás el archivo de `tanda` para ese sistema, con la misma versión que el tuyo. Todavía no hay ninguno para descargar, así que [construilo](/es/install/) en ese sistema y copiá el archivo. Después nombralo:
+Necesitás el archivo de `tanda` para ese sistema, con la misma versión que el tuyo. El de la descarga 0.3.0 es viejo para esto, así que [construilo](/es/install/) en ese sistema y copiá el archivo. Después nombralo:
 
 ```sh
 tanda build total.tanda -o total --target windows-x64 --runtime ./tanda.exe
