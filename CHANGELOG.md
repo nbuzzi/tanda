@@ -10,6 +10,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `tanda --watch app.tanda` starts a program again when one of its files is saved, and the pages that are open in a browser follow. A mistake is shown over the page, and the program from before goes on.
 - An action changes only what is different in the page. The focus, what is being typed in other fields and what is open stay. `data-key` names the rows of a list, and `data-tanda-keep` leaves an element to a script.
 - `tanda check views/shop.tanda.html` checks a view by itself.
+- The extension of VS Code colors views, shows their mistakes when they are opened and saved, and has snippets for them. **Tanda: Run This File Again After Each Change** starts `tanda --watch`.
+- `@later { ... } @else { ... }` in a view sends a page before its slow part is ready, and the part follows. `@cache "menu", 60 { ... }` keeps a part for all visitors. As functions they are `later`, `html_cached` and `html_forget`.
 - Functions, structs and enums of a program can have type parameters: `fn largest<T: Ordered>(items: [T]) -> Option<T>`, `struct Page<T> { items: [T], total: Int }`, `enum Found<T> { One(T), Nothing }`. The types are found from the arguments, or written, as in
   `load::<Row>(text)`. The body is checked once, and the bounds `Ordered`, `Number`, `Key`, `Data` and `Row` say what it may do with a `T`. Section 3 of `SPEC.md` has the rules.
 - Methods and interfaces. `struct Memory: Store { rows: {Int: Str}, fn find(self, id: Int) -> Str { ... } }` has functions of its own, and `mut self` changes the variable that a method is called on. `interface Store { fn find(self, id: Int) -> Str; }` says what a type has to have. It is a bound, `<S: Store>`, and a type:
@@ -37,6 +39,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - A handler can give `Result<T, E>`. `Err(HttpError { status: 409, code: "taken", message: "..." })` is an answer with that status, and a type of your own goes to the `@filter` that takes it.
 - `@limit("body", "5 MB")` and `@limit("time", "2 s")` for a handler or for all below a path. Without them a body has at most 1 MB, and a request is worked on for 30 seconds at most, so a handler without an end no longer stops the server.
 - `web_ask("GET", "/orders/1", "", {:})` asks the routes of the program itself, without a port. So a `test` can try a whole API.
+- Services: `@singleton fn db() -> Db { sqlite("shop.db") }` is made once, before the server listens, and every handler, guard, middleware or filter with a parameter of type `Db` gets it. `@scoped` is made once for each request and can refuse it, so `fn pay(user: User)` runs only for who is signed in. Circles, and a singleton that keeps something of one request, are found before the program runs.
+- `Shared<T>` is a value that requests change together: `hits.update(|n| n + 1)`. **Breaking:** `Shared` is a type of the language now, so a `struct` or `enum` needs another name.
 - The description of the MCP tool names the builtins for servers only when the user allows `listen`.
 - **Breaking:** the message of an error in a handler is not sent to the visitor any more, because it can have paths and data in it. It is printed, and the answer is `{"error": "internal error"}`. For the text of before, write a `@filter` that sends `e.message`.
 - `@page("/", "Title")` has a title, and a page that begins with `el("html", ...)` decides about its whole document and still has actions.

@@ -413,6 +413,21 @@ pub const ALL: &[Builtin] = &[
     pure("result.ok", "(Result<T, E>) -> Option<T>", ""),
     pure("result.err", "(Result<T, E>) -> Option<E>", ""),
     machine("result.map", "(Result<T, E>, fn(T) -> U) -> Result<U, E>", ""),
+    // One value for everybody
+    machine("shared", "(T) -> Shared<T>", "a place that all who have it read and change together, such as the state of a server"),
+    machine("shared.get", "(Shared<T>) -> T", "its value now"),
+    machine("shared.set", "(Shared<T>, T)", "gives it another value"),
+    machine("shared.update", "(Shared<T>, fn(T) -> T) -> T", "makes the new value from the old one; nobody comes between"),
+    machine("shared.change", "(Shared<T>, fn(T) -> (T, U)) -> U", "the same, and gives back something else beside the new value"),
+    machine("shared.push", "(Shared<[T]>, T)", "adds at the end of the list that is inside"),
+    machine("shared.put", "(Shared<{K: V}>, K, V)", "one key of the map that is inside"),
+    machine("shared.find", "(Shared<{K: V}>, K) -> Option<V>", "what is under this key"),
+    machine("shared.remove", "(Shared<{K: V}>, K) -> Option<V>", "takes one key out"),
+    machine(
+        "shared.update_at",
+        "(Shared<{K: V}>, K, V, fn(V) -> V) -> V",
+        "update for one key: hits.update_at(ip, 0, |n| n + 1) begins with 0 when there is none",
+    ),
     // Web and services
     machine("web_serve", "(Str)", "serves annotated HTTP and WebSocket routes on addr"),
     machine(
@@ -446,6 +461,17 @@ pub const ALL: &[Builtin] = &[
         "(HttpResponse, Str, Str, Int) -> HttpResponse",
         "res.http_set_cookie(name, value, seconds): HttpOnly, Secure and SameSite=Lax; 0 seconds takes it away",
     ),
+    machine(
+        "later",
+        "(fn() -> HtmlNode, HtmlNode) -> HtmlNode",
+        "a part of a page that takes time: a visitor sees the second one until the first is ready, while the rest is there",
+    ),
+    machine(
+        "html_cached",
+        "(Str, Float, fn() -> HtmlNode) -> HtmlNode",
+        "makes a part of a page and keeps it under this key for so many seconds",
+    ),
+    machine("html_forget", "(Str)", "takes the part with this key out of what html_cached keeps"),
     machine("web_allow_origin", "(Str)", "lets pages of this other site call the server: web_allow_origin(\"https://app.example.com\")"),
     // Protecting users. Nobody but the server knows these values, so they come from the host.
     host("random_token", "() -> Str", Read, "43 letters and digits that nobody can guess, for keys and links"),

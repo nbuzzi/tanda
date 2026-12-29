@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
 const { find, flags } = createRequire(import.meta.url)("../dist/program.js");
+const { place, read } = createRequire(import.meta.url)("../dist/mistakes.js");
 const dir = mkdtempSync(join(tmpdir(), "tanda-"));
 try {
   const windows = process.platform === "win32";
@@ -33,9 +34,37 @@ assert.deepEqual(flags({ ...none, exec: ["git", "cargo"], env: ["*"], read: ["..
 for (const wrong of ["", " ", "a,b", 5]) assert.throws(() => flags({ ...none, exec: [wrong] }), /not one name/);
 assert.throws(() => flags({ ...none, write: [""] }), /empty folder/);
 
+assert.deepEqual(read('{"ok":true}'), []);
+for (const none of ["", "tanda: no such file", "null", "{}", "[1]"]) assert.equal(read(none), undefined, none);
+const [mistake] = read('{"ok":false,"errors":[{"code":"C010","line":3,"column":7,"msg":"no","fix":null,"file":"a.tanda.html"}]}');
+assert.deepEqual(mistake, { code: "C010", line: 3, column: 7, msg: "no", file: "a.tanda.html", fix: undefined });
+// Columns count letters, and an editor counts the halves of 😀.
+assert.deepEqual(place("<i>😀 {prnt(1)}</i>", 7), [7, 11]);
+assert.deepEqual(place("<Card title>", 1), [0, 5]);
+assert.deepEqual(place("@iff x {", 1), [0, 4]);
+assert.deepEqual(place("ab", 9), [2, 2]);
+
+const filled = ({ body }) => [body].flat().join("\n").replace(/\$\{\d+:([^}]*)\}/g, "$1").replace(/\$\d+/g, "");
 const snippets = JSON.parse(readFileSync(new URL("../snippets.json", import.meta.url), "utf8"));
-for (const [name, { body }] of process.env.TANDA ? Object.entries(snippets) : []) {
-  const text = [body].flat().join("\n").replace(/\$\{\d+:([^}]*)\}/g, "$1").replace(/\$\d+/g, "");
-  assert.equal(execFileSync(process.env.TANDA, ["check", "-e", text], { encoding: "utf8" }).trim(), "ok", name);
+for (const [name, snippet] of process.env.TANDA ? Object.entries(snippets) : []) {
+  assert.equal(execFileSync(process.env.TANDA, ["check", "-e", filled(snippet)], { encoding: "utf8" }).trim(), "ok", name);
+}
+if (process.env.TANDA) {
+  const project = mkdtempSync(join(tmpdir(), "tanda-"));
+  try {
+    const layout = "@view layout(title: Str, children: HtmlNode, aside: Option<HtmlNode> = None)\n<b>{title}</b>{children}{aside}";
+    writeFileSync(join(project, "layout.tanda.html"), layout);
+    const parts = JSON.parse(readFileSync(new URL("../views-snippets.json", import.meta.url), "utf8"));
+    for (const [name, snippet] of Object.entries(parts)) {
+      const text = filled(snippet);
+      const head = `@use "layout.tanda.html"\n@view a(ready: Bool, items: [Str], value: Option<Str>, title: Str)\n`;
+      const around = { "@view": "", "@use": "", "@section": `${head}@layout layout(title: title)\n` }[snippet.prefix] ?? head;
+      const file = join(project, "a.tanda.html");
+      writeFileSync(file, around + text + (snippet.prefix === "@use" ? "\n@view a()\n<p>a</p>" : ""));
+      assert.equal(execFileSync(process.env.TANDA, ["check", `--root=${project}`, file], { encoding: "utf8" }).trim(), "ok", name);
+    }
+  } finally {
+    rmSync(project, { recursive: true });
+  }
 }
 console.log(process.env.TANDA ? "ok" : "ok, without the snippets: TANDA is not set");

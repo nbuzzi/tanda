@@ -1,5 +1,6 @@
 //! The machine: one loop that runs instructions. Calls of the program do not call this function again, only `par_map` does.
 use crate::code::*;
+use crate::shared::ARGS;
 use crate::values::*;
 use crate::Limits;
 use std::fmt::Write;
@@ -54,6 +55,10 @@ pub struct Vm<'a> {
     pub(crate) origins: Vec<String>,
     /// The output said how to let another site in.
     pub(crate) told_origin: bool,
+    /// The parts of a page that come later
+    pub(crate) later: crate::parts::Later,
+    /// The parts of pages that `html_cached` keeps
+    pub(crate) cache: crate::parts::Cache,
 }
 
 /// What the debugger tells the VM to do after pausing at a stop point.
@@ -181,6 +186,8 @@ impl<'a> Vm<'a> {
             ws_rooms: std::collections::HashMap::new(),
             origins: Vec::new(),
             told_origin: false,
+            later: Default::default(),
+            cache: Default::default(),
             next_ws: 1,
             way: crate::way::Way::default(),
         }
@@ -277,7 +284,7 @@ impl<'a> Vm<'a> {
     }
 
     /// Work that does not count, because it only comes from how this machine does it. The clock is looked at sooner.
-    fn hurry(&mut self, work: usize) {
+    pub fn hurry(&mut self, work: usize) {
         let work = self.left.min(work as u64);
         self.left -= work;
         self.rest += work;
@@ -878,6 +885,28 @@ impl<'a> Vm<'a> {
                             regs = &mut stack[base..base + proto.regs];
                             r!(d) = ok!(result);
                         }
+                        Op::Later { d, f, a, to } => {
+                            if let Some(place) = self.later.place(at!(f), at!(a)) {
+                                r!(d) = place;
+                                go!(to);
+                            }
+                        }
+                        Op::CacheGet { d, key, to } => match self.cache.get(at!(key)) {
+                            Some(part) => {
+                                r!(d) = part;
+                                go!(to);
+                            }
+                            // What is kept cannot have a place in it that belongs to one visitor.
+                            None => self.later.hold(),
+                        },
+                        Op::CachePut { key, seconds, a } => {
+                            self.later.go_on();
+                            self.cache.put(at!(key), at!(seconds), at!(a));
+                        }
+                        Op::CacheForget { d, key } => {
+                            self.cache.forget(at!(key));
+                            r!(d) = Value::Unit;
+                        }
                         Op::WebAllowOrigin { d, origin } => {
                             let origin = at!(origin).clone();
                             r!(d) = ok!(self.web_allow_origin(origin));
@@ -957,6 +986,19 @@ impl<'a> Vm<'a> {
                             let outer = self.depth;
                             self.depth += frames.len() + 1;
                             let result = self.web_ask(stack, base + proto.regs, args);
+                            self.depth = outer;
+                            size = stack.len();
+                            regs = &mut stack[base..base + proto.regs];
+                            r!(d) = ok!(result);
+                        }
+                        Op::Shared { d, start, what } => {
+                            let args: [Value; ARGS] =
+                                std::array::from_fn(
+                                    |i| if i < what.args() { take_value(&mut r!(start as usize + i)) } else { Value::Unit },
+                                );
+                            let outer = self.depth;
+                            self.depth += frames.len() + 1;
+                            let result = self.shared(stack, base + proto.regs, what, args);
                             self.depth = outer;
                             size = stack.len();
                             regs = &mut stack[base..base + proto.regs];

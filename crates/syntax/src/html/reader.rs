@@ -13,7 +13,7 @@ use tanda_core::{closest, Diag, Span};
 const OUT: &str = "html.out";
 /// An element or a block takes as much room as this many levels of an expression.
 const LEVEL: usize = 2;
-const LOGIC: &[&str] = &["if", "for", "match", "let", "else", "section", "layout", "view", "use"];
+const LOGIC: &[&str] = &["if", "for", "match", "let", "else", "section", "layout", "view", "use", "later", "cache"];
 /// Annotations of functions, which stand before `@view`
 const ATTRS: &[&str] = &["page", "action", "guard", "status", "component", "controller", "get", "post", "put", "patch", "delete", "api"];
 
@@ -541,6 +541,22 @@ impl<'a> Reader<'a> {
                 }
                 self.end_of_line();
             }
+            "later" => {
+                let made = self.later(span, around)?;
+                sink.value(call("html.value", vec![made], span));
+            }
+            "cache" => {
+                let (head, open) = self.head("@cache \"key\", 60", |p| {
+                    let key = p.head()?;
+                    p.expect(",")?;
+                    Ok((key, p.head()?))
+                })?;
+                let make = self.maker(open, around, span)?;
+                if let Some((key, seconds)) = head {
+                    let part = call("html_cached", vec![key, seconds, make], span);
+                    sink.value(call("html.value", vec![part], span));
+                }
+            }
             "section" => self.section(span, around, sink)?,
             "else" => return self.stop(span, "this `@else` has no `@if` right before it"),
             "view" | "use" => match end {
@@ -604,6 +620,36 @@ impl<'a> Reader<'a> {
     fn block(&mut self, open: usize, around: Around) -> Read<Block> {
         let sink = self.sunk(open, around)?;
         Ok(sink.block(Span::new(open, self.at)))
+    }
+
+    /// The text of a block as a function that gives a node: `|| { ... }`
+    fn maker(&mut self, open: usize, around: Around, span: Span) -> Read<Expr> {
+        let sink = self.sunk(open, around)?;
+        let body = made(ExprKind::Block(sink.node(Span::new(open, self.at))), span);
+        Ok(made(ExprKind::Lambda { params: vec![], body: Box::new(body) }, span))
+    }
+
+    /// `@later { ... } @else { ... }`
+    fn later(&mut self, span: Span, around: Around) -> Read<Expr> {
+        let (_, open) = self.head("@later", |_| Ok(()))?;
+        let make = self.maker(open, around, span)?;
+        let after = self.at;
+        self.space();
+        let meanwhile = if self.byte(0) == b'@' && self.word(1) == "else" {
+            self.at += 5;
+            self.space();
+            if self.byte(0) != b'{' {
+                return self.stop(span, "expected a block after `@else`: what stands there until the part comes");
+            }
+            self.at += 1;
+            let open = self.at - 1;
+            self.sunk(open, around)?.node(Span::new(open, self.at))
+        } else {
+            self.at = after;
+            Sink::default().node(span)
+        };
+        let meanwhile = made(ExprKind::Block(meanwhile), span);
+        Ok(call("later", vec![make, meanwhile], span))
     }
 
     fn if_(&mut self, around: Around) -> Read<Option<Expr>> {

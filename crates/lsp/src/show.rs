@@ -140,7 +140,7 @@ fn learn(want: &Type, have: &Type, known: &mut Vec<(char, Type)>) {
     match (want, have) {
         (Type::Param(c), t) => known.push((*c, t.clone())),
         (Type::List(a), Type::Range) => learn(a, &Type::Int, known),
-        (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => learn(a, b, known),
+        (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) | (Type::Shared(a), Type::Shared(b)) => learn(a, b, known),
         (Type::Map(a, b), Type::Map(c, d)) | (Type::Result(a, b), Type::Result(c, d)) => {
             learn(a, c, known);
             learn(b, d, known);
@@ -157,6 +157,7 @@ fn fill(ty: &Type, known: &[(char, Type)]) -> Type {
         Type::Param(c) => known.iter().find(|(k, _)| k == c).map_or(ty.clone(), |(_, t)| t.clone()),
         Type::List(t) => Type::List(boxed(t)),
         Type::Option(t) => Type::Option(boxed(t)),
+        Type::Shared(t) => Type::Shared(boxed(t)),
         Type::Map(a, b) => Type::Map(boxed(a), boxed(b)),
         Type::Result(a, b) => Type::Result(boxed(a), boxed(b)),
         Type::Tuple(items) => Type::Tuple(items.iter().map(go).collect()),

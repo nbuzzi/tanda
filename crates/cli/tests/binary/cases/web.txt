@@ -272,3 +272,123 @@ m
 g1
 500 GET /a/c R008 no
 f
+
+=== services are made once, or once for each request
+struct Settings { name: Str }
+struct Hits { all: Shared<{Str: Int}> }
+struct User { name: Str }
+@singleton fn hits(s: Settings) -> Hits { print("hits"); Hits { all: shared({:}) } }
+@singleton fn settings() -> Settings { print("settings"); Settings { name: "shop" } }
+@scoped fn user(req: HttpRequest, hits: Hits) -> Result<User, HttpError> {
+  print("user");
+  let Some(name) = req.headers.get("x-user") else { return Err(HttpError { status: 401, code: "login", message: "who are you?" }) };
+  hits.all.update_at(name, 0, |n| n + 1);
+  Ok(User { name })
+}
+@controller("/") @middleware("log") @filter("problem") struct App {}
+fn log(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse, hits: Hits) -> HttpResponse { hits.all.update_at("all", 0, |n| n + 1); next(req) }
+fn known(req: HttpRequest, user: User) -> Option<HttpResponse> { if user.name == "eve" { Some(http_text(403, "not you")) } else { None } }
+fn problem(e: HttpError, req: HttpRequest, s: Settings) -> HttpResponse { http_json(e.status, {shop: s.name, why: e.message}) }
+@post("/note") @guard("known") fn note(user: User, text: {text: Str}, hits: Hits) -> {Str: Int} { hits.all.get() }
+@get("/free") fn free(page: Int = 1) -> Int { page }
+let ask = |method, path, user, body| { let r = web_ask(method, path, body, {"X-User": user}); print(f"{r.status} {r.body}"); };
+ask("GET", "/free", "", "");
+print(web_ask("POST", "/note", "bad", {:}).body);
+ask("POST", "/note", "ana", "bad");
+ask("POST", "/note", "ana", "{\"text\": \"a\"}");
+ask("POST", "/note", "eve", "bad");
+--- 0
+settings
+hits
+200 1
+user
+{"shop":"shop","why":"who are you?"}
+user
+400 {"shop":"shop","why":"JSON 1:1: expected a value, found \"b\""}
+user
+200 {"all":4,"ana":2}
+user
+403 not you
+
+=== only what a request needs is made, and a service that cannot be made is an error
+struct A { a: Int }
+struct B { b: Int }
+@singleton fn a() -> Result<A, Str> { Err("no A today") }
+@singleton fn b(a: A) -> B { B { b: a.a } }
+@get("/b") fn of_b(b: B) -> Int { b.b }
+@get("/free") fn free() -> Int { 1 }
+print(web_ask("GET", "/free", "", {:}).status);
+web_ask("GET", "/b", "", {:}).status
+--- 1
+200
+R007 8:1 a gave Err(no A today)
+web_ask("GET", "/b", "", {:}).status
+
+=== a service for each request goes with it through the middleware
+struct Id { id: Str }
+struct Next { n: Shared<Int> }
+@singleton fn next_id() -> Next { Next { n: shared(0) } }
+@scoped fn id(next: Next) -> Id { Id { id: f"r{next.n.update(|n| n + 1)}" } }
+fn other(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse, id: Id) -> HttpResponse {
+  let mut req = req; req.headers["x-a"] = "1";
+  let mut res = next(req); res.headers["X-Id"] = id.id; res
+}
+@get("/a") @middleware("other") fn a(req: HttpRequest, id: Id) -> Str { f"{req.headers["x-a"]} {id.id}" }
+for _ in 0..2 { let r = web_ask("GET", "/a", "", {:}); print(f"{r.body} {r.headers["x-id"]}"); }
+--- 0
+"1 r1" r1
+"1 r2" r2
+
+=== an error does not take back what is shared
+struct Tries { n: Shared<Int> }
+@singleton fn tries() -> Tries { Tries { n: shared(0) } }
+@get("/a") fn a(t: Tries) -> Int { t.n.update(|n| n + 1); fail("no") }
+@get("/n") fn n(t: Tries) -> Int { t.n.get() }
+web_ask("GET", "/a", "", {:});
+web_ask("GET", "/a", "", {:});
+web_ask("GET", "/n", "", {:}).body
+--- 0
+500 GET /a R008 no
+500 GET /a R008 no
+2
+
+=== a service that asks the server that needs it
+struct A { a: Int }
+@singleton fn a() -> A { A { a: web_ask("GET", "/a", "", {:}).status } }
+@get("/a") fn of_a(a: A) -> Int { a.a }
+web_ask("GET", "/a", "", {:}).status
+--- 1
+R010 2:33 a is needed for a request that a @singleton sends while it is being made
+@singleton fn a() -> A { A { a: web_ask("GET", "/a", "", {:}).status } }
+
+=== the first request is not inside of a par_map
+struct A { a: Int }
+@singleton fn a() -> A { A { a: 1 } }
+@get("/a") fn of_a(a: A) -> Int { a.a }
+print(try { [1, 2].par_map(|n| web_ask("GET", "/a", "", {:}).status) });
+print(web_ask("GET", "/a", "", {:}).status);
+[1, 2].par_map(|n| web_ask("GET", "/a", "", {:}).status)
+--- 0
+{"Err":"a is made with the first request, and that cannot be inside of a par_map: send one before it"}
+200
+200
+200
+
+=== a guard with a text and a service, beside generic functions
+struct Roles { of: {Str: [Str]} }
+struct Cache<T: Data> { all: Shared<{Str: T}> }
+fn remember<T: Data>(c: Cache<T>, key: Str, x: T) -> T { c.all.put(key, x); x }
+@singleton fn roles() -> Roles { Roles { of: {"ana": ["read"]} } }
+@singleton fn names() -> Cache<Str> { Cache { all: shared({:}) } }
+@controller("/a") @guard("may", "read") struct A {}
+fn may(req: HttpRequest, what: Str, roles: Roles) -> Option<HttpResponse> {
+  if roles.of.get(req.query.get("as").or("")).or([]).contains(what) { None } else { Some(http_text(403, f"no {what}")) }
+}
+@get("/a/:n") fn a(n: Str, names: Cache<Str>) -> {Str: Str} { remember(names, n, n.upper()); names.all.get() }
+@get("/a/w") @guard("may", "write") fn w() -> Int { 1 }
+for path in ["/a/x", "/a/x?as=ana", "/a/y?as=ana", "/a/w?as=ana"] { let r = web_ask("GET", path, "", {:}); print(f"{r.status} {r.body}"); }
+--- 0
+403 no read
+200 {"x":"X"}
+200 {"x":"X","y":"Y"}
+403 no write

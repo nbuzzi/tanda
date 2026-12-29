@@ -10,6 +10,7 @@
 //! receive broadcasts only for rooms they have joined.
 use crate::code::{Closure, CompiledRoute};
 use crate::exec::{too_deep, RunOutcome, Suspended, Vm};
+use crate::parts::{self, Waiting};
 use crate::shield;
 use crate::values::{error, fault, owns, Fault};
 use crate::watch;
@@ -26,8 +27,8 @@ use tanda_web::conn::{Connection, Event, Out, NO_KEY};
 use tanda_web::cookie::SET_COOKIE;
 use tanda_web::frame::{Role, MAX_MESSAGE};
 use tanda_web::handshake;
-use tanda_web::request::{BodyLimit, Limits as HttpLimits, Parser, Refusal, Request, Step};
-use tanda_web::response::{Context, Response, CONTINUE};
+use tanda_web::request::{BodyLimit, Limits as HttpLimits, Method, Parser, Refusal, Request, Step};
+use tanda_web::response::{Context, Response, Stream, CONTINUE};
 use tanda_web::route::Found;
 
 const READ_CHUNK: i64 = 64 * 1024;
@@ -57,6 +58,16 @@ struct PendingHttp {
     pending: Vec<u8>,
     deadline: Instant,
     closed: bool,
+    /// The rest of a page whose parts come later. Until it is sent, no other request of this connection is answered.
+    rest: Option<Rest>,
+}
+
+struct Rest {
+    waiting: VecDeque<Waiting>,
+    stream: Stream,
+    /// From `</body>` on
+    end: Vec<u8>,
+    keep_alive: bool,
 }
 
 enum FiberState {
@@ -97,6 +108,8 @@ impl Vm<'_> {
     pub(crate) fn web_serve(&mut self, stack: &mut Vec<Value>, base: usize, addr: Value) -> Result<Value, Fault> {
         let Value::Str(addr_text) = addr else { return Err(fault("Str")) };
         let table = self.table()?;
+        // When one of them cannot be made, no visitor has to find out.
+        self.singletons(stack, base, None)?;
 
         let listener = clock::paused(|| self.host.call("listen", &[Value::Str(addr_text.clone())], &[]))?;
         let port = match clock::paused(|| self.host.call("listener.port", std::slice::from_ref(&listener), &[])) {
@@ -150,6 +163,7 @@ impl Vm<'_> {
                                 pending: Vec::new(),
                                 deadline: Instant::now() + REQ_WAIT,
                                 closed: false,
+                                rest: None,
                             });
                         }
                         Err(_) if self.host.going().is_err() => return Ok(Value::Unit),
@@ -272,6 +286,10 @@ impl Vm<'_> {
         table: &Arc<Table>,
         fibers: &mut Vec<WsFiber>,
     ) -> (bool, bool, bool) {
+        if conn.rest.is_some() {
+            self.send_rest(stack, base, conn);
+            return (true, false, self.host.going().is_err());
+        }
         let mut progressed = false;
         if conn.pending.is_empty() {
             match clock::paused(|| self.host.call("tcp.wait", &[conn.tcp.clone(), Value::Float(0.0)], &[])) {
@@ -321,8 +339,8 @@ impl Vm<'_> {
                     if handshake::is_upgrade(&request) {
                         if let Found::Match { value: &ws_idx, params } = table.ws.find(request.method, &request.path) {
                             let remaining = conn.pending[offset..].to_vec();
-                            let time = match self.opens(stack, base, table, &request, params, ws_idx) {
-                                Ok(Ok(time)) => time,
+                            let opened = match self.opens(stack, base, table, &request, params, ws_idx) {
+                                Ok(Ok(opened)) => opened,
                                 Ok(Err(answer)) => {
                                     self.send_last(&conn.tcp, &answer);
                                     conn.closed = true;
@@ -333,7 +351,7 @@ impl Vm<'_> {
                                     return (progressed, false, true);
                                 }
                             };
-                            let (upgraded, stop) = self.upgrade_websocket(&conn.tcp, (ws_idx, time), &request, remaining, fibers);
+                            let (upgraded, stop) = self.upgrade_websocket(&conn.tcp, (ws_idx, opened), &request, remaining, fibers);
                             if !upgraded {
                                 conn.closed = true;
                             }
@@ -343,16 +361,33 @@ impl Vm<'_> {
                     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
                     let ctx = Context::of(&request).at(now);
                     let watched = self.host.watched();
+                    self.later.open(request.method == Method::Get);
                     let served = match watched.filter(|_| request.path.starts_with(watch::HERE)) {
                         Some(watched) => Ok(watch::news(watched, &request, self.host)),
                         None => self.serve(stack, base, table, request.clone()),
                     };
-                    let Ok(response) = served else {
+                    let mut waiting = self.later.close();
+                    let Ok(mut response) = served else {
                         conn.closed = true;
                         return (progressed, false, true);
                     };
+                    if !waiting.is_empty() {
+                        // The handler may have made parts that it did not use.
+                        let page = String::from_utf8_lossy(&response.body);
+                        waiting.retain(|one| parts::find(&page, one.number).is_some());
+                        if !parts::may_wait(&request) || !parts::fits(&response) {
+                            self.fill(stack, base, &mut response, &mut waiting);
+                        }
+                    }
                     let response = if watched.is_some() { watch::with_script(response, &request) } else { response };
                     let response = shield::finish(response, &request, &self.origins);
+                    if !waiting.is_empty() {
+                        match self.begin(&conn.tcp, &request, response, &ctx, waiting) {
+                            Some(rest) => conn.rest = Some(rest),
+                            None => conn.closed = true,
+                        }
+                        break;
+                    }
                     match response.to_bytes(&ctx) {
                         Ok(written) => {
                             if !self.send_bytes(&conn.tcp, &written.bytes) {
@@ -388,12 +423,78 @@ impl Vm<'_> {
         (progressed, false, false)
     }
 
+    /// Makes one part of a page that was left for later. None when it failed, which the output says.
+    fn part(&mut self, stack: &mut Vec<Value>, base: usize, waiting: &Waiting) -> Option<String> {
+        let (func, args) = parts::call_of(&waiting.make)?;
+        let save = clock::paused(|| self.host.savepoint());
+        match self.invoke_func(stack, base, func, &args) {
+            Ok(value) => tanda_std::ssr::markup(&value).map(String::from),
+            Err(fault) => {
+                let _ = clock::paused(|| self.host.rollback(save));
+                clock::paused(|| self.host.print(&format!("500 {}", shield::one_line(&fault.msg))));
+                None
+            }
+        }
+    }
+
+    /// Makes the parts that wait and puts them into their places, for who cannot take them later.
+    fn fill(&mut self, stack: &mut Vec<Value>, base: usize, response: &mut Response, waiting: &mut VecDeque<Waiting>) {
+        let mut page = String::from_utf8_lossy(&std::mem::take(&mut response.body)).into_owned();
+        while let Some(one) = waiting.pop_front() {
+            if let Some(place) = parts::find(&page, one.number) {
+                // The parts inside of this one are made at once.
+                if let Some(part) = self.part(stack, base, &one) {
+                    page.replace_range(place, &part);
+                }
+            }
+        }
+        response.body = page.into_bytes();
+    }
+
+    /// Sends a page without its last parts. None when the connection is over.
+    fn begin(
+        &mut self,
+        tcp: &Value,
+        request: &Request,
+        mut response: Response,
+        context: &Context,
+        waiting: VecDeque<Waiting>,
+    ) -> Option<Rest> {
+        let mut page = std::mem::take(&mut response.body);
+        let end = page.split_off(parts::end_of_body(&page)?);
+        page.extend_from_slice(parts::without_script(&request.target).as_bytes());
+        let (head, stream) = response.stream(context).ok()?;
+        let first = [head.bytes, stream.chunk(&page)].concat();
+        self.send_bytes(tcp, &first).then_some(Rest { waiting, stream, end, keep_alive: head.keep_alive })
+    }
+
+    /// Makes and sends the next part, or the end of the page. Others are served between two parts.
+    fn send_rest(&mut self, stack: &mut Vec<Value>, base: usize, conn: &mut PendingHttp) {
+        let Some(mut rest) = conn.rest.take() else { return };
+        let Some(one) = rest.waiting.pop_front() else {
+            let last = [rest.stream.chunk(&rest.end), rest.stream.end()].concat();
+            conn.closed = !self.send_bytes(&conn.tcp, &last) || !rest.keep_alive;
+            conn.deadline = Instant::now() + REQ_WAIT;
+            return;
+        };
+        self.later.open(true);
+        let part = self.part(stack, base, &one);
+        // A part can have parts that come even later.
+        rest.waiting.extend(self.later.close());
+        let bytes = rest.stream.chunk(parts::template(one.number, part.as_deref()).as_bytes());
+        if self.send_bytes(&conn.tcp, &bytes) {
+            conn.rest = Some(rest);
+        } else {
+            conn.closed = true;
+        }
+    }
+
     /// Performs the RFC 6455 upgrade handshake and registers a new cooperative `WsFiber`.
     /// Returns `(upgraded, should_stop_server)`.
     fn upgrade_websocket(
         &mut self,
         tcp: &Value,
-        (ws_idx, time): (usize, Duration),
+        (ws_idx, (time, services)): (usize, (Duration, Vec<Value>)),
         request: &Request,
         remaining: Vec<u8>,
         fibers: &mut Vec<WsFiber>,
@@ -438,9 +539,12 @@ impl Vm<'_> {
                 closed: false,
             },
         );
-        let regs = self.code.protos[func as usize].regs.max(1);
+        let regs = self.code.protos[func as usize].regs.max(1 + services.len());
         let mut ws_stack = vec![Value::Unit; regs];
         ws_stack[0] = Value::Open(ws_kind, id);
+        for (reg, service) in ws_stack[1..].iter_mut().zip(services) {
+            *reg = service;
+        }
         fibers.push(WsFiber { id, stack: ws_stack, state: FiberState::Starting { func }, time });
         (true, false)
     }

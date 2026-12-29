@@ -1,0 +1,14 @@
+{
+  "A view": { "prefix": "@view", "body": ["@view ${1:name}(${2:title: Str})", "<h1>{${3:title}}</h1>", "$0"], "description": "A view with its model" },
+  "If": { "prefix": "@if", "body": ["@if ${1:ready} {", "  $0", "}"] },
+  "If and else": { "prefix": "@ifelse", "body": ["@if ${1:ready} {", "  $2", "} @else {", "  $0", "}"] },
+  "If there is a value": { "prefix": "@iflet", "body": ["@if let Some(${1:x}) = ${2:value} {", "  $0", "}"] },
+  "For each": { "prefix": "@for", "body": ["@for ${1:item} in ${2:items} {", "  $0", "}"] },
+  "Match": { "prefix": "@match", "body": ["@match ${1:value} {", "  ${2:Some(x)} => { $0 }", "  _ => { }", "}"] },
+  "A name for a value": { "prefix": "@let", "body": ["@let ${1:total} = ${2:0};"] },
+  "Layout": { "prefix": "@layout", "body": ["@layout ${1:layout}(title: ${2:title})"] },
+  "Section": { "prefix": "@section", "body": ["@section ${1:aside} {", "  $0", "}"] },
+  "Use a file": { "prefix": "@use", "body": ["@use \"${1:layout.tanda.html}\""] },
+  "A part that comes later": { "prefix": "@later", "body": ["@later {", "  $1", "} @else {", "  ${2:Loading}", "}"] },
+  "A part that is kept": { "prefix": "@cache", "body": ["@cache \"${1:menu}\", ${2:60} {", "  $0", "}"] }
+}

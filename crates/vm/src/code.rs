@@ -1,4 +1,5 @@
 //! What runs: one flat list of instructions for a machine with registers. The slots of a function are its first registers.
+use crate::shared::SharedOp;
 use std::cmp::Ordering;
 use std::sync::Arc;
 use tanda_core::ast::BinOp;
@@ -240,6 +241,28 @@ pub enum Op {
         d: R,
         addr: R,
     },
+    /// Puts a place into `d` and jumps, when a page is being served that `f` can come into later. `a` is what stands there until then.
+    Later {
+        d: R,
+        f: R,
+        a: R,
+        to: u32,
+    },
+    /// Puts the part with this key into `d` and jumps, when there is one that is not too old
+    CacheGet {
+        d: R,
+        key: R,
+        to: u32,
+    },
+    CachePut {
+        key: R,
+        seconds: R,
+        a: R,
+    },
+    CacheForget {
+        d: R,
+        key: R,
+    },
     WebAllowOrigin {
         d: R,
         origin: R,
@@ -277,6 +300,12 @@ pub enum Op {
     WebAsk {
         d: R,
         start: R,
+    },
+    /// What `shared` and its methods do. The arguments are in registers from `start` on. It takes them.
+    Shared {
+        d: R,
+        start: R,
+        what: SharedOp,
     },
     /// The body of a `next(req)` that a middleware got, with its number
     WebNext {
@@ -489,6 +518,8 @@ impl Op {
             | JumpNeConst { to, .. }
             | JumpOutside { to, .. }
             | JumpNot { to, .. }
+            | Later { to, .. }
+            | CacheGet { to, .. }
             | NextInt { to, .. }
             | NextItem { to, .. }
             | NextPair { to, .. }
@@ -589,6 +620,8 @@ pub struct Does {
     pub host: bool,
     /// Uses `par_map`
     pub maps: bool,
+    /// Looks into a `Shared`, or changes one. What others do meanwhile would be different each time.
+    pub shares: bool,
     /// Only a few simple steps: not worth a thread
     pub light: bool,
 }
@@ -698,6 +731,8 @@ pub struct Code {
     pub routes: Vec<CompiledRoute>,
     /// What stands around the routes, the shortest path first. Their functions are those of the code.
     pub places: Vec<tanda_core::hir::Area>,
+    /// What they can ask for, each one after those that it is made from. Their functions are those of the code too.
+    pub services: Vec<tanda_core::hir::Service>,
     /// The functions behind `next(req)` and `next()`
     pub nexts: (u32, u32),
     pub shapes: Vec<Shape>,
@@ -755,6 +790,9 @@ impl Code {
                 CallValue { d, f, .. } => d.max(f),
                 ParMap { d, list, f } => d.max(list).max(f),
                 WebServe { d, addr } => d.max(addr),
+                Later { d, f, a, .. } => d.max(f).max(a),
+                CacheGet { d, key, .. } | CacheForget { d, key } => d.max(key),
+                CachePut { key, seconds, a } => key.max(seconds).max(a),
                 WebAllowOrigin { d, origin } => d.max(origin),
                 WsRecv { d, ws } | WsClose { d, ws } => d.max(ws),
                 WsSend { d, ws, msg } => d.max(ws).max(msg),
@@ -762,6 +800,7 @@ impl Code {
                 WsBroadcast { d, ws, room, msg } => d.max(ws).max(room).max(msg),
                 ServiceRun { d, name, tick } => d.max(name).max(tick),
                 WebAsk { d, start } => d.max(start.saturating_add(3)),
+                Shared { d, start, what } => d.max(start.saturating_add(what.args() as R - 1)),
                 WebNext { d, req, id } => d.max(req).max(id),
                 WebInner { d, id } => d.max(id),
                 Begin { d, a } => d.max(a),
@@ -780,11 +819,11 @@ impl Code {
     }
 
     /// Whether several threads may run this function at once. A `try` that takes back changes to files would also take back those of
-    /// the others, so a function that may do both runs alone.
+    /// the others, so a function that may do both runs alone, and so does one that uses a `Shared`.
     /// The second part says whether it may wait for something outside, so that more threads than processors make sense.
     pub fn parallel(&self, func: u32) -> (bool, bool) {
         let (mut seen, mut todo) = (vec![false; self.protos.len()], vec![func]);
-        let (mut tries, mut writes, mut host) = (false, false, false);
+        let (mut tries, mut writes, mut host, mut shares) = (false, false, false, false);
         while let Some(func) = todo.pop() {
             if std::mem::replace(&mut seen[func as usize], true) {
                 continue;
@@ -793,12 +832,13 @@ impl Code {
             tries |= does.tries;
             writes |= does.writes;
             host |= does.host;
+            shares |= does.shares;
             todo.extend(&does.calls);
             if does.unknown {
                 todo.extend(0..self.protos.len() as u32);
             }
         }
-        (!(tries && writes), host)
+        (!(tries && writes) && !shares, host)
     }
 }
 

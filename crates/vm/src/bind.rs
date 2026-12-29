@@ -21,18 +21,21 @@ pub(crate) fn call(name: &str, args: &[Value], types: &[Type]) -> Result<Value, 
     }
 }
 
-/// The arguments of the handler, in the order of its parameters.
+/// The arguments of the handler, in the order of its parameters. `services` are those that it asks for, in the same order.
 pub(crate) fn arguments(
     route: &CompiledRoute,
     request: &Request,
     path: &[(String, String)],
+    services: &[Value],
     whole: impl Fn() -> Value,
 ) -> Result<Vec<Value>, Refused> {
     let mut out = Vec::with_capacity(route.params.len());
+    let mut services = services.iter();
     for param in &route.params {
         let bad = |why: String| (400, format!("{}: {why}", param.name));
         out.push(match param.from {
             RouteFrom::Request => whole(),
+            RouteFrom::Service(_) => services.next().cloned().unwrap_or(Value::Unit),
             RouteFrom::Path => {
                 let text = path.iter().find(|(name, _)| *name == param.name).map_or("", |(_, text)| text);
                 read(text, &param.ty).map_err(bad)?

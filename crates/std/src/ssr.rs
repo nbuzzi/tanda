@@ -35,7 +35,7 @@ ul.list li{display:flex;align-items:center;justify-content:space-between;gap:.5r
 .badge{font-size:.75rem;padding:.15rem .5rem;border-radius:999px;background:var(--btn);color:var(--muted)}";
 
 /// The script of a page, without its comments and the spaces in front of its lines
-fn page_js() -> &'static str {
+pub fn page_js() -> &'static str {
     static SENT: OnceLock<String> = OnceLock::new();
     SENT.get_or_init(|| {
         let lines = include_str!("page.js").lines().map(str::trim_start).filter(|line| !line.is_empty() && !line.starts_with("//"));
@@ -219,6 +219,16 @@ fn is_document(html: &str) -> bool {
 
 fn has_doctype(html: &str) -> bool {
     html.get(..9).is_some_and(|start| start.eq_ignore_ascii_case("<!doctype"))
+}
+
+/// The HTML of a node
+pub fn markup(value: &Value) -> Option<&str> {
+    html(value).ok()
+}
+
+/// A node of HTML that is finished
+pub fn from_markup(text: String) -> Value {
+    html_node_record(Value::str(text))
 }
 
 /// Is this node a whole page, which needs nothing around it?

@@ -23,8 +23,8 @@ fn programs() -> Vec<(String, hir::Program, u64)> {
             if name.contains("--seconds") {
                 continue;
             }
-            // Routes only run in the machine: the command does not make native code of such a program.
-            if code.contains("web_ask(") {
+            // Routes and `Shared` only run in the machine: the command does not make native code of such a program.
+            if code.contains("web_ask(") || code.contains("shared(") {
                 continue;
             }
             let steps = name.split_once("--steps ").map_or(u64::MAX, |(_, n)| n.parse().unwrap());
