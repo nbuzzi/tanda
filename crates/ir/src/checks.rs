@@ -406,15 +406,29 @@ impl<'f> Known<'f> {
                 }
                 for to in ways_of(&func.blocks[p as usize].end).into_iter().filter(|to| to.block == b) {
                     for (&param, &arg) in func.blocks[b as usize].params.iter().zip(&to.args) {
-                        let step = match self.op(arg) {
-                            Some(Op::Over(OverOp::Add | OverOp::Sub, x, by) | Op::Bin(IntOp::Add | IntOp::Sub, x, by)) => {
-                                *x == param && matches!(self.op(*by), Some(Op::Int(n)) if *n != 0)
-                            }
-                            _ => false,
-                        };
-                        self.widened[param as usize] |= step;
+                        let steps = self.steps(arg, param, 0);
+                        self.widened[param as usize] |= steps;
                     }
                 }
+            }
+        }
+    }
+
+    /// Whether `v` is `param` and something more or less, at least on one way to where the branches of a loop meet
+    fn steps(&self, v: Val, param: Val, deep: usize) -> bool {
+        if deep > 4 {
+            return false;
+        }
+        match self.op(v) {
+            Some(Op::Over(OverOp::Add | OverOp::Sub, x, by) | Op::Bin(IntOp::Add | IntOp::Sub, x, by)) => {
+                !matches!(self.op(*by), Some(Op::Int(0))) && (*x == param || self.steps(*x, param, deep + 1))
+            }
+            Some(_) => false,
+            None => {
+                let b = self.made[v as usize].0;
+                let Some(at) = self.func.blocks[b as usize].params.iter().position(|p| *p == v) else { return false };
+                let ways = self.before[b as usize].iter().flat_map(|p| ways_of(&self.func.blocks[*p as usize].end));
+                v != param && ways.filter(|to| to.block == b).any(|to| self.steps(to.args[at], param, deep + 1))
             }
         }
     }
