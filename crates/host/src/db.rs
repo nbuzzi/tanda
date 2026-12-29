@@ -179,11 +179,8 @@ impl LocalHost {
                 }
                 Ok(value)
             }),
-            "db.commit" | "db.rollback" => {
-                let done = if name == "db.commit" { db.commit(&going) } else { db.rollback() };
-                self.open.close(first);
-                done.map(|()| Value::Unit)
-            }
+            "db.commit" => db.commit(&going).map(|()| Value::Unit),
+            "db.rollback" => db.rollback().map(|()| Value::Unit),
             _ => Err(Error::new("R010", format!("the host has no function {name}"))),
         };
         let done = done.map_err(|e| match self.options.plan && e.msg == tanda_db::READS_ONLY {
@@ -195,6 +192,9 @@ impl LocalHost {
             self.changed(number(first), rows);
         }
         if matches!(name, "db.commit" | "db.rollback") {
+            // Closing waits for whoever still has it, so this has to let go before.
+            drop(db);
+            self.open.close(first);
             lock(&self.databases.names).remove(&number(first));
         }
         done

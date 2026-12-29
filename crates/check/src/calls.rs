@@ -777,7 +777,7 @@ impl Cx<'_> {
                 arg => self.arg(arg, &params[i]),
             });
         }
-        let args: Vec<Expr> = done.into_iter().flatten().collect();
+        let mut args: Vec<Expr> = done.into_iter().flatten().collect();
         if b.name == "list.par_map" {
             if let Some(at) = self.f.touch.uses[uses..].iter().find(|u| u.effect == Effect::Lib).map(|u| u.span) {
                 self.no_library(at, "this calls a library inside of par_map");
@@ -789,6 +789,10 @@ impl Cx<'_> {
         if builtins::may_lack_last(b.name) {
             // The second argument of `db.call` is a name.
             if b.name != "db.call" {
+                // `COLUMNS + " where id = @id"` is as sure as one text, and costs nothing when the program runs.
+                if let Some(text) = args.get(1).filter(|a| matches!(a.kind, ExprKind::Binary(..))).and_then(crate::sql::constant) {
+                    args[1].kind = ExprKind::Const(Value::str(text));
+                }
                 self.sql(b.name, &args);
             }
             let want = if b.name == "db.run" { Want::ManyParams } else { Want::Params };

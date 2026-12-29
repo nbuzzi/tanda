@@ -703,5 +703,11 @@ fn parameters_of_sql() {
     ok("let db = sqlite(\":memory:\"); let id = 7; db.one::<Int>(\"select @id\", {id})");
     ok("let db = sqlite(\":memory:\"); let by = \"select 1 order by \" + \"1\"; db.query(by)");
     ok("let db = sqlite(\":memory:\"); let m = {\"a\": 1}; db.query(\"select @a\", m)");
+    // Constants that are joined are as sure as one text, and are looked at like it.
+    let joined = |name: &str| {
+        format!("const ALL: Str = \"select 1 as a\";\nlet db = sqlite(\":memory:\"); db.query(ALL + \" where 1 = @{name}\", {{id: 1}})")
+    };
+    ok(&joined("id"));
+    has(&joined("di"), &["C020", "no field \"di\" is in {id}"]);
     ok("let db = sqlite(\":memory:\"); let r: [(Int, Str)] = db.query(\"select 1, 'a'\"); r");
 }
