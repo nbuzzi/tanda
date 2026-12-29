@@ -1,0 +1,34 @@
+@use "../models.tanda"
+@use "layout.tanda.html"
+
+@view ticket_list(tickets: [Ticket], only_open: Bool)
+@layout layout(title: "All tickets", active: if only_open { "open" } else { "all" })
+
+@let hours = tickets.map(|t| t.hours).sum();
+<h1>{tickets.len()} tickets, {hours:.1} hours</h1>
+@if tickets.is_empty() {
+  <p>Nothing to do.</p>
+} @else {
+  <ul>
+    @for ticket in tickets {
+      <li class={["ticket", if is_open(ticket) { "" } else { "old" }]}>
+        <a href="/tickets/{ticket.id}">{ticket.title}</a>
+        <Badge state={ticket.state}/>
+      </li>
+    }
+  </ul>
+}
+
+@view ticket_page(ticket: Ticket)
+@layout layout(title: ticket.title)
+
+<h1>{ticket.title}</h1>
+<p>
+  From {ticket.author}
+  @if let Some(site) = ticket.website { (<a href={site} rel="nofollow">website</a>) }
+  <Badge state={ticket.state}/>
+</p>
+@for note in ticket.notes {
+  <blockquote>{note.text}<footer>{note.author}</footer></blockquote>
+}
+@section aside { <p>{ticket.hours:.1} hours so far</p> }

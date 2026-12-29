@@ -1,7 +1,7 @@
 # For agents who work on Tanda
 
 Tanda is a small typed language, close to Rust, for programs that an AI agent writes, runs once and throws away. This repository has the language (Rust), its command
-`tanda`, which is also an MCP server, two benchmarks and the website. You want to *use* the language and not change it: read [GUIDE.md](GUIDE.md) instead.
+`tanda`, which is also an MCP server, three benchmarks and the website. You want to *use* the language and not change it: read [GUIDE.md](GUIDE.md) instead.
 
 What decides, in this order: `crates/core`, [SPEC.md](SPEC.md), the tests, everything else.
 
@@ -17,7 +17,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 |---|---|
 | `SPEC.md` | What the language is. For people and agents who change it |
 | `crates/core` | What the parts share: tree of the parser (`ast.rs`), tree of the checker (`hir.rs`), types, values, the table of all builtins (`builtins.rs`), messages (`diag.rs`), the files of one program (`sources.rs`), codes of errors while running and the trait `Host` (`host.rs`) |
-| `crates/syntax` | What a text means as a tree, and which habits from Rust and Python are accepted (`habits.rs`). Codes `P...` |
+| `crates/syntax` | What a text means as a tree, and which habits from Rust and Python are accepted (`habits.rs`). Files of views (`html/`) become functions here, and nothing below knows them. Codes `P...` |
 | `crates/check` | Names, types, effects, constants, whether a `match` is complete, and the repairs. Codes `C...`. What it lets through cannot mix up types |
 | `crates/vm` | How a checked program runs: `compile.rs` makes instructions with registers, `exec.rs` runs them. Limits of time, depth and size |
 | `crates/std` | Builtins that need only their arguments: text, numbers, JSON, CSV, YAML, TOML, lists, maps. How a value becomes text |
@@ -32,6 +32,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `GUIDE.md` | What an agent needs to write programs. `tanda guide` prints it. Every word is paid for in each conversation: at most 9,000 characters |
 | `bench/agents` | Does an agent need fewer tokens with it? Tasks, runner and report |
 | `bench/speed` | How fast programs run, next to other languages |
+| `bench/ssr` | How long the same page takes on the server, next to React, Vue, Angular and others |
 | `site/` | The website, in English and Spanish. [site/README.md](site/README.md) |
 | `tools/` | `check.py` runs all tests, `lab.sh` runs a command on another machine, `feedback.py` runs the program of a report |
 | `docs/` | [architecture.md](docs/architecture.md) goes deeper than this page, [embedding.md](docs/embedding.md), [steps.md](docs/steps.md) says what each part of a program costs, [feedback.md](docs/feedback.md), [releasing.md](docs/releasing.md) |
