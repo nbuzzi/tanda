@@ -68,6 +68,7 @@ fn values_go_in_and_come_out_the_same() {
         ("b", Value::Bytes(Arc::new(b"\0\xff".to_vec()))),
         ("y", Value::Bool(true)),
         ("j", record(&[("a", Value::list(vec![Value::Int(1), none()]))])),
+        ("jb", record(&[("a", Value::list(vec![Value::Int(1), none()]))])),
         ("d", Value::str("2024-02-29")),
         ("ts", Value::str("2024-02-29T23:59:59.5")),
         ("tz", Value::str("2024-02-29T23:59:59+02:00")),
@@ -76,7 +77,7 @@ fn values_go_in_and_come_out_the_same() {
         ("l", Value::list(vec![Value::Int(1), Value::Int(-2)])),
         ("ls", Value::list(vec![Value::str("a,b"), Value::str("\"{}\\"), Value::str("NULL"), Value::str("")])),
     ]);
-    let n = db.r("insert into t values (@i2, @i4, @i8, @f4, @f8, @n, @s, @c, @b, @y, @j, @j, @d, @ts, @tz, @tm, @u, @l, @ls)", given).unwrap();
+    let n = db.r("insert into t values (@i2, @i4, @i8, @f4, @f8, @n, @s, @c, @b, @y, @j, @jb, @d, @ts, @tz, @tm, @u, @l, @ls)", given).unwrap();
     assert_eq!(n, 1);
     let list = |ty| Type::List(Box::new(ty));
     let all = [
@@ -89,36 +90,42 @@ fn values_go_in_and_come_out_the_same() {
         ("n", Type::Str, "1234567890123456.7800"),
         ("s", Type::Str, "ñandú 🦤 ' \" \\ @x"),
         ("c", Type::Enum(kind), "Guest"),
-        ("b", Type::Bytes, "Bytes(2)"),
+        ("b", Type::Bytes, "[0, 255]"),
         ("y", Type::Bool, "true"),
-        ("j", Type::Json, "{a: [1, null]}"),
-        ("jb", Type::Json, "{a: [1, null]}"),
+        ("j", Type::Json, r#"{"a":[1,null]}"#),
+        ("jb", Type::Json, r#"{"a":[1,null]}"#),
         ("d", Type::Str, "2024-02-29"),
         ("ts", Type::Str, "2024-02-29T23:59:59.5"),
         ("tz", Type::Str, "2024-02-29T21:59:59Z"),
         ("tm", Type::Str, "07:05:00"),
         ("u", Type::Str, "0b0e0000-0000-4000-8000-00000000000f"),
-        ("l", list(Type::Int), "[1, -2]"),
-        ("ls", list(Type::Str), "[\"a,b\", \"\\\"{}\\\\\", \"NULL\", \"\"]"),
+        ("l", list(Type::Int), "[1,-2]"),
+        ("ls", list(Type::Str), r#"["a,b","\"{}\\","NULL",""]"#),
     ];
     let mut wrong = vec![];
     for (column, ty, shown) in all {
-        match db.q(&format!("select {column} from t"), Value::Unit, ty) {
-            Ok(got) if got.trim_start_matches('[').trim_end_matches(']').trim_matches('"') == shown.trim_start_matches('[').trim_end_matches(']').trim_matches('"') => {}
-            got => wrong.push(format!("{column}: {got:?}, and not {shown}")),
+        let got = match db.one(&sql(&format!("select {column} from t")), &Value::Unit, &ty, &go) {
+            Ok(Value::Some(value)) => match &*value {
+                Value::Bytes(bytes) => format!("{bytes:?}"),
+                value => tanda_std::text(value),
+            },
+            other => format!("{other:?}"),
+        };
+        if got != shown {
+            wrong.push(format!("{column}: {got}, and not {shown}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     // Without a type, a row is Json.
     let row = db.q("select i4, y, d, l, null as x from t", Value::Unit, Type::Json).unwrap();
-    assert_eq!(row, r#"[{i4: 1073741824, y: true, d: "2024-02-29", l: [1, -2], x: null}]"#);
+    assert_eq!(row, r#"[{"i4":1073741824,"y":true,"d":"2024-02-29","l":[1,-2],"x":null}]"#);
 }
 
 #[test]
 fn null_needs_an_option_and_a_wrong_type_is_an_error() {
     let db = db!();
     let user = shape(&[("id", Type::Int), ("name", option(Type::Str))]);
-    assert_eq!(db.q("select 1 as id, null::text as name", Value::Unit, user.clone()).unwrap(), "[{id: 1, name: None}]");
+    assert_eq!(db.q("select 1 as id, null::text as name", Value::Unit, user.clone()).unwrap(), r#"[{"id":1,"name":null}]"#);
     fails(db.q("select null::int as id, 'a' as name", Value::Unit, user.clone()), "R015", "null");
     fails(db.q("select 'x' as id, 'a' as name", Value::Unit, user.clone()), "R015", "id");
     fails(db.q("select 1 as id", Value::Unit, user), "R015", "name");
@@ -140,11 +147,11 @@ fn what_is_given_is_never_a_part_of_the_sql() {
     assert_eq!(db.q("select name from users where id not in @ids", ids, Type::Str).unwrap(), "[\"Ana\"]");
     let nobody = record(&[("ids", Value::list(vec![]))]);
     assert_eq!(db.q("select name from users where id in @ids", nobody.clone(), Type::Str).unwrap(), "[]");
-    assert_eq!(db.q("select name from users where id not in @ids order by id", nobody, Type::Str).unwrap(), "[\"Ana\", \"Beto\"]");
+    assert_eq!(db.q("select name from users where id not in @ids order by id", nobody, Type::Str).unwrap(), r#"["Ana","Beto"]"#);
     fails(db.q("select $1::int", Value::Unit, Type::Int), "R015", "@name");
     fails(db.r("select 1; select 2 where 1 = @id", record(&[("id", Value::Int(1))])), "R015", "one statement");
     fails(db.r("insert into users values (3000000000, 'x')", Value::Unit), "R015", "out of range");
-    fails(db.r("insert into users values (@id, 'x')", record(&[("id", Value::Int(3_000_000_000))])), "R015", "id");
+    fails(db.r("insert into users values (@id, 'x')", record(&[("id", Value::Int(3_000_000_000))])), "R001", "@id");
 }
 
 #[test]
@@ -167,7 +174,8 @@ fn a_transaction_is_all_or_nothing() {
     let tx = db.begin(&go).unwrap();
     put(&tx, 1).unwrap();
     // Another one does not see it yet.
-    assert_eq!(db.q("select n from a", Value::Unit, Type::Int).unwrap(), "[]");
+    let seen = std::thread::scope(|s| s.spawn(|| db.q("select n from a", Value::Unit, Type::Int)).join().unwrap());
+    assert_eq!(seen.unwrap(), "[]");
     let inner = tx.begin(&go).unwrap();
     put(&inner, 2).unwrap();
     inner.rollback().unwrap();
@@ -175,7 +183,7 @@ fn a_transaction_is_all_or_nothing() {
     put(&inner, 3).unwrap();
     inner.commit(&go).unwrap();
     tx.commit(&go).unwrap();
-    assert_eq!(db.q("select n from a order by n", Value::Unit, Type::Int).unwrap(), "[1, 3]");
+    assert_eq!(db.q("select n from a order by n", Value::Unit, Type::Int).unwrap(), "[1,3]");
     let tx = db.begin(&go).unwrap();
     put(&tx, 4).unwrap();
     fails(tx.run(&sql("insert into nothing values (1)"), &Value::Unit, &go), "R015", "nothing");
@@ -193,7 +201,7 @@ fn a_transaction_is_all_or_nothing() {
     inner.rollback().unwrap();
     put(&tx, 7).unwrap();
     tx.commit(&go).unwrap();
-    assert_eq!(db.q("select n from a order by n", Value::Unit, Type::Int).unwrap(), "[1, 3, 7]");
+    assert_eq!(db.q("select n from a order by n", Value::Unit, Type::Int).unwrap(), "[1,3,7]");
 }
 
 #[test]
@@ -209,7 +217,7 @@ fn a_list_of_records_is_sent_together() {
     fails(db.r(insert, Value::list(more)), "R015", "a_pkey");
     // One that does not fit is found on this side.
     let more = [40_000, 5_000_000_000].map(|n| record(&[("n", Value::Int(n)), ("s", Value::str("y"))]));
-    fails(db.r(insert, Value::list(more.to_vec())), "R015", "");
+    fails(db.r(insert, Value::list(more.to_vec())), "R001", "does not fit into integer");
     assert_eq!(db.q("select count(*) from a", Value::Unit, Type::Int).unwrap(), "[25000]");
 }
 
@@ -223,7 +231,7 @@ fn several_results_come_in_one_way() {
     let text = sql("select name from u where id = @id; select total from o where u = @id order by total");
     for _ in 0..2 {
         let all = db.many(&text, &record(&[("id", Value::Int(1))]), &types, &go).unwrap();
-        assert_eq!(tanda_std::text(&all), "(Some(\"Ana\"), [2.5, 3.0])");
+        assert_eq!(tanda_std::text(&all), r#"["Ana",[2.5,3.0]]"#);
     }
     fails(db.many(&text, &record(&[("id", Value::Int(1))]), &one, &go).map(drop), "R015", "2");
     fails(db.many(&sql("select total from o; select 1"), &Value::Unit, &types, &go).map(drop), "R015", "");
@@ -255,7 +263,7 @@ fn a_cursor_gives_many_rows_with_little_memory() {
     let (a, b) = (tx.cursor(&text, &given(3000), &go).unwrap(), tx.cursor(&text, &given(2000), &go).unwrap());
     a.next(&Type::Int, &go).unwrap();
     assert_eq!(rows(&b), 2000);
-    assert_eq!(tanda_std::text(&a.next(&Type::Int, &go).unwrap()), "Some(2)");
+    assert_eq!(tanda_std::text(&a.next(&Type::Int, &go).unwrap()), "2");
     tx.commit(&go).unwrap();
     fails(db.cursor(&sql("select nothing"), &Value::Unit, &go).map(drop), "R015", "nothing");
 }
@@ -279,12 +287,13 @@ fn changed_tables_and_lost_connections_are_noticed() {
     db.r("create table a (n int)", Value::Unit).unwrap();
     db.r("insert into a values (1)", Value::Unit).unwrap();
     let all = "select * from a";
-    assert_eq!(db.q(all, Value::Unit, Type::Json).unwrap(), "[{n: 1}]");
+    assert_eq!(db.q(all, Value::Unit, Type::Json).unwrap(), r#"[{"n":1}]"#);
     db.r("alter table a add m text default 'x'", Value::Unit).unwrap();
-    assert_eq!(db.q(all, Value::Unit, Type::Json).unwrap(), "[{n: 1, m: \"x\"}]");
+    assert_eq!(db.q(all, Value::Unit, Type::Json).unwrap(), r#"[{"n":1,"m":"x"}]"#);
     // All the others are sent away, as when a server starts again.
     let tx = db.begin(&go).unwrap();
-    assert_eq!(db.q("select 1", Value::Unit, Type::Int).unwrap(), "[1]");
+    let another = std::thread::scope(|s| s.spawn(|| db.q("select 1", Value::Unit, Type::Int)).join().unwrap());
+    assert_eq!(another.unwrap(), "[1]");
     let away = "select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()";
     tx.query(&sql(away), &Value::Unit, &Type::Int, &go).unwrap();
     tx.commit(&go).unwrap();

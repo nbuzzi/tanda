@@ -388,6 +388,9 @@ impl Pg {
 
     /// Reads the answers to what was sent before without waiting, such as `begin`.
     fn settle(&mut self, going: Going) -> Result<(), Error> {
+        if self.owed > 0 && !self.out.is_empty() {
+            self.flush(going)?;
+        }
         while self.owed > 0 {
             self.owed -= 1;
             self.until_ready(going, |_, _, _| Ok(()))?;
