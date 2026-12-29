@@ -79,6 +79,17 @@ Abrí una carpeta de confianza con un archivo `.tanda` y comprobá:
 | **Tests** | Todos los tests en la vista de tests, con la línea que falló marcada |
 | **Deshacer** | Paleta de comandos → **Tanda: Deshacer la última ejecución** (`tanda.undo`) |
 
+### Vistas (`.tanda.html`)
+
+Esto está en `main` y todavía en ninguna descarga, así que armá el paquete como arriba, con un `tanda` de `main` también.
+
+- **Colores** para las etiquetas, los `{valores}`, `@if` y las demás palabras de una [vista](/es/views/), y para el código de `<script>` y `<style>`.
+- **Errores** al abrir y al guardar una vista, también los de los archivos que usa. Un nombre casi bien escrito tiene su arreglo en la lamparita.
+- **Snippets** como `@for` y `@later`, Emmet para las etiquetas, y un enlace de `@use "..."` a su archivo.
+- **Tanda: Run This File Again After Each Change** arranca `tanda --watch`, y la página de tu navegador lo sigue.
+
+Una vista todavía no tiene autocompletado de campos ni ayuda al pasar el mouse.
+
 ## 4. Permisos del proyecto y tareas
 
 Una ejecución recibe la carpeta del proyecto y nada más, como en una terminal. La terminal muestra el comando completo con sus opciones. Para dar acceso adicional, usá `.vscode/settings.json`:

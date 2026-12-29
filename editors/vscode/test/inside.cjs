@@ -34,6 +34,11 @@ exports.run = async () => {
     return codes.at(-1);
   };
 
+  const page = join(folder, "page.tanda.html");
+  writeFileSync(page, '@use "a.tanda"\n@view page(title: Str)\n<h1>{titel}</h1>\n');
+  const view = await vscode.workspace.openTextDocument(vscode.Uri.file(page));
+  assert.equal(view.languageId, "tanda-html");
+
   if (process.env.TANDA_TRUSTED !== "true") {
     assert.equal(vscode.workspace.isTrusted, false);
     // It shows a message and waits for its buttons, so nobody waits for it here.
@@ -43,6 +48,7 @@ exports.run = async () => {
     assert.ok(!existsSync(out));
     const hovers = await vscode.commands.executeCommand("vscode.executeHoverProvider", uri, new vscode.Position(3, 1));
     assert.equal(hovers.length, 0);
+    assert.equal(vscode.languages.getDiagnostics(view.uri).length, 0);
     console.log("untrusted folder: ok");
     return;
   }
@@ -79,5 +85,32 @@ exports.run = async () => {
   await vscode.workspace.applyEdit(wrong);
   const messages = await until("a message", () => vscode.languages.getDiagnostics(uri).filter((d) => d.source === "tanda" && d.message.includes("nope")));
   assert.ok(messages);
+
+  // A view: its mistakes when it is opened and saved, their repair, and the way to the files that it uses
+  const said = () => vscode.languages.getDiagnostics(view.uri).filter((d) => d.source === "tanda");
+  const inView = async (text) => {
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(view.uri, new vscode.Range(0, 0, 99, 0), text);
+    await vscode.workspace.applyEdit(edit);
+    assert.ok(await view.save());
+  };
+  await inView("@view page(title: Str)\n<h1>{titel}</h1>\n");
+  const [first] = await until("the mistake of a view", () => said().length && said());
+  assert.deepEqual([first.code, first.range.start.line, first.range.start.character, first.range.end.character], ["C010", 1, 5, 10]);
+  const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", view.uri, first.range);
+  const repair = actions.find((a) => a.title === "Write title");
+  assert.ok(repair);
+  await vscode.workspace.applyEdit(repair.edit);
+  assert.ok(await view.save());
+  await until("a view without mistakes", () => said().length === 0);
+  assert.match(view.getText(), /\{title\}/);
+  // A mistake in a used file is said on the line that uses it.
+  writeFileSync(join(folder, "models.tanda"), "struct A { x: Nope }\n");
+  await inView('@use "models.tanda"\n\n@view page(a: A)\n<h1>{a.x}</h1>\n');
+  const [other] = await until("the mistake of the other file", () => said().length && said());
+  assert.equal(other.range.start.line, 0);
+  assert.match(other.message, /^models\.tanda, line 1: /);
+  const links = await vscode.commands.executeCommand("vscode.executeLinkProvider", view.uri);
+  assert.ok(links.some((l) => l.target.fsPath.endsWith("models.tanda")));
   console.log("trusted folder: ok");
 };

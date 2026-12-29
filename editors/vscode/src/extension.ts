@@ -4,26 +4,32 @@ import { dirname } from "node:path";
 import * as vscode from "vscode";
 import { LanguageClient } from "vscode-languageclient/node";
 import { find, flags, type Permissions } from "./program";
+import { views } from "./views";
 
 const INSTALL = "https://tandalang.dev/install/";
 let client: LanguageClient | undefined;
 
 export async function activate(context: vscode.ExtensionContext) {
   const changed = new vscode.EventEmitter<void>();
+  const looked = views(quiet);
   context.subscriptions.push(
     changed,
+    looked,
     vscode.commands.registerCommand("tanda.run", (uri?: unknown) => file("Run", [], uri)),
     vscode.commands.registerCommand("tanda.plan", (uri?: unknown) => file("Plan", ["plan"], uri)),
+    vscode.commands.registerCommand("tanda.watch", (uri?: unknown) => file("Watch", ["--watch"], uri)),
     vscode.commands.registerCommand("tanda.test", (uri?: unknown) => file("Test", ["test"], uri)),
     vscode.commands.registerCommand("tanda.undo", undo),
     vscode.workspace.onDidGrantWorkspaceTrust(async () => {
       changed.fire();
+      looked.all();
       await serve();
     }),
     vscode.workspace.onDidChangeConfiguration(async (e) => {
       if (!e.affectsConfiguration("tanda")) return;
       changed.fire();
       if (e.affectsConfiguration("tanda.path")) {
+        looked.all();
         await stop();
         await serve();
       }
@@ -34,6 +40,7 @@ export async function activate(context: vscode.ExtensionContext) {
     const provider = { onDidChangeMcpServerDefinitions: changed.event, provideMcpServerDefinitions: agents };
     context.subscriptions.push(vscode.lm.registerMcpServerDefinitionProvider("tanda.mcp", provider));
   }
+  looked.all();
   await serve();
 }
 
@@ -57,6 +64,11 @@ function program(): string | undefined {
     });
   }
   return found;
+}
+
+/** The same without a message, for what nobody asked for by hand */
+function quiet(): string | undefined {
+  return vscode.workspace.isTrusted ? find(vscode.workspace.getConfiguration("tanda").get<string>("path", "").trim()) : undefined;
 }
 
 async function say(message: string, buttons: Record<string, () => unknown>) {
@@ -152,7 +164,7 @@ async function start(title: string, root: vscode.Uri, words: string[]) {
 
 /** `tanda mcp` for each open folder, with the same permissions as a run. The editor asks at any time, so a problem here is not shown. */
 function agents(): vscode.McpStdioServerDefinition[] {
-  const command = vscode.workspace.isTrusted && find(vscode.workspace.getConfiguration("tanda").get<string>("path", "").trim());
+  const command = quiet();
   if (!command) return [];
   const folders = (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === "file");
   return folders.flatMap((folder) => {
