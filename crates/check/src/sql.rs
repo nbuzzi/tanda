@@ -5,6 +5,15 @@ use tanda_core::ast::BinOp;
 use tanda_core::hir::{Expr, ExprKind};
 use tanda_core::{closest, sql, Diag, Span, Type, Value};
 
+/// The text of constants that are joined with `+`
+pub fn constant(e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Const(Value::Str(text)) => Some(text.to_string()),
+        ExprKind::Binary(BinOp::Add, a, b) => Some(constant(a)? + &constant(b)?),
+        _ => None,
+    }
+}
+
 impl Cx<'_> {
     /// `args` are the database, the SQL and its parameters.
     pub fn sql(&mut self, name: &str, args: &[Expr]) {

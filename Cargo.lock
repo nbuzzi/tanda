@@ -1230,6 +1230,7 @@ dependencies = [
  "serde_json",
  "tanda-check",
  "tanda-core",
+ "tanda-db",
  "tanda-host",
  "tanda-ide",
  "tanda-lsp",

@@ -1,0 +1,85 @@
+---
+// How long work with a database takes, from src/data/db.json, which `node report.mjs --site` in bench/db puts there. No number is written here.
+import all from "../data/db.json";
+const { lang = "en" } = Astro.props as { lang: "en" | "es" };
+const es = lang === "es";
+const names = { tanda: "Tanda", dapper: "Dapper", adonet: es ? "ADO.NET a mano" : "ADO.NET by hand", drizzle: "Drizzle", sqlx: "sqlx" };
+const about: Record<string, string> = es
+  ? { one: "Una fila por su clave", value: "Un número", list: "100 filas", all: "10.000 filas", in: "20 filas por una lista de claves", many: "Una fila y sus 3 comentarios", insert: "Escribir 1.000 filas", first: "Arrancar, leer una fila y terminar" }
+  : { one: "One row by its key", value: "One number", list: "100 rows", all: "10,000 rows", in: "20 rows by a list of keys", many: "A row and its 3 comments", insert: "Writing 1,000 rows", first: "Start, read one row, and end" };
+const locale = es ? "es-AR" : "en";
+const time = (us: number) => {
+  const [x, unit] = us < 1000 ? [us, "µs"] : [us / 1000, "ms"];
+  return `${new Intl.NumberFormat(locale, { maximumSignificantDigits: x < 100 ? 2 : 3 }).format(x)} ${unit}`;
+};
+const ratio = (x: number) => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(x);
+const { system, versions, settings } = all;
+type Numbers = { median: number; min: number; max: number };
+const order = Object.keys(names) as (keyof typeof names)[];
+const databases = Object.entries(all.databases).map(([database, cases]) => {
+  const rows = Object.entries(cases as Record<string, Record<string, Numbers>>).map(([id, apps]) => {
+    const [own, dapper] = [apps.tanda, apps.dapper];
+    // Too close to call: the processes of both overlap, or less than 5% apart.
+    const same = (own.min <= dapper.max && dapper.min <= own.max) || Math.abs(dapper.median / own.median - 1) < 0.05;
+    const best = Math.min(...order.map((a) => apps[a].median));
+    return { id, apps, best, same, times: dapper.median / own.median };
+  });
+  return { database, rows, faster: rows.filter((r) => !r.same && r.times > 1).length, slower: rows.filter((r) => !r.same && r.times < 1).length };
+});
+const title = { sqlite: "SQLite", postgres: `PostgreSQL ${versions.postgres ?? ""}` };
+---
+
+<div class="db-benchmark">
+  {!all.quiet && <p><strong>{es ? "La máquina no estaba tranquila, así que las diferencias chicas no dicen nada." : "The machine was not quiet, so small differences mean nothing."}</strong></p>}
+  {
+    databases.map(({ database, rows, faster, slower }) => (
+      <section>
+        <p>
+          <strong>{title[database as keyof typeof title]}.</strong>{" "}
+          {es
+            ? `Tanda es más rápido que Dapper en ${faster} de ${rows.length} tareas${slower ? ` y más lento en ${slower}` : ""}.`
+            : `Tanda is faster than Dapper in ${faster} of ${rows.length} tasks${slower ? ` and slower in ${slower}` : ""}.`}
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">{es ? "Tarea" : "Task"}</th>
+                {order.map((app) => <th scope="col" class:list={{ own: app === "tanda" }}>{names[app]}</th>)}
+                <th scope="col">{es ? "Dapper contra Tanda" : "Dapper against Tanda"}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ id, apps, best, same, times }) => (
+                <tr>
+                  <th scope="row">{about[id]}</th>
+                  {order.map((app) => <td class:list={{ best: apps[app].median === best }}>{time(apps[app].median)}</td>)}
+                  <td>{same ? (es ? "casi igual" : "about the same") : `${ratio(times)}×`}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    ))
+  }
+  <p class="environment">
+    {system.os} · {system.processor}, {system.cores} {es ? "núcleos" : "cores"}{system.virtual_machine && (es ? " de una máquina virtual" : " of a virtual machine")}, {system.memory_gb} GB · Dapper {versions.dapper}, .NET SDK {versions.dotnet}, Npgsql {versions.npgsql} ·
+    Drizzle {versions.drizzle}, Node.js {versions.node} · sqlx {versions.sqlx} · Tanda {es ? "después de" : "after"} {versions.tanda}, commit {versions.commit} · <time datetime={all.date}>{all.date}</time>
+  </p>
+  <p>
+    {es
+      ? `Tiempo de una vuelta: menos es mejor, y lo más rápido está en negrita. Mediana de ${settings.runs} procesos para cada tarea, con ${ratio(settings.warm)} s de calentamiento y ${ratio(settings.seconds)} s que cuentan, en orden al azar.`
+      : `Time of one turn: less is better, and the fastest is bold. Median of ${settings.runs} processes for each task, with ${ratio(settings.warm)} s of warm-up and ${ratio(settings.seconds)} s that count, in random order.`}
+  </p>
+</div>
+
+<style>
+  .table-wrap { overflow-x: auto; }
+  table { display: table; width: 100%; min-width: 43rem; font-variant-numeric: tabular-nums; }
+  th[scope="row"], th.own { color: var(--sl-color-white); }
+  td, th { padding: 0.5rem; vertical-align: middle; }
+  td { white-space: nowrap; }
+  .best { font-weight: 700; color: var(--sl-color-text-accent); }
+  .environment { color: var(--sl-color-gray-3); font-size: 0.89rem; }
+</style>

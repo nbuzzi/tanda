@@ -1,0 +1,16 @@
+[package]
+name = "bench-db-sqlx"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "postgres", "macros"] }
+tokio = { version = "1", features = ["rt", "macros"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# Not a part of the workspace of Tanda
+[workspace]

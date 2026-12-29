@@ -87,7 +87,7 @@ conf.set("debug", true);
 write("config.json", conf.to_json_pretty() + "\n");
 ```
 
-Databases take SQL, with `@name` for what is given. The rows are structs, tuples or single values. `postgres(url)` is the same with `needs net("host")`, and has `db.call("procedure", {arg: 1})`:
+Databases take SQL, with `@name` for what is given. The rows are structs, tuples or single values. `postgres(url)` is the same with `needs net("host")`, and has `db.call("procedure", {arg: 1})`. `tanda db` runs migrations:
 
 ```tanda
 struct User { id: Int, name: Str }
@@ -97,6 +97,7 @@ db.run("create table users (id integer primary key, name text)");
 db.run("insert into users (name) values (@name)", [{name: "Ana"}, {name: "Beto"}]);
 let users = db.query::<User>("select id, name from users where id > @id", {id: 0});
 db.transaction(|tx| tx.run("delete from users where id = @id", {id: users[0].id}));
+db.update("users", {id: 2, name: "Bea"}, "id");   // db.insert(table, value) too
 ```
 
 ## What may be missing, and errors
