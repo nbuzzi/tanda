@@ -4,6 +4,7 @@ mod consts;
 mod effects;
 mod expr;
 mod generics;
+mod methods;
 mod mono;
 mod pattern;
 mod routes;
@@ -15,7 +16,7 @@ mod wants;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use tanda_core::ast::{self, TypeExpr, TypeKind};
+use tanda_core::ast::{self, Receiver, TypeExpr, TypeKind};
 use tanda_core::types::{EnumType, Own, Shape};
 use tanda_core::{builtins, closest, hir, Diag, Extern, Sources, Span, Type, Value};
 use typing::Fun;
@@ -54,6 +55,9 @@ pub(crate) struct Sig {
     /// The values of the last parameters, for calls that leave them out, and how they are written
     pub defaults: Vec<(Value, String)>,
     pub result: Type,
+    pub receiver: Receiver,
+    /// For a method of an interface: the interface, the name, and how many type parameters are not its own
+    pub face: Option<(String, String, usize)>,
 }
 
 /// A function of a library, with the names of its parameters for messages.
@@ -65,6 +69,7 @@ pub(crate) struct Foreign {
 enum Named<'a> {
     Struct(&'a ast::StructDecl),
     Enum(&'a ast::EnumDecl),
+    Interface,
     /// Being resolved: seeing it again means that it contains itself.
     Open,
     Done(Type),
@@ -86,6 +91,8 @@ pub(crate) struct Cx<'a> {
     pub sigs: Vec<Sig>,
     pub externs: HashMap<&'a str, u32>,
     pub foreign: Vec<Foreign>,
+    /// Methods and interfaces
+    pub table: methods::Table,
     pub errors: Vec<Diag>,
     /// The type parameters that have a meaning here
     pub own: Vec<Arc<Own>>,
@@ -118,6 +125,7 @@ impl<'a> Cx<'a> {
             sigs: vec![],
             externs: HashMap::new(),
             foreign: vec![],
+            table: methods::Table::default(),
             errors: vec![],
             own: vec![],
             own_places: vec![],
@@ -133,6 +141,14 @@ impl<'a> Cx<'a> {
 
     fn program(mut self, p: &'a ast::Program) -> Result<hir::Program, Vec<Diag>> {
         self.declare(p);
+        self.declare_methods(p);
+        for i in &p.interfaces {
+            self.table.interfaces.insert(i.name.text.clone(), vec![]);
+        }
+        for i in &p.interfaces {
+            let own = self.type_params(&i.generics);
+            self.table.interfaces.insert(i.name.text.clone(), own);
+        }
         for s in &p.structs {
             self.named(&s.name.text, s.name.span);
         }
@@ -153,8 +169,12 @@ impl<'a> Cx<'a> {
             });
             // How many there are has to be known before the first call is looked at.
             let defaults = vec![(Value::Unit, "...".into()); f.defaults.len()];
-            self.sigs.push(Sig { name: f.name.text.clone(), generics, params, defaults, result });
+            let name = f.owner.as_ref().map_or(f.name.text.clone(), |o| format!("{}::{}", o.name.text, f.name.text));
+            let receiver = f.owner.as_ref().map_or(Receiver::None, |o| o.receiver);
+            let face = f.owner.as_ref().filter(|o| o.interface).map(|o| (o.name.text.clone(), f.name.text.clone(), o.generics));
+            self.sigs.push(Sig { name, generics, params, defaults, result, receiver, face });
         }
+        self.check_methods(p);
         self.check_wants();
         for c in &p.consts {
             self.constant(&c.name.text, c.name.span);
@@ -191,12 +211,14 @@ impl<'a> Cx<'a> {
         }
         self.check_imports(p);
         let mut routes = self.check_attrs(p);
+        self.reached(&mut uses.funcs);
         let needs = self.effects(p, &uses, &routes);
 
         let mut main = main;
         let made = if self.errors.is_empty() {
             let rest = [&mut main].into_iter().chain(tests.iter_mut().map(|(_, f)| f)).collect();
-            mono::make(&self.sigs, &self.uses, &self.plain, funcs, rest)
+            let resolver = self.resolver();
+            mono::make(&self.sigs, &self.uses, &self.plain, &resolver, funcs, rest)
         } else {
             Err(vec![])
         };
@@ -220,7 +242,8 @@ impl<'a> Cx<'a> {
     fn declare(&mut self, p: &'a ast::Program) {
         let mut seen: HashMap<&str, Span> = HashMap::new();
         let names = (p.consts.iter().map(|c| &c.name)).chain(p.structs.iter().map(|s| &s.name));
-        let names = names.chain(p.enums.iter().map(|e| &e.name)).chain(p.funcs.iter().map(|f| &f.name));
+        let names = names.chain(p.enums.iter().map(|e| &e.name)).chain(p.interfaces.iter().map(|i| &i.name));
+        let names = names.chain(p.funcs.iter().filter(|f| f.owner.is_none()).map(|f| &f.name));
         let names = names.chain(p.externs.iter().map(|f| &f.name));
         for name in names {
             if let Some(other) = seen.insert(&name.text, name.span) {
@@ -238,7 +261,7 @@ impl<'a> Cx<'a> {
         for c in &p.consts {
             self.consts.insert(&c.name.text, Constant::Todo(c));
         }
-        for (i, f) in p.funcs.iter().enumerate() {
+        for (i, f) in p.funcs.iter().enumerate().filter(|(_, f)| f.owner.is_none()) {
             self.funcs.insert(&f.name.text, i as u32);
         }
         for (i, f) in p.externs.iter().enumerate() {
@@ -248,6 +271,7 @@ impl<'a> Cx<'a> {
             self.foreign.push(Foreign { what: Arc::new(Extern { lib, name, params: types, result: f.result, span: f.span }), params });
         }
         let own = p.structs.iter().map(|s| (&s.name, Named::Struct(s))).chain(p.enums.iter().map(|e| (&e.name, Named::Enum(e))));
+        let own = own.chain(p.interfaces.iter().map(|i| (&i.name, Named::Interface)));
         for (name, decl) in own {
             if typing::plain_type(&name.text).is_some() || matches!(name.text.as_str(), "Option" | "Result") {
                 self.error("C011", name.span, format!("{} is a type of the language: take another name", name.text));
@@ -283,11 +307,14 @@ impl<'a> Cx<'a> {
         let ty = match state {
             Named::Done(ty) => return Some(ty.clone()),
             Named::Open => {
-                self.error(
-                    "C023",
-                    span,
-                    format!("{name} contains itself, and its size would have no end: keep positions in a list instead"),
-                );
+                let open = |face: &&String| matches!(self.types.get(face.as_str()), Some(Named::Open));
+                let msg = match self.table.interfaces.keys().filter(open).min() {
+                    Some(face) => {
+                        format!("a type that has the interface {face} cannot keep a {face} inside: write a type parameter, as in struct Logged<S: {face}>")
+                    }
+                    None => format!("{name} contains itself, and its size would have no end: keep positions in a list instead"),
+                };
+                self.error("C023", span, msg);
                 Type::Never
             }
             Named::Struct(decl) => {
@@ -322,7 +349,11 @@ impl<'a> Cx<'a> {
                     variants
                 });
                 let args = own.into_iter().map(Type::Own).collect();
-                Type::Enum(Arc::new(EnumType { name: Arc::from(name), args, variants }))
+                Type::Enum(Arc::new(EnumType { name: Arc::from(name), args, interface: false, variants }))
+            }
+            Named::Interface => {
+                self.types.insert(key, Named::Open);
+                self.interface_type(name)
             }
         };
         self.types.insert(key, Named::Done(ty.clone()));
@@ -508,6 +539,8 @@ impl<'a> Cx<'a> {
         let before = self.errors.len();
         let result = self.sigs[index].result.clone();
         let params = self.sigs[index].params.clone();
+        let change = (self.sigs[index].receiver == Receiver::Change).then(|| params[0].1.clone());
+        let bare = f.owner.as_ref().is_some_and(|o| o.bare);
         self.enter(typing::Kind::Contract, result.clone());
         for ((name, ty), (at, _)) in params.iter().zip(&f.params) {
             self.bind(name, ty.clone(), false, at.span);
@@ -517,14 +550,23 @@ impl<'a> Cx<'a> {
         let result_slot = self.slot();
         self.f.touch.contract = true;
         let requires = f.requires.iter().map(|e| self.condition(e)).collect::<Vec<_>>();
-        self.bind_at("result", result.clone(), result_slot);
+        // With `mut self` the function gives back both, and `self` is the one that comes out.
+        let after = change.clone().filter(|_| !f.ensures.is_empty()).map(|ty| (self.slot(), self.slot(), ty));
+        self.bind_at("result", result.clone(), after.as_ref().map_or(result_slot, |a| a.0));
+        if let Some((_, slot, ty)) = &after {
+            self.bind_at("self", ty.clone(), *slot);
+        }
         let ensures = f.ensures.iter().map(|e| self.condition(e)).collect::<Vec<_>>();
+        if after.is_some() {
+            self.unbind();
+        }
         self.unbind();
         self.finish_jobs(before);
         self.f.touch.contract = false;
         self.kind(typing::Kind::Fn);
 
-        let mut body = self.block(&f.body, Some(&result), false);
+        let this = change.as_ref().map(|ty| self.bind("self", ty.clone(), true, f.params[0].0.span));
+        let mut body = if bare { methods::never(f.name.span) } else { self.block(&f.body, Some(&result), false) };
         let end = f.body.tail.as_ref().map_or(f.body.span, |t| t.span);
         if body.ty == Type::Unit && !matches!(result, Type::Unit | Type::Never) {
             let last = f.body.stmts.last();
@@ -553,7 +595,7 @@ impl<'a> Cx<'a> {
                 .iter()
                 .map(|a| hir::Attr { name: a.name.text.clone(), args: a.args.iter().map(|(s, _)| s.clone()).collect(), span: a.span })
                 .collect(),
-            name: f.name.text.clone(),
+            name: self.sigs[index].name.clone(),
             params: params.len() as u32,
             types: params.into_iter().map(|(_, ty)| ty).collect(),
             slots: 0,
@@ -569,6 +611,12 @@ impl<'a> Cx<'a> {
         self.settle(&mut func.body, 0);
         func.slots = self.f.slots[0];
         func.slot_names = self.slot_infos(0, f.body.span);
+        if let (Some(slot), Some(ty)) = (this, &change) {
+            methods::gives_self(&mut func, slot, ty);
+            if let Some((result, own, _)) = after {
+                methods::both_sides(&mut func, result, own);
+            }
+        }
         func
     }
 

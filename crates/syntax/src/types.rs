@@ -86,6 +86,11 @@ impl<'a> Parser<'a> {
         if matches!(&name.text[..], "Fn" | "FnMut" | "FnOnce") && self.is("(") {
             return self.function_type();
         }
+        if name.text == "Self" {
+            if let Some(this) = &self.this {
+                return Ok(this.kind.clone());
+            }
+        }
         let mut args = if self.is("<") || (self.is("::") && self.is_ahead(1, "<")) { self.type_args()? } else { vec![] };
         let wanted = match &name.text[..] {
             "Vec" | "Box" => 1,
@@ -248,7 +253,7 @@ impl<'a> Parser<'a> {
                 let mut of = None;
                 let mut name = self.name("a pattern")?;
                 while self.eat("::") {
-                    of = Some(name);
+                    of = Some(self.this_name(name));
                     name = self.name("the name of a variant")?;
                 }
                 if self.is("(") {
@@ -259,6 +264,7 @@ impl<'a> Parser<'a> {
                     return Ok(PatKind::Variant { of, name, args: vec![] });
                 }
                 if self.is("{") {
+                    let name = self.this_name(name);
                     return self.record_pattern(Some(name), mutable);
                 }
                 Ok(PatKind::Bind(name.text))

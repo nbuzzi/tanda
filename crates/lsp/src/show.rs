@@ -75,13 +75,15 @@ pub fn extern_parts(f: &ExternDecl) -> (Vec<String>, String) {
 
 pub fn func_text(f: &FnDecl) -> String {
     let (params, result) = func_parts(f);
-    call_text(&with_params(&f.name.text, &f.generics), &params, &result).0
+    // The type parameters of its type belong to that one.
+    let own = f.owner.as_ref().map_or(0, |o| o.generics);
+    call_text(&with_params(&f.name.text, &f.generics[own..]), &params, &result).0
 }
 
 /// `largest<T: Ordered>`
 pub fn with_params(name: &str, params: &[TypeParam]) -> String {
     let one = |p: &TypeParam| {
-        let bounds: Vec<&str> = p.bounds.iter().map(|b| b.text.as_str()).collect();
+        let bounds: Vec<String> = p.bounds.iter().map(type_text).collect();
         if bounds.is_empty() {
             p.name.text.clone()
         } else {

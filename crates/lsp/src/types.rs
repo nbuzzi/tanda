@@ -126,12 +126,13 @@ fn empty(span: Span) -> Block {
 /// The program with only this piece of it. The other functions keep their names and types.
 fn alone(program: &Program, piece: Piece) -> Program {
     let funcs = program.funcs.iter().enumerate().map(|(i, f)| {
-        if piece == Piece::Func(i) {
+        if piece == Piece::Func(i) || f.owner.as_ref().is_some_and(|o| o.bare) {
             return f.clone();
         }
         let (name, params, defaults, result) = (f.name.clone(), f.params.clone(), f.defaults.clone(), f.result.clone());
         FnDecl {
             attrs: f.attrs.clone(),
+            owner: f.owner.clone(),
             name,
             generics: f.generics.clone(),
             params,
@@ -150,6 +151,8 @@ fn alone(program: &Program, piece: Piece) -> Program {
         consts: program.consts.clone(),
         structs: program.structs.clone(),
         enums: program.enums.clone(),
+        interfaces: program.interfaces.clone(),
+        impls: program.impls.clone(),
         funcs: funcs.collect(),
         externs: program.externs.clone(),
         tests: tests.map(|(_, t)| t.clone()).collect(),

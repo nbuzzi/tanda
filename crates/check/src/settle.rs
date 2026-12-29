@@ -233,6 +233,7 @@ impl Cx<'_> {
     /// The end of a body: every question is answered or reported.
     pub fn close(&mut self, before: usize) {
         self.finish_jobs(before);
+        self.solve_faces();
         self.close_uses();
         self.shorten();
         for (id, ty, span) in std::mem::take(&mut self.f.leaving) {

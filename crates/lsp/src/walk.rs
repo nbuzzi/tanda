@@ -126,6 +126,7 @@ pub fn move_spans(p: &mut Program, to: &dyn Fn(Span) -> Span) {
     for s in &mut p.structs {
         s.name.span = to(s.name.span);
         move_params(&mut s.generics, to);
+        s.interfaces.iter_mut().for_each(|t| move_node(Node::Type(t), to));
         for (name, ty) in &mut s.fields {
             name.span = to(name.span);
             move_node(Node::Type(ty), to);
@@ -134,12 +135,25 @@ pub fn move_spans(p: &mut Program, to: &dyn Fn(Span) -> Span) {
     for e in &mut p.enums {
         e.name.span = to(e.name.span);
         move_params(&mut e.generics, to);
+        e.interfaces.iter_mut().for_each(|t| move_node(Node::Type(t), to));
         for (name, types) in &mut e.variants {
             name.span = to(name.span);
             types.iter_mut().for_each(|t| move_node(Node::Type(t), to));
         }
     }
+    for i in &mut p.interfaces {
+        i.name.span = to(i.name.span);
+        move_params(&mut i.generics, to);
+        i.parents.iter_mut().for_each(|t| move_node(Node::Type(t), to));
+    }
+    for (name, face) in &mut p.impls {
+        name.span = to(name.span);
+        move_node(Node::Type(face), to);
+    }
     for f in &mut p.funcs {
+        if let Some(owner) = &mut f.owner {
+            owner.name.span = to(owner.name.span);
+        }
         f.name.span = to(f.name.span);
         move_params(&mut f.generics, to);
         f.span = to(f.span);
@@ -168,7 +182,7 @@ pub fn move_spans(p: &mut Program, to: &dyn Fn(Span) -> Span) {
 fn move_params(params: &mut [TypeParam], to: &dyn Fn(Span) -> Span) {
     for p in params {
         p.name.span = to(p.name.span);
-        p.bounds.iter_mut().for_each(|b| b.span = to(b.span));
+        p.bounds.iter_mut().for_each(|b| move_node(Node::Type(b), to));
     }
 }
 

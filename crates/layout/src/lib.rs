@@ -333,7 +333,7 @@ mod tests {
     fn variants_share_places() {
         let variants =
             vec![("A".into(), vec![Type::Float]), ("B".into(), vec![Type::Int, Type::Int]), ("C".into(), vec![Type::Str, Type::Int])];
-        let ty = Type::Enum(Arc::new(EnumType { name: "E".into(), args: vec![], variants }));
+        let ty = Type::Enum(Arc::new(EnumType { name: "E".into(), args: vec![], interface: false, variants }));
         let mut types = Types::default();
         let id = types.id(&ty);
         assert_eq!(parts(&ty), "tag float int int ptr?");

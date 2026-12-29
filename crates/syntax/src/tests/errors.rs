@@ -135,7 +135,15 @@ fn explains_what_does_not_exist_here() {
     one("a & b", "P007 1:3 there is no `&`: conditions are joined with `&&`, and bits with `x.bit_and(y)`");
     one("a | b", "P007 1:3 there is no `|`: conditions are joined with `||`, and bits with `x.bit_or(y)`");
     one("def f(x): x", "P007 1:1 a function begins with `fn`");
-    one("impl Row { fn f(self) { } }", "P007 1:1 there is no such thing here");
+    one("class Row { x: Int }", "P007 1:1 there are no classes yet: write a `struct`");
+    one("mod shapes { }", "P007 1:1 the files of a program share their names");
+    one("fn f(self) { }", "P007 1:6 `self` is for functions that stand inside of a type");
+    one("struct A { x: Int fn f(n: Int, self) { } }", "P001 1:32 `self` is the first parameter");
+    one("struct A { x: Int fn f(self) { } y: Int }", "P009 1:34 the fields of a struct stand before its functions");
+    one("struct A { @get(\"/\") fn f(self) { } }", "P009 1:12 annotations go before functions that stand outside of a type");
+    one("interface A { x: Int }", "P009 1:15 an `interface` has functions only");
+    one("interface A { fn f(self) let x = 1 }", "P001 1:26 expected `;`, or `{`");
+    one("impl [Int] { fn f(self) { } }", "P007 1:6 methods belong to a struct or an enum of the program");
     one("dbg!(x)", "P007 1:1 there are no macros and no `dbg!`");
     one("println!(\"{}\")", "P001 1:11 there is no value for this hole");
     one("println!(\"a\", b)", "P001 1:15 the text has no `{}` for this value");

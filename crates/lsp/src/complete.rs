@@ -124,7 +124,7 @@ fn look(p: &mut Program) -> Option<Place> {
         p.funcs.iter().map(|f| &f.generics).chain(p.structs.iter().map(|s| &s.generics)).chain(p.enums.iter().map(|e| &e.generics));
     for param in params.flatten() {
         found = found.or_else(|| new(&param.name));
-        found = found.or_else(|| param.bounds.iter().any(|b| marks(&b.text)).then_some(Place::Bound));
+        found = found.or_else(|| param.bounds.iter().any(|b| matches!(&b.kind, TypeKind::Name(n, _) if marks(n))).then_some(Place::Bound));
     }
     for s in &mut p.structs {
         found = found.or_else(|| new(&s.name));
