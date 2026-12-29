@@ -1,0 +1,86 @@
+---
+title: Tanda on Google Cloud
+description: Take an API in Tanda to Cloud Run, which turns off when nobody uses it, or to a small server, with the commands, the costs and how to delete everything.
+---
+
+After this page your API is on Google Cloud with HTTPS, and when few people use it you probably pay nothing.
+
+:::caution[Nobody has run these steps in an account yet]
+The commands were checked against the tool `gcloud` and the documentation, without an account. The image and the API were tried, in Docker. If a step fails, say so in the repository.
+:::
+
+## Which one to choose
+
+| | Cloud Run | An `e2-micro` server |
+|---|---|---|
+| Each month | **0 USD** up to 2 million requests and 50 hours of a processor in use | **About 4 USD** for the IPv4 address. The server is free in three regions |
+| HTTPS | Comes with an address that is ready | Caddy adds it, with your domain |
+| The files that your program keeps | Are lost: they are in memory | Stay |
+| Without visitors | It turns off, and the next request turns it on | It stays on |
+
+From the official pages of [Cloud Run](https://cloud.google.com/run/pricing), the [free tier](https://cloud.google.com/free) and [IP addresses](https://cloud.google.com/vpc/pricing), read on 28 December 2026. Only one server is free, in Oregon, Iowa or South Carolina, with 30 GB of standard disk. Beyond what is free, Cloud Run costs 0.40 USD for a million requests, and the processor and memory.
+
+Tanda starts in milliseconds and takes little memory, which suits a service that turns on and off.
+
+## Cloud Run
+
+You need [`gcloud`](https://cloud.google.com/sdk/docs/install) with your account, a project with billing turned on, and [the image of Tanda](/docker/) built on your computer.
+
+**1. A place for the image:**
+
+```sh
+PROJECT=$(gcloud config get project)
+gcloud services enable run.googleapis.com artifactregistry.googleapis.com
+gcloud artifacts repositories create tanda --repository-format=docker --location=us-central1
+gcloud auth configure-docker us-central1-docker.pkg.dev
+```
+
+**2. Send it**, from the folder of the guide for Docker:
+
+```sh
+docker build -t us-central1-docker.pkg.dev/$PROJECT/tanda/notes .
+docker push us-central1-docker.pkg.dev/$PROJECT/tanda/notes
+```
+
+**3. Deploy it:**
+
+```sh
+gcloud run deploy notes --region=us-central1 --allow-unauthenticated \
+  --image=us-central1-docker.pkg.dev/$PROJECT/tanda/notes \
+  --port=8080 --max-instances=1 \
+  --set-env-vars=API_TOKEN=$(openssl rand -hex 32)
+```
+
+It shows the address. Open it with `/health` at its end.
+
+- **`--allow-unauthenticated`** opens it to the internet. Without it only those with a permission in your project get in.
+- **`--max-instances=1`** puts a ceiling on what you spend, and keeps two copies from having different notes.
+- **The notes are lost** when the service turns off. To really keep them, take a database or the server below.
+- For a key that matters, use Secret Manager and `--set-secrets`.
+
+**To update**, repeat steps 2 and 3 without `--set-env-vars`. Cloud Run changes to the new version when it answers.
+
+## A server
+
+```sh
+gcloud compute instances create notes --zone=us-central1-a --machine-type=e2-micro \
+  --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud \
+  --boot-disk-size=10GB --boot-disk-type=pd-standard --tags=notes
+gcloud compute firewall-rules create notes-web --allow=tcp:80,tcp:443,udp:443 --target-tags=notes
+```
+
+It shows the address in `EXTERNAL_IP`. Point your domain there and follow [the guide for a VPS](/vps/), with `gcloud compute scp --recurse` and `gcloud compute ssh` instead of `scp` and `ssh`. The disk `pd-standard` is the one that is free: the one that Google chooses by itself costs money.
+
+## Delete everything
+
+```sh
+gcloud run services delete notes --region=us-central1
+gcloud artifacts repositories delete tanda --location=us-central1
+```
+
+```sh
+gcloud compute instances delete notes --zone=us-central1-a
+gcloud compute firewall-rules delete notes-web
+```
+
+When you made a project only for this, deleting the project deletes all of it at once: `gcloud projects delete $PROJECT`.

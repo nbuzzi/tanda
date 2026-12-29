@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const shown = {
   docker: ["api.tanda", "health.tanda", "Dockerfile", "compose.yaml"],
+  aws: ["cloud/lightsail.json"],
   vps: ["vps/notes@.service", "vps/Caddyfile", "vps/update.sh", "vps/backup.sh", "vps/nginx.conf"],
 };
 
