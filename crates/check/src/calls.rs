@@ -927,7 +927,8 @@ impl Cx<'_> {
             if let Some(near) = closest(word, names.iter().copied()) {
                 diag.msg.push_str(&format!(", did you mean \"{near}\"?"));
                 // Only what takes these arguments is a repair: `s.charAt(0)` is not `s.chars(0)`.
-                let own = self.funcs.get(near).map(|&i| self.sigs[i as usize].params.len() == args.len() + 1);
+                let program = self.funcs.get(near).copied().or_else(|| self.method_of_program(ty, near));
+                let own = program.map(|i| self.sigs[i as usize].params.len() == args.len() + 1);
                 if own.unwrap_or_else(|| method_of(prefix(ty), near, args.len()).is_some_and(|id| shapes_fit(id, args))) {
                     diag.fix = Some(Fix { span: name.span, text: near.to_string() });
                 }

@@ -400,6 +400,22 @@ impl Cx<'_> {
 
     /// The names of all methods that a type has
     pub fn method_names(&self, ty: &Type) -> Vec<String> {
+        let types = self.types_with_methods(ty);
+        let mut names: Vec<String> =
+            self.table.methods.keys().filter(|(of, _)| types.contains(&of.as_str())).map(|(_, n)| n.clone()).collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    /// The function behind the method of this name that a value of this type has
+    pub fn method_of_program(&self, ty: &Type, name: &str) -> Option<u32> {
+        let types = self.types_with_methods(ty);
+        types.iter().find_map(|of| self.table.methods.get(&(of.to_string(), name.to_string())).copied())
+    }
+
+    /// The type itself and the interfaces that it has
+    fn types_with_methods<'t>(&'t self, ty: &'t Type) -> Vec<&'t str> {
         let mut types: Vec<&str> = match ty {
             Type::Own(own) => own.faces.iter().map(|f| &*f.name).collect(),
             _ => name_of(ty).map(|(n, _)| &**n).into_iter().collect(),
@@ -407,11 +423,7 @@ impl Cx<'_> {
         for i in 0..types.len() {
             types.extend(self.table.faces.get(types[i]).into_iter().flatten().map(|(n, _)| n.text.as_str()));
         }
-        let mut names: Vec<String> =
-            self.table.methods.keys().filter(|(of, _)| types.contains(&of.as_str())).map(|(_, n)| n.clone()).collect();
-        names.sort_unstable();
-        names.dedup();
-        names
+        types
     }
 
     /// `x.f(...)` for a method of the program
