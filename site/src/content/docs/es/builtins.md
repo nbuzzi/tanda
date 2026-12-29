@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 322 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 325 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 322. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 325. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -100,6 +100,9 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-form"><b>form</b>(T) <i>-&#62;</i> Form</code> | Un `Form` a partir de un struct: cada campo como texto en `values`, y ningún error en `errors`. Con eso una página muestra un [formulario](/es/forms/), y las reglas agregan lo que está mal: `form.errors["seats"] = "From 1 to 8"`. |
 | <code id="fn-http_cors"><b>http_cors</b>(HttpResponse, Str) <i>-&#62;</i> HttpResponse</code> | La misma respuesta, con los encabezados que dejan que las páginas de otro sitio la lean: `http_json(200, 1).http_cors("https://shop.example")`. `"*"` es para todos los sitios. Solo agrega encabezados a esta respuesta: para que otro sitio también pueda mandar algo, usá `web_allow_origin`. |
 | <code id="fn-mime_type"><b>mime_type</b>(Str) <i>-&#62;</i> Str</code> | El `Content-Type` para el nombre de un archivo, según su final. `mime_type("a.css")` da `text/css; charset=utf-8`, y un final que no conoce, `application/octet-stream`. |
+| <code id="fn-later"><b>later</b>(fn() <i>-&#62;</i> HtmlNode, HtmlNode) <i>-&#62;</i> HtmlNode</code> | Una parte de una página que tarda: `later(\|\| reviews(id), text("Un momento..."))`. La página se manda con la segunda en su lugar, y la primera llega cuando está lista. Fuera de una página se hace en el momento. En una [vista](/es/views/#partes-que-tardan) es `@later`. |
+| <code id="fn-html_cached"><b>html_cached</b>(Str, Float, fn() <i>-&#62;</i> HtmlNode) <i>-&#62;</i> HtmlNode</code> | Hace una parte de una página y la guarda: `html_cached("menu", 60, \|\| menu())`. Durante esos segundos, la misma clave da la misma parte sin llamar a la función, para todos los visitantes. Se guardan hasta 64 MB, en memoria. En una [vista](/es/views/#partes-que-tardan) es `@cache`. |
+| <code id="fn-html_forget"><b>html_forget</b>(Str)</code> | Saca la parte con esta clave de lo que guarda `html_cached`, así la próxima se hace de nuevo. Con una clave que no está no hace nada. |
 | <code id="fn-service_run"><b>service_run</b>(Str, fn() <i>-&#62;</i> Bool)</code> | Llama a la función una y otra vez hasta que da false o alguien detiene el programa. Si Windows inició el programa como un servicio con este nombre, habla con el administrador de servicios; si no, corre en la terminal. |
 
 ## Servidores y sus visitantes

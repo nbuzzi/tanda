@@ -79,6 +79,17 @@ Open a trusted folder containing a `.tanda` file and check:
 | **Tests** | All tests listed in the Testing view, with failing lines marked |
 | **Undo** | Command Palette → **Tanda: Undo the Last Run** (`tanda.undo`) |
 
+### Views (`.tanda.html`)
+
+This is in `main` and in no download yet, so build the package as above, with a `tanda` from `main` too.
+
+- **Colors** for tags, `{values}`, `@if` and the other words of a [view](/views/), and for the code in `<script>` and `<style>`.
+- **Mistakes** when you open and save a view, also those of the files that it uses. A name that is almost right has a repair behind the light bulb.
+- **Snippets** such as `@for` and `@later`, Emmet for tags, and a link from `@use "..."` to its file.
+- **Tanda: Run This File Again After Each Change** starts `tanda --watch`, and the page in your browser follows.
+
+A view has no completion of fields and no help under the mouse yet.
+
 ## 4. Workspace permissions and tasks
 
 A run receives the project folder and nothing else, as in a terminal. The terminal displays the full command with its flags. Grant extra access in `.vscode/settings.json`:

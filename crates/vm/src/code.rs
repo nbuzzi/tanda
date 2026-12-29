@@ -240,6 +240,28 @@ pub enum Op {
         d: R,
         addr: R,
     },
+    /// Puts a place into `d` and jumps, when a page is being served that `f` can come into later. `a` is what stands there until then.
+    Later {
+        d: R,
+        f: R,
+        a: R,
+        to: u32,
+    },
+    /// Puts the part with this key into `d` and jumps, when there is one that is not too old
+    CacheGet {
+        d: R,
+        key: R,
+        to: u32,
+    },
+    CachePut {
+        key: R,
+        seconds: R,
+        a: R,
+    },
+    CacheForget {
+        d: R,
+        key: R,
+    },
     WebAllowOrigin {
         d: R,
         origin: R,
@@ -483,6 +505,8 @@ impl Op {
             | JumpNeConst { to, .. }
             | JumpOutside { to, .. }
             | JumpNot { to, .. }
+            | Later { to, .. }
+            | CacheGet { to, .. }
             | NextInt { to, .. }
             | NextItem { to, .. }
             | NextPair { to, .. }
@@ -749,6 +773,9 @@ impl Code {
                 CallValue { d, f, .. } => d.max(f),
                 ParMap { d, list, f } => d.max(list).max(f),
                 WebServe { d, addr } => d.max(addr),
+                Later { d, f, a, .. } => d.max(f).max(a),
+                CacheGet { d, key, .. } | CacheForget { d, key } => d.max(key),
+                CachePut { key, seconds, a } => key.max(seconds).max(a),
                 WebAllowOrigin { d, origin } => d.max(origin),
                 WsRecv { d, ws } | WsClose { d, ws } => d.max(ws),
                 WsSend { d, ws, msg } => d.max(ws).max(msg),

@@ -9,6 +9,8 @@ const APP: &str = "needs listen\nimport web;
 @get(\"/fast\")\nfn fast() -> Str { \"fast\" }
 @get(\"/slow\")\nfn slow() -> Str { print(\"in\"); wait(1.0); \"slow\" }
 @get(\"/never\")\nfn never() -> Str { print(\"in\"); wait(60.0); \"never\" }
+@page(\"/parts\")\nfn parts() -> HtmlNode { el(\"main\", {}, [later(|| part(\"one\"), text(\"...\")), later(|| part(\"two\"), text(\"...\"))]) }
+fn part(name: Str) -> HtmlNode { print(\"in\"); wait(0.5); text(\"part \" + name) }
 @post(\"/echo\")\nfn echo(req: HttpRequest) -> Str { req.body }
 @ws(\"/chat\")\nfn chat(ws: WebSocket) { print(\"in\"); loop { match ws.recv() { Some(m) => ws.send(m), None => break } } }
 web_serve(\"127.0.0.1:0\");\nprint(\"after\")\n";
@@ -102,6 +104,21 @@ fn a_request_that_is_half_here_is_waited_for() {
     assert!(TcpStream::connect(("127.0.0.1", server.port)).is_err(), "it still takes others");
     stream.write_all(b"56789").unwrap();
     is_last(&last_answer(stream), "0123456789");
+    server.ended();
+}
+
+/// The parts of a page that come later are a part of the answer.
+#[test]
+fn a_page_whose_parts_come_later_gets_all_of_them() {
+    let dir = project();
+    let mut server = Server::start(dir.path());
+    let mut stream = server.open();
+    ask(&mut stream, "/parts");
+    assert_eq!(server.line(), "in");
+    server.stop();
+    assert_eq!(server.line(), "in");
+    let page = last_answer(stream);
+    assert!(page.contains("part one") && page.contains("part two") && page.ends_with("</html>\r\n0\r\n\r\n"), "{page}");
     server.ended();
 }
 

@@ -35,13 +35,30 @@
         "extensions": [".tanda"],
         "configuration": "./language-configuration.json",
         "icon": { "light": "./dist/file-light.svg", "dark": "./dist/file-dark.svg" }
+      },
+      {
+        "id": "tanda-html",
+        "aliases": ["Tanda View"],
+        "extensions": [".tanda.html"],
+        "configuration": "./views-configuration.json",
+        "icon": { "light": "./dist/file-light.svg", "dark": "./dist/file-dark.svg" }
       }
     ],
-    "grammars": [{ "language": "tanda", "scopeName": "source.tanda", "path": "./dist/tanda.tmLanguage.json" }],
-    "snippets": [{ "language": "tanda", "path": "./snippets.json" }],
+    "grammars": [
+      { "language": "tanda", "scopeName": "source.tanda", "path": "./dist/tanda.tmLanguage.json" },
+      {
+        "language": "tanda-html",
+        "scopeName": "text.html.tanda",
+        "path": "./dist/tanda-html.tmLanguage.json",
+        "embeddedLanguages": { "meta.embedded.block.js": "javascript", "meta.embedded.block.css": "css", "meta.interpolation.tanda": "tanda" }
+      }
+    ],
+    "snippets": [{ "language": "tanda", "path": "./snippets.json" }, { "language": "tanda-html", "path": "./views-snippets.json" }],
+    "configurationDefaults": { "emmet.includeLanguages": { "tanda-html": "html" } },
     "commands": [
       { "command": "tanda.run", "title": "Run This File", "category": "Tanda", "icon": "$(play)", "enablement": "isWorkspaceTrusted" },
       { "command": "tanda.plan", "title": "Show the Plan (Write Nothing)", "category": "Tanda", "icon": "$(diff)", "enablement": "isWorkspaceTrusted" },
+      { "command": "tanda.watch", "title": "Run This File Again After Each Change", "category": "Tanda", "icon": "$(sync)", "enablement": "isWorkspaceTrusted" },
       { "command": "tanda.test", "title": "Run the Tests of This File", "category": "Tanda", "icon": "$(beaker)", "enablement": "isWorkspaceTrusted" },
       { "command": "tanda.undo", "title": "Undo the Last Run", "category": "Tanda", "icon": "$(discard)", "enablement": "isWorkspaceTrusted" }
     ],
@@ -49,12 +66,14 @@
       "editor/title/run": [
         { "command": "tanda.run", "when": "resourceLangId == tanda", "group": "navigation@1" },
         { "command": "tanda.plan", "when": "resourceLangId == tanda", "group": "navigation@2" },
-        { "command": "tanda.test", "when": "resourceLangId == tanda", "group": "navigation@3" }
+        { "command": "tanda.test", "when": "resourceLangId == tanda", "group": "navigation@3" },
+        { "command": "tanda.watch", "when": "resourceLangId == tanda", "group": "navigation@4" }
       ],
       "commandPalette": [
         { "command": "tanda.run", "when": "editorLangId == tanda" },
         { "command": "tanda.plan", "when": "editorLangId == tanda" },
-        { "command": "tanda.test", "when": "editorLangId == tanda" }
+        { "command": "tanda.test", "when": "editorLangId == tanda" },
+        { "command": "tanda.watch", "when": "editorLangId == tanda" }
       ]
     },
     "mcpServerDefinitionProviders": [{ "id": "tanda.mcp", "label": "Tanda" }],
