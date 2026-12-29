@@ -103,6 +103,8 @@ fn checked(route: &CompiledRoute, request: &Request, ty: &Type) -> Result<Value,
         let sent: Vec<Value> = pairs.iter().filter(|(n, _)| **n == **name).map(|(_, value)| value.clone()).collect();
         let found = match (texts, sent.last()) {
             (false, Some(value)) => call("json.to", std::slice::from_ref(value), std::slice::from_ref(ty)).map_err(|e| e.msg),
+            // A form leaves out an empty list and a box without a tick; JSON says them.
+            (false, None) if !matches!(ty, Type::Option(_)) => Err("it is missing".into()),
             _ => field(&sent, ty),
         };
         match found {
@@ -253,7 +255,9 @@ pub(crate) fn foreign(request: &Request) -> bool {
     match request.headers.get("sec-fetch-site") {
         Some(from) => !matches!(from, "same-origin" | "none"),
         None => {
-            request.headers.get("origin").is_some_and(|from| from.split_once("://").map(|(_, host)| host) != request.headers.get("host"))
+            let host = request.headers.get("host");
+            // A page in a sandbox sends "null".
+            request.headers.get("origin").is_some_and(|from| host.is_none() || from.split_once("://").map(|(_, from)| from) != host)
         }
     }
 }

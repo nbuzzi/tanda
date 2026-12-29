@@ -275,6 +275,8 @@
   "http_html": "An answer with a text that is HTML already. What comes from a visitor has to be escaped before: `text` and `render_html` do that.",
   "http_page": "A whole page from a title and a tree of `el` and `text`, with a small style and the script that makes `on:click` and `on:submit` work. [Pages from the server](/ssr/) goes through it.",
   "http_response": "An answer with everything by hand. To send somebody elsewhere: `http_response(303, \"\", {\"Location\": \"/\"})`.",
+  "http_file": "An answer with a file of a folder, for styles, pictures and scripts: `http_file(\"public\", path)`. `path` may come from a visitor: what leads out of the folder, names with a dot in front and files that are not there are 404. The type of the file goes by its ending, and a browser that has it already gets 304.",
+  "form": "A `Form` from a struct: each field as text in `values`, and no `errors`. A page shows a [form](/forms/) with it, and rules add what is wrong: `form.errors[\"seats\"] = \"From 1 to 8\"`.",
   "http_cors": "The same answer, with the headers that let the pages of another site read it: `http_json(200, 1).http_cors(\"https://shop.example\")`. `\"*\"` is for all sites.",
   "mime_type": "The `Content-Type` for the name of a file, by its ending. `mime_type(\"a.css\")` gives `text/css; charset=utf-8`, and an ending that it does not know `application/octet-stream`.",
   "el": "An element of a page: its tag, its attributes and what is in it. Error R001 for a tag that is not a plain name. `\"on:click\": \"/path\"` as an attribute sends a click to the function with `@action(\"/path\")`.",

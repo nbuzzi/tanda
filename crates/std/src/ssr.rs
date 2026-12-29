@@ -85,7 +85,7 @@ document.addEventListener('click',function(e){
   var ev=el.getAttribute('data-tanda-event')||'click';
   if(ev!=='click'||el.tagName==='FORM')return;
   e.preventDefault();
-  var payload={};
+  var payload=Object.create(null);
   for(var k in el.dataset){
     if(k!=='tandaAction'&&k!=='tandaEvent'&&k!=='tandaTarget')payload[k]=el.dataset[k];
   }
@@ -98,7 +98,7 @@ document.addEventListener('submit',function(e){
   var ev=form.getAttribute('data-tanda-event')||'submit';
   if(!action||ev!=='submit')return;
   e.preventDefault();
-  var payload={};
+  var payload=Object.create(null);
   var fd=new FormData(form,e.submitter);
   fd.forEach(function(v,k){v=String(v);payload[k]=k in payload?[].concat(payload[k],v):v;});
   send(form,action,payload);

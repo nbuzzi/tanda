@@ -1,0 +1,273 @@
+---
+title: Forms and the state of a page
+description: Take a form with Tanda, show each mistake beside its field without losing what was typed, refuse requests from other sites, and decide what the server, the address and the browser remember.
+---
+
+After this page you can write a form that comes back with its mistakes, with and without JavaScript, and you know where each piece of the state of a page belongs.
+
+It builds on [views](/views/) and on [`@action`](/ssr/).
+
+:::note[Not in the download yet]
+What this page shows is in the main branch of the repository, and not in version 0.3.0 that you can download. Until the next version, [build Tanda from its source](/install/).
+:::
+
+## The model and its rules
+
+A form is read into a struct. The types are the first rules: `seats` has to be a whole number, and a field that is no `Option` has to be there. What types cannot say goes into a function:
+
+```tanda check title="lib/signup.tanda"
+struct Signup { name: Str, email: Str, seats: Int }
+
+fn empty_form() -> Form { Form { values: {:}, errors: {:} } }
+
+// Gives the form back, with the errors that it has.
+fn looked_at(new: Signup) -> Form {
+  let mut form = form(new);
+  if new.name.trim().is_empty() { form.errors["name"] = "Who are you?"; }
+  if !new.email.contains("@") { form.errors["email"] = "An address has an @"; }
+  if new.seats < 1 || new.seats > 8 { form.errors["seats"] = "From 1 to 8"; }
+  form
+}
+```
+
+`Form` is a type that is always there. It is what a page needs to show a form again:
+
+| Field | What it has |
+|---|---|
+| `values: {Str: Str}` | what was typed, by the name of the field |
+| `errors: {Str: Str}` | what is wrong, by the name of the field |
+
+`form(new)` makes one from a struct, without errors.
+
+## The view
+
+One component shows a field with its label, its value and its mistake. The form uses it for each of them:
+
+```html title="views/signup.tanda.html"
+@view field(name: Str, label: Str, form: Form, kind: Str = "text")
+@let error = form.errors.get(name);
+<label>
+  {label}
+  <input type={kind} name={name} value={form.values.get(name)} aria-invalid={error.is_some()}>
+  @if let Some(why) = error { <small class="wrong">{why}</small> }
+</label>
+
+@view signup_form(form: Form)
+<form id="signup" on:submit="/signup">
+  <Field name="name" label="Name" form={form}/>
+  <Field name="email" label="Email" form={form}/>
+  <Field name="seats" label="Seats" form={form} kind="number"/>
+  <button>Sign up</button>
+</form>
+
+@view signup_page(form: Form)
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sign up</title><link rel="stylesheet" href="/static/site.css"></head>
+<body><h1>Sign up</h1><SignupForm form={form}/></body>
+</html>
+```
+
+## The action
+
+A parameter of the type `Result<Signup, Form>` is `Ok` with the struct when everything could be read. Otherwise it is `Err` with a `Form` that has what was typed and why it does not fit:
+
+```tanda title="signup.tanda" listens
+needs listen, write("signups.json")
+import web;
+use "lib/signup.tanda";
+use "views/signup.tanda.html";
+
+fn signups() -> [Signup] {
+  if exists("signups.json") { read("signups.json").json() } else { [] }
+}
+
+@page("/")
+fn home() -> HtmlNode { signup_page(empty_form()) }
+
+@action("/signup")
+fn sign_up(sent: Result<Signup, Form>) -> HttpResponse {
+  let form = match sent { Ok(new) => looked_at(new), Err(form) => form };
+  match sent {
+    Ok(new) if form.errors.is_empty() => {
+      write("signups.json", (signups() + [new]).to_json());
+      save();
+      http_response(303, "", {"Location": "/thanks"})
+    }
+    _ => HttpResponse { status: 422, ..http_page("Sign up", signup_page(form)) },
+  }
+}
+
+@page("/thanks", "Thanks")
+fn thanks() -> HtmlNode { text(f"{signups().len()} signed up") }
+
+@get("/static/{path...}")
+fn files(path: Str) -> HttpResponse { http_file("public", path) }
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+Something wrong is answered with 422 and the page again. What was typed is still there:
+
+```http ask
+POST /signup
+Content-Type: application/x-www-form-urlencoded
+
+name=Ana&email=ana&seats=many
+```
+
+```http answer
+HTTP/1.1 422 Unprocessable Content
+Content-Type: text/html; charset=utf-8
+
+<!doctype html>
+...
+```
+
+The part of that page with the form can be seen without a server:
+
+```tanda title="wrong.tanda"
+use "lib/signup.tanda";
+use "views/signup.tanda.html";
+let form = looked_at(Signup { name: "Ana <3", email: "ana", seats: 2 });
+print(render_html(signup_form(form)))
+```
+
+```text output
+<form id="signup" action="/signup" method="post" data-tanda-action="/signup" data-tanda-event="submit">
+<label>
+Name
+<input type="text" name="name" value="Ana &lt;3" aria-invalid="false">
+
+</label>
+<label>
+Email
+<input type="text" name="email" value="ana" aria-invalid="true">
+ <small class="wrong">An address has an @</small>
+</label>
+...
+```
+
+A good form is answered with 303, so loading the next page again sends nothing twice:
+
+```http ask
+POST /signup
+Content-Type: application/x-www-form-urlencoded
+
+name=Ana&email=ana%40example.com&seats=2
+```
+
+```http answer
+HTTP/1.1 303 See Other
+Location: /thanks
+
+
+```
+
+### With the script and without it
+
+The action above says nothing about JavaScript, and works both ways:
+
+| | Without JavaScript | With the script of the page |
+|---|---|---|
+| Something is wrong | The browser shows the page of the answer | The script takes the form out of that page, by its `id`, and puts it in its place. The rest of the page stays, and the first wrong field gets the focus |
+| All is well | The browser goes to `Location` | The script goes there |
+
+The script finds the form by the `id`, or by `data-tanda-island`. An action may also give only the part, as in [Pages from the server](/ssr/): that is less to send, and then a browser without JavaScript goes back to the page and does not see the mistakes.
+
+A `Location` on another site is the one thing that the script cannot follow. For that, write a plain `<form method="post" action="...">`.
+
+### What the types do with a field
+
+| Type | From a form |
+|---|---|
+| `Str` | the text. An empty field is `""` |
+| `Int`, `Float` | a number, or an error |
+| `Bool` | true for a box with a tick, false for one without it |
+| `Option<Int>` | None for an empty field |
+| `Option<Str>` | None only when the field was not sent |
+| `[Str]` | all fields with that name |
+
+`Result<Signup, Form>` works for `@post` and JSON too. JSON is read as strictly as always there: `"2"` is no Int, and a field that is left out is an error.
+
+The browser can look at a form first, with `required` or `type="email"`. That is a help for people and no protection: whoever wants to sends anything. The rules on the server are the ones that count.
+
+## Requests from other sites
+
+A page of another site can have a form that goes to yours, and the browser of a visitor sends the visitor's cookies with it. Other frameworks put a secret into each form against that. Tanda asks the browser where the request comes from, and an `@action` takes it only from your own site:
+
+```http ask
+POST /signup
+Content-Type: application/x-www-form-urlencoded
+Sec-Fetch-Site: cross-site
+
+name=Eve&email=eve%40example.com&seats=2
+```
+
+```http answer
+HTTP/1.1 403 Forbidden
+...
+```
+
+- There is nothing to add to the form and nothing to forget.
+- Another name of the same site, such as `blog.example.com` for `example.com`, is another site here.
+- A proxy in front of Tanda has to pass on the `Host` of the visitor. Browsers from before 2023 are compared by it.
+- `@post`, `@put` and `@delete` are for other programs and take requests from everywhere. If a browser uses them with a cookie, look at the request in a `@guard`.
+
+## Files of the site
+
+`http_file(folder, path)` answers with a file of a folder: styles, pictures, scripts. It sets the type of the file, and a browser that has the same version already gets 304 and no body.
+
+What stands in `path` comes from a visitor, so it never leads out of the folder. `..`, names that begin with a dot and links that lead elsewhere are answered with 404:
+
+```http ask
+GET /static/.env
+```
+
+```http answer
+HTTP/1.1 404 Not Found
+Content-Type: text/plain; charset=utf-8
+
+Not Found
+```
+
+The folder is written from the folder of the project, as for `read`.
+
+## Where the state lives
+
+A page that changes has a state: what is in the list, which filter is on, what is half typed. For each piece there is one place:
+
+| State | Place | In Tanda |
+|---|---|---|
+| What is true for everybody: orders, tickets | Server | A file or a database, read when the page is made |
+| What this page shows: filter, page 2, a search | The address | `@page("/") fn home(page: Int = 1, q: Str = "")`, and links such as `href="/?q={q}&page={page + 1}"` |
+| Which thing a form is about | The form | `<input type="hidden" name="id" value={ticket.id}>`, or a part of the address of the action |
+| What is typed and not sent, an open menu | Browser | The fields themselves, `<details>`, a script of yours |
+| Data that a script needs | Browser, given by the server | `<script type="application/json">@{data}</script>`, as in [views](/views/#what-visitors-write-stays-data) |
+| A part that reacts without the server | Browser | [WebAssembly](/web/), with the same `el` and `text` |
+
+Three rules keep them together:
+
+1. **The server decides, and the page shows it.** An action changes the data and gives the part of the page again, made from the data as it is now. No code in the browser has to be told what changed, so the two cannot say different things.
+2. **What can be shared goes into the address.** A filter in the address can be sent to a friend, stays after loading again, and the button "back" works.
+3. **What comes back from the browser is a claim.** Anyone can change a hidden field. Take the number of the ticket from it, and look up on the server what it costs and whose it is.
+
+When one action changes two places of a page, put both into one element with an `id` or `data-tanda-island`, and make that the part that comes back.
+
+## Beside others
+
+| | Tanda | Razor Pages | Next.js |
+|---|---|---|---|
+| The model of a form | `Result<New, Form>` | `[BindProperty]` and `ModelState` | `FormData`, read by hand or with a library |
+| A mistake beside its field | `form.errors.get("name")` | `asp-validation-for` | the state of `useActionState` |
+| Rules | A function | Attributes such as `[Range(1, 8)]`, or a function | By hand, or with a library |
+| Against requests of other sites | `Sec-Fetch-Site` and `Origin` | A token in each form | `Origin` |
+| Without JavaScript | Works | Works | Works with Server Actions |
+
+## What to know before you use it
+
+- There are no sessions and no login yet, so an app cannot know who sends a form. Do not put anything into a hidden field that you would need them for.
+- Files cannot be sent with a form (`multipart/form-data` is answered with 415).
+- Rules for a field, such as `[Range]` of Razor, are not there. They are lines in a function.
+- Two people who change the same thing at the same time: the last one wins. If that matters, send a version in a hidden field and compare it before you save.
+- `http_file` reads the whole file for each request, so it is not for films.

@@ -7,6 +7,9 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 - Views: files of HTML with values and logic, `use "views/shop.tanda.html";`. `@view shop(items: [Item])` makes a function that gives an `HtmlNode`, with `{values}`, `@if`, `@for`, `@match`, components as `<Card title="...">`, layouts and sections. The checker knows every type in them and says the line in the HTML. Values are
   escaped by their place: text, attributes, addresses, styles and JSON. New code P011. The example is `examples/tickets/`.
+- Forms that come back with their mistakes: a handler takes `Result<New, Form>`, and `Err` has what was typed and what is wrong with each field. `form(new)` makes a `Form` for rules of your own. An `@action` may answer 422 with the whole page or 303, and both work with JavaScript and without it. **Breaking:** `Form` is a type now, so a
+  `struct` or `enum` needs another name.
+- `http_file("public", path)` answers with a file of a folder, and never with one outside of it.
 - **Breaking:** an `HtmlNode` can no longer be read from JSON or a form (C023), because its markup is sent as it stands. Read a Str, and show it with `text(...)`.
 - Gamepads and the mouse in 3D: `gamepad(0)` gives sticks, triggers and buttons. `gl_look(w, true)` holds the mouse in the window and gives how far it went, to look around; `gl_mouse`, `gl_clicked` and `gl_dragging` are for menus. The example is `examples/games/moon_garden.tanda`. **Breaking:** `Gamepad` is a type now, so a `struct` or
   `enum` needs another name.
@@ -21,7 +24,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - A server keeps many connections open at once, so an idle one no longer holds up the others. WebSockets have rooms: `ws.join(room)`, `ws.leave(room)` and `ws.broadcast(room, text)`.
 - 3D with OpenGL on Linux too, with X11 or Xwayland.
 - Pages from the server are made several times faster: a node holds its finished HTML and no tree. A wrong tag is an error at its `el` now, and not at `render_html`.
-- **Breaking:** an `@action` answers 403 when a browser sends the request from another site. For an address that others may use, write `@post`.
+- **Breaking:** an `@action` answers 403 when a browser sends the request from another site, or from another name of the same site. For an address that others may use, write `@post`.
 
 ## 0.3.0
 

@@ -228,3 +228,119 @@ fn a_view_is_a_page() {
     // The page of the program, and only the script for actions in it
     assert!(body.contains("<h1>Hello &lt;b&gt;</h1><script>(function") && !body.contains("<style>"), "{body}");
 }
+
+const FORM: &str = "needs listen
+import web;
+use \"views/form.tanda.html\";
+struct New { title: Str, hours: Int, urgent: Bool, tags: [Str], note: Option<Int> }
+@action(\"/add\")
+fn add(new: Result<New, Form>) -> HtmlNode {
+  match new { Ok(new) => new_form(form({title: new.title, tags: new.tags.len()})), Err(form) => new_form(form) }
+}
+@action(\"/whole\")
+fn whole(new: Result<New, Form>) -> HtmlNode {
+  match new { Ok(_) => all(Form { values: {:}, errors: {:} }), Err(form) => all(form) }
+}
+@post(\"/api\")
+fn api(new: Result<New, Form>) -> {fine: Bool, errors: {Str: Str}, values: {Str: Str}} {
+  match new { Ok(_) => {fine: true, errors: {:}, values: {:}}, Err(form) => {fine: false, errors: form.errors, values: form.values} }
+}
+web_serve(\"127.0.0.1:0\")";
+
+#[test]
+fn a_form_comes_back_with_its_mistakes() {
+    let dir = project();
+    let view = "@view new_form(form: Form)
+<form id=\"f\"><input name=\"title\" value={form.values.get(\"title\")}>{form.errors.get(\"title\")}|{form.errors.get(\"hours\")}|{form.values.get(\"tags\")}</form>
+
+@view all(form: Form)
+<!doctype html><html><body>{new_form(form)}</body></html>
+";
+    put(dir.path(), "views/form.tanda.html", view);
+    put(dir.path(), "app.tanda", FORM);
+    let server = Server::start(dir.path(), &["--allow-listen=127.0.0.1:0", "--seconds", "0", "app.tanda"]);
+    let script = "X-Tanda-Action: 1\r\nSec-Fetch-Site: same-origin\r\n";
+    let ask = |path: &str, body: &str, headers: &str| {
+        let (status, headers, body) = server.ask("POST", path, body, headers);
+        (status, headers.into_iter().find(|(name, _)| name == "location").map(|(_, to)| to), body)
+    };
+    // The script of a page: the part alone. All mistakes come at once, and nothing that was typed is lost.
+    let (status, _, body) = ask("/add", r#"{"title":"\"><b>","hours":"many","note":"x","other":"no"}"#, script);
+    let form = "<form id=\"f\"><input name=\"title\" value=\"&quot;&gt;&lt;b&gt;\">|&quot;many&quot; is not a whole number|</form>\n";
+    assert_eq!((status, body.trim_end()), (422, form.trim_end()));
+    let (status, _, body) = ask("/add", r#"{"title":"a","hours":"3","tags":["x","y"]}"#, script);
+    assert!(status == 200 && body.contains("value=\"a\">||2</form>"), "{status} {body}");
+    // A page without JavaScript gets a page, and after a good form it is led back.
+    let plain = |path: &str, body: &str| {
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        std::io::Write::write_all(&mut stream, request.as_bytes()).unwrap();
+        std::io::read_to_string(stream).unwrap()
+    };
+    let wrong = plain("/add", "title=a&hours=");
+    assert!(wrong.starts_with("HTTP/1.1 422") && wrong.contains("<!DOCTYPE html>") && wrong.contains("value=\"a\""), "{wrong}");
+    assert!(plain("/add", "title=a&hours=1&tags=x&tags=y&urgent=on").starts_with("HTTP/1.1 303"));
+    // An action that gives a whole page is never led back.
+    assert!(plain("/whole", "title=a&hours=1").starts_with("HTTP/1.1 200"));
+    // JSON of others stays strict, and hears about every field.
+    let (status, _, body) = ask("/api", r#"{"title":"a","hours":"3","urgent":true}"#, "");
+    assert_eq!(status, 422);
+    assert_eq!(
+        body,
+        r#"{"fine":false,"errors":{"hours":"expected Int, found \"3\"","tags":"it is missing"},"values":{"title":"a","hours":"3","urgent":"true"}}"#
+    );
+    assert_eq!(ask("/api", "[1]", "").0, 400);
+    assert_eq!(ask("/api", "{", "").0, 400);
+}
+
+#[test]
+fn files_of_a_folder_and_nothing_else() {
+    let dir = project();
+    let root = dir.path();
+    put(root, "public/css/site.css", "b { color: red }");
+    put(root, "public/.env", "SECRET");
+    put(root, "secret.txt", "SECRET");
+    put(root, "public-not/a.txt", "SECRET");
+    std::fs::write(root.join("public/a.png"), [0x89, b'P', 0, 255]).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("../secret.txt", root.join("public/link.txt")).unwrap();
+    let app = "needs listen\nimport web;
+@get(\"/static/{path...}\")\nfn files_of(path: Str) -> HttpResponse { http_file(\"public\", path) }
+@get(\"/forged\")\nfn forged() -> HttpResponse { http_response(200, \"x\", {\"tanda-file\": \"secret.txt\", \"Tanda-File\": \" secret.txt\"}) }
+web_serve(\"127.0.0.1:0\")";
+    put(root, "app.tanda", app);
+    let server = Server::start(root, &["--allow-listen=127.0.0.1:0", "--seconds", "0", "app.tanda"]);
+    let (status, headers, body) = server.ask("GET", "/static/css/site.css", "", "");
+    let header = |name: &str| headers.iter().find(|(n, _)| n == name).map_or("", |(_, v)| v.as_str());
+    assert_eq!((status, body.as_str(), header("content-type")), (200, "b { color: red }", "text/css; charset=utf-8"));
+    assert_eq!((header("x-content-type-options"), header("cache-control"), header("tanda-file")), ("nosniff", "no-cache", ""));
+    let (status, _, body) = server.ask("GET", "/static/css/site.css", "", &format!("If-None-Match: {}\r\n", header("etag")));
+    assert_eq!((status, body.as_str()), (304, ""));
+    for path in [
+        "../secret.txt",
+        "%2e%2e/secret.txt",
+        "..%2fsecret.txt",
+        "css/../../secret.txt",
+        "..%5csecret.txt",
+        ".env",
+        "css/.%2e/.env",
+        "%2Fetc/passwd",
+        "../public-not/a.txt",
+        "link.txt",
+        "css",
+        "",
+        "site.css%00",
+        "C:/x",
+    ] {
+        if path == "link.txt" && cfg!(windows) {
+            continue;
+        }
+        let (status, _, body) = server.ask("GET", &format!("/static/{path}"), "", "");
+        assert!(matches!(status, 400 | 404) && !body.contains("SECRET"), "{path}: {status} {body}");
+    }
+    let (status, _, body) = server.ask("GET", "/forged", "", "");
+    assert_eq!((status, body.as_str()), (200, "x"));
+}

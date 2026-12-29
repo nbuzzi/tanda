@@ -1,0 +1,273 @@
+---
+title: Formularios y el estado de una página
+description: Recibí un formulario con Tanda, mostrá cada error al lado de su campo sin perder lo escrito, rechazá pedidos de otros sitios, y decidí qué recuerdan el servidor, la dirección y el navegador.
+---
+
+Después de esta página podés escribir un formulario que vuelve con sus errores, con y sin JavaScript, y sabés dónde va cada parte del estado de una página.
+
+Parte de las [vistas](/es/views/) y de [`@action`](/es/ssr/).
+
+:::note[Todavía no está en la descarga]
+Lo que muestra esta página está en la rama principal del repositorio, y no en la versión 0.3.0 que se puede descargar. Hasta la próxima versión, [compilá Tanda desde el código](/es/install/).
+:::
+
+## El modelo y sus reglas
+
+Un formulario se lee en un struct. Los tipos son las primeras reglas: `seats` tiene que ser un número entero, y un campo que no es `Option` tiene que estar. Lo que los tipos no pueden decir va en una función:
+
+```tanda check title="lib/signup.tanda"
+struct Signup { name: Str, email: Str, seats: Int }
+
+fn empty_form() -> Form { Form { values: {:}, errors: {:} } }
+
+// Gives the form back, with the errors that it has.
+fn looked_at(new: Signup) -> Form {
+  let mut form = form(new);
+  if new.name.trim().is_empty() { form.errors["name"] = "Who are you?"; }
+  if !new.email.contains("@") { form.errors["email"] = "An address has an @"; }
+  if new.seats < 1 || new.seats > 8 { form.errors["seats"] = "From 1 to 8"; }
+  form
+}
+```
+
+`Form` es un tipo que existe siempre. Es lo que una página necesita para volver a mostrar un formulario:
+
+| Campo | Qué tiene |
+|---|---|
+| `values: {Str: Str}` | lo que se escribió, por el nombre del campo |
+| `errors: {Str: Str}` | lo que está mal, por el nombre del campo |
+
+`form(new)` arma uno a partir de un struct, sin errores.
+
+## La vista
+
+Un componente muestra un campo con su etiqueta, su valor y su error. El formulario lo usa para cada uno:
+
+```html title="views/signup.tanda.html"
+@view field(name: Str, label: Str, form: Form, kind: Str = "text")
+@let error = form.errors.get(name);
+<label>
+  {label}
+  <input type={kind} name={name} value={form.values.get(name)} aria-invalid={error.is_some()}>
+  @if let Some(why) = error { <small class="wrong">{why}</small> }
+</label>
+
+@view signup_form(form: Form)
+<form id="signup" on:submit="/signup">
+  <Field name="name" label="Name" form={form}/>
+  <Field name="email" label="Email" form={form}/>
+  <Field name="seats" label="Seats" form={form} kind="number"/>
+  <button>Sign up</button>
+</form>
+
+@view signup_page(form: Form)
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sign up</title><link rel="stylesheet" href="/static/site.css"></head>
+<body><h1>Sign up</h1><SignupForm form={form}/></body>
+</html>
+```
+
+## La acción
+
+Un parámetro del tipo `Result<Signup, Form>` es `Ok` con el struct cuando se pudo leer todo. Si no, es `Err` con un `Form` que tiene lo que se escribió y por qué no sirve:
+
+```tanda title="signup.tanda" listens
+needs listen, write("signups.json")
+import web;
+use "lib/signup.tanda";
+use "views/signup.tanda.html";
+
+fn signups() -> [Signup] {
+  if exists("signups.json") { read("signups.json").json() } else { [] }
+}
+
+@page("/")
+fn home() -> HtmlNode { signup_page(empty_form()) }
+
+@action("/signup")
+fn sign_up(sent: Result<Signup, Form>) -> HttpResponse {
+  let form = match sent { Ok(new) => looked_at(new), Err(form) => form };
+  match sent {
+    Ok(new) if form.errors.is_empty() => {
+      write("signups.json", (signups() + [new]).to_json());
+      save();
+      http_response(303, "", {"Location": "/thanks"})
+    }
+    _ => HttpResponse { status: 422, ..http_page("Sign up", signup_page(form)) },
+  }
+}
+
+@page("/thanks", "Thanks")
+fn thanks() -> HtmlNode { text(f"{signups().len()} signed up") }
+
+@get("/static/{path...}")
+fn files(path: Str) -> HttpResponse { http_file("public", path) }
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+Si algo está mal, la respuesta es 422 con la página otra vez. Lo que se escribió sigue ahí:
+
+```http ask
+POST /signup
+Content-Type: application/x-www-form-urlencoded
+
+name=Ana&email=ana&seats=many
+```
+
+```http answer
+HTTP/1.1 422 Unprocessable Content
+Content-Type: text/html; charset=utf-8
+
+<!doctype html>
+...
+```
+
+La parte de esa página que tiene el formulario se puede ver sin un servidor:
+
+```tanda title="wrong.tanda"
+use "lib/signup.tanda";
+use "views/signup.tanda.html";
+let form = looked_at(Signup { name: "Ana <3", email: "ana", seats: 2 });
+print(render_html(signup_form(form)))
+```
+
+```text output
+<form id="signup" action="/signup" method="post" data-tanda-action="/signup" data-tanda-event="submit">
+<label>
+Name
+<input type="text" name="name" value="Ana &lt;3" aria-invalid="false">
+
+</label>
+<label>
+Email
+<input type="text" name="email" value="ana" aria-invalid="true">
+ <small class="wrong">An address has an @</small>
+</label>
+...
+```
+
+Un formulario correcto se contesta con 303, así que cargar de nuevo la página siguiente no manda nada dos veces:
+
+```http ask
+POST /signup
+Content-Type: application/x-www-form-urlencoded
+
+name=Ana&email=ana%40example.com&seats=2
+```
+
+```http answer
+HTTP/1.1 303 See Other
+Location: /thanks
+
+
+```
+
+### Con el script y sin él
+
+La acción de arriba no dice nada de JavaScript, y anda de las dos maneras:
+
+| | Sin JavaScript | Con el script de la página |
+|---|---|---|
+| Algo está mal | El navegador muestra la página de la respuesta | El script saca el formulario de esa página, por su `id`, y lo pone en su lugar. El resto de la página queda, y el primer campo con error recibe el foco |
+| Todo está bien | El navegador va a `Location` | El script va ahí |
+
+El script encuentra el formulario por el `id`, o por `data-tanda-island`. Una acción también puede dar solo la parte, como en [Páginas desde el servidor](/es/ssr/): se manda menos, y entonces un navegador sin JavaScript vuelve a la página y no ve los errores.
+
+Un `Location` en otro sitio es lo único que el script no puede seguir. Para eso, escribí un `<form method="post" action="...">` común.
+
+### Qué hacen los tipos con un campo
+
+| Tipo | Desde un formulario |
+|---|---|
+| `Str` | el texto. Un campo vacío es `""` |
+| `Int`, `Float` | un número, o un error |
+| `Bool` | true para una casilla marcada, false para una sin marcar |
+| `Option<Int>` | None para un campo vacío |
+| `Option<Str>` | None solo cuando el campo no se mandó |
+| `[Str]` | todos los campos con ese nombre |
+
+`Result<Signup, Form>` sirve también para `@post` y JSON. El JSON se lee tan estricto como siempre ahí: `"2"` no es un Int, y un campo que falta es un error.
+
+El navegador puede mirar el formulario antes, con `required` o `type="email"`. Eso ayuda a las personas y no protege de nada: el que quiere manda cualquier cosa. Las reglas que cuentan son las del servidor.
+
+## Pedidos de otros sitios
+
+Una página de otro sitio puede tener un formulario que va al tuyo, y el navegador del visitante manda con él las cookies del visitante. Contra eso, otros frameworks ponen un secreto en cada formulario. Tanda le pregunta al navegador de dónde viene el pedido, y una `@action` lo acepta solo de tu propio sitio:
+
+```http ask
+POST /signup
+Content-Type: application/x-www-form-urlencoded
+Sec-Fetch-Site: cross-site
+
+name=Eve&email=eve%40example.com&seats=2
+```
+
+```http answer
+HTTP/1.1 403 Forbidden
+...
+```
+
+- No hay nada que agregar al formulario ni nada que olvidarse.
+- Otro nombre del mismo sitio, como `blog.example.com` para `example.com`, acá es otro sitio.
+- Un proxy delante de Tanda tiene que pasar el `Host` del visitante. Con eso se comparan los navegadores anteriores a 2023.
+- `@post`, `@put` y `@delete` son para otros programas y aceptan pedidos de cualquier lado. Si un navegador los usa con una cookie, mirá el pedido en un `@guard`.
+
+## Archivos del sitio
+
+`http_file(folder, path)` contesta con un archivo de una carpeta: estilos, imágenes, scripts. Pone el tipo del archivo, y un navegador que ya tiene la misma versión recibe un 304 sin contenido.
+
+Lo que hay en `path` viene de un visitante, así que nunca sale de la carpeta. `..`, los nombres que empiezan con un punto y los enlaces que llevan a otro lado se contestan con 404:
+
+```http ask
+GET /static/.env
+```
+
+```http answer
+HTTP/1.1 404 Not Found
+Content-Type: text/plain; charset=utf-8
+
+Not Found
+```
+
+La carpeta se escribe desde la carpeta del proyecto, como para `read`.
+
+## Dónde vive el estado
+
+Una página que cambia tiene un estado: qué hay en la lista, qué filtro está puesto, qué quedó a medio escribir. Cada parte tiene su lugar:
+
+| Estado | Lugar | En Tanda |
+|---|---|---|
+| Lo que vale para todos: pedidos, tickets | Servidor | Un archivo o una base de datos, que se lee cuando se arma la página |
+| Lo que muestra esta página: un filtro, la página 2, una búsqueda | La dirección | `@page("/") fn home(page: Int = 1, q: Str = "")`, y enlaces como `href="/?q={q}&page={page + 1}"` |
+| De qué cosa trata un formulario | El formulario | `<input type="hidden" name="id" value={ticket.id}>`, o una parte de la dirección de la acción |
+| Lo que se escribió y no se mandó, un menú abierto | Navegador | Los campos mismos, `<details>`, un script tuyo |
+| Datos que necesita un script | Navegador, y los da el servidor | `<script type="application/json">@{data}</script>`, como en las [vistas](/es/views/#lo-que-escriben-los-visitantes-sigue-siendo-un-dato) |
+| Una parte que reacciona sin el servidor | Navegador | [WebAssembly](/es/web/), con los mismos `el` y `text` |
+
+Tres reglas los mantienen juntos:
+
+1. **El servidor decide, y la página lo muestra.** Una acción cambia los datos y da de nuevo la parte de la página, hecha con los datos como están ahora. A ningún código del navegador hay que contarle qué cambió, así que los dos no pueden decir cosas distintas.
+2. **Lo que se puede compartir va en la dirección.** Un filtro en la dirección se le puede mandar a un amigo, sigue ahí al recargar, y el botón de volver anda.
+3. **Lo que vuelve del navegador hay que comprobarlo.** Cualquiera puede cambiar un campo oculto. Tomá de ahí el número del ticket, y buscá en el servidor cuánto cuesta y de quién es.
+
+Cuando una acción cambia dos lugares de una página, poné los dos adentro de un elemento con `id` o `data-tanda-island`, y que esa sea la parte que vuelve.
+
+## Al lado de otros
+
+| | Tanda | Razor Pages | Next.js |
+|---|---|---|---|
+| El modelo de un formulario | `Result<New, Form>` | `[BindProperty]` y `ModelState` | `FormData`, leído a mano o con una biblioteca |
+| Un error al lado de su campo | `form.errors.get("name")` | `asp-validation-for` | el estado de `useActionState` |
+| Reglas | Una función | Atributos como `[Range(1, 8)]`, o una función | A mano, o con una biblioteca |
+| Contra pedidos de otros sitios | `Sec-Fetch-Site` y `Origin` | Un token en cada formulario | `Origin` |
+| Sin JavaScript | Anda | Anda | Anda con Server Actions |
+
+## Qué saber antes de usarlo
+
+- Todavía no hay sesiones ni inicio de sesión, así que una app no puede saber quién manda un formulario. No pongas en un campo oculto nada para lo que harían falta.
+- No se pueden mandar archivos con un formulario (`multipart/form-data` se contesta con 415).
+- No hay reglas para un campo como el `[Range]` de Razor. Son líneas en una función.
+- Si dos personas cambian lo mismo a la vez, gana la última. Si importa, mandá una versión en un campo oculto y comparala antes de guardar.
+- `http_file` lee el archivo entero en cada pedido, así que no sirve para películas.
