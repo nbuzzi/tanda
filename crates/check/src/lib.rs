@@ -6,6 +6,7 @@ mod expr;
 mod pattern;
 mod routes;
 mod settle;
+mod sql;
 mod typing;
 mod waiting;
 mod wants;

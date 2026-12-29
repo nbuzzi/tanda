@@ -26,6 +26,14 @@ pub enum Want {
     ReadRow,
     /// Its fields fit into a form
     Fields,
+    /// The parameters of a statement of SQL
+    Params,
+    /// The same, or a list of them
+    ManyParams,
+    /// A row of a database
+    DbRow,
+    /// The results of several statements
+    DbRows,
     /// Stands between the tags of a view
     Content,
     /// Stands beside other text in an attribute
@@ -85,6 +93,19 @@ impl Cx<'_> {
                 Want::Fields => {
                     ("C023", format!("a form has a text for each field, so it is made from a record with simple fields, not from {ty}"))
                 }
+                Want::Params | Want::ManyParams => (
+                    "C023",
+                    format!(
+                        "{ty} cannot be the parameters of SQL: they are a record such as {{id: 7}}, a map from Str, or one simple value"
+                    ),
+                ),
+                Want::DbRow => {
+                    ("C023", format!("a row of a database is a struct, a tuple or one value, and its fields are data, and not {ty}"))
+                }
+                Want::DbRows => (
+                    "C023",
+                    format!("this gives a tuple with a list or an Option for each statement, as in ([User], Option<Order>), and not {ty}"),
+                ),
                 Want::Content | Want::Inline | Want::Attribute => {
                     let hint = match &ty {
                         Type::Bool => ": use @if, or str(...) for the word",
@@ -171,6 +192,29 @@ pub(crate) fn holds(want: Want, ty: &Type) -> bool {
             Type::Map(k, v) => **k == Type::Str && cell(v),
             _ => false,
         },
+        Want::Params => match ty {
+            Type::Unit => true,
+            Type::Record(s) => s.fields.iter().all(|(_, t)| column(t)),
+            Type::Map(k, v) => **k == Type::Str && column(v),
+            _ => column(ty) && *ty != Type::Json,
+        },
+        Want::ManyParams => match ty {
+            Type::List(t) if matches!(**t, Type::Record(_) | Type::Map(..)) => holds(Want::Params, t),
+            _ => holds(Want::Params, ty),
+        },
+        Want::DbRow => match ty {
+            Type::Record(s) => s.fields.iter().all(|(_, t)| column(t)),
+            Type::Tuple(items) => items.iter().all(column),
+            _ => column(ty),
+        },
+        Want::DbRows => match ty {
+            Type::Tuple(items) => items.iter().all(|t| match t {
+                Type::List(t) | Type::Option(t) => holds(Want::DbRow, t),
+                Type::Var(_) => true,
+                _ => false,
+            }),
+            _ => false,
+        },
         Want::ReadRow => match ty {
             Type::Record(s) => s.fields.iter().all(|(_, t)| cell(t)),
             Type::Map(k, v) => **k == Type::Str && cell(v),
@@ -184,5 +228,15 @@ fn cell(ty: &Type) -> bool {
         Type::Option(t) => cell(t) && !matches!(**t, Type::Option(_)),
         Type::Enum(e) => e.variants.iter().all(|(_, args)| args.is_empty()),
         _ => *ty == Type::Json || simple(ty),
+    }
+}
+
+/// What a column of a database can hold: one simple value, or data as JSON.
+fn column(ty: &Type) -> bool {
+    match ty {
+        Type::Option(t) => column(t) && !matches!(**t, Type::Option(_)),
+        Type::Bytes => true,
+        Type::Unit => false,
+        _ => holds(Want::Read, ty),
     }
 }

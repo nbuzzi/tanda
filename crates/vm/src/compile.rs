@@ -2081,6 +2081,21 @@ impl<'e> Compiler<'e> {
                 self.emit(Op::WsClose { d, ws: o.reg });
                 self.done(o, &ws.ty);
             }
+            ("db.transaction", [db, f]) => {
+                let o = self.operand(db, &[f]);
+                let f = self.callee(f);
+                let (tx, t) = (self.temp(), self.temp());
+                self.left.extend([tx, t]);
+                self.does.host = true;
+                self.does.light = false;
+                self.emit(Op::Begin { d: tx, a: o.reg });
+                self.done(o, &db.ty);
+                self.scope.trys += 1;
+                self.apply(&f, &[tx], false, t);
+                self.scope.trys -= 1;
+                self.emit(Op::End { a: t });
+                self.emit(Op::Move(d, t));
+            }
             ("service_run", [name, tick]) => {
                 let (on, ot) = (self.operand(name, &[tick]), self.operand(tick, &[]));
                 self.does.host = true;

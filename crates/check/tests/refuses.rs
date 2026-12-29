@@ -669,3 +669,33 @@ fn handlers_with_types_guards_and_a_status() {
         &["C060", "write"],
     );
 }
+
+/// SQL that stands in the program is compared with what it is given.
+#[test]
+fn parameters_of_sql() {
+    let run = |sql: &str, given: &str| format!("let db = sqlite(\":memory:\"); db.run(\"{sql}\", {given})");
+    has(&run("select @nme", "{name: 1}"), &["C020", "no field \"nme\" is in {name}", "fix: @name"]);
+    assert_eq!(fixed(&run("select @nme", "{name: 1}")), run("select @name", "{name: 1}"));
+    has(&run("select @a", "{b: 1}"), &["C020", "no field \"a\" is in {b}"]);
+    has(&run("select @a", "{a: 1, b: 2}"), &["C020", "does not use \"b\": it has @a"]);
+    has(&run("select 1", "{a: 1}"), &["C020", "it has no parameters"]);
+    has(&run("select 1", "7"), &["C022", "no parameter for this Int"]);
+    has(&run("select @a, @b", "7"), &["C022", "2 parameters, @a, @b: give a record"]);
+    has("let db = sqlite(\":memory:\"); db.run(\"select @a\")", &["C022", "the SQL has @a", "add {a: ...}"]);
+    has("let db = sqlite(\":memory:\"); let n = 1; db.query(f\"select {n}\")", &["C023", "write @id"]);
+    has("let db = sqlite(\":memory:\"); let n = \"x\"; db.query(\"select \" + n)", &["C023", "write @id"]);
+    has(&run("select @a", "[{b: 1}]"), &["C020", "no field \"a\""]);
+    has(&run("select @a", "|x: Int| x"), &["C023", "cannot be the parameters of SQL"]);
+    has(&run("select @a", "db"), &["C023", "Db cannot be the parameters of SQL"]);
+    has("let db = sqlite(\":memory:\"); db.query::<fn(Int) -> Int>(\"select 1\")", &["C023", "a row of a database is a struct"]);
+    has("let db = sqlite(\":memory:\"); db.many::<[Int]>(\"select 1\")", &["C023", "a tuple with a list or an Option for each statement"]);
+    has("let db = sqlite(\"a.db\"); 1", &["C060", "fix: needs write(\"a.db\")"]);
+    // A model may have more than one statement needs, one value stands alone, and what is a text or a comment has no parameters.
+    ok("struct User { id: Int, name: Str }\nlet db = sqlite(\":memory:\"); db.run(\"select @id\", User { id: 1, name: \"\" })");
+    ok(&run("select @id, '@no' -- @no", "7"));
+    ok(&run("select @a in @a", "{a: [1, 2]}"));
+    ok("let db = sqlite(\":memory:\"); let id = 7; db.one::<Int>(\"select @id\", {id})");
+    ok("let db = sqlite(\":memory:\"); let by = \"select 1 order by \" + \"1\"; db.query(by)");
+    ok("let db = sqlite(\":memory:\"); let m = {\"a\": 1}; db.query(\"select @a\", m)");
+    ok("let db = sqlite(\":memory:\"); let r: [(Int, Str)] = db.query(\"select 1, 'a'\"); r");
+}
