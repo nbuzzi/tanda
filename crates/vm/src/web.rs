@@ -245,7 +245,8 @@ impl Vm<'_> {
 
                 // 1. Accept any waiting TCP connections (block briefly only when completely idle).
                 let last = ending.is_none() && self.host.closing();
-                let wait_slice = if pending_http.is_empty() && fibers.is_empty() && self.ws_leaving.is_empty() && !last { WAIT_SLICE } else { 0.0 };
+                let wait_slice =
+                    if pending_http.is_empty() && fibers.is_empty() && self.ws_leaving.is_empty() && !last { WAIT_SLICE } else { 0.0 };
                 // When all places are taken, one that only waits makes room: who is new is served, and not who keeps silent.
                 let mut full = false;
                 for _ in 0..MAX_CONNECTIONS {
@@ -376,7 +377,11 @@ impl Vm<'_> {
                 self.bound_ws_backlog();
 
                 // What it has is answered, and taken: then it ends.
-                if ending.is_some() && pending_http.is_empty() && self.ws_leaving.is_empty() && self.websockets.values().all(|ws| ws.out.is_empty()) {
+                if ending.is_some()
+                    && pending_http.is_empty()
+                    && self.ws_leaving.is_empty()
+                    && self.websockets.values().all(|ws| ws.out.is_empty())
+                {
                     return Ok(Value::Unit);
                 }
 

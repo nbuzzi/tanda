@@ -550,7 +550,7 @@ fn parts_that_come_later() {
     assert!(text.contains("Content-Length") && text.contains("<h1>h</h1>") && !text.contains("template data"), "{text}");
     for (method, path) in [("GET", "/p?tanda-whole=1"), ("GET", "/part")] {
         let (status, _, body) = server.ask(method, path, "", "");
-        let plain = body.replace(|c: char| c == '\n', "");
+        let plain = body.replace('\n', "");
         assert!(
             status == 200 && plain.contains("<b>1</b> 2") && plain.contains("<u>no</u>") && !plain.contains("<template"),
             "{path} {status} {body}"
