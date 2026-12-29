@@ -34,76 +34,14 @@ ul.list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;ga
 ul.list li{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.5rem .75rem;border:1px solid var(--border);border-radius:8px}\
 .badge{font-size:.75rem;padding:.15rem .5rem;border-radius:999px;background:var(--btn);color:var(--muted)}";
 
-const PROGRESSIVE_JS: &str = r#"(function(){
-function swap(target,html){
-  if(/^\s*<(!doctype|html)[\s>]/i.test(html)){
-    var d=new DOMParser().parseFromString(html,'text/html'),same=null;
-    if(target.id)same=d.getElementById(target.id);
-    else if(target.hasAttribute('data-tanda-island'))same=d.querySelector('[data-tanda-island="'+CSS.escape(target.getAttribute('data-tanda-island'))+'"]');
-    if(!same){target=document.body;same=d.body;}
-    target.replaceWith(document.adoptNode(same));
-    return;
-  }
-  var t=document.createElement('template');
-  t.innerHTML=html.trim();
-  var f=t.content.firstElementChild;
-  // Without a target, a part with an id goes to its place.
-  if(target===document.body&&f&&f.id)target=document.getElementById(f.id)||target;
-  if(f&&((target.id&&f.id===target.id)||(target.hasAttribute('data-tanda-island')&&f.getAttribute('data-tanda-island')===target.getAttribute('data-tanda-island')))){
-    target.replaceWith(t.content);
-  }else{
-    target.innerHTML=html;
-  }
+/// The script of a page, without its comments and the spaces in front of its lines
+fn page_js() -> &'static str {
+    static SENT: OnceLock<String> = OnceLock::new();
+    SENT.get_or_init(|| {
+        let lines = include_str!("page.js").lines().map(str::trim_start).filter(|line| !line.is_empty() && !line.starts_with("//"));
+        lines.collect::<Vec<_>>().join("\n")
+    })
 }
-function findTarget(el){
-  var sel=el.getAttribute('data-tanda-target');
-  if(sel){var t=document.querySelector(sel);if(t)return t;}
-  return el.closest('[data-tanda-island]')||document.body;
-}
-function send(el,action,payload){
-  var target=findTarget(el);
-  fetch(action,{
-    method:'POST',
-    headers:{'Content-Type':'application/json','X-Tanda-Action':'1'},
-    body:JSON.stringify(payload)
-  }).then(function(r){
-    if(!r.ok&&r.status!==422)throw new Error('HTTP '+r.status);
-    if(r.redirected){location.assign(r.url);return null;}
-    return r.text();
-  }).then(function(html){
-    if(html===null)return;
-    swap(target,html);
-    var wrong=document.querySelector('[aria-invalid="true"]');
-    if(wrong)wrong.focus();
-  }).catch(function(err){
-    if(console&&console.error)console.error('tanda action failed:',err);
-  });
-}
-document.addEventListener('click',function(e){
-  var el=e.target&&e.target.closest('[data-tanda-action]');
-  if(!el)return;
-  var ev=el.getAttribute('data-tanda-event')||'click';
-  if(ev!=='click'||el.tagName==='FORM')return;
-  e.preventDefault();
-  var payload=Object.create(null);
-  for(var k in el.dataset){
-    if(k!=='tandaAction'&&k!=='tandaEvent'&&k!=='tandaTarget')payload[k]=el.dataset[k];
-  }
-  send(el,el.getAttribute('data-tanda-action'),payload);
-});
-document.addEventListener('submit',function(e){
-  var form=e.target&&e.target.closest('form[data-tanda-action],form[action]');
-  if(!form)return;
-  var action=form.getAttribute('data-tanda-action');
-  var ev=form.getAttribute('data-tanda-event')||'submit';
-  if(!action||ev!=='submit')return;
-  e.preventDefault();
-  var payload=Object.create(null);
-  var fd=new FormData(form,e.submitter);
-  fd.forEach(function(v,k){v=String(v);payload[k]=k in payload?[].concat(payload[k],v):v;});
-  send(form,action,payload);
-});
-})();"#;
 
 pub(crate) fn html_node_record(node: Value) -> Value {
     type Shape = (Arc<str>, Arc<[Arc<str>]>);
@@ -288,11 +226,11 @@ pub fn render_page_html(title: &str, body: &Value) -> Result<String, Error> {
         // The program decides about all of it. Only the script for actions is added, at the end of the body.
         let at = rendered.rfind("</body>").or_else(|| rendered.rfind("</html>")).unwrap_or(rendered.len());
         let doctype = if has_doctype(rendered) { "" } else { "<!DOCTYPE html>" };
-        let out = [doctype, &rendered[..at], "<script>", PROGRESSIVE_JS, "</script>", &rendered[at..]].concat();
+        let out = [doctype, &rendered[..at], "<script>", page_js(), "</script>", &rendered[at..]].concat();
         room(out.len())?;
         return Ok(out);
     }
-    let mut out = String::with_capacity(rendered.len() + PAGE_CSS.len() + PROGRESSIVE_JS.len() + 256);
+    let mut out = String::with_capacity(rendered.len() + PAGE_CSS.len() + page_js().len() + 256);
     out.push_str("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">");
     out.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><link rel=\"icon\" href=\"data:,\"><title>");
     push_escaped(&mut out, title);
@@ -301,7 +239,7 @@ pub fn render_page_html(title: &str, body: &Value) -> Result<String, Error> {
     out.push_str("</style></head><body>");
     out.push_str(rendered);
     out.push_str("<script>");
-    out.push_str(PROGRESSIVE_JS);
+    out.push_str(page_js());
     out.push_str("</script></body></html>");
     room(out.len())?;
     Ok(out)
@@ -327,7 +265,7 @@ const MOST_POLICY: usize = 6000;
 pub fn page_policy(body: &Value) -> Result<String, Error> {
     static OURS: OnceLock<String> = OnceLock::new();
     let page = html(body)?;
-    let mut scripts = format!("'self' 'wasm-unsafe-eval' {}", OURS.get_or_init(|| script_hash(PROGRESSIVE_JS)));
+    let mut scripts = format!("'self' 'wasm-unsafe-eval' {}", OURS.get_or_init(|| script_hash(page_js())));
     let mut frames = "'self'".to_string();
     for (at, _) in page.match_indices('<') {
         let rest = &page[at + 1..];
@@ -433,7 +371,7 @@ mod tests {
     #[test]
     fn a_page_runs_only_the_scripts_of_its_program() {
         let page = |children: &[Value]| page_policy(&build_el("main", &attrs(&[]), children).unwrap()).unwrap();
-        let ours = script_hash(PROGRESSIVE_JS);
+        let ours = script_hash(page_js());
         let empty = page(&[]);
         let rest = "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'";
         assert_eq!(empty, format!("script-src 'self' 'wasm-unsafe-eval' {ours}; frame-src 'self'; {rest}"));
