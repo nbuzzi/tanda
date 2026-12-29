@@ -17,6 +17,8 @@ A line leaves this page when it is in [CHANGELOG.md](CHANGELOG.md). "Done when" 
 - **CSV with another separator** than the comma.
 - **Bytes:** taking a part, and reading numbers out of them. Today there is only their length, their text, a hash and base64.
 - **Trees:** an enum that contains itself.
+- **Methods, interfaces and classes,** planned in [decision 030](docs/decisions/030-generics-interfaces-and-classes.md). Short programs do not need them, and web backends do: one service stands for another, and models share what they have in common. Done when a program with
+  a `[Shape]` of several types runs the same in the machine and in native code, and the site explains it.
 - **A limit on all memory** of a run. Today it is for each value.
 - **A run that was cut off** is noticed by the next one, which offers to take it back.
 - **Colors and messages in editors:** the grammar for colors is in `site/grammar`; a package for editors and a language server are not there.
@@ -42,7 +44,6 @@ Decided by the owner: games, web APIs, services and programs for Windows and Lin
 | What | Why, and what to do instead |
 |---|---|
 | Packages from the network | Other files of the project are planned, see [decision 010](docs/decisions/010-libraries-and-the-system.md). What many programs need becomes a builtin |
-| Generics, traits and `impl` of your own | More to know, more to write, and short programs do not need them. Functions of the program can be called as methods |
 | `null`, and conversions that nobody wrote | The most expensive mistake is the one that nobody sees |
 | A shell in `exec` | Quotes inside of quotes, and commands inside of data. Arguments are a list |
 | `async`, threads and locks | `par_map` does several at once |

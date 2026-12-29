@@ -92,7 +92,7 @@ impl Types {
             Type::Result(good, bad) => self.tagged(&[vec![(**good).clone()], vec![(**bad).clone()]]),
             Type::Enum(of) => self.tagged(&of.variants.iter().map(|(_, types)| types.clone()).collect::<Vec<_>>()),
             // They never leave the checker, or are not lowered to native code yet.
-            Type::Var(_) | Type::Param(_) | Type::Ptr | Type::Open(_) => (vec![], Form::Unit),
+            Type::Var(_) | Type::Param(_) | Type::Own(_) | Type::Ptr | Type::Open(_) => (vec![], Form::Unit),
         };
         let mut boxed = None;
         let mut block = match ty {
@@ -333,7 +333,7 @@ mod tests {
     fn variants_share_places() {
         let variants =
             vec![("A".into(), vec![Type::Float]), ("B".into(), vec![Type::Int, Type::Int]), ("C".into(), vec![Type::Str, Type::Int])];
-        let ty = Type::Enum(Arc::new(EnumType { name: "E".into(), variants }));
+        let ty = Type::Enum(Arc::new(EnumType { name: "E".into(), args: vec![], variants }));
         let mut types = Types::default();
         let id = types.id(&ty);
         assert_eq!(parts(&ty), "tag float int int ptr?");

@@ -47,6 +47,8 @@ pub(crate) struct Parser<'a> {
     /// Names of all functions and enums of the program, in all of its files. A habit such as `x.into()` gives way to them.
     pub declared: HashSet<&'a str>,
     misplaced: Option<Diag>,
+    /// The type parameters of the declaration that is read: `{K: Int}` is a map when K is one of them.
+    pub type_names: Vec<String>,
 }
 
 impl<'a> Parser<'a> {
@@ -68,6 +70,7 @@ impl<'a> Parser<'a> {
             stopped: false,
             program: Program::default(),
             misplaced: None,
+            type_names: vec![],
         }
     }
 
@@ -780,12 +783,86 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn no_type_params(&mut self) -> P<()> {
+    /// `<T, U: Ordered + Data>` after the name of a declaration
+    fn type_params(&mut self) -> P<Vec<TypeParam>> {
+        let mut params: Vec<TypeParam> = vec![];
         if !self.is("<") {
+            return Ok(params);
+        }
+        let open = self.bump().span;
+        while !self.is(">") {
+            if self.is("const") || matches!(self.tok(), Tok::Label(_)) {
+                let diag =
+                    Diag::new("P007", self.span(), "only types can stand here, as in `<T, U>`: there are no lifetimes and no numbers");
+                return Err(self.error(diag));
+            }
+            let name = self.name("the name of a type parameter")?;
+            let bounds = if self.eat(":") || self.is_name("extends") { self.bounds()? } else { vec![] };
+            if self.is("=") {
+                let diag = Diag::new("P007", self.span(), "a type parameter has no value of its own, whoever uses it says the type");
+                return Err(self.error(diag));
+            }
+            params.push(TypeParam { name, bounds });
+            if !self.commas() {
+                break;
+            }
+        }
+        if params.is_empty() {
+            let diag = Diag::new("P001", self.span(), "expected the name of a type parameter, as in `<T>`").fix(self.since(open), "");
+            return Err(self.error(diag));
+        }
+        if !self.eat(">") {
+            return Err(self.unexpected("`,` or `>`"));
+        }
+        self.type_names.extend(params.iter().map(|p| p.name.text.clone()));
+        Ok(params)
+    }
+
+    /// `Ordered + Data`, after the `:`
+    fn bounds(&mut self) -> P<Vec<Name>> {
+        if self.is_name("extends") {
+            self.bump();
+        }
+        let mut bounds: Vec<Name> = vec![];
+        loop {
+            let mut name = self.name("what the type has to be able to do, such as `Ordered`")?;
+            while self.eat("::") {
+                name = self.name("the name of a bound")?;
+            }
+            if let Some(word) = crate::habits::bound_word(&name.text) {
+                name.text = word.into();
+                if !word.is_empty() && bounds.iter().all(|b| b.text != word) {
+                    bounds.push(name);
+                }
+            } else {
+                bounds.push(name);
+            }
+            if !self.eat("+") {
+                return Ok(bounds);
+            }
+        }
+    }
+
+    /// `where T: Ordered, U: Data` says the same as the bounds after the names.
+    fn where_(&mut self, params: &mut [TypeParam]) -> P<()> {
+        if !self.is_name("where") {
             return Ok(());
         }
-        let diag = Diag::new("P007", self.span(), "declarations have no type parameters, write the types");
-        Err(self.error(diag))
+        self.bump();
+        while let Tok::Name(_) = self.tok() {
+            let name = self.name("the name of a type parameter")?;
+            self.expect(":")?;
+            let bounds = self.bounds()?;
+            let Some(param) = params.iter_mut().find(|p| p.name.text == name.text) else {
+                let diag = Diag::new("P001", name.span, format!("`{}` is not one of the type parameters", name.text));
+                return Err(self.error(diag));
+            };
+            param.bounds.extend(bounds);
+            if !self.commas() {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// `name: Type` with commas or `;` between them, from the `{` on
@@ -812,22 +889,38 @@ impl<'a> Parser<'a> {
     }
 
     fn structure(&mut self, attrs: Vec<Attr>) -> P<()> {
+        let known = self.type_names.len();
+        let done = self.structure_parts(attrs);
+        self.type_names.truncate(known);
+        done
+    }
+
+    fn structure_parts(&mut self, attrs: Vec<Attr>) -> P<()> {
         self.bump();
         let name = self.name("the name of the struct")?;
-        self.no_type_params()?;
+        let mut generics = self.type_params()?;
+        self.where_(&mut generics)?;
         if self.is("(") {
             let diag = Diag::new("P007", self.span(), "the fields of a struct need names: `struct A { x: Int }`");
             return Err(self.error(diag));
         }
         let fields = if self.is(";") { vec![] } else { self.typed_fields()? };
-        self.program.structs.push(StructDecl { attrs, name, fields });
+        self.program.structs.push(StructDecl { attrs, name, generics, fields });
         Ok(())
     }
 
     fn enumeration(&mut self, attrs: Vec<Attr>) -> P<()> {
+        let known = self.type_names.len();
+        let done = self.enumeration_parts(attrs);
+        self.type_names.truncate(known);
+        done
+    }
+
+    fn enumeration_parts(&mut self, attrs: Vec<Attr>) -> P<()> {
         self.bump();
         let name = self.name("the name of the enum")?;
-        self.no_type_params()?;
+        let mut generics = self.type_params()?;
+        self.where_(&mut generics)?;
         if !self.is("{") {
             return Err(self.unexpected("`{`"));
         }
@@ -841,14 +934,21 @@ impl<'a> Parser<'a> {
             let types = if p.is("(") { p.list(")", |p| p.type_())?.0 } else { vec![] };
             Ok((name, types))
         })?;
-        self.program.enums.push(EnumDecl { attrs, name, variants });
+        self.program.enums.push(EnumDecl { attrs, name, generics, variants });
         Ok(())
     }
 
     fn function(&mut self, attrs: Vec<Attr>) -> P<()> {
+        let known = self.type_names.len();
+        let done = self.function_parts(attrs);
+        self.type_names.truncate(known);
+        done
+    }
+
+    fn function_parts(&mut self, attrs: Vec<Attr>) -> P<()> {
         let start = self.bump().span;
         let name = self.name("the name of the function")?;
-        self.no_type_params()?;
+        let mut generics = self.type_params()?;
         if !self.is("(") {
             return Err(self.unexpected("`(`"));
         }
@@ -879,6 +979,7 @@ impl<'a> Parser<'a> {
             return Err(self.error(diag));
         }
         let result = if self.eat("->") { Some(self.type_()?) } else { None };
+        self.where_(&mut generics)?;
         let (mut requires, mut ensures) = (vec![], vec![]);
         while self.is_name("requires") || self.is_name("ensures") {
             let into = if self.is_name("requires") { &mut requires } else { &mut ensures };
@@ -892,7 +993,7 @@ impl<'a> Parser<'a> {
         }
         let body = self.block()?;
         let span = self.since(start);
-        self.program.funcs.push(FnDecl { attrs, name, params, defaults, result, requires, ensures, body, span });
+        self.program.funcs.push(FnDecl { attrs, name, generics, params, defaults, result, requires, ensures, body, span });
         Ok(())
     }
 }

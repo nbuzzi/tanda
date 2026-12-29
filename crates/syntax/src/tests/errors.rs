@@ -140,7 +140,12 @@ fn explains_what_does_not_exist_here() {
     one("println!(\"{}\")", "P001 1:11 there is no value for this hole");
     one("println!(\"a\", b)", "P001 1:15 the text has no `{}` for this value");
     one("fn f() { needs write(\"a\") }", "P009 1:10 `needs` stands outside");
-    one("fn f<T>(x: T) { }", "P007 1:5 declarations have no type parameters");
+    one("fn f<const N: Int>(x: Int) { }", "P007 1:6 only types can stand here");
+    one("fn f<T = Int>(x: T) { }", "P007 1:8 a type parameter has no value of its own");
+    one("fn f<>(x: Int) { }", "P001 1:6 expected the name of a type parameter, as in `<T>` fix: ");
+    one("fn f<T: >(x: T) { }", "P001 1:9 expected what the type has to be able to do");
+    one("fn f<T(x: T) { }", "P001 1:7 expected `,` or `>`, found `(`");
+    one("fn f<T>(x: T) where U: Data { }", "P001 1:21 `U` is not one of the type parameters");
     one("f() = 1", "P008 1:1 this cannot be assigned");
     one("(a, 1) = b", "P008 1:5 this cannot be assigned");
     one("if let Some(x) = a && b { }", "P007 1:18 `if let` takes one value");

@@ -63,15 +63,17 @@ test        = "test" text block ;
 
 declaration = const | struct | enum | function | extern ;
 const       = "const" name [ ":" type ] "=" expression end ;
-struct      = "struct" name "{" [ field-type { "," field-type } [ "," ] ] "}" ;
+struct      = "struct" name [ type-params ] "{" [ field-type { "," field-type } [ "," ] ] "}" ;
 field-type  = field-name ":" type ;
-enum        = "enum" name "{" [ case { "," case } [ "," ] ] "}" ;
+enum        = "enum" name [ type-params ] "{" [ case { "," case } [ "," ] ] "}" ;
 case        = name [ "(" type { "," type } [ "," ] ")" ] ;
 
-function    = "fn" name "(" [ parameter { "," parameter } [ "," ] ] ")" [ "->" type ]
+function    = "fn" name [ type-params ] "(" [ parameter { "," parameter } [ "," ] ] ")" [ "->" type ]
               { "requires" head { "," head } | "ensures" head { "," head } }
               block ;
 parameter   = name ":" type [ "=" expression ] ;
+type-params = "<" type-param { "," type-param } [ "," ] ">" ;
+type-param  = name [ ":" name { "+" name } ] ;
 field-name  = ? a name or a reserved word ? ;
 
 extern      = "extern" text "{" { "fn" name "(" [ c-parameter { "," c-parameter } [ "," ] ] ")" [ "->" c-type ] ";" } "}" ;
@@ -192,6 +194,7 @@ whole       = [ "-" ] int ;
 ```text
 type        = "_"                                   ? only in let, lambdas and ::<...> ?
             | name                                  ? Int, Str, a struct, an enum ... ?
+            | name "<" types ">"
             | "[" type "]"
             | "{" type ":" type "}"
             | "{" [ field-type { "," field-type } [ "," ] ] "}"

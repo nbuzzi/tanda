@@ -1,6 +1,6 @@
 # 030: Generics, interfaces and classes
 
-**Status: part 1 (generics) decided and being built. Parts 2 (interfaces, methods) and 3 (classes, inheritance) proposed: the owner chooses how a class feels before they are merged.**
+**Status: part 1 (generics) built. Parts 2 (interfaces, methods) and 3 (classes, inheritance) proposed: the owner chooses how a class feels before they are merged.**
 
 **Question.** The roadmap said that generics and traits are not planned, because short programs do not need them. Tanda now also has to carry web backends: services, repositories, middlewares, pages with models. There, the same code works on many types, and one service stands for another.
 The owner asked for generics, inheritance and object-oriented programming. How do they fit into a language where values are copied, nothing is null, and everything is checked before it runs?
@@ -53,7 +53,7 @@ let all: Page<Int> = page([], 1);
    | `Row` | a record or struct with simple fields | `csv::<T>()` and `rows.csv()` |
 
    Several are joined with `+`: `T: Key + Data`. An interface (part 2) is a bound too. When a bound is missing, the message says which one, and the fix writes it.
-   What Rust programs write is accepted: `Ord` and `PartialOrd` for `Ordered`, `Hash` for `Key`, `Serialize` and `Deserialize` for `Data`; `Clone`, `Copy`, `Debug`, `Display`, `Eq` and `PartialEq` say nothing here.
+   What programs in other languages write is accepted: `Ord` and `PartialOrd` for `Ordered`, `Hash` for `Key`, `Serialize` and `Deserialize` for `Data`; `Clone`, `Copy`, `Debug`, `Display`, `Eq` and `PartialEq` say nothing here. So are `where` and `extends`.
 6. **Each use with other types becomes a function of its own,** as in Rust. So generic code is as fast as code written by hand, and typed JSON and CSV work inside of it. A function that calls itself with a larger type each time would have no end, and is C023.
 7. **`T` is not converted.** `pair(1, 2.5)` with two `T` is an error, as a list with two types is. Write `1.0`.
 
@@ -130,9 +130,10 @@ cart.map(|p| p.label())                       // ["Mate: 500", "Yerba: 800"]
 
 ## What it costs
 
-- **The description of the MCP tool** (at most 2,900 characters, paid for in every conversation) gets one line: `struct Page<T> { items: [T] }, fn f<T: Ordered>(xs: [T])`, and later one for classes. Its text becomes shorter elsewhere; the limit stays.
-- **`GUIDE.md`** (at most 9,000 characters) loses the sentence that there are no generics, and gets the example of part 1.
+- **The description of the MCP tool** (at most 2,900 characters, paid for in every conversation) got 41 characters: `fn f<T: Ordered>(x: [T]), struct P<T>.` Classes will need a line too. When the limit is reached its text becomes shorter elsewhere; the limit stays.
+- **`GUIDE.md`** (at most 9,000 characters) lost the words that there are no generics, and got one point about them.
 - **Time to check:** a program without generics does nothing new. With them, each use with other types is one more function to make, not to check again.
+- **Below the checker:** nothing. `crates/check/src/mono.rs` makes the functions, and the second checker of the tests looks at every one of them. The tests that compare the machine with native code run the same programs with type parameters.
 - **Size:** a function used with ten types is ten functions in the program that runs. That is the price for its speed, and it is limited: more than 10,000 are refused.
 
 ## The order

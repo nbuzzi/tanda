@@ -1,6 +1,7 @@
 //! Expressions, statements and places.
 use crate::calls::{is_mathematics, mistaken, Arg};
 use crate::effects;
+use crate::generics::is_number;
 use crate::settle::Job;
 use crate::typing::{bad, cst, ex, is_postfix, list, option, same_names, two_names, unit, Kind, Loop, HOLE};
 use crate::wants::Want;
@@ -715,6 +716,16 @@ impl Cx<'_> {
             return cst(value, ty, span);
         }
         if let Some(&index) = self.funcs.get(name) {
+            if !self.sigs[index as usize].generics.is_empty() {
+                let (used, params, result) = self.use_generic(index, vec![], span);
+                let (count, ty) = (params.len(), Type::Fn(params, Box::new(result)));
+                if hint.is_none_or(|h| self.try_unify(&ty, h)) {
+                    self.f.touch.call(index, span);
+                    return ex(ExprKind::FuncRef(used), ty, span);
+                }
+                self.f.uses.pop();
+                return self.wrapped(A::Name(name.into()), count, hint, span);
+            }
             let sig = &self.sigs[index as usize];
             let ty = Type::Fn(sig.params.iter().map(|p| p.1.clone()).collect(), Box::new(sig.result.clone()));
             let count = sig.params.len();
@@ -1052,7 +1063,8 @@ impl Cx<'_> {
         match (&ty, &e.kind) {
             (Type::Int, ExprKind::Const(Value::Int(i))) if *i != i64::MIN => cst(Value::Int(-i), ty, span),
             (Type::Float, ExprKind::Const(Value::Float(f))) => cst(Value::Float(-f), ty, span),
-            (Type::Int | Type::Float | Type::Never, _) => ex(ExprKind::Unary(UnOp::Neg, Box::new(e)), ty, span),
+            (Type::Own(_), ExprKind::Const(Value::Int(i))) if *i != i64::MIN => cst(Value::Int(-i), ty, span),
+            _ if is_number(&ty) || ty == Type::Never => ex(ExprKind::Unary(UnOp::Neg, Box::new(e)), ty, span),
             _ => {
                 let hint = match ty {
                     Type::Str => ": to sort from the end use .rev() after it",
@@ -1104,6 +1116,13 @@ impl Cx<'_> {
             _ if matches!(op, BinOp::Eq | BinOp::Ne) => ": they are never equal",
             _ => "",
         };
+        let own = [&a, &b].into_iter().find(|t| matches!(t, Type::Own(_)) && !is_number(t));
+        if let (Some(own), true) = (own, arithmetic(op)) {
+            let bound = tanda_core::types::Bound::Number;
+            let diag = Diag::new("C023", span, format!("{} does not work on every type: write {own}: Number", sign(op)));
+            self.errors.push(self.with_bound(diag, own, bound));
+            return bad(span);
+        }
         let msg = if a == b {
             format!("{} does not work on {a}{hint}", sign(op))
         } else {
@@ -1120,8 +1139,14 @@ impl Cx<'_> {
         if a == Type::Never || b == Type::Never {
             return build(l, r, if arithmetic(op) { Type::Never } else { Type::Bool });
         }
-        let number = |t: &Type| matches!(t, Type::Int | Type::Float);
-        let (l, r) = if number(&a) && number(&b) && a != b { (self.coerce(l, &Type::Float), self.coerce(r, &Type::Float)) } else { (l, r) };
+        let number = is_number;
+        // A whole number beside a `T: Number` is one too.
+        let l = self.as_own(&l, &b).unwrap_or(l);
+        let r = self.as_own(&r, &a).unwrap_or(r);
+        let (a, b) = (self.shallow(&l.ty), self.shallow(&r.ty));
+        let mixed = matches!(a, Type::Float) || matches!(b, Type::Float);
+        let (l, r) =
+            if number(&a) && number(&b) && a != b && mixed { (self.coerce(l, &Type::Float), self.coerce(r, &Type::Float)) } else { (l, r) };
         let (a, b) = (self.shallow(&l.ty), self.shallow(&r.ty));
         if arithmetic(op) {
             if number(&a) && a == b {
@@ -1192,7 +1217,7 @@ impl Cx<'_> {
     ) -> Expr {
         let named = match of {
             None => None,
-            Some(name) => match self.named(&name.text, name.span) {
+            Some(name) => match self.opened_named(&name.text, name.span) {
                 Some(ty @ (Type::Record(_) | Type::Never)) => Some(ty),
                 Some(ty) => {
                     self.error("C023", name.span, format!("{ty} is not a struct"));
@@ -1253,7 +1278,7 @@ impl Cx<'_> {
                 types.push((Arc::from(&*name.text), value.ty.clone()));
                 values.push(value);
             }
-            let ty = Type::Record(Arc::new(Shape { name: None, fields: types }));
+            let ty = Type::Record(Arc::new(Shape { name: None, args: vec![], fields: types }));
             return ex(ExprKind::Record(values), ty, span);
         };
         let ty = Type::Record(shape.clone());
@@ -1544,7 +1569,7 @@ impl Cx<'_> {
             return value;
         }
         let works = match ty {
-            Type::Int | Type::Float => true,
+            ty if is_number(ty) => true,
             Type::Str | Type::Bytes | Type::List(_) => op == BinOp::Add,
             _ => false,
         };

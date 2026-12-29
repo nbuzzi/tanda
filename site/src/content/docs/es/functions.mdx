@@ -236,9 +236,8 @@ xs[0]
 
 ## Lo que no hay
 
-- No hay funciones genéricas propias: escribí el tipo que necesitás. Las funciones incluidas sirven para todos los tipos.
 - No hay argumentos con nombre. Pasá un registro cuando son muchos.
 - No hay `impl` ni traits. El punto ya te deja escribir `shape.area()` para una función `area(s: Shape)`.
 - No hay paquetes ni rutas de búsqueda: `use` toma un archivo del proyecto, y nada viene de la red. `use std::fs;` sin comillas se acepta y no hace nada.
 
-Para `requires`, `ensures` y `test`, mirá [Contratos y tests](/es/contracts-and-tests/).
+Para funciones que sirven para cualquier tipo, mirá [Generics](/es/generics/). Para `requires`, `ensures` y `test`, mirá [Contratos y tests](/es/contracts-and-tests/).

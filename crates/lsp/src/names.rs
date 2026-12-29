@@ -338,8 +338,9 @@ impl<'a> Resolver<'a> {
         match &t.kind {
             TypeKind::Infer => {}
             TypeKind::Name(name, args) => {
-                // The place is that of the whole type, and a struct has no arguments.
-                self.type_name(&Name { text: name.clone(), span: t.span });
+                // The place is that of the whole type, and its name stands first.
+                let end = (t.span.start + name.len() as u32).min(t.span.end);
+                self.type_name(&Name { text: name.clone(), span: Span { start: t.span.start, end } });
                 args.iter().for_each(|t| self.ty(t));
             }
             TypeKind::List(t) => self.ty(t),

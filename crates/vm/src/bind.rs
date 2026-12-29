@@ -129,7 +129,7 @@ fn fields(pairs: &[(String, Value)], ty: &Type) -> Result<Value, String> {
         let all = Value::Map(Arc::new(map));
         return call("json.to", &[all], std::slice::from_ref(ty)).map_err(|e| e.msg);
     };
-    let Shape { name, fields } = &**shape;
+    let Shape { name, fields, .. } = &**shape;
     let mut values = Vec::with_capacity(fields.len());
     for (name, ty) in fields {
         let sent: Vec<Value> = pairs.iter().filter(|(n, _)| **n == **name).map(|(_, value)| value.clone()).collect();

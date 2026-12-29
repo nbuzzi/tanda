@@ -108,6 +108,10 @@ fn faults_of_the_old_language() {
 fn loops() {
     run("loops.txt");
 }
+#[test]
+fn generics() {
+    run("generics.txt");
+}
 
 /// The same answers, byte by byte, from code of the processor. With `TANDA_NATIVE=interpreter` they come from the interpreter of the IR.
 #[cfg(target_arch = "x86_64")]
@@ -149,6 +153,10 @@ mod native {
     #[test]
     fn faults_of_the_old_language() {
         compare("old-faults.txt", true);
+    }
+    #[test]
+    fn generics() {
+        compare("generics.txt", true);
     }
 }
 

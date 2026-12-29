@@ -119,7 +119,11 @@ Y `xs[-1]` es el último elemento, así que una cuenta equivocada que da `-1` en
 
 **Un struct acepta registros con los mismos campos.** `{name: "a", size: 1}` se puede pasar donde se espera `Row`.
 
+## Generics
+
+Los [parámetros de tipo](/es/generics/) se ven como en Rust, y cada uso se vuelve una función propia. Los bounds son otros: `Ordered`, `Number`, `Key`, `Data` y `Row`. `Ord` y `Hash` se entienden, y `Clone`, `Debug` o `PartialEq` no hacen falta.
+
 ## Lo que no hay
 
-Traits, `impl`, genéricos propios, lifetimes, macros propias, `mod`, crates, `async`, threads, `unsafe`, patrones para listas y enums que se contienen a sí mismos. Para
+Traits, `impl`, lifetimes, macros propias, `mod`, crates, `async`, threads, `unsafe`, patrones para listas y enums que se contienen a sí mismos. Para
 hacer varias llamadas a la vez está `par_map`, y [`use "lib/a.tanda";`](/es/functions/#funciones-de-otro-archivo) toma otro archivo.

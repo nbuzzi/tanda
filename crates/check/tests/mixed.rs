@@ -5,6 +5,11 @@ use common::{holds, run, sound};
 use std::panic::catch_unwind;
 
 const PARTS: &[&str] = &[
+    "struct Page<T> { items: [T], total: Int }\nfn page<T>(items: [T], n: Int = 2) -> Page<T> { Page { items: items.take(n), total: items.len() } }\nlet p = page([1, 2, 3]); page([\"a\"]).items.len() + p.total",
+    "fn top<T: Ordered>(xs: [T]) -> Option<T> { let mut b = None; for x in xs { b = match b { Some(y) if y > x => Some(y), _ => Some(x) }; } b }\ntop([3, 1, 2])",
+    "enum Found<T> { One(T), Many([T]), Nothing }\nfn look<T>(xs: [T], f: fn(T) -> Bool) -> Found<T> { let hits = xs.filter(f); if hits.is_empty() { Found::Nothing } else { Found::Many(hits) } }\nmatch look([1, 2], |n| n > 1) { Found::One(n) => n, Found::Many(ns) => ns.len(), Found::Nothing => 0 }",
+    "fn count<K: Key, V>(xs: [V], f: fn(V) -> K) -> {K: Int} { let mut m = {:}; for x in xs { m[f(x)] = m.get(f(x)).or(0) + 1; } m }\ncount([\"a\", \"bb\"], |s| s.len())",
+    "fn add<T: Number>(a: T, b: T) -> T { a * 2 + b }\nadd(1, 2); add(1.5, 2)",
     "struct Row { name: Str, size: Int }\nlet rows = [Row { name: \"a\", size: 1 }, {size: 2, name: \"b\"}];\nrows.filter(|r| r.size > 1).map(|r| r.name)",
     "struct Row { name: Str, size: Int }\nfn big(rows: [Row], min: Int) -> [Row] requires min >= 0 ensures result.len() >= 0 { rows.filter(|r| r.size >= min).sort_by(|r| -r.size) }\nbig([], 1).len()",
     "enum S { C(Float), B(Float, Int), E }\nlet s = S::B(1, 2);\nmatch s { S::C(r) => r, S::B(a, b) => a * b, S::E => 0 }",

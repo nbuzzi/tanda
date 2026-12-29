@@ -77,7 +77,10 @@ pub struct Route {
 #[derive(Debug, Clone)]
 pub struct Program {
     pub needs: Vec<Need>,
+    /// One for each function, and one for each use of a generic function with other types, with a name such as `largest<Int>`.
     pub funcs: Vec<Func>,
+    /// Generic functions as they were written, with `Type::Own` in them. For editors: nothing runs them, and the numbers of calls in them mean nothing.
+    pub generics: Vec<Func>,
     /// Functions of libraries of the system
     pub externs: Vec<Arc<Extern>>,
     /// Annotated HTTP routes served by `web_serve`.
