@@ -43,10 +43,10 @@ impl Names {
     }
 
     /// Calls `bind` with each value, in the order in which the names are first there.
-    pub fn each<'a>(&mut self, given: &'a Value, mut bind: impl FnMut(usize, &'a Value) -> Result<(), Error>) -> Result<(), Error> {
+    pub fn each<'a>(&mut self, given: &'a Value, mut bind: impl FnMut(usize, &str, &'a Value) -> Result<(), Error>) -> Result<(), Error> {
         let mut one = |i: usize, value: &'a Value| {
             check(&self.all[i], value)?;
-            bind(i, value)
+            bind(i, &self.all[i].0, value)
         };
         match given {
             Value::Record(record) => {

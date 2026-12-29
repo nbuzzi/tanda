@@ -48,7 +48,7 @@ impl Ready {
         let stmt = &self.stmt;
         // SAFETY: only called when `step` said that there is a row, `Row::of` only names columns that are there, and `Row::read` copies
         // each one before it goes on.
-        row.read(|i| unsafe { stmt.column(i) }, &self.columns, at)
+        row.read(|i, _| unsafe { stmt.column(i) }, &self.columns, at)
     }
 
     fn bind(&mut self, given: &Value, copy: bool) -> Result<(), Error> {
@@ -56,7 +56,7 @@ impl Ready {
         if places > self.names.len() {
             return Err(refused("parameters are written @name in the SQL, and not ?, $1 or :name".into()));
         }
-        self.names.each(given, |i, value| {
+        self.names.each(given, |i, _, value| {
             // A statement of several may not have the last ones.
             if i >= places {
                 return Ok(());

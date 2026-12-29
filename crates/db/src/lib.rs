@@ -3,9 +3,11 @@
 //! What a program may open is not decided here but in the host, and what `@name` means is in `tanda_core::sql`. Each kind of database is a
 //! `Connection`; the rest, such as transactions and several connections at once, is the same for all of them.
 mod given;
+mod pg;
 mod row;
 mod sqlite;
 
+pub use pg::Address;
 use row::refused;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -55,6 +57,10 @@ trait Connection: Send {
     fn changed(&mut self) -> u64;
     /// Can somebody else use it now? Not in a transaction, and not when the other side is gone.
     fn is_good(&self) -> bool;
+    /// Is the other side still there? Asked before a connection is used that nobody used for a while.
+    fn is_there(&self) -> bool {
+        true
+    }
 }
 
 #[cold]
@@ -112,7 +118,11 @@ impl Pool {
                 return Err(refused(msg.into()));
             }
             if let Some(conn) = state.idle.pop() {
-                return Ok(conn);
+                if conn.is_there() {
+                    return Ok(conn);
+                }
+                state.count -= 1;
+                continue;
             }
             if state.count < self.most {
                 state.count += 1;
@@ -218,6 +228,15 @@ impl Database {
     pub fn sqlite_copy(path: Option<&str>) -> Result<Database, Error> {
         let path = path.map(String::from);
         Database::new(1, Box::new(move |_| Ok(Box::new(sqlite::Lite::copy(path.as_deref())?)))).tried()
+    }
+
+    /// A database of PostgreSQL. `roots` is what the file of `sslrootcert` has. With `reads_only` nothing can be changed.
+    pub fn postgres(address: Address, roots: Option<Vec<u8>>, reads_only: bool, going: Going) -> Result<Database, Error> {
+        let address = Arc::new(address);
+        let open: Open = Box::new(move |going| Ok(Box::new(pg::Pg::open(&address, roots.as_deref(), reads_only, going)?)));
+        let db = Database::new(MOST, open);
+        db.pool.give(db.pool.take(going)?);
+        Ok(db)
     }
 
     fn tried(self) -> Result<Database, Error> {

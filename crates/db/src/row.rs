@@ -15,6 +15,9 @@ pub enum Raw<'a> {
     Blob(&'a [u8]),
     /// JSON as text, from a column that says so
     Json(&'a str),
+    /// The digits of a number that no Float has exactly
+    Exact(&'a str),
+    List(crate::pg::List<'a>),
 }
 
 /// What the program wants of one column
@@ -29,6 +32,8 @@ pub enum Cell {
     Option(Box<Cell>),
     /// One without values, by its name
     Enum(Arc<EnumType>),
+    /// A list of the database, or one from JSON
+    List(Box<Cell>, Type),
     /// Everything else is read from JSON.
     Data(Type),
 }
@@ -44,6 +49,7 @@ impl Cell {
             Type::Json => Cell::Json,
             Type::Option(t) => Cell::Option(Box::new(Cell::of(t))),
             Type::Enum(e) if e.variants.iter().all(|(_, args)| args.is_empty()) => Cell::Enum(e.clone()),
+            Type::List(t) => Cell::List(Box::new(Cell::of(t)), ty.clone()),
             other => Cell::Data(other.clone()),
         }
     }
@@ -59,7 +65,7 @@ impl Cell {
             Cell::Json => "Json".into(),
             Cell::Option(c) => format!("Option<{}>", c.shown()),
             Cell::Enum(e) => e.name.to_string(),
-            Cell::Data(ty) => ty.to_string(),
+            Cell::List(_, ty) | Cell::Data(ty) => ty.to_string(),
         }
     }
 
@@ -89,7 +95,29 @@ impl Cell {
                     return Err(format!("expected {} ({}), found {}", of.name, names.join(", "), shown(raw)));
                 }
             },
-            (Cell::Data(ty), Raw::Text(s) | Raw::Json(s)) => tanda_std::read_json(s, ty).map_err(|e| e.msg)?,
+            (Cell::List(item, _), Raw::List(list)) => {
+                let mut items = vec![];
+                list.each(|raw| {
+                    items.push(item.read(raw).map_err(|why| format!("[{}]: {why}", items.len()))?);
+                    Ok(())
+                })?;
+                Value::list(items)
+            }
+            (Cell::Json, Raw::List(list)) => {
+                let mut items = vec![];
+                list.each(|raw| {
+                    items.push(match raw {
+                        Raw::Text(s) => Value::str(s),
+                        raw => Cell::Json.read(raw)?,
+                    });
+                    Ok(())
+                })?;
+                Value::list(items)
+            }
+            (Cell::Str, Raw::Exact(s)) => Value::str(s),
+            (Cell::Int, Raw::Exact(s)) if whole(s).is_some() => Value::Int(whole(s).unwrap_or_default()),
+            (Cell::Json, Raw::Exact(s)) => whole(s).map_or_else(|| Value::str(s), Value::Int),
+            (Cell::Data(ty) | Cell::List(_, ty), Raw::Text(s) | Raw::Json(s)) => tanda_std::read_json(s, ty).map_err(|e| e.msg)?,
             (cell, raw) => return Err(cell.instead(raw)),
         })
     }
@@ -98,11 +126,18 @@ impl Cell {
         let hint = match (self, raw) {
             (_, Raw::Null) => format!(": what may be missing is Option<{}>", self.shown()),
             (Cell::Int, Raw::Float(_)) => ": read a Float".into(),
+            (Cell::Float, Raw::Exact(_)) => ", a numeric, whose digits a Float may not have: read a Str, or write ::float8 in the SQL".into(),
             (Cell::Bool, Raw::Int(_)) => ": only 0 and 1 are one".into(),
             _ => String::new(),
         };
         format!("expected {}, found {}{hint}", self.shown(), shown(raw))
     }
+}
+
+/// `1550` and `1550.00`, when an Int has it
+fn whole(digits: &str) -> Option<i64> {
+    let (whole, rest) = digits.split_once('.').unwrap_or((digits, ""));
+    whole.parse().ok().filter(|_| rest.bytes().all(|b| b == b'0'))
 }
 
 fn shown(raw: Raw) -> String {
@@ -116,6 +151,8 @@ fn shown(raw: Raw) -> String {
         Raw::Int(x) => x.to_string(),
         Raw::Float(x) => format!("{x:?}"),
         Raw::Text(s) | Raw::Json(s) => cut(s),
+        Raw::Exact(s) => s.to_string(),
+        Raw::List(_) => "a list".into(),
         Raw::Blob(b) => format!("{} bytes", b.len()),
     }
 }
@@ -169,9 +206,14 @@ impl Row {
 
     /// `raw` gives a column.
     #[inline]
-    pub fn read<'a>(&self, mut raw: impl FnMut(usize) -> Result<Raw<'a>, String>, columns: &[Arc<str>], at: usize) -> Result<Value, Error> {
+    pub fn read<F>(&self, raw: F, columns: &[Arc<str>], at: usize) -> Result<Value, Error>
+    where
+        F: for<'a> Fn(usize, &'a mut String) -> Result<Raw<'a>, String>,
+    {
+        // Room for what becomes a text on its way
+        let mut room = String::new();
         let mut cell = |i: usize, cell: &Cell| -> Result<Value, Error> {
-            raw(i).and_then(|raw| cell.read(raw)).map_err(|why| wrong(columns, at, i, &why))
+            raw(i, &mut room).and_then(|raw| cell.read(raw)).map_err(|why| wrong(columns, at, i, &why))
         };
         Ok(match self {
             Row::Record { name, names, cells } => {
@@ -188,7 +230,7 @@ impl Row {
             Row::Json(names) => {
                 let mut map = Map::with_capacity_and_hasher(names.len(), Default::default());
                 for (i, name) in names.iter().enumerate() {
-                    let value = raw(i).and_then(|raw| match raw {
+                    let value = raw(i, &mut room).and_then(|raw| match raw {
                         Raw::Text(s) => Ok(Value::str(s)),
                         Raw::Blob(_) => Err("Json has no bytes: read it into a struct with a field of Bytes, or write hex(...)".into()),
                         raw => Cell::Json.read(raw),
