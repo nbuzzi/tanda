@@ -335,6 +335,13 @@ fn other_files_stay_closed() {
     for text in [format!("attach '{out}' as x"), format!("vacuum into '{out}'")] {
         fails(db.r(&text, Value::Unit), "R011", "other files");
     }
+    // A name that is not written as a text: it is known only when the statement runs.
+    let given = record(&[("p", Value::str(&out))]);
+    fails(db.r("attach @p as x", given.clone()), "R011", "other files");
+    fails(db.r("vacuum into @p", given), "R011", "other files");
+    let (head, tail) = out.split_at(out.len() - 1);
+    fails(db.r(&format!("attach '{head}' || '{tail}' as x"), Value::Unit), "R011", "other files");
+    fails(db.r("pragma temp_store_directory = '.'", Value::Unit), "R011", "");
     fails(db.q("select load_extension('x')", Value::Unit, Type::Json), "R015", "");
     db.r("create table t (a); insert into t values (1); vacuum; attach ':memory:' as m; detach m", Value::Unit).unwrap();
     assert!(!std::path::Path::new(&out).exists());

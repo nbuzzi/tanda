@@ -16,7 +16,7 @@ pub mod window;
 
 pub use diag::{closest, Diag, Fix, Span};
 pub use foreign::{CType, Extern};
-pub use host::{Change, Effect, Error, Host, Need};
+pub use host::{Change, Effect, Error, Host, Need, Watched};
 pub use sources::{Files, Found, Lost, NoFiles, Sources};
 pub use types::Type;
 pub use value::Value;

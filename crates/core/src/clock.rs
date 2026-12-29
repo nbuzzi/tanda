@@ -120,6 +120,11 @@ pub fn within<T>(until: Option<Instant>, run: impl FnOnce() -> T) -> Result<T, O
     })
 }
 
+/// Moves the time of the `within` around this, for who took other work out of it.
+pub fn move_to(until: Option<Instant>) {
+    UNTIL.set(until);
+}
+
 /// Runs code of somebody else, such as a host, which does not expect that comparing two values ends in a panic.
 pub fn paused<T>(run: impl FnOnce() -> T) -> T {
     let _set = Set::new(None);

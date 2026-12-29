@@ -200,7 +200,7 @@ fn an_error_says_nothing_to_the_visitor() {
     // The line end in the name would make a line of its own in the output.
     let (status, _, body) = server.ask("GET", "/a?name=x%0a500%20forged", "");
     assert_eq!((status, body.as_str()), (500, "{\"error\":\"internal error\"}"));
-    assert!(server.printed("private").contains("500 no such file /srv/private/x 500 forged"));
+    assert!(server.printed("private").contains("no such file /srv/private/x\\n500 forged"));
     let (status, headers, body) = server.ask("GET", "/b?v=a%0d%0aSet-Cookie:%20a=b", "");
     assert_eq!((status, header_val(&headers, "set-cookie"), body.as_str()), (500, None, "{\"error\":\"internal error\"}"));
 }

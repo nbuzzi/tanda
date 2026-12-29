@@ -1,8 +1,44 @@
-//! What a function with `@get`, `@post`, `@page` or `@action` takes and gives, and the functions that `@guard` names.
+//! What a function with `@get`, `@post`, `@page` or `@action` takes and gives, and what stands around it: the functions that `@middleware`,
+//! `@guard`, `@interceptor` and `@filter` name, on the function or on a `struct` with `@controller`.
 use crate::wants::{holds, Want};
 use crate::Cx;
-use tanda_core::hir::{RouteFrom, RouteGives, RouteParam, RouteWrap};
+use tanda_core::hir::{Area, Around, Filter, Interceptor, RouteFails, RouteFrom, RouteGives, RouteParam, RouteWrap};
 use tanda_core::{ast, Type};
+
+/// The most functions of one kind around one route or place. Each of them takes room on the stack while the next one runs.
+const MOST: usize = 16;
+
+/// Where an annotation stands
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum On {
+    Place,
+    Route(RouteGives),
+    Socket,
+}
+
+fn builtin(name: &str) -> Type {
+    tanda_core::types::record(name).unwrap_or_else(|| panic!("{name} is a record"))
+}
+
+fn is_param(part: &str) -> bool {
+    part.starts_with(':') || (part.starts_with('{') && part.ends_with('}'))
+}
+
+/// Is every request of this route below this place?
+fn covers(place: &str, route: &str) -> bool {
+    let route: Vec<&str> = route.split('/').skip(1).collect();
+    let place: Vec<&str> = place.split('/').skip(1).filter(|part| !part.is_empty()).collect();
+    place.len() <= route.len() && place.iter().zip(&route).all(|(p, r)| is_param(p) || p == r)
+}
+
+/// `"5 MB"`, `"2 s"`: a whole number and one of these units
+fn amount(text: &str, units: &[(&str, u64)]) -> Option<u64> {
+    let text = text.trim();
+    let digits = text.find(|c: char| !c.is_ascii_digit())?;
+    let unit = text[digits..].trim();
+    let (_, times) = units.iter().find(|(name, _)| name.eq_ignore_ascii_case(unit))?;
+    text[..digits].parse::<u64>().ok()?.checked_mul(*times).filter(|n| *n > 0)
+}
 
 /// One value of an address: a text, or what can be read from one.
 fn scalar(ty: &Type) -> bool {
@@ -34,7 +70,7 @@ fn names(path: &str) -> Vec<&str> {
 impl Cx<'_> {
     /// Where each parameter comes from. None after an error.
     pub(crate) fn route_params(&mut self, i: usize, f: &ast::FnDecl, attr: &str, method: &str, path: &str) -> Option<Vec<RouteParam>> {
-        let request = tanda_core::types::record("HttpRequest").expect("HttpRequest record");
+        let request = builtin("HttpRequest");
         let sig = &self.sigs[i];
         let needed = sig.params.len() - sig.defaults.len();
         let parts = names(path);
@@ -82,23 +118,35 @@ impl Cx<'_> {
         }
     }
 
-    pub(crate) fn route_gives(&mut self, i: usize, f: &ast::FnDecl, attr: &str, wrap: RouteWrap) -> Option<RouteGives> {
-        let response = tanda_core::types::record("HttpResponse").expect("HttpResponse record");
-        let html = tanda_core::types::record("HtmlNode").expect("HtmlNode record");
-        let ty = &self.sigs[i].result;
+    /// What it sends when all is well, and what it does with an error of its own.
+    pub(crate) fn route_gives(&mut self, i: usize, f: &ast::FnDecl, attr: &str, wrap: RouteWrap) -> Option<(RouteGives, RouteFails)> {
+        let (response, html) = (builtin("HttpResponse"), builtin("HtmlNode"));
+        let (ty, fails) = match &self.sigs[i].result {
+            Type::Result(ty, error) => {
+                let fails = if self.types_match(error, &response) {
+                    RouteFails::Response
+                } else if self.types_match(error, &builtin("HttpError")) {
+                    RouteFails::Error
+                } else {
+                    RouteFails::Typed
+                };
+                (&**ty, fails)
+            }
+            ty => (ty, RouteFails::Never),
+        };
         let why = if self.types_match(ty, &response) {
-            return Some(RouteGives::Response);
+            return Some((RouteGives::Response, fails));
         } else if self.types_match(ty, &html) {
             if wrap != RouteWrap::None {
-                return Some(RouteGives::Html);
+                return Some((RouteGives::Html, fails));
             }
             "a page is given by @page, and a part of one by @action".to_string()
         } else if wrap != RouteWrap::None {
             format!("must return HttpResponse or HtmlNode, found {ty}")
         } else if *ty == Type::Unit {
-            return Some(RouteGives::Nothing);
+            return Some((RouteGives::Nothing, fails));
         } else if holds(Want::Data, ty) {
-            return Some(RouteGives::Data);
+            return Some((RouteGives::Data, fails));
         } else {
             format!("must return HttpResponse or what fits in JSON, found {ty}")
         };
@@ -107,46 +155,220 @@ impl Cx<'_> {
         None
     }
 
-    /// `@guard("signed_in")`: a function that takes the request and gives None to go on, or the answer. `@guard("may", "orders:write")`
-    /// gives it a text more, so one function can guard many handlers.
-    pub(crate) fn route_guards(&mut self, p: &ast::Program, f: &ast::FnDecl, is_ws: bool) -> Option<Vec<(u32, Vec<String>)>> {
-        let request = tanda_core::types::record("HttpRequest").expect("HttpRequest record");
-        let response = tanda_core::types::record("HttpResponse").expect("HttpResponse record");
-        let mut out = vec![];
-        for attr in f.attrs.iter().filter(|a| a.name.text == "guard" && !a.args.is_empty()) {
-            let (name, span) = &attr.args[0];
-            if is_ws {
-                self.error("C023", attr.span, "@guard does not go with @ws yet: look at the first message instead");
-                return None;
-            }
-            let Some(at) = p.funcs.iter().position(|g| g.name.text == *name) else {
-                let all: Vec<&str> = p.funcs.iter().map(|g| g.name.text.as_str()).collect();
-                let close = tanda_core::closest(name, all.iter().copied()).map_or(String::new(), |c| format!(", did you mean {c:?}?"));
-                self.error("C010", *span, format!("no function {name:?} for @guard{close}"));
-                return None;
-            };
-            let sig = &self.sigs[at];
-            let texts = &attr.args[1..];
-            let takes = match sig.params.as_slice() {
-                [(_, first), rest @ ..] => {
-                    self.types_match(first, &request)
-                        && rest.len() == texts.len()
-                        && rest.iter().all(|(_, ty)| self.types_match(ty, &Type::Str))
+    /// Does a filter take what stands in the `Err` of this handler?
+    pub(crate) fn is_taken(&mut self, i: usize, path: &str, around: &Around, places: &[Area], span: tanda_core::Span) -> bool {
+        let Type::Result(_, error) = &self.sigs[i].result else { return true };
+        let near = places.iter().filter(|place| covers(&place.path, path)).flat_map(|place| &place.around.filters);
+        if around.filters.iter().chain(near).any(|f| f.takes.as_ref().is_some_and(|ty| self.types_match(ty, error))) {
+            return true;
+        }
+        let msg = format!(
+            "no filter takes the {error} of this Result: name a fn({error}, HttpRequest) -> HttpResponse with @filter, or give Err(HttpError {{ status, code, message }})"
+        );
+        self.error("C023", span, msg);
+        false
+    }
+
+    /// An annotation that is not looked at would be believed to protect something.
+    pub(crate) fn useless(&mut self, f: &ast::FnDecl) {
+        const ROUTES: [&str; 10] = ["get", "post", "put", "patch", "delete", "head", "options", "ws", "page", "action"];
+        if f.attrs.iter().any(|a| ROUTES.contains(&a.name.text.as_str())) {
+            return;
+        }
+        for attr in f.attrs.iter().filter(|a| matches!(a.name.text.as_str(), "middleware" | "guard" | "interceptor" | "filter" | "limit")) {
+            let (name, of) = (&attr.name.text, &f.name.text);
+            self.error(
+                "C023",
+                attr.span,
+                format!("@{name} does nothing on {of}, which is no route: put it on one, or on a struct with @controller"),
+            );
+        }
+    }
+
+    /// Every `struct` with `@controller`, the shortest path first.
+    pub(crate) fn places(&mut self, p: &ast::Program) -> Vec<Area> {
+        let mut out: Vec<(Area, tanda_core::Span)> = vec![];
+        for s in &p.structs {
+            let around = |a: &&ast::Attr| matches!(a.name.text.as_str(), "middleware" | "guard" | "interceptor" | "filter" | "limit");
+            let Some(at) = s.attrs.iter().find(|a| a.name.text == "controller") else {
+                if let Some(attr) = s.attrs.iter().find(around) {
+                    let name = &attr.name.text;
+                    self.error(
+                        "C023",
+                        attr.span,
+                        format!("@{name} on a struct needs @controller(\"/path\") beside it: it holds for every path below that one"),
+                    );
                 }
-                [] => false,
+                continue;
             };
-            let gives = matches!(&sig.result, Type::Option(ty) if self.types_match(ty, &response));
-            if !takes || !gives {
+            let [(path, span)] = at.args.as_slice() else { continue };
+            if !path.starts_with('/') || !s.attrs.iter().any(|a| around(&a)) {
+                continue;
+            }
+            if path.contains("...") {
+                self.error("C023", *span, "a place covers all that is below its path already, so it has no ...");
+                continue;
+            }
+            let key = crate::normalize_route_key(path.trim_end_matches('/'));
+            if let Some((_, first)) = out.iter().find(|(other, _)| crate::normalize_route_key(other.path.trim_end_matches('/')) == key) {
+                let (line, _) = self.files.place(*first);
+                self.error(
+                    "C011",
+                    *span,
+                    format!("{path} has a struct with @controller already, in line {line}: only one says what stands around it"),
+                );
+                continue;
+            }
+            let Some(around) = self.around(p, &s.attrs, On::Place) else { continue };
+            out.push((Area { path: path.clone(), around }, *span));
+        }
+        let mut out: Vec<Area> = out.into_iter().map(|(place, _)| place).collect();
+        out.sort_by_key(|place| place.path.split('/').filter(|part| !part.is_empty()).count());
+        out
+    }
+
+    /// What the annotations of a route or a place say about its surroundings. None after an error.
+    pub(crate) fn around(&mut self, p: &ast::Program, attrs: &[ast::Attr], on: On) -> Option<Around> {
+        let mut out = Around::default();
+        let before = self.errors.len();
+        for attr in attrs {
+            let kind = attr.name.text.as_str();
+            let alone = matches!(kind, "middleware" | "interceptor" | "filter" | "limit");
+            if on == On::Socket && alone {
                 self.error(
                     "C023",
-                    *span,
-                    format!("the guard {name} must be a fn(HttpRequest{}) -> Option<HttpResponse>", ", Str".repeat(texts.len())),
+                    attr.span,
+                    format!("@{kind} does not go with @ws: there is no answer. @guard does, and is asked before it opens"),
                 );
+                continue;
+            }
+            match (kind, attr.args.as_slice()) {
+                ("limit", [what, much]) => self.limit(&mut out, what, much),
+                ("middleware", [name]) => {
+                    let wanted = Type::Fn(vec![builtin("HttpRequest")], Box::new(builtin("HttpResponse")));
+                    let shape = "fn(HttpRequest, fn(HttpRequest) -> HttpResponse) -> HttpResponse";
+                    out.middleware.extend(
+                        self.hook(p, kind, name, shape, |cx, params, result| {
+                            let takes =
+                                matches!(params, [req, next] if cx.types_match(req, &builtin("HttpRequest")) && cx.same_fn(next, &wanted));
+                            (takes && cx.types_match(result, &builtin("HttpResponse"))).then_some(())
+                        })
+                        .map(|(func, ())| func),
+                    );
+                }
+                ("guard", [name, texts @ ..]) => {
+                    let shape = format!("fn(HttpRequest{}) -> Option<HttpResponse>", ", Str".repeat(texts.len()));
+                    let found = self.hook(p, kind, name, &shape, |cx, params, result| {
+                        let [req, rest @ ..] = params else { return None };
+                        let takes = cx.types_match(req, &builtin("HttpRequest"))
+                            && rest.len() == texts.len()
+                            && rest.iter().all(|ty| cx.types_match(ty, &Type::Str));
+                        let gives = matches!(result, Type::Option(ty) if cx.types_match(ty, &builtin("HttpResponse")));
+                        (takes && gives).then_some(())
+                    });
+                    out.guards.extend(found.map(|(func, ())| (func, texts.iter().map(|(text, _)| text.clone()).collect())));
+                }
+                ("interceptor", [name]) => {
+                    let shape = "fn(HttpRequest, fn() -> Json) -> Json, or the same with HttpResponse";
+                    let found = self.hook(p, kind, name, shape, |cx, params, result| {
+                        let [req, Type::Fn(none, given)] = params else { return None };
+                        if !none.is_empty() || !cx.types_match(req, &builtin("HttpRequest")) || !cx.types_match(given, result) {
+                            return None;
+                        }
+                        let data = *result == Type::Json;
+                        (data || cx.types_match(result, &builtin("HttpResponse"))).then_some(data)
+                    });
+                    let Some((func, data)) = found else { continue };
+                    if let (true, On::Route(gives)) = (data, on) {
+                        if gives != RouteGives::Data {
+                            let msg = format!("{} takes data, and this handler gives none: take a fn() -> HttpResponse", name.0);
+                            self.error("C023", name.1, msg);
+                            continue;
+                        }
+                    }
+                    out.interceptors.push(Interceptor { func, data });
+                }
+                ("filter", [name]) => {
+                    let shape = "fn(HttpError, HttpRequest) -> HttpResponse, or the same with a type of your own";
+                    let found = self.hook(p, kind, name, shape, |cx, params, result| {
+                        let [error, req] = params else { return None };
+                        if !cx.types_match(req, &builtin("HttpRequest")) || !cx.types_match(result, &builtin("HttpResponse")) {
+                            return None;
+                        }
+                        Some((!cx.types_match(error, &builtin("HttpError"))).then(|| error.clone()))
+                    });
+                    let Some((func, takes)) = found else { continue };
+                    let known = |other: &Filter| match (&other.takes, &takes) {
+                        (Some(a), Some(b)) => self.types_match(a, b),
+                        (a, b) => a.is_none() && b.is_none(),
+                    };
+                    if out.filters.iter().any(known) {
+                        self.error(
+                            "C011",
+                            name.1,
+                            format!("a filter before {} takes the same type, so this one would never be asked", name.0),
+                        );
+                        continue;
+                    }
+                    out.filters.push(Filter { func, takes });
+                }
+                _ => continue,
+            }
+            if [out.middleware.len(), out.guards.len(), out.interceptors.len(), out.filters.len()].into_iter().any(|n| n > MOST) {
+                self.error("C022", attr.span, format!("more than {MOST} of @{kind} in one place"));
                 return None;
             }
-            out.push((at as u32, texts.iter().map(|(text, _)| text.clone()).collect()));
         }
-        Some(out)
+        (self.errors.len() == before).then_some(out)
+    }
+
+    /// The function that an annotation names, and what `fits` finds out about its type.
+    fn hook<T>(
+        &mut self,
+        p: &ast::Program,
+        kind: &str,
+        (name, span): &(String, tanda_core::Span),
+        shape: &str,
+        fits: impl Fn(&Self, &[Type], &Type) -> Option<T>,
+    ) -> Option<(u32, T)> {
+        let Some(at) = p.funcs.iter().position(|g| g.name.text == *name) else {
+            let all: Vec<&str> = p.funcs.iter().map(|g| g.name.text.as_str()).collect();
+            let close = tanda_core::closest(name, all.iter().copied()).map_or(String::new(), |c| format!(", did you mean {c:?}?"));
+            self.error("C010", *span, format!("no function {name:?} for @{kind}{close}"));
+            return None;
+        };
+        let sig = &self.sigs[at];
+        let params: Vec<Type> = sig.params.iter().map(|(_, ty)| ty.clone()).collect();
+        let found = if sig.defaults.is_empty() && sig.generics.is_empty() { fits(self, &params, &sig.result) } else { None };
+        if found.is_none() {
+            self.error("C023", *span, format!("the {kind} {name} must be a {shape}"));
+        }
+        found.map(|found| (at as u32, found))
+    }
+
+    fn same_fn(&self, a: &Type, b: &Type) -> bool {
+        let (Type::Fn(takes, gives), Type::Fn(others, other)) = (a, b) else { return false };
+        takes.len() == others.len() && takes.iter().zip(others).all(|(a, b)| self.types_match(a, b)) && self.types_match(gives, other)
+    }
+
+    fn limit(&mut self, out: &mut Around, (what, at): &(String, tanda_core::Span), (much, span): &(String, tanda_core::Span)) {
+        let (slot, units, example): (_, &[(&str, u64)], _) = match what.as_str() {
+            "body" => (&mut out.body, &[("B", 1), ("KB", 1 << 10), ("MB", 1 << 20)], "\"5 MB\", with B, KB or MB"),
+            "time" => (&mut out.time, &[("ms", 1), ("s", 1000), ("min", 60_000)], "\"2 s\", with ms, s or min"),
+            _ => return self.error("C010", *at, format!("@limit has no {what:?}: there are \"body\" and \"time\"")),
+        };
+        // A body is text in the program, so it cannot be longer than a text.
+        let most = if what == "body" { 64 << 20 } else { 24 * 3600 * 1000 };
+        match amount(much, units) {
+            Some(_) if slot.is_some() => self.error("C011", *at, format!("@limit({what:?}) is there twice")),
+            Some(n) if n <= most => *slot = Some(n),
+            Some(_) => self.error(
+                "C022",
+                *span,
+                format!("{much} is more than the most for {what:?}: {}", if what == "body" { "64 MB" } else { "1440 min" }),
+            ),
+            None => self.error("C022", *span, format!("the limit is written as in {example}")),
+        }
     }
 
     pub(crate) fn route_status(&mut self, f: &ast::FnDecl, is_ws: bool, gives: RouteGives) -> Option<Option<u16>> {

@@ -108,6 +108,11 @@ fn faults_of_the_old_language() {
 fn loops() {
     run("loops.txt");
 }
+/// The way of a request, without a port. `server.rs` has what needs one.
+#[test]
+fn web() {
+    run("web.txt");
+}
 #[test]
 fn generics() {
     run("generics.txt");
@@ -162,6 +167,10 @@ mod native {
     #[test]
     fn faults_of_the_old_language() {
         compare("old-faults.txt", true);
+    }
+    #[test]
+    fn web() {
+        compare("web.txt", true);
     }
     #[test]
     fn generics() {

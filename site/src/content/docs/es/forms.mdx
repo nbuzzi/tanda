@@ -170,10 +170,12 @@ La acción de arriba no dice nada de JavaScript, y anda de las dos maneras:
 
 | | Sin JavaScript | Con el script de la página |
 |---|---|---|
-| Algo está mal | El navegador muestra la página de la respuesta | El script saca el formulario de esa página, por su `id`, y lo pone en su lugar. El resto de la página queda, y el primer campo con error recibe el foco |
+| Algo está mal | El navegador muestra la página de la respuesta | El script compara esa página con la que está y cambia lo distinto. No se vuelve a cargar nada, y el primer campo con error recibe el foco |
 | Todo está bien | El navegador va a `Location` | El script va ahí |
 
-El script encuentra el formulario por el `id`, o por `data-tanda-island`. Una acción también puede dar solo la parte, como en [Páginas desde el servidor](/es/ssr/): se manda menos, y entonces un navegador sin JavaScript vuelve a la página y no ve los errores.
+Con `data-tanda-target="#signup"` en el formulario, el script toma de la respuesta solo el elemento con ese `id`. Una acción también puede dar solo la parte, como en [Páginas desde el servidor](/es/ssr/): se manda menos, y entonces un navegador sin JavaScript vuelve a la página y no ve los errores.
+
+Mientras llega la respuesta, el formulario tiene `aria-busy="true"`, para que un estilo lo muestre. Lo que se mandó pasa a ser lo que dice la respuesta, así que un formulario que vuelve vacío queda vacío. Lo que alguien escribió después queda.
 
 Un `Location` en otro sitio no funciona: el script no puede seguirlo, y sin el script algunos navegadores también lo rechazan, porque la política de la página manda sus formularios solo a su propio sitio. En ese caso, devolvé una página con un enlace.
 
@@ -263,6 +265,15 @@ Cuando una acción cambia dos lugares de una página, poné los dos adentro de u
 | Reglas | Una función | Atributos como `[Range(1, 8)]`, o una función | A mano, o con una biblioteca |
 | Contra pedidos de otros sitios | `Sec-Fetch-Site` y `Origin` | Un token en cada formulario | `Origin` |
 | Sin JavaScript | Anda | Anda | Anda con Server Actions |
+
+## Cuando hay un script tuyo en la página
+
+| Escribís | Significa |
+|---|---|
+| `data-key="7"`, o un `id` | Este elemento es el mismo, esté donde esté en la lista nueva |
+| `data-tanda-keep` | Un script llena este elemento. No se toca, mientras la parte nueva también lo tenga |
+| El evento `tanda:update` | Cambió una parte: `event.target` es la parte, y `event.detail.action` la dirección |
+| El evento `tanda:error` | Falló una acción. Con `event.preventDefault()` la consola no dice nada, y lo decís vos |
 
 ## Qué saber antes de usarlo
 
