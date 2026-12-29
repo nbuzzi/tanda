@@ -5,7 +5,7 @@ import javascript from "shiki/langs/javascript.mjs";
 import { idOf, runs } from "./src/lib/programs.mjs";
 import { dark, light } from "./src/styles/code-themes.mjs";
 
-// From the folder of the site and not from this file: the build puts it somewhere else, and then a <Code> in a component has no colors.
+// From the folder of the site and not from this file, which the build puts somewhere else.
 const read = (name) => JSON.parse(readFileSync(join(process.cwd(), `grammar/${name}.tmLanguage.json`), "utf8"));
 const grammar = read("tanda");
 const views = { ...read("tanda-html"), embeddedLangs: ["tanda", "javascript", "css"] };

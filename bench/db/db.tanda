@@ -1,0 +1,87 @@
+// The cases of bench/db in Tanda. Arguments: the database (sqlite or postgres), the case, seconds to warm up, seconds to measure.
+needs write("bench.db"), net("localhost", "127.0.0.1"), env("BENCH_POSTGRES")
+
+struct Post {
+  id: Int, title: Str, body: Str, author: Str, views: Int, score: Float, published: Bool, created: Str, parent: Option<Int>,
+}
+struct Comment { id: Int, post: Int, text: Str }
+struct Mark { id: Int, name: Str, value: Float }
+
+const POST: Str = "select id, title, body, author, views, score, published, created, parent from posts";
+
+fn open(kind: Str) -> Db {
+  if kind == "sqlite" { sqlite("bench.db") } else { postgres(env("BENCH_POSTGRES").expect("BENCH_POSTGRES")) }
+}
+
+// One turn of a case, which gives how many rows it saw.
+fn turn(db: Db, what: Str, n: Int) -> Int {
+  match what {
+    "one" => if db.one::<Post>(POST + " where id = @id", {id: n * 7919 % 10000 + 1}).is_some() { 1 } else { 0 },
+    "value" => db.one::<Int>("select views from posts where id = @id", {id: n * 7919 % 10000 + 1}).expect("a row") * 0 + 1,
+    "list" => db.query::<Post>(POST + " where id between @from and @to", {from: n * 7919 % 9900 + 1, to: n * 7919 % 9900 + 100}).len(),
+    "all" => db.query::<Post>(POST).len(),
+    "in" => {
+      let ids = (0..20).map(|i| (n * 7919 + i * 31) % 10000 + 1);
+      db.query::<Post>(POST + " where id in @ids", {ids}).len()
+    },
+    "many" => {
+      let (post, comments) = db.many::<(Option<Post>, [Comment])>(
+        POST + " where id = @id; select id, post, text from comments where post = @id", {id: n * 7919 % 10000 + 1});
+      comments.len() + if post.is_some() { 1 } else { 0 }
+    },
+    "insert" => {
+      let marks = (0..1000).map(|i| Mark { id: i, name: f"mark {i}", value: i.float() / 8.0 });
+      db.transaction(|tx| {
+        tx.run("delete from marks");
+        tx.run("insert into marks (id, name, value) values (@id, @name, @value)", marks)
+      })
+    },
+    _ => fail(f"no case {what}"),
+  }
+}
+
+// What the rows are, so that everybody can be compared.
+fn check(db: Db) -> Str {
+  let posts = db.query::<Post>(POST + " where id <= 500 order by id");
+  let mut text = 0;
+  let mut views = 0;
+  let mut score = 0.0;
+  let mut published = 0;
+  let mut parents = 0;
+  for p in posts {
+    text += p.title.len() + p.body.len() + p.author.len();
+    views += p.views;
+    score += p.score;
+    if p.published { published += 1; }
+    parents += p.parent.or(0);
+  }
+  f"{posts.len()} {text} {views} {score.fixed(3)} {published} {parents}"
+}
+
+let kind = args()[0];
+let what = args()[1];
+let db = open(kind);
+if what == "check" {
+  print(check(db));
+} else if what == "first" {
+  // One row, and the end: how long does a program take that has only just begun?
+  print(turn(db, "one", 0));
+} else {
+  let warm = args()[2].float();
+  let seconds = args()[3].float();
+  let mut n = 0;
+  let mut rows = 0;
+  let start = clock();
+  while clock() - start < warm { rows = turn(db, what, n); n += 1; }
+  // Batches of about 20 ms, so that looking at the clock costs nothing
+  let size = max(1, (n.float() / warm * 0.02).round());
+  let mut times = [];
+  let begin = clock();
+  while clock() - begin < seconds {
+    let from = clock();
+    for _ in 0..size { rows = turn(db, what, n); n += 1; }
+    times.push((clock() - from) / size.float() * 1000000.0);
+  }
+  let sorted = times.sort();
+  print({us: sorted[sorted.len() / 2], rows, turns: n}.to_json());
+}
