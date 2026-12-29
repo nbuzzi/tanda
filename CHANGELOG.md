@@ -5,6 +5,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Fixed: a view wrote a refused address or style as it was when it had the same length as what replaces it, such as `javascript:alert(123)` in `href` or `</style` in a style.
 - Functions, structs and enums of a program can have type parameters: `fn largest<T: Ordered>(items: [T]) -> Option<T>`, `struct Page<T> { items: [T], total: Int }`, `enum Found<T> { One(T), Nothing }`. The types are found from the arguments, or written, as in
   `load::<Row>(text)`. The body is checked once, and the bounds `Ordered`, `Number`, `Key`, `Data` and `Row` say what it may do with a `T`. Section 3 of `SPEC.md` has the rules.
 - Databases with SQL: `sqlite("shop.db")` opens one in a file, and `db.query::<User>("select * from users where age > @min", {min: 18})` gives the rows as structs. `db.one`, `db.run`, `db.many`, `db.cursor` for many rows, and `db.transaction(|tx| ...)`, which takes everything back after an error. The checker compares each `@name` in the SQL with the fields that are given. A plan and a test work on a copy. [Decision 040](docs/decisions/040-databases.md)
