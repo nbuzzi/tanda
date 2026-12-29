@@ -4,7 +4,7 @@ A small typed language close to Rust, for programs that you write, run once and 
 it runs, and the files it changes are written all together when it ends well. After any error, no file has changed.
 
 `tanda FILE`, `tanda -e 'CODE'`, `tanda -` (stdin). `tanda plan FILE` shows the diffs and writes nothing, `tanda check` only checks, `tanda test` runs the tests, `tanda undo` takes
-back the last run that wrote files, `tanda builtins WORD` finds functions (`tanda builtins regex`). `tanda build FILE -o app` makes one file that
+back the last run that wrote files, `tanda builtins WORD` finds functions. `tanda build FILE -o app` makes one file that
 runs without `tanda`, with what the `--allow` options say.
 
 ## A program
@@ -30,9 +30,9 @@ big(rows, 1000)
 - `struct Mem: Store { rows: [Str], fn get(self, i: Int) -> Str { self.rows[i] } fn add(mut self, s: Str) { self.rows.push(s); } }`. `interface Store { fn get(self, i: Int) -> Str; }` is a bound and a type. No classes.
 - `use "lib/a.tanda";` brings the `fn struct enum const extern` of another file of the project. The path begins at the file that has the `use`. Such a file has declarations only.
 - `needs` says what a program touches: `write("folder or file")`, `exec("git")`, `net("api.github.com")`, `env("HOME")`, `lib("user32")`. Without arguments it covers everything the user allows.
-  Reading inside the project needs nothing. When it is missing, the error shows the line to add.
+  Reading inside the project needs nothing. The error shows the line to add.
 - Paths are relative to the project and use `/`.
-- `tanda FILE -- a b` gives the program arguments: `args()` is `["a", "b"]`. `stdin()` is the text that was piped in.
+- After `tanda FILE -- a b`, `args()` is `["a", "b"]`. `stdin()` is the text that was piped in.
 
 ## Files
 
@@ -136,7 +136,7 @@ let repo = get("https://api.github.com/repos/rust-lang/rust").body.json();
 f"{changed.len()} files, {repo.stargazers_count.int()} stars"
 ```
 
-No shell: the arguments are a list. `exec` fails when the exit code is not 0, `try_exec` gives it in `code`. Both have `out` and `err`. Changes made before are on disk when the program starts, and are
+No shell: the arguments are a list. `exec` fails when the code is not 0, `try_exec` gives it. Both have `out` and `err`. Changes made before are on disk when the program starts, and are
 taken back if yours fails later; what the started program did is not. The user has to allow programs, hosts and variables (`--allow-exec=git`).
 
 Functions of system libraries, with `--allow-lib`: `needs lib("user32")` and `extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }`. Types: `i8`-`i64 u8`-`u64 f32 f64 bool ptr cstr wstr`, `in bytes`, and
@@ -150,16 +150,16 @@ enum Shape { Circle(Float), Box(Float, Float) }
 fn area(s: Shape) -> Float
   ensures result >= 0.0
 {
-  match s { Shape::Circle(r) => 3.14 * r * r, Shape::Box(a, b) => a * b }
+  match s { Circle(r) => 3.14 * r * r, Box(a, b) => a * b }
 }
 
-test "areas" { assert area(Shape::Box(2.0, 3.0)) == 6.0 }
+test "areas" { assert area(Shape::Box(2, 3)) == 6.0 }
 
 let mut count: {Str: Int} = {:};
 for w in "a b a".words() { count[w] = (count.get(w) ?? 0) + 1; }
 for (word, n) in count { print(word, n); }
 let longest = count.keys().fold("", |best, w| if w.len() > best.len() { w } else { best });
-let r = {name: longest, area: area(Shape::Circle(1.5))};
+let r = {name: longest, area: area(Circle(1.5))};
 {name: "x", ..r}
 ```
 
