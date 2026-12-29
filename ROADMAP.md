@@ -13,7 +13,7 @@ Decided by the owner on 2026-12-28. Each front has its own decisions and checkpo
 | **Language** | 1. Generics: `struct`, `enum` and `fn` with types of their own. 2. Methods and interfaces. 3. Classes and inheritance, after the owner has chosen how they look. Smaller things in the syntax on the way | 030 to 034 |
 | **Backend** | 1. Middlewares, filters and interceptors. 2. Services, state that lives longer than a request, sessions. 3. Rules for values, a description in OpenAPI, and one whole API as an example | 035 to 039 |
 | **Data** | 1. SQLite with rows as models. 2. PostgreSQL and stored procedures. 3. Migrations. Measured beside Dapper | 040 to 044 |
-| **Templates** | 1. Files with HTML, a model and layouts. 2. Components and forms. 3. Pages that are sent while they are made, and a cache | 045 to 049 |
+| **Templates** | 1. Files with HTML, a model and layouts: in `main`. 2. Components and forms. 3. Pages that are sent while they are made, and a cache | 045 to 049 |
 | **Deployment** | Docker, WSL, a small server of your own, and the large clouds, each tried before it is written down | 050 to 054 |
 | **Security** | JWT, OAuth and the other standards, and what protects data and sessions without being asked | 055 to 059 |
 | **Games** | The order is in [decision 028](docs/decisions/028-games-and-godot.md) | 028 |

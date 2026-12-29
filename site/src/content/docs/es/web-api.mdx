@@ -10,6 +10,10 @@ Después de esta página podés escribir un servidor que responde HTTP con JSON,
 
 Para consultar una API ajena, mirá [APIs y red](/es/apis/). Para mandar páginas enteras, [Páginas desde el servidor](/es/ssr/).
 
+:::note[Más de lo que tiene la descarga]
+Los handlers con parámetros con tipos, `@guard`, `@status` y las salas de WebSocket llegaron después de la versión 0.3.0. En ella, un handler recibe un `HttpRequest`. Hasta la próxima versión, [compilá Tanda desde el código](/es/install/) para probarlo.
+:::
+
 ## La más chica
 
 Una annotation arriba de una función dice qué pedidos responde. `web_serve` escucha y las llama:

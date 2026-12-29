@@ -10,6 +10,10 @@ After this page you can write a server that answers HTTP with JSON, in one file,
 
 To ask an API of somebody else, see [APIs and network](/apis/). To send whole pages, see [Pages from the server](/ssr/).
 
+:::note[More than the download has]
+Handlers that take typed parameters, `@guard`, `@status` and rooms for WebSocket came after version 0.3.0. There, a handler takes an `HttpRequest`. Until the next version, [build Tanda from its source](/install/) to try them.
+:::
+
 ## The smallest one
 
 An annotation over a function says which requests it answers. `web_serve` listens and calls them:
