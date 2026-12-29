@@ -27,6 +27,7 @@ big(rows, 1000)
 - `fn f(a: Str, n: Int = 2)`: the last parameters may have a constant as their value. Arguments have no names.
 - `fn largest<T: Ordered>(xs: [T]) -> Option<T>`, `struct Page<T> { items: [T] }`, `enum`: the types are found at the call, or written: `load::<Row>(s)`. Bounds: `Ordered` (`<`, sort), `Number`, `Key` (of a map), `Data` (JSON),
   `Row` (CSV). Every `T` can be compared with `==` and shown.
+- `struct Mem: Store { rows: [Str], fn get(self, i: Int) -> Str { self.rows[i] } fn add(mut self, s: Str) { self.rows.push(s); } }`. `interface Store { fn get(self, i: Int) -> Str; }` is a bound and a type. No classes.
 - `use "lib/a.tanda";` brings the `fn struct enum const extern` of another file of the project. The path begins at the file that has the `use`. Such a file has declarations only.
 - `needs` says what a program touches: `write("folder or file")`, `exec("git")`, `net("api.github.com")`, `env("HOME")`, `lib("user32")`. Without arguments it covers everything the user allows.
   Reading inside the project needs nothing. When it is missing, the error shows the line to add.

@@ -496,7 +496,9 @@ impl Cx<'_> {
             Type::Own(_) => WIDEN,
             Type::Enum(from) if from.interface => {
                 let slot = self.slot();
-                from.variants.iter().skip(1).for_each(|_| drop(self.slot()));
+                for _ in 1..from.variants.len() {
+                    self.slot();
+                }
                 return Some(widened(e.clone(), from, of, slot));
             }
             _ => {
@@ -703,8 +705,11 @@ impl Head {
 #[derive(Default)]
 pub struct Resolver {
     methods: HashMap<(String, String), u32>,
-    faces: HashMap<(String, String), (Vec<Arc<Own>>, Vec<Type>)>,
+    /// By the type and the interface: the type parameters of the type, and what the interface gets, with them in it
+    faces: HashMap<(String, String), Known>,
 }
+
+type Known = (Vec<Arc<Own>>, Vec<Type>);
 
 /// What a use of a function comes to
 pub enum Found {

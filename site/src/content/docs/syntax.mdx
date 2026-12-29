@@ -530,6 +530,7 @@ Some forms that people and agents write by habit have only one possible meaning 
 | Written | Read as |
 |---|---|
 | `i64` `usize` `f64` `String` `&str` `Vec<T>` `HashMap<K, V>` | `Int` `Int` `Float` `Str` `Str` `[T]` `{K: V}` |
+| `trait` `impl Store for Memory { }` `&self` `&mut self` `Box::new(x)` | `interface`, [methods](/interfaces/) of the type, `self`, `mut self`, `x` |
 | `pub` `use std::fs;` `move` `ref` `#[derive(...)]` `&x` `&mut x` `*x` | nothing, or the value |
 | `.iter()` `.into_iter()` `.collect()` `.clone()` `.cloned()` `.to_vec()` `.to_owned()` `.as_str()` | the value itself |
 | `.unwrap()` `.to_string()` `String::from(x)` | the value, or a stop when it is empty; the value as text |

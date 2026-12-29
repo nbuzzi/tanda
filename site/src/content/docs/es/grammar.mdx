@@ -47,7 +47,7 @@ comment    = "//" ? to the end of the line ?
 ```
 
 - Palabras reservadas: `const struct enum fn let mut if else match while for in loop break continue return try assert true false`.
-- `needs`, `extern`, `test`, `requires` y `ensures` son nombres, salvo donde las reglas de abajo los esperan. `result` es un nombre que da `ensures`.
+- `needs`, `extern`, `test`, `interface`, `self`, `requires` y `ensures` son nombres, salvo donde las reglas de abajo los esperan. `result` es un nombre que da `ensures`.
 - Los espacios, los saltos de línea y los comentarios separan tokens y no significan nada más, aparte de los fines de sentencia que están abajo.
 - Después de un `.`, los dígitos son una posición en una tupla y no un float: `t.0.1` es `(t.0).1`.
 
@@ -61,19 +61,25 @@ needs       = "needs" need { "," need } end ;
 need        = ( "read" | "write" | "exec" | "net" | "listen" | "env" | "lib" | "window" | "sound" ) [ "(" text { "," text } [ "," ] ")" ] ;
 test        = "test" text block ;
 
-declaration = const | struct | enum | function | extern ;
+declaration = const | struct | enum | interface | function | extern ;
 const       = "const" name [ ":" type ] "=" expression end ;
-struct      = "struct" name [ type-params ] "{" [ field-type { "," field-type } [ "," ] ] "}" ;
+struct      = "struct" name [ type-params ] [ has ] "{" { ( field-type | method ) [ "," ] } "}" ;
 field-type  = field-name ":" type ;
-enum        = "enum" name [ type-params ] "{" [ case { "," case } [ "," ] ] "}" ;
+enum        = "enum" name [ type-params ] [ has ] "{" [ case { "," case } [ "," ] ] { method } "}" ;
 case        = name [ "(" type { "," type } [ "," ] ")" ] ;
+
+interface   = "interface" name [ type-params ] [ has ] "{" { method-head ";" | method } "}" ;
+has         = ":" type { "," type } ;
+method      = method-head block ;
+method-head = "fn" name [ type-params ] "(" [ [ "mut" ] "self" [ "," ] ] [ parameter { "," parameter } [ "," ] ] ")" [ "->" type ]
+              { "requires" head { "," head } | "ensures" head { "," head } } ;
 
 function    = "fn" name [ type-params ] "(" [ parameter { "," parameter } [ "," ] ] ")" [ "->" type ]
               { "requires" head { "," head } | "ensures" head { "," head } }
               block ;
 parameter   = name ":" type [ "=" expression ] ;
 type-params = "<" type-param { "," type-param } [ "," ] ">" ;
-type-param  = name [ ":" name { "+" name } ] ;
+type-param  = name [ ":" type { "+" type } ] ;
 field-name  = ? a name or a reserved word ? ;
 
 extern      = "extern" text "{" { "fn" name "(" [ c-parameter { "," c-parameter } [ "," ] ] ")" [ "->" c-type ] ";" } "}" ;

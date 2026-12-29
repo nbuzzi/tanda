@@ -15,7 +15,7 @@ export const groups = [
   {
     label: "Guide",
     es: "Guía",
-    pages: ["tour", "types", "functions", "generics", "errors", "files", "programs-and-network", "windows", "data", "databases", "postgres", "contracts-and-tests", "cookbook", "build", "from-python", "from-rust"],
+    pages: ["tour", "types", "functions", "generics", "interfaces", "errors", "files", "programs-and-network", "windows", "data", "databases", "postgres", "contracts-and-tests", "cookbook", "build", "from-python", "from-rust"],
   },
   { label: "Reference", es: "Referencia", pages: ["syntax", "type-system", "effects", "builtins", "output", "error-codes", "limits", "grammar"] },
   { label: "Project", es: "Proyecto", pages: ["benchmarks", "design", "status", "roadmap", "faq"] },
