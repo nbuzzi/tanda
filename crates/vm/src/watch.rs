@@ -54,8 +54,7 @@ pub fn news(watched: &Watched, request: &Request, host: &dyn Host) -> Response {
 pub fn with_script(mut response: Response, request: &Request) -> Response {
     let html = response.header("content-type").is_some_and(|kind| kind.starts_with("text/html"));
     if html && request.method == Method::Get {
-        let end = response.body.windows(7).rposition(|part| part.eq_ignore_ascii_case(b"</body>"));
-        if let Some(end) = end {
+        if let Some(end) = crate::parts::end_of_body(&response.body) {
             response.body.splice(end..end, SCRIPT.bytes());
         }
     }

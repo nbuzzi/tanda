@@ -441,6 +441,17 @@ pub const ALL: &[Builtin] = &[
         "(HttpResponse, Str, Str, Int) -> HttpResponse",
         "res.http_set_cookie(name, value, seconds): HttpOnly, Secure and SameSite=Lax; 0 seconds takes it away",
     ),
+    machine(
+        "later",
+        "(fn() -> HtmlNode, HtmlNode) -> HtmlNode",
+        "a part of a page that takes time: a visitor sees the second one until the first is ready, while the rest is there",
+    ),
+    machine(
+        "html_cached",
+        "(Str, Float, fn() -> HtmlNode) -> HtmlNode",
+        "makes a part of a page and keeps it under this key for so many seconds",
+    ),
+    machine("html_forget", "(Str)", "takes the part with this key out of what html_cached keeps"),
     machine("web_allow_origin", "(Str)", "lets pages of this other site call the server: web_allow_origin(\"https://app.example.com\")"),
     // Protecting users. Nobody but the server knows these values, so they come from the host.
     host("random_token", "() -> Str", Read, "43 letters and digits that nobody can guess, for keys and links"),

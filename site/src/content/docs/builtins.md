@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 321 builtin functions and methods, with their types and what they touch.
+description: All 324 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 321. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 324. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -99,6 +99,9 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-form"><b>form</b>(T) <i>-&#62;</i> Form</code> | A `Form` from a struct: each field as text in `values`, and no `errors`. A page shows a [form](/forms/) with it, and rules add what is wrong: `form.errors["seats"] = "From 1 to 8"`. |
 | <code id="fn-http_cors"><b>http_cors</b>(HttpResponse, Str) <i>-&#62;</i> HttpResponse</code> | The same answer, with the headers that let the pages of another site read it: `http_json(200, 1).http_cors("https://shop.example")`. `"*"` is for all sites. It only adds headers to this answer: to let another site send something too, use `web_allow_origin`. |
 | <code id="fn-mime_type"><b>mime_type</b>(Str) <i>-&#62;</i> Str</code> | The `Content-Type` for the name of a file, by its ending. `mime_type("a.css")` gives `text/css; charset=utf-8`, and an ending that it does not know `application/octet-stream`. |
+| <code id="fn-later"><b>later</b>(fn() <i>-&#62;</i> HtmlNode, HtmlNode) <i>-&#62;</i> HtmlNode</code> | A part of a page that takes time: `later(\|\| reviews(id), text("One moment..."))`. The page is sent with the second one in its place, and the first follows when it is ready. Outside of a page it is made at once. In a [view](/views/#parts-that-take-time) it is `@later`. |
+| <code id="fn-html_cached"><b>html_cached</b>(Str, Float, fn() <i>-&#62;</i> HtmlNode) <i>-&#62;</i> HtmlNode</code> | Makes a part of a page and keeps it: `html_cached("menu", 60, \|\| menu())`. For so many seconds, the same key gives the same part without calling the function, for all visitors. Up to 64 MB are kept, in memory. In a [view](/views/#parts-that-take-time) it is `@cache`. |
+| <code id="fn-html_forget"><b>html_forget</b>(Str)</code> | Takes the part with this key out of what `html_cached` keeps, so that the next one is made anew. For a key that is not there it does nothing. |
 | <code id="fn-service_run"><b>service_run</b>(Str, fn() <i>-&#62;</i> Bool)</code> | Calls the function again and again until it gives false or somebody stops the program. When Windows started the program as a service with this name, it talks to the service manager; otherwise it runs in the terminal. |
 
 ## Servers and their visitors

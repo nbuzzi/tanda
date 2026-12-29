@@ -409,3 +409,95 @@ fn a_program_is_started_again_when_it_is_saved() {
     let wrong = tanda(dir.path(), &["--watch", "-e", "1"]);
     assert_eq!((wrong.code, wrong.err.trim()), (2, "tanda: --watch goes with running a FILE, and not with --plan or --json"));
 }
+
+const LATER: &str = "needs listen
+import web;
+use \"p.tanda.html\";
+fn slow(n: Int) -> Int { wait(0.3); n }
+@page(\"/p\")
+fn page() -> HtmlNode {
+  let unused = later(|| text(\"unused\"), text(\"\"));
+  shop()
+}
+@action(\"/part\")
+fn sent() -> HtmlNode { shop() }
+@get(\"/part\")
+fn part() -> HttpResponse { http_html(200, render_html(shop())) }
+@get(\"/quick\")
+fn quick() -> Str { \"quick\" }
+web_serve(\"127.0.0.1:0\")
+";
+
+/// A page comes before its slow parts, and who cannot take parts gets all of it at once.
+#[test]
+fn parts_that_come_later() {
+    use std::io::{Read, Write};
+    let dir = project();
+    let view = "@view shop()\n<h1>h</h1>@later { <b>{slow(1)}</b> } @else { <i>soon</i> }@later { {slow(2)} }@later { {1 / (slow(3) - 3)} } @else { <u>no</u> }\n";
+    put(dir.path(), "p.tanda.html", view);
+    put(dir.path(), "app.tanda", LATER);
+    // Outside of a page they are made at once.
+    let out = tanda(dir.path(), &["-e", "use \"p.tanda.html\"; fn slow(n: Int) -> Int { n + 1 }\nprint(render_html(shop()))"]);
+    assert_eq!((out.err.as_str(), out.out.as_str()), ("", "<h1>h</h1> <b>2</b> 3 1\n"));
+    let server = Server::start(dir.path(), &["--allow-listen=127.0.0.1:0", "--seconds", "0", "app.tanda"]);
+    let open = || std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+
+    // Two requests at once on one connection: the second answer waits for the end of the first page.
+    let mut stream = open();
+    write!(stream, "GET /p HTTP/1.1\r\nHost: x\r\n\r\nGET /quick HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").unwrap();
+    let mut bytes = [0; 65536];
+    let mut first = String::new();
+    while !first.contains("</noscript>") {
+        let n = stream.read(&mut bytes).unwrap();
+        first.push_str(std::str::from_utf8(&bytes[..n]).unwrap());
+    }
+    assert!(first.contains("Transfer-Encoding: chunked") && first.contains("url=/p?tanda-whole=1"), "{first}");
+    assert!(first.contains("<h1>h</h1><!--tanda-later 2--> <i>soon</i><!--/tanda-later 2-->") && !first.contains("<b>1</b>"), "{first}");
+    // Somebody else is served before this page is ready.
+    let begin = std::time::Instant::now();
+    assert_eq!(server.ask("GET", "/quick", "", "").2, "\"quick\"");
+    let others = begin.elapsed();
+    let mut rest = String::new();
+    stream.read_to_string(&mut rest).unwrap();
+    assert!(others < begin.elapsed(), "{others:?}");
+    let parts = "<template data-tanda-part=\"2\"> <b>1</b></template>|<template data-tanda-part=\"3\"> 2</template>|<template data-tanda-part=\"4\" data-tanda-failed></template>";
+    let places: Vec<_> = parts.split('|').map(|part| rest.find(part).unwrap_or_else(|| panic!("{part}\n{rest}"))).collect();
+    assert!(places.is_sorted() && !rest.contains("unused") && !rest.contains("division"), "{rest}");
+    let end = rest.find("</body></html>\r\n0\r\n\r\nHTTP/1.1 200 OK").unwrap_or_else(|| panic!("{rest}"));
+    assert!(end > places[2] && rest.ends_with("\"quick\""), "{rest}");
+
+    // All of it at once, and what failed stays as it was.
+    let mut old = open();
+    write!(old, "GET /p HTTP/1.0\r\nHost: x\r\n\r\n").unwrap();
+    let mut text = String::new();
+    old.read_to_string(&mut text).unwrap();
+    assert!(text.contains("Content-Length") && text.contains("<h1>h</h1>") && !text.contains("template data"), "{text}");
+    for (method, path) in [("GET", "/p?tanda-whole=1"), ("GET", "/part")] {
+        let (status, _, body) = server.ask(method, path, "", "");
+        let plain = body.replace(|c: char| c == '\n', "");
+        assert!(
+            status == 200 && plain.contains("<b>1</b> 2") && plain.contains("<u>no</u>") && !plain.contains("<template"),
+            "{path} {status} {body}"
+        );
+    }
+    // An action that fails changes nothing in the page.
+    assert_eq!(server.ask("POST", "/part", "{}", "").0, 500);
+}
+
+#[test]
+fn parts_that_are_kept() {
+    let dir = project();
+    let view = "@view menu(n: Int)\n@cache \"menu\", 60 { <b>{made(n)}</b>@later { l } }\n@view short(n: Int)\n@cache f\"short {n}\", 0.05 { {made(n)} }\n";
+    put(dir.path(), "m.tanda.html", view);
+    let program = "use \"m.tanda.html\";
+fn made(n: Int) -> Int { print(f\"made {n}\"); n }
+let show = |node: HtmlNode| print(render_html(node).trim());
+show(menu(1)); show(menu(2));
+html_forget(\"menu\"); show(menu(3)); html_forget(\"nothing\");
+show(short(4)); show(short(4)); show(short(5)); wait(0.1); show(short(4));
+let failed = try { html_cached(\"bad\", 60, || text(f\"{1 / 0}\")) };
+show(html_cached(\"bad\", 60, || text(\"good\")))";
+    let out = tanda(dir.path(), &["-e", program]);
+    let wanted = "made 1\n<b>1</b> l\n<b>1</b> l\nmade 3\n<b>3</b> l\nmade 4\n4\n4\nmade 5\n5\nmade 4\n4\ngood\n";
+    assert_eq!((out.err.as_str(), out.out.as_str()), ("", wanted));
+}

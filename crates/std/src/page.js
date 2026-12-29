@@ -154,6 +154,31 @@ document.addEventListener('submit',function(e){
   new FormData(form,e.submitter).forEach(function(v,k){v=String(v);data[k]=k in data?[].concat(data[k],v):v;});
   send(form,form.getAttribute('data-tanda-action'),data,[].filter.call(form.elements,function(f){return /^(INPUT|TEXTAREA|SELECT)$/.test(f.nodeName);}));
 });
+// Parts of a page that come later stand behind it, as templates. Each goes between the two comments that have its number.
+function part(it){
+  var number=it.getAttribute('data-tanda-part'),walk=document.createTreeWalker(document.body,128),from,to;
+  while(walk.nextNode()){
+    if(walk.currentNode.data==='tanda-later '+number)from=walk.currentNode;
+    if(walk.currentNode.data==='/tanda-later '+number)to=walk.currentNode;
+  }
+  it.remove();
+  if(!from||!to)return;
+  var around=from.parentNode;
+  if(it.hasAttribute('data-tanda-failed'))return tell(around,'error',{action:location.pathname,error:new Error('a part of the page failed')});
+  while(from.nextSibling!==to)from.nextSibling.remove();
+  to.before(document.adoptNode(it.content));
+  from.remove();to.remove();
+  tell(around,'update',{action:location.pathname});
+}
+function parts(){[].forEach.call(document.querySelectorAll('template[data-tanda-part]'),part);}
+if(document.readyState==='loading'){
+  var watch=new MutationObserver(function(all){
+    // The last one may not be whole yet: what is behind it says that it is.
+    [].forEach.call(document.querySelectorAll('template[data-tanda-part]'),function(it){if(it.nextSibling)part(it);});
+  });
+  watch.observe(document.body,{childList:true});
+  document.addEventListener('DOMContentLoaded',function(){watch.disconnect();parts();});
+}
 // Who has a newer version of the whole page gives it here: `tanda --watch` does, when a file was changed.
 document.addEventListener('tanda:page',function(e){swap(document.body,e.detail);e.preventDefault();});
 })();
