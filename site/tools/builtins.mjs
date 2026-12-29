@@ -81,6 +81,7 @@ const groups = [
     ["map", "Maps: {K: V}", "Mapas: {K: V}"],
     ["option", "Option", "Option"],
     ["result", "Result", "Result"],
+    ["shared", "One value for everybody: Shared<T>", "Un valor para todos: Shared<T>"],
     ["ws", "WebSocket connections", "Conexiones WebSocket"],
     ["tcp", "Connections: Tcp", "Conexiones: Tcp"],
     ["listener", "Waiting for connections: Listener", "Esperar conexiones: Listener"],

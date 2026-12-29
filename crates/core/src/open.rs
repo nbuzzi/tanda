@@ -40,6 +40,13 @@ pub const KINDS: &[About] = &[
     stays("Db", "db", "A database, from `sqlite`, or the transaction that `db.transaction` gives."),
     stays("Cursor", "cursor", "Rows that come one by one, from `db.cursor`."),
     stays("WebSocket", "ws", "A WebSocket connection, passed to `@ws` handlers."),
+    // Its type is `Type::Shared`, because it says what is inside.
+    About {
+        name: "Shared",
+        word: "shared",
+        about: "One value that all who have it read and change together, from `shared(value)`.",
+        data: true,
+    },
 ];
 
 /// The builtins that every kind has are called `open.close` and so on.
@@ -370,7 +377,8 @@ mod tests {
             assert_eq!((of.name(), of.word()), (kind.name, kind.word));
             assert_eq!(crate::types::parse(kind.name), crate::Type::Open(of));
             assert!(crate::types::record(kind.name).is_none() && kind.word != SHARED);
-            assert_eq!((of.is_data(), is_word(kind.word)), (kind.name == "Sound", kind.name != "Sound"));
+            let data = matches!(kind.name, "Sound" | "Shared");
+            assert_eq!((of.is_data(), is_word(kind.word)), (data, !data));
             assert!(KINDS[..i].iter().all(|k| k.name != kind.name && k.word != kind.word));
         }
         assert_eq!(Kind::of("tcp"), None);
