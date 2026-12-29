@@ -449,6 +449,12 @@ pub enum Op {
         v: R,
         path: u32,
     },
+    /// The value that a path leads to. `takes` in the path says that it is moved out, and nothing is left there.
+    Take {
+        d: R,
+        slot: R,
+        path: u32,
+    },
     /// `slot[at].field = v` or `op=`, where `slot` is a list of records and `v` a number. Takes the value.
     SetItemField {
         op: Option<BinOp>,

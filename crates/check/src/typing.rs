@@ -122,6 +122,8 @@ pub struct Fun {
     pub uses: Vec<crate::generics::Use>,
     /// Bounds that types have to have
     pub asked: Vec<crate::generics::Asked>,
+    /// Interfaces that types have to have
+    pub faces: Vec<crate::methods::AskedFace>,
     /// A constant of a generic type is used where the type is another one.
     pub retype: bool,
 }
@@ -227,12 +229,12 @@ impl Cx<'_> {
             Type::Record(shape) => {
                 let args = shape.args.iter().map(&mut go).collect();
                 let fields = shape.fields.iter().map(|(n, t)| (n.clone(), go(t))).collect();
-                Type::Record(Arc::new(Shape { name: shape.name.clone(), args, fields }))
+                Type::Record(Arc::new(Shape { name: shape.name.clone(), args, fields, defaults: shape.defaults.clone() }))
             }
             Type::Enum(e) => {
                 let args = e.args.iter().map(&mut go).collect();
                 let variants = e.variants.iter().map(|(n, types)| (n.clone(), types.iter().map(&mut go).collect())).collect();
-                Type::Enum(Arc::new(EnumType { name: e.name.clone(), args, variants }))
+                Type::Enum(Arc::new(EnumType { name: e.name.clone(), args, variants, interface: e.interface }))
             }
             other => other.clone(),
         }
@@ -408,6 +410,9 @@ impl Cx<'_> {
                 return self.reorder(e, a, b, &want);
             }
             _ => {}
+        }
+        if let Some(e) = self.as_interface(&e, &have, &want) {
+            return e;
         }
         if !self.unify(&have, &want) {
             self.mismatch(&e, &want);

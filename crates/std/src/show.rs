@@ -138,6 +138,7 @@ impl Writer {
             Value::Some(v) => return self.top(v),
             Value::Unit => self.out.push_str("()"),
             Value::None => self.out.push_str("None"),
+            Value::Enum(e) if e.of.interface => return self.top(&e.args[0]),
             Value::Enum(e) if e.args.is_empty() => self.out.push_str(&e.of.variants[e.variant as usize].0),
             Value::Range(..) | Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Open(..) | Value::Data(..) | Value::Func(_) => {
                 self.special(value)
@@ -203,6 +204,7 @@ impl Writer {
             Value::Some(v) => self.value(v, depth)?,
             Value::Ok(v) => self.tagged("Ok", v, depth)?,
             Value::Err(v) => self.tagged("Err", v, depth)?,
+            Value::Enum(e) if e.of.interface => self.value(&e.args[0], depth)?,
             Value::Enum(e) => {
                 let name = &e.of.variants[e.variant as usize].0;
                 match e.args.as_slice() {
@@ -422,6 +424,7 @@ impl Converter {
             Value::Some(v) => self.whole(v, around)?,
             Value::Ok(v) => self.tagged("Ok", v, around)?,
             Value::Err(v) => self.tagged("Err", v, around)?,
+            Value::Enum(e) if e.of.interface => self.whole(&e.args[0], around)?,
             Value::Enum(e) => {
                 let name = &e.of.variants[e.variant as usize].0;
                 match e.args.as_slice() {

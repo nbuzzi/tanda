@@ -1,6 +1,6 @@
 # 030: Generics, interfaces and classes
 
-**Status: part 1 (generics) built. Parts 2 (interfaces, methods) and 3 (classes, inheritance) proposed: the owner chooses how a class feels before they are merged.**
+**Status: parts 1 (generics) and 2 (methods, interfaces) built. Part 3 (classes, inheritance) proposed: the owner chooses how a class feels before it is merged.**
 
 **Question.** The roadmap said that generics and traits are not planned, because short programs do not need them. Tanda now also has to carry web backends: services, repositories, middlewares, pages with models. There, the same code works on many types, and one service stands for another.
 The owner asked for generics, inheritance and object-oriented programming. How do they fit into a language where values are copied, nothing is null, and everything is checked before it runs?
@@ -59,7 +59,7 @@ let all: Page<Int> = page([], 1);
 
 Not in part 1: type parameters with a value of their own (`<T = Int>`), numbers as parameters, and lambdas with type parameters.
 
-## Part 2: methods and interfaces (proposed)
+## Part 2: methods and interfaces
 
 ```rust
 interface Store {
@@ -88,6 +88,13 @@ m.add(1, "one");
    That is why the effects of a call are known too: they are those of all types that it may reach.
 5. **`impl` is accepted** as another way to write it: `impl Store for Memory { }` and `impl Memory { }`, also for an `enum`.
 6. A function without `self` belongs to the type and is called as `Memory::open("data")`.
+
+What building it has shown:
+
+- **`mut self` is a function that gives back two values,** its result and the changed `self`, and the call puts the second one where it came from. So a method that fails has changed nothing, and nothing below the checker had to learn about references.
+- **That must not copy.** The first version kept the old value while the method changed the new one, so each `m.add(k, v)` copied the whole map: 20,000 of them took 23 seconds in a debug build. Now the call moves the value out of its place (`Take` in the checked tree), and the same loop takes 0.04. A copy stays only where an error can come back to the old value: a `try` that is younger than the variable.
+- **An interface is an enum with one case for each type,** and a call on it is a function with one `match`. A step more than a direct call, and no table of addresses.
+- **A type that keeps its own interface inside** (a decorator, a tree of nodes) contains itself, which no type can yet. The way out is a type parameter, `struct Logged<S: Store>: Store { inner: S }`, which costs nothing when it runs and covers what services need. The message says so. Types that contain themselves are a piece of their own.
 
 ## Part 3: classes and inheritance (proposed)
 
@@ -138,7 +145,7 @@ cart.map(|p| p.label())                       // ["Mate: 500", "Yerba: 800"]
 
 ## The order
 
-1. Generics, alone, merged first.
-2. Enums that contain themselves, because interfaces and classes meet them at once: a `Group` of `Shape` is a `Shape`.
-3. Methods and interfaces.
-4. Classes, after the owner has chosen.
+1. Generics, alone, merged first. Built.
+2. Methods and interfaces. Built.
+3. Classes, after the owner has chosen.
+4. Types that contain themselves. Planned as the second step, and moved: a type parameter covers what a decorator needs, and services do not wait for trees.

@@ -236,8 +236,7 @@ xs[0]
 
 ## What there is not
 
-- No named arguments. Pass a record when there are many.
-- No `impl` and no traits. The dot already lets you write `shape.area()` for a function `area(s: Shape)`.
+- No classes. A struct can have [methods and interfaces](/interfaces/), and the dot also lets you write `shape.area()` for a function `area(s: Shape)`.
 - No packages and no search paths: `use` takes a file of the project, and nothing comes from the network. `use std::fs;` without quotes is accepted and does nothing.
 
 For functions that work with any type, see [Generics](/generics/). For `requires`, `ensures` and `test`, see [Contracts and tests](/contracts-and-tests/).

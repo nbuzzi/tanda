@@ -233,6 +233,7 @@ impl Cx<'_> {
     /// The end of a body: every question is answered or reported.
     pub fn close(&mut self, before: usize) {
         self.finish_jobs(before);
+        self.solve_faces();
         self.close_uses();
         self.shorten();
         for (id, ty, span) in std::mem::take(&mut self.f.leaving) {
@@ -348,6 +349,7 @@ impl Cx<'_> {
                 self.settle_pat(pat, at);
                 self.settle(value, at);
             }
+            ExprKind::Take(place) => self.settle_place(place, at),
             ExprKind::Assign { place, value, .. } => {
                 self.settle_place(place, at);
                 self.settle(value, at);

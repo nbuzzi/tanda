@@ -7,8 +7,9 @@ use crate::settle::Job;
 use crate::typing::{bad, cst, ex, is_postfix, list, option};
 use crate::wants::Want;
 use crate::{builtin, signature, Cx};
-use tanda_core::ast::{self, ExprKind as A, Name, TypeExpr};
-use tanda_core::hir::{self, Expr, ExprKind};
+use std::sync::Arc;
+use tanda_core::ast::{self, ExprKind as A, Name, Receiver, TypeExpr};
+use tanda_core::hir::{self, Expr, ExprKind, Part, Pat};
 use tanda_core::window::Word;
 use tanda_core::{builtins, closest, open, CType, Diag, Effect, Fix, Span, Type, Value};
 
@@ -16,6 +17,8 @@ use tanda_core::{builtins, closest, open, CType, Diag, Effect, Fix, Span, Type, 
 pub enum Arg<'e> {
     Ast(&'e ast::Expr),
     Done(Expr),
+    /// It was left out, and this is the value of its parameter, at a place without text.
+    Left(Value, Span),
 }
 
 /// What a method is called on. A method that changes it needs the place.
@@ -31,7 +34,7 @@ impl Recv {
             Recv::Place(spot) => &spot.ty,
         }
     }
-    fn read(self) -> Expr {
+    pub fn read(self) -> Expr {
         match self {
             Recv::Value(e) => e,
             Recv::Place(spot) => spot.read(),
@@ -142,6 +145,7 @@ impl Cx<'_> {
         match arg {
             Arg::Ast(e) => self.check(e, want),
             Arg::Done(e) => self.coerce(e, want),
+            Arg::Left(value, span) => cst(value, want.clone(), span),
         }
     }
 
@@ -149,11 +153,12 @@ impl Cx<'_> {
         match arg {
             Arg::Ast(e) => self.expr(e, None),
             Arg::Done(e) => e,
+            Arg::Left(_, span) => bad(span),
         }
     }
 
     /// Looks at the arguments of a call that is wrong, so that mistakes in them are reported too.
-    fn visit(&mut self, args: Vec<Arg>, span: Span) -> Expr {
+    pub fn visit(&mut self, args: Vec<Arg>, span: Span) -> Expr {
         args.into_iter().for_each(|a| drop(self.value(a)));
         bad(span)
     }
@@ -163,6 +168,21 @@ impl Cx<'_> {
     pub fn call(&mut self, func: &ast::Expr, types: &[TypeExpr], args: &[ast::Expr], hint: Option<&Type>, span: Span) -> Expr {
         let given: Vec<Arg> = args.iter().map(Arg::Ast).collect();
         match &func.kind {
+            // `print(a, b)` is `print(f"{a} {b}")`.
+            A::Name(name) if name == "print" && args.len() != 1 && self.peek(name).is_none() && !self.funcs.contains_key("print") => {
+                let mut parts = vec![];
+                for (i, arg) in given.into_iter().enumerate() {
+                    if i > 0 {
+                        parts.push(Part::Text(Arc::from(" ")));
+                    }
+                    let value = self.value(arg);
+                    self.want(Want::Show, &value.ty, value.span);
+                    parts.push(Part::Value(value, None));
+                }
+                let line = ex(ExprKind::Interp(parts), Type::Str, span);
+                let Some(id) = builtin("print") else { return bad(span) };
+                self.call_builtin(id, None, vec![Arg::Done(line)], vec![], hint, span)
+            }
             A::Name(name) => {
                 let local = self.peek(name).map(|l| l.ty.clone()).map(|t| self.known(&t));
                 let known = self.funcs.contains_key(name.as_str())
@@ -192,8 +212,13 @@ impl Cx<'_> {
                     let types = types.iter().map(|t| self.type_of(t, true)).collect();
                     return self.call_builtin(id, None, given, types, hint, span);
                 }
+                if let Some(of) = self.enum_of_case(name, hint) {
+                    let at = |text: &str| Name { text: text.into(), span: func.span };
+                    return self.call_path(&at(&of), &at(name), given, hint, span);
+                }
                 self.no_function(name, func.span, args, span);
-                self.visit(given, span)
+                // One mistake, one message
+                self.visit(args.iter().map(|arg| Arg::Ast(without_name(arg))).collect(), span)
             }
             A::Path(of, name) => self.call_path(of, name, given, hint, span),
             _ => self.call_value(func, given, span),
@@ -231,28 +256,118 @@ impl Cx<'_> {
         }
     }
 
-    fn call_func(&mut self, index: u32, args: Vec<Arg>, written: Vec<Type>, hint: Option<&Type>, span: Span) -> Expr {
+    /// The arguments in the order of the parameters, for a call that has names: `f(1, size: 2)`. What is left out gets its value. Also
+    /// which parameters were written, in that order.
+    fn placed<'e>(&mut self, index: u32, args: Vec<Arg<'e>>, span: Span) -> Option<(Vec<Arg<'e>>, Vec<usize>)> {
         let sig = &self.sigs[index as usize];
-        let (params, result) = (sig.params.clone(), sig.result.clone());
-        let needed = params.len() - sig.defaults.len();
-        // `f(size = 2)` would be an assignment, whose value is nothing.
-        let named = args.iter().find_map(|arg| match arg {
-            Arg::Ast(ast::Expr { kind: A::Assign { op: None, place, .. }, span }) => match &place.kind {
-                A::Name(name) if params.iter().any(|(n, _)| n == name) => Some((name.clone(), *span)),
-                _ => None,
-            },
-            _ => None,
+        let (called, names) = (sig.name.clone(), sig.params.iter().map(|(n, _)| n.clone()).collect::<Vec<String>>());
+        let own = usize::from(sig.receiver != Receiver::None);
+        let needed = names.len() - sig.defaults.len();
+        let types: Vec<Type> = sig.params.iter().map(|(_, t)| t.clone()).collect();
+        let values: Vec<Value> = sig.defaults.iter().map(|(v, _)| v.clone()).collect();
+        let mut places: Vec<Option<Arg>> = names.iter().map(|_| None).collect();
+        let (mut last, mut wrong, mut order) = (None, false, vec![]);
+        for (i, arg) in args.into_iter().enumerate() {
+            let (at, arg, place) = match arg {
+                Arg::Ast(ast::Expr { kind: A::Named(name, value), .. }) => {
+                    let Some(at) = names.iter().skip(own).position(|n| *n == name.text).map(|at| at + own) else {
+                        let others: Vec<&str> = names.iter().skip(own).map(String::as_str).collect();
+                        let hint = format!("it has {}", others.join(", "));
+                        self.unknown(
+                            "C022",
+                            &format!("{called} has no parameter \"{}\"", name.text),
+                            &name.text,
+                            name.span,
+                            &others,
+                            &hint,
+                        );
+                        self.expr(value, None);
+                        wrong = true;
+                        continue;
+                    };
+                    last = Some(name.text.clone());
+                    (at, Arg::Ast(value), name.span)
+                }
+                arg => {
+                    let at = match &arg {
+                        Arg::Ast(e) => e.span,
+                        Arg::Done(e) => e.span,
+                        Arg::Left(_, span) => *span,
+                    };
+                    if let Some(name) = &last {
+                        self.error("C022", at, format!("the arguments after {name}: need names too"));
+                        self.value(arg);
+                        wrong = true;
+                        continue;
+                    }
+                    (i, arg, at)
+                }
+            };
+            match places.get_mut(at) {
+                Some(free @ None) => {
+                    *free = Some(arg);
+                    order.push(at);
+                }
+                Some(_) => {
+                    self.error("C022", place, format!("{called} gets {} twice", names[at]));
+                    wrong = true;
+                }
+                None => {
+                    self.error("C022", place, format!("{called} takes {}", count(names.len() - own, "argument")));
+                    wrong = true;
+                }
+            }
+        }
+        let missing: Vec<String> = (own..needed).filter(|i| places[*i].is_none()).map(|i| format!("{}: {}", names[i], types[i])).collect();
+        if !missing.is_empty() && !wrong {
+            self.error("C022", span, format!("{called} needs {}", missing.join(", ")));
+            wrong = true;
+        }
+        if wrong {
+            places.into_iter().flatten().for_each(|arg| drop(self.value(arg)));
+            return None;
+        }
+        let nowhere = Span { start: span.end, end: span.end };
+        let whole = places.into_iter().enumerate().map(|(i, arg)| match arg {
+            Some(arg) => arg,
+            None => Arg::Left(values[i - needed].clone(), nowhere),
         });
-        if let Some((name, at)) = named {
-            self.error("C022", at, format!("arguments have no names: leave out {name} = and write them in the order of the parameters"));
-            return bad(span);
+        Some((whole.collect(), order))
+    }
+
+    pub fn call_func(&mut self, index: u32, args: Vec<Arg>, written: Vec<Type>, hint: Option<&Type>, span: Span) -> Expr {
+        let sig = &self.sigs[index as usize];
+        let (params, result) = (sig.params.clone(), sig.gives());
+        let needed = params.len() - sig.defaults.len();
+        if args.iter().any(|arg| matches!(arg, Arg::Ast(ast::Expr { kind: A::Named(..), .. }))) {
+            let Some((args, order)) = self.placed(index, args, span) else { return bad(span) };
+            let mut call = self.call_func(index, args, written, hint, span);
+            // They run as they were written, whatever their order is in the function.
+            let changes = self.sigs[index as usize].receiver == Receiver::Change;
+            if let (ExprKind::Call(_, args), false) = (&mut call.kind, order.is_sorted()) {
+                let mut items = vec![];
+                // Who changes its variable takes the value itself, last of all.
+                for at in order.into_iter().filter(|at| !changes || *at > 0) {
+                    let arg = &mut args[at];
+                    let slot = self.slot();
+                    let value = Box::new(std::mem::replace(arg, ex(ExprKind::Local(slot), arg.ty.clone(), arg.span)));
+                    items.push(ex(ExprKind::Let { pat: Pat::Bind(slot), value }, Type::Unit, span));
+                }
+                let ty = call.ty.clone();
+                items.push(call);
+                return ex(ExprKind::Block { items, value: true }, ty, span);
+            }
+            return call;
         }
         if args.len() < needed || args.len() > params.len() {
             let value = |i: usize| i.checked_sub(needed).map_or(String::new(), |i| format!(" = {}", sig.defaults[i].1));
-            let list: Vec<String> = params.iter().enumerate().map(|(i, (n, t))| format!("{n}: {t}{}", value(i))).collect();
-            let takes = if needed < params.len() { format!("{needed} to ") } else { String::new() };
-            let takes = takes + &count(params.len(), "argument");
-            let msg = format!("{} takes {takes} ({}), found {}", sig.name, list.join(", "), args.len());
+            // `self` stands before the dot.
+            let own = usize::from(sig.receiver != Receiver::None);
+            let list: Vec<String> = params.iter().enumerate().skip(own).map(|(i, (n, t))| format!("{n}: {t}{}", value(i))).collect();
+            let takes = if needed < params.len() { format!("{} to ", needed - own) } else { String::new() };
+            let takes = takes + &count(params.len() - own, "argument");
+            let list = if list.is_empty() { String::new() } else { format!(" ({})", list.join(", ")) };
+            let msg = format!("{} takes {takes}{list}, found {}", sig.name, args.len().saturating_sub(own));
             self.error("C022", span, msg);
             return self.visit(args, span);
         }
@@ -264,7 +379,10 @@ impl Cx<'_> {
             params.iter_mut().zip(types).for_each(|(p, t)| p.1 = t);
             // What the place expects helps, but not Json, which holds any value.
             if let Some(hint) = hint.filter(|t| **t != Type::Json) {
-                self.suggest(&result, hint);
+                match &result {
+                    Type::Tuple(both) if self.sigs[index as usize].receiver == Receiver::Change => self.suggest(&both[0].clone(), hint),
+                    _ => self.suggest(&result, hint),
+                }
             }
             self.f.retype |= args.len() < params.len();
         }
@@ -282,8 +400,12 @@ impl Cx<'_> {
         let mut done: Vec<Option<Expr>> = args.iter().map(|_| None).collect();
         let (values, functions): (Vec<_>, Vec<_>) = args.into_iter().enumerate().partition(|(i, _)| !matches!(params[*i].1, Type::Fn(..)));
         for (i, arg) in values.into_iter().chain(functions) {
+            if matches!(params[i].1, Type::Fn(..)) {
+                self.solve_faces();
+            }
             done[i] = Some(self.arg(arg, &params[i].1));
         }
+        self.solve_faces();
         let args = done.into_iter().flatten().chain(left).collect();
         ex(ExprKind::Call(number, args), result, span)
     }
@@ -349,9 +471,13 @@ impl Cx<'_> {
 
     /// How many arguments `Shape::Circle` or `Str::trim` takes, when it is there.
     pub fn path_arity(&mut self, of: &Name, name: &Name) -> Option<usize> {
+        let of = &self.meant(of);
         match (of.text.as_str(), name.text.as_str()) {
             ("Option", "Some") | ("Result", "Ok" | "Err") => return Some(1),
             _ => {}
+        }
+        if let Some(index) = self.table.methods.get(&(of.text.clone(), name.text.clone())) {
+            return Some(self.sigs[*index as usize].params.len());
         }
         if let Some(Type::Enum(e)) = self.named(&of.text, of.span) {
             return e.variants.iter().find(|(n, _)| **n == *name.text).map(|(_, args)| args.len());
@@ -364,12 +490,35 @@ impl Cx<'_> {
         Some(signature(id).params.len())
     }
 
+    /// The struct or enum behind another name: `Point` after `type P = Point;`
+    fn meant(&mut self, of: &Name) -> Name {
+        let real = match self.types.get(of.text.as_str()) {
+            Some(crate::Named::Alias(_) | crate::Named::Done(_)) => match self.named(&of.text, of.span) {
+                Some(Type::Record(shape)) => shape.name.as_ref().map(|n| n.to_string()),
+                Some(Type::Enum(e)) => Some(e.name.to_string()),
+                _ => None,
+            },
+            _ => None,
+        };
+        Name { text: real.unwrap_or_else(|| of.text.clone()), span: of.span }
+    }
+
     /// `Shape::Circle(1.0)`, and `Str::trim(s)` as `s.trim()`
     pub fn call_path(&mut self, of: &Name, name: &Name, args: Vec<Arg>, hint: Option<&Type>, span: Span) -> Expr {
+        let of = &self.meant(of);
         match (of.text.as_str(), name.text.as_str()) {
             ("Option", "None") if args.is_empty() => return ex(ExprKind::Variant(0, vec![]), option(self.fresh()), span),
             ("Option", "Some") | ("Result", "Ok" | "Err") => return self.wrap(&name.text, args, hint, span),
             _ => {}
+        }
+        if let Some(&index) = self.table.methods.get(&(of.text.clone(), name.text.clone())) {
+            let sig = &self.sigs[index as usize];
+            if sig.receiver == Receiver::Change {
+                let msg = format!("{} changes its variable: call it as x.{}(...)", sig.name, name.text);
+                self.error("C030", span, msg);
+                return self.visit(args, span);
+            }
+            return self.call_func(index, args, vec![], hint, span);
         }
         let ty = self.opened_named(&of.text, of.span);
         if let Some(Type::Enum(e)) = &ty {
@@ -429,8 +578,8 @@ impl Cx<'_> {
             b.name.split_once('.').is_some_and(|(_, n)| n == name || builtins::SAME.iter().any(|(o, same)| *o == name && *same == n))
         });
         if let (true, Some(first)) = (is_method, args.first()) {
-            let recv = self.as_receiver(first.span);
-            let rest: Vec<&str> = args[1..].iter().map(|a| self.text(a.span)).collect();
+            let recv = self.as_receiver(without_name(first).span);
+            let rest: Vec<&str> = args[1..].iter().map(|a| self.text(without_name(a).span)).collect();
             let text = format!("{recv}.{name}({})", rest.join(", "));
             self.errors.push(Diag::new("C010", at, format!("{name} is a method: write {text}")).fix(span, text));
             return;
@@ -493,6 +642,10 @@ impl Cx<'_> {
         hint: Option<&Type>,
         span: Span,
     ) -> Expr {
+        // `Memory.open()`, as in C# and TypeScript
+        if let Some(of) = self.type_before(recv) {
+            return self.call_path(&of, name, args.iter().map(Arg::Ast).collect(), hint, span);
+        }
         let root = |mut e: &ast::Expr| loop {
             match &e.kind {
                 A::Field(inner, _) | A::TupleField(inner, _) | A::Index(inner, _) => e = inner,
@@ -513,7 +666,8 @@ impl Cx<'_> {
                 return bad(span);
             }
         }
-        let place = is_changing(&name.text) && is_place(recv) && self.peek(&root(recv)).is_some();
+        let changes = is_changing(&name.text) || self.table.changing.contains(&name.text);
+        let place = changes && is_place(recv) && self.peek(&root(recv)).is_some();
         let spot = if place { self.spot(recv) } else { None };
         let recv = match spot {
             Some(spot) => Recv::Place(spot),
@@ -542,11 +696,14 @@ impl Cx<'_> {
                 || builtins::SAME.iter().any(|(o, _)| *o == word)
                 || matches!(word, "unwrap" | "expect")
                 || builtins::NOTHING.contains(&word);
-            if known || own.is_none() && builtin(word).is_none() {
+            if known || self.table.words.contains(word) || own.is_none() && builtin(word).is_none() {
                 let args = args.into_iter().map(|a| self.value(a)).collect();
                 let ty = self.fresh();
                 return self.later(Job::Method { recv, name: name.clone(), types, args }, ty, span);
             }
+        }
+        if let Some(method) = self.method_of(&ty, word) {
+            return self.call_method(method, recv, args, types, hint, span);
         }
         if let Some(id) = method_of(prefix(&ty), word, args.len()) {
             let mut args = args;
@@ -563,6 +720,12 @@ impl Cx<'_> {
             ("unwrap", 0) | ("expect", 1) if own.is_none() => {
                 self.visit(args, span);
                 return self.propagate(recv.read(), false, span);
+            }
+            // The parser leaves these to the checker when some type of the program has a method with that name.
+            ("into", 0) if own.is_none() => return recv.read(),
+            ("to_string", 0) if own.is_none() => {
+                self.want(Want::Show, &ty, span);
+                return ex(ExprKind::Interp(vec![Part::Value(recv.read(), None)]), Type::Str, span);
             }
             _ => {}
         }
@@ -750,6 +913,8 @@ impl Cx<'_> {
             let bits = word == "bit_count" || word.starts_with("wrapping_");
             let known = matches!(ty, Type::Int | Type::Float) && (bits || is_mathematics(word));
             let mut names: Vec<&str> = own.filter(|_| !known).collect();
+            let methods = self.method_names(ty);
+            names.extend(methods.iter().map(String::as_str));
             names.extend(
                 self.funcs
                     .iter()
@@ -1085,4 +1250,13 @@ fn result_letters(ty: &Type) -> Vec<char> {
     let mut out = vec![];
     walk(ty, &mut out);
     out
+}
+
+/// `2` of the argument `size: 2`
+fn without_name(arg: &ast::Expr) -> &ast::Expr {
+    if let A::Named(_, value) = &arg.kind {
+        value
+    } else {
+        arg
+    }
 }

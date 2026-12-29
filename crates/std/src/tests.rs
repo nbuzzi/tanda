@@ -63,7 +63,7 @@ fn read(format: &str, text: &str, ty: &Type) -> Res {
 
 fn shape(name: Option<&str>, fields: &[(&str, Type)]) -> Type {
     let fields = fields.iter().map(|(n, t)| (Arc::from(*n), t.clone())).collect();
-    Type::Record(Arc::new(Shape { name: name.map(Arc::from), args: vec![], fields }))
+    Type::Record(Arc::new(Shape { name: name.map(Arc::from), args: vec![], fields, defaults: Default::default() }))
 }
 fn row() -> Type {
     shape(Some("Row"), &[("name", Type::Str), ("size", Type::Int), ("note", ty("Option<Str>"))])
@@ -76,7 +76,7 @@ fn record(of: &Type, fields: Vec<Value>) -> Value {
 fn figure() -> Arc<EnumType> {
     let variants =
         vec![(Arc::from("Point"), vec![]), (Arc::from("Circle"), vec![Type::Float]), (Arc::from("Rect"), vec![Type::Int, Type::Str])];
-    Arc::new(EnumType { name: Arc::from("Shape"), args: vec![], variants })
+    Arc::new(EnumType { name: Arc::from("Shape"), args: vec![], interface: false, variants })
 }
 fn variant(of: &Arc<EnumType>, variant: u32, args: Vec<Value>) -> Value {
     Value::Enum(Arc::new(EnumValue { of: of.clone(), variant, args }))
@@ -1083,6 +1083,7 @@ fn csv_into_types() {
     let shapes = Arc::new(EnumType {
         name: Arc::from("Color"),
         args: vec![],
+        interface: false,
         variants: vec![(Arc::from("Red"), vec![]), (Arc::from("Blue"), vec![])],
     });
     let ty = shape(
@@ -1369,7 +1370,7 @@ impl Random {
             _ => {
                 let variants =
                     ["One", "Two", "Six"].iter().map(|n| (Arc::from(*n), (0..self.next(3)).map(|_| self.ty(depth - 1)).collect()));
-                Type::Enum(Arc::new(EnumType { name: Arc::from("En"), args: vec![], variants: variants.collect() }))
+                Type::Enum(Arc::new(EnumType { name: Arc::from("En"), args: vec![], interface: false, variants: variants.collect() }))
             }
         }
     }

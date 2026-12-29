@@ -1,7 +1,7 @@
 //! `use "lib/vec.tanda";`: finds the files of a program, each of them once, and makes one tree of all.
 use crate::html::{self, Signatures};
 use crate::lexer::{lex, Lexed, Maybe, Tok, Token};
-use crate::parser::{declared, Parser};
+use crate::parser::{aliases, declared, Parser, ALIAS};
 use crate::{line_start, sorted};
 use std::collections::{HashMap, HashSet};
 use tanda_core::ast::{ExprKind, Program, Stmt};
@@ -17,7 +17,7 @@ pub fn load(sources: &mut Sources, files: &mut dyn Files) -> Result<Program, Vec
     if uses.is_empty() {
         return parse(sources.text(), 0, first, &HashSet::new());
     }
-    let names = declared(&first.tokens).map(String::from).collect();
+    let names = names(&first.tokens).collect();
     let mut funcs = Signatures::new();
     html::signatures(&first, &mut funcs);
     drop(first);
@@ -43,12 +43,16 @@ pub fn load(sources: &mut Sources, files: &mut dyn Files) -> Result<Program, Vec
             Ok(program) => {
                 errors.extend(statement(&program));
                 // Every part by its name, so that a new kind of declaration cannot be forgotten here.
-                let Program { needs, imports, consts, structs, enums, funcs, externs, tests: _, main: _ } = program;
+                let Program { needs, imports, consts, aliases, structs, enums, interfaces, impls, funcs, externs, tests: _, main: _ } =
+                    program;
                 whole.needs.extend(needs);
                 whole.imports.extend(imports);
                 whole.consts.extend(consts);
+                whole.aliases.extend(aliases);
                 whole.structs.extend(structs);
                 whole.enums.extend(enums);
+                whole.interfaces.extend(interfaces);
+                whole.impls.extend(impls);
                 whole.funcs.extend(funcs);
                 whole.externs.extend(externs);
             }
@@ -260,9 +264,14 @@ impl Loader<'_, '_, '_> {
         }
         let lexed = lex(self.sources.text(), self.sources.range(file).start);
         html::signatures(&lexed, &mut self.funcs);
-        self.names.extend(declared(&lexed.tokens).map(String::from));
+        self.names.extend(names(&lexed.tokens));
         Some((file, Some(uses(&lexed))))
     }
+}
+
+/// What a file declares that others have to know to read their own text
+fn names<'t>(tokens: &'t [Token]) -> impl Iterator<Item = String> + 't {
+    declared(tokens).map(String::from).chain(aliases(tokens).map(|name| format!("{ALIAS}{name}")))
 }
 
 fn folder(name: &str) -> &str {

@@ -6,6 +6,7 @@
     "description": "A function that says what it needs and what it gives"
   },
   "Record": { "prefix": "struct", "body": "struct ${1:Name} { ${2:field: Str} }$0", "description": "A type with fields" },
+  "Interface": { "prefix": "interface", "body": "interface ${1:Name} {\n  fn ${2:find}(self, ${3:id: Int}) -> ${4:Str};\n}$0", "description": "The methods that a type has to have" },
   "Choice": { "prefix": "enum", "body": "enum ${1:Name} { ${2:One, Two} }$0", "description": "A type with cases" },
   "Match on an Option": {
     "prefix": "match",

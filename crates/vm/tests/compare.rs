@@ -148,6 +148,10 @@ impl Simple<'_> {
                 assert!(fits(pat, &value, env));
                 Value::Unit
             }
+            ExprKind::Take(place) => {
+                let steps = self.steps(place, env)?;
+                find(&mut env[place.slot as usize].clone(), &steps).map_err(|code| stop(code, place.span))?.clone()
+            }
             ExprKind::Assign { place, op, value } => {
                 let steps = self.steps(place, env)?;
                 let value = if *op == Some(BinOp::Add) && joins(&value.ty) {
@@ -705,7 +709,12 @@ fn points() -> Type {
 
 /// A record with a field that owns memory
 fn row_() -> Type {
-    Type::Record(Arc::new(tanda_core::types::Shape { name: None, args: vec![], fields: vec![("n".into(), Int), ("xs".into(), ints_())] }))
+    Type::Record(Arc::new(tanda_core::types::Shape {
+        name: None,
+        args: vec![],
+        fields: vec![("n".into(), Int), ("xs".into(), ints_())],
+        defaults: Default::default(),
+    }))
 }
 fn rows_() -> Type {
     list_of(row_())
@@ -1467,6 +1476,7 @@ fn src(e: &Expr) -> String {
             format!("{{ {}{} }}", items.iter().map(src).collect::<Vec<_>>().join("; "), if *value { "" } else { ";" })
         }
         ExprKind::Let { pat, value } => format!("let {pat:?} = {}", src(value)),
+        ExprKind::Take(p) => format!("take {}", place(p)),
         ExprKind::Assign { place: p, op, value } => format!("{} {op:?}= {}", place(p), src(value)),
         ExprKind::Unary(op, a) => format!("{op:?}({})", src(a)),
         ExprKind::Binary(op, a, b) => format!("({} {op:?} {})", src(a), src(b)),

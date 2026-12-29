@@ -5,6 +5,9 @@ use common::{holds, run, sound};
 use std::panic::catch_unwind;
 
 const PARTS: &[&str] = &[
+    "struct A { n: Int fn up(mut self, by: Int) -> Int { if by == 0 { return 0; } self.n += by; self.n } fn get(self) -> Int { self.n } }\nlet mut a = A { n: 1 }; a.up(2) + a.get()",
+    "interface S { fn put(mut self, x: Str) -> Int; fn name(self) -> Str { \"s\" } }\nstruct A: S { xs: [Str] fn put(mut self, x: Str) -> Int { self.xs.push(x); self.xs.len() } }\nstruct B: S { t: Str fn put(mut self, x: Str) -> Int { self.t += x; 0 } fn name(self) -> Str { self.t } }\nfn f<T: S>(s: T) -> Str { s.name() }\nlet mut ss: [S] = [A { xs: [] }, B { t: \"q\" }]; ss[1].put(\"z\"); ss.map(|s| f(s))",
+    "interface R<T> { fn all(self) -> [T]; fn first(self) -> Option<T> { self.all().get(0) } }\nstruct L<T>: R<T> { xs: [T] fn all(self) -> [T] { self.xs } }\nlet r: R<Int> = L { xs: [1, 2] }; (r.first(), L { xs: [\"a\"] }.first())",
     "struct Page<T> { items: [T], total: Int }\nfn page<T>(items: [T], n: Int = 2) -> Page<T> { Page { items: items.take(n), total: items.len() } }\nlet p = page([1, 2, 3]); page([\"a\"]).items.len() + p.total",
     "fn top<T: Ordered>(xs: [T]) -> Option<T> { let mut b = None; for x in xs { b = match b { Some(y) if y > x => Some(y), _ => Some(x) }; } b }\ntop([3, 1, 2])",
     "enum Found<T> { One(T), Many([T]), Nothing }\nfn look<T>(xs: [T], f: fn(T) -> Bool) -> Found<T> { let hits = xs.filter(f); if hits.is_empty() { Found::Nothing } else { Found::Many(hits) } }\nmatch look([1, 2], |n| n > 1) { Found::One(n) => n, Found::Many(ns) => ns.len(), Found::Nothing => 0 }",

@@ -117,6 +117,15 @@ fn web() {
 fn generics() {
     run("generics.txt");
 }
+#[test]
+fn methods() {
+    run("methods.txt");
+}
+
+#[test]
+fn shorter() {
+    run("shorter.txt");
+}
 
 #[test]
 fn databases() {
@@ -173,8 +182,17 @@ mod native {
         compare("generics.txt", true);
     }
     #[test]
+    fn methods() {
+        compare("methods.txt", true);
+    }
+    #[test]
     fn databases() {
         compare("databases.txt", true);
+    }
+
+    #[test]
+    fn shorter() {
+        compare("shorter.txt", true);
     }
 }
 

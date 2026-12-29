@@ -42,7 +42,7 @@ impl<'a> Reader<'a> {
 
     /// The next row as the record that it is, when nothing about it is unusual: no field in quotes, as many fields as the header has,
     /// and every value of the kind that its field wants. Any other row is left where it is, for `row` and what comes after it to read
-    /// or to refuse. A field that has no column is an Option, which was looked at with the header, and stays None.
+    /// or to refuse. A field that has no column was looked at with the header, and has its default value or None.
     fn record(&mut self, fields: &Fields, places: &[Option<usize>], columns: &mut [Column]) -> Option<Value> {
         let (text, bytes) = (self.text, self.text.as_bytes());
         while let Some(b'\n' | b'\r') = bytes.get(self.pos) {
@@ -51,7 +51,7 @@ impl<'a> Reader<'a> {
         if self.pos == bytes.len() {
             return None;
         }
-        let mut values = vec![Value::None; fields.plans.len()];
+        let mut values = fields.start();
         let mut start = self.pos;
         for (n, (place, column)) in places.iter().zip(columns).enumerate() {
             if bytes.get(start) == Some(&b'"') {
@@ -188,7 +188,10 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
     let text_plan = Plan { ty: &Type::Str, kind: Kind::Str };
     let kind = match &plan.kind {
         Kind::Record(fields) => {
-            for (name, plan) in fields.names.iter().zip(&fields.plans) {
+            for (i, (name, plan)) in fields.names.iter().zip(&fields.plans).enumerate() {
+                if fields.defaults.of(i).is_some() && !seen.contains(&**name) {
+                    continue;
+                }
                 simple(plan).at(|| Step::Name(name.to_string())).map_err(|e| e.error())?;
                 if !matches!(plan.kind, Kind::Option(_)) && !seen.contains(&**name) {
                     let there = read::names(header.iter().map(|n| n.to_string()));
@@ -248,7 +251,7 @@ pub enum Cell<'a> {
 
 /// Who takes records out of CSV without making values of them
 pub trait Records {
-    /// One more record. Fields for which there is no column are None.
+    /// One more record. Fields for which there is no column and no default value are None.
     fn begin(&mut self) -> Result<(), Error>;
     /// The field at this position of the type. Each one comes at most once.
     fn put(&mut self, field: usize, cell: Cell) -> Result<(), Error>;
@@ -263,6 +266,11 @@ pub fn read_records(text: &str, ty: &Type, to: &mut impl Records) -> Result<(), 
         }
         let Row::Record(fields, places) = kind else { return Err(bad(format!("{ty} is no record"))) };
         to.begin()?;
+        for (i, value) in fields.defaults.0.iter().enumerate() {
+            if let (Some(value), false) = (value, places.contains(&Some(i))) {
+                to.put(i, Cell::Other(value.clone()))?;
+            }
+        }
         for (col_idx, ((column, text), name)) in places.iter().zip(row).zip(header).enumerate() {
             if let Some(i) = column {
                 let cell = cell_of(text, &fields.plans[*i], &mut columns[col_idx]).at(|| Step::Name(name.to_string()));
@@ -318,7 +326,10 @@ fn each_row(text: &str, ty: &Type, mut run: impl FnMut(&[Arc<str>], &[Cow<str>],
     let text_plan = Plan { ty: &Type::Str, kind: Kind::Str };
     let kind = match &plan.kind {
         Kind::Record(fields) => {
-            for (name, plan) in fields.names.iter().zip(&fields.plans) {
+            for (i, (name, plan)) in fields.names.iter().zip(&fields.plans).enumerate() {
+                if fields.defaults.of(i).is_some() && !seen.contains(&**name) {
+                    continue;
+                }
                 simple(plan).at(|| Step::Name(name.to_string())).map_err(|e| e.error())?;
                 if !matches!(plan.kind, Kind::Option(_)) && !seen.contains(&**name) {
                     let there = read::names(header.iter().map(|n| n.to_string()));

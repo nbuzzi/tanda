@@ -31,9 +31,10 @@ b.log	250
 |---|---|
 | Lo que toca el programa | `needs write("out"), exec("git")` ([Efectos](/es/effects/)) |
 | Constante | `const NAME = value;` o `const NAME: Type = value;` |
-| Registro con nombre | `struct Name { field: Type, other: Type }` |
+| Registro con nombre | `struct Name { field: Type, other: Type = value }` |
 | Elección entre casos | `enum Name { Case, Other(Type, Type) }` |
-| Función | `fn name(a: Type) -> Type { body }` |
+| Función | `fn name(a: Type) -> Type { body }` o `fn name(a: Type) -> Type => value;` |
+| Otro nombre para un tipo | `type Name = Type;` ([Escribir más corto](/es/shorter/#otro-nombre-para-un-tipo)) |
 | Test | `test "name" { body }` |
 | Declaraciones de otro archivo | `use "lib/sizes.tanda";` ([Funciones](/es/functions/#funciones-de-otro-archivo)) |
 | Funciones de una biblioteca | `extern "user32" { fn Name(a: i32) -> i32; }` ([Bibliotecas](/es/programs-and-network/#bibliotecas-del-sistema)) |
@@ -85,14 +86,14 @@ total
 | Float | `1.5` `1e9` `2.5e-3` | necesita dígitos a los dos lados del punto |
 | Bool | `true` `false` | |
 | Str | `"text"` `'text'` | ver [Texto](#texto) |
-| Lista | `[1, 2, 3]` `[]` `[0; 3]` | la última son tres ceros |
+| Lista | `[1, 2, 3]` `[]` `[0; 3]` | la última son tres ceros; `[..xs, 1]` tiene primero los elementos de `xs` |
 | Mapa | `{"a": 1, "b": 2}` `{1: "x"}` `{(key): 1}` `{:}` | `{:}` es el mapa vacío; un nombre como clave va entre paréntesis |
 | Registro | `{name: "a", size: 1}` `{name, size}` | el segundo toma los valores de variables |
 | Registro con un tipo | `Item { name: "a", size: 1 }` | |
 | Registro a partir de otro | `{size: 2, ..item}` | `size` es nuevo, los demás campos salen de `item` |
 | Tupla | `(1, "a")` `(1,)` | |
 | Unidad | `()` | el valor de lo que no tiene valor |
-| Caso de un enum | `Shape::Dot` `Shape::Circle(1.5)` | |
+| Caso de un enum | `Shape::Dot` `Shape::Circle(1.5)` `Dot` | sin `Shape::` donde solo puede ser un enum |
 | Option y Result | `Some(1)` `None` `Ok(1)` `Err("why")` | |
 
 Donde va una expresión, `{` empieza un mapa si siguen un literal o un `(` y después `:`, un registro si siguen un nombre y después `:` o `,`, y un bloque en todos los demás casos. Por eso `{x}` es un bloque y `{x, y}` es un registro.
@@ -191,6 +192,7 @@ Del que une más fuerte al más débil:
 | `==` `!=` `<` `<=` `>` `>=` | no se encadenan: escribí `a < b && b < c` |
 | `&&` | el lado derecho se ejecuta solo si el izquierdo es true |
 | `\|\|` | el lado derecho se ejecuta solo si el izquierdo es false |
+| `a ?? b` | el valor de un Option o Result, o `b`, que se calcula solo cuando hace falta |
 | `a..b` `a..=b` | rango, sin su final y con él |
 | `=` `+=` `-=` `*=` `/=` `%=` | asignación, que es una sentencia y no un valor |
 
@@ -288,7 +290,7 @@ large and odd
 
 - La condición es un Bool. No hay otros valores que cuenten como verdaderos.
 - Un `if` sin `else` no tiene valor.
-- `if let Some(x) = e { ... } else { ... }` ejecuta el primer bloque si el patrón coincide.
+- `if let Some(x) = e { ... } else { ... }` ejecuta el primer bloque si el patrón coincide. Pueden seguir más condiciones con `&&`: `if let Some(x) = e && x > 1 { ... }`.
 - En la cabeza de `if`, `while`, `for` y `match`, un nombre delante de `{` termina la cabeza. Ahí un registro va entre paréntesis: `if p == (Point { x: 1 }) { ... }`.
 
 ### match
@@ -434,7 +436,8 @@ clamp(12, 0, 10)
 
 - `x.f(y)` es `f(x, y)` si ningún método se llama `f`. Por eso acá también funciona `12.clamp(0, 10)`.
 - Los últimos parámetros pueden tener un valor, para las llamadas que los omiten: `fn hi(name: Str, times: Int = 2)`. Es un literal, o se arma con literales y constantes, como en `const`.
-- No hay argumentos con nombre, ni funciones con el mismo nombre y otros parámetros.
+- Un argumento puede llevar el nombre de su parámetro: `hi("a", times: 3)`. [Escribir más corto](/es/shorter/) tiene las reglas.
+- No hay funciones con el mismo nombre y otros parámetros.
 - Los parámetros no cambian. Escribí primero `let mut n = n;`.
 - Las funciones se pueden llamar a sí mismas y entre ellas.
 
@@ -530,7 +533,9 @@ Algunas formas que las personas y los agentes escriben por costumbre solo pueden
 | Escrito | Se lee como |
 |---|---|
 | `i64` `usize` `f64` `String` `&str` `Vec<T>` `HashMap<K, V>` | `Int` `Int` `Float` `Str` `Str` `[T]` `{K: V}` |
+| `trait` `impl Store for Memory { }` `&self` `&mut self` `Box::new(x)` | `interface`, [métodos](/es/interfaces/) del tipo, `self`, `mut self`, `x` |
 | `pub` `use std::fs;` `move` `ref` `#[derive(...)]` `&x` `&mut x` `*x` | nada, o el valor |
+| `x => x + 1` `f(size = 2)` `[...xs]` `Shape.Dot` `Row.new()` | `\|x\| x + 1` `f(size: 2)` `[..xs]` `Shape::Dot` `Row::new()` |
 | `.iter()` `.into_iter()` `.collect()` `.clone()` `.cloned()` `.to_vec()` `.to_owned()` `.as_str()` | el valor mismo |
 | `.unwrap()` `.to_string()` `String::from(x)` | el valor, o una detención si está vacío; el valor como texto |
 | `println!` `format!` `vec!` `assert!` `assert_eq!` `panic!` `matches!` | `print`, `f"..."`, una lista, `assert`, `assert a == b`, `fail`, un `match` |

@@ -34,14 +34,14 @@ impl Dice {
             8 | 9 => {
                 let n = self.roll(4);
                 let fields = some(self, n).into_iter().enumerate().map(|(i, ty)| (Arc::from(format!("f{i}")), ty)).collect();
-                Type::Record(Arc::new(Shape { name: (n == 2).then(|| "Row".into()), args: vec![], fields }))
+                Type::Record(Arc::new(Shape { name: (n == 2).then(|| "Row".into()), args: vec![], fields, defaults: Default::default() }))
             }
             _ => {
                 let variants = (0..1 + self.roll(4)).map(|i| {
                     let n = self.roll(3);
                     (Arc::from(format!("V{i}")), some(self, n))
                 });
-                Type::Enum(Arc::new(EnumType { name: "E".into(), args: vec![], variants: variants.collect() }))
+                Type::Enum(Arc::new(EnumType { name: "E".into(), args: vec![], interface: false, variants: variants.collect() }))
             }
         }
     }

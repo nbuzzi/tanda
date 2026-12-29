@@ -140,7 +140,8 @@ fn texts_and_comments_that_do_not_end() {
 
 #[test]
 fn explains_what_does_not_exist_here() {
-    one("while let Some(x) = a && b { }", "P007 1:21 `while let` takes one value, put the other condition in an `if` inside of it");
+    one("while let Some(x) = a || b { }", "P007 1:23 `while let` goes on with `&&` only");
+    one("if a && let Some(x) = b || c { }", "P007 1:25 `if let` goes on with `&&` only");
     one("while let Some(x) { }", "P001 1:19 expected `=` and a value, found `{`");
     one("while let = f() { }", "P001 1:11 expected a pattern, found `=`");
     one("while let Some(x) == f() { }", "P001 1:19 expected `=` and a value, found `==`");
@@ -151,7 +152,6 @@ fn explains_what_does_not_exist_here() {
     one("let x = c ? a : b;", "P007 1:13 there is no `c ? a : b`");
     one("let x = a if c else b;", "P007 1:11 there is no `a if c else b`");
     one("let x = [f(x) for x in xs];", "P007 1:15 there is no `[f(x) for x in xs]`");
-    one("xs.map(x => x + 1);", "P007 1:10 a function without name is written");
     one("xs.map(lambda x: x + 1);", "P007 1:15 a function without name is written");
     one("let f = fn(x: Int) -> Int { x };", "P007 1:9 a function without name is written");
     one("if x in xs { }", "P007 1:6 there is no operator `in`");
@@ -166,7 +166,15 @@ fn explains_what_does_not_exist_here() {
     one("a & b", "P007 1:3 there is no `&`: conditions are joined with `&&`, and bits with `x.bit_and(y)`");
     one("a | b", "P007 1:3 there is no `|`: conditions are joined with `||`, and bits with `x.bit_or(y)`");
     one("def f(x): x", "P007 1:1 a function begins with `fn`");
-    one("impl Row { fn f(self) { } }", "P007 1:1 there is no such thing here");
+    one("class Row { x: Int }", "P007 1:1 there are no classes yet: write a `struct`");
+    one("mod shapes { }", "P007 1:1 the files of a program share their names");
+    one("fn f(self) { }", "P007 1:6 `self` is for functions that stand inside of a type");
+    one("struct A { x: Int fn f(n: Int, self) { } }", "P001 1:32 `self` is the first parameter");
+    one("struct A { x: Int fn f(self) { } y: Int }", "P009 1:34 the fields of a struct stand before its functions");
+    one("struct A { @get(\"/\") fn f(self) { } }", "P009 1:12 annotations go before functions that stand outside of a type");
+    one("interface A { x: Int }", "P009 1:15 an `interface` has functions only");
+    one("interface A { fn f(self) let x = 1 }", "P001 1:26 expected `;`, or `{`");
+    one("impl [Int] { fn f(self) { } }", "P007 1:6 methods belong to a struct or an enum of the program");
     one("dbg!(x)", "P007 1:1 there are no macros and no `dbg!`");
     one("println!(\"{}\")", "P001 1:11 there is no value for this hole");
     one("println!(\"a\", b)", "P001 1:15 the text has no `{}` for this value");
@@ -179,7 +187,6 @@ fn explains_what_does_not_exist_here() {
     one("fn f<T>(x: T) where U: Data { }", "P001 1:21 `U` is not one of the type parameters");
     one("f() = 1", "P008 1:1 this cannot be assigned");
     one("(a, 1) = b", "P008 1:5 this cannot be assigned");
-    one("if let Some(x) = a && b { }", "P007 1:18 `if let` takes one value");
     one("'a: { }\nf();", "P007 1:1 only `for`, `while` and `loop` have a label");
     one("'names: 1\nf();", "P003 1:1 this text is not closed, expected `'`");
     one("loop { continue 'a 5 }", "P001 1:20 expected `;`, found `5` fix: ;");

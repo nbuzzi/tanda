@@ -31,9 +31,10 @@ b.log	250
 |---|---|
 | What the program touches | `needs write("out"), exec("git")` ([Effects](/effects/)) |
 | Constant | `const NAME = value;` or `const NAME: Type = value;` |
-| Record with a name | `struct Name { field: Type, other: Type }` |
+| Record with a name | `struct Name { field: Type, other: Type = value }` |
 | Choice between cases | `enum Name { Case, Other(Type, Type) }` |
-| Function | `fn name(a: Type) -> Type { body }` |
+| Function | `fn name(a: Type) -> Type { body }` or `fn name(a: Type) -> Type => value;` |
+| Another name for a type | `type Name = Type;` ([Shorter ways](/shorter/#another-name-for-a-type)) |
 | Test | `test "name" { body }` |
 | Declarations of another file | `use "lib/sizes.tanda";` ([Functions](/functions/#functions-of-another-file)) |
 | Functions of a library | `extern "user32" { fn Name(a: i32) -> i32; }` ([Libraries](/programs-and-network/#libraries-of-the-system)) |
@@ -85,14 +86,14 @@ total
 | Float | `1.5` `1e9` `2.5e-3` | needs digits on both sides of the point |
 | Bool | `true` `false` | |
 | Str | `"text"` `'text'` | see [Text](#text) |
-| List | `[1, 2, 3]` `[]` `[0; 3]` | the last one is three zeros |
+| List | `[1, 2, 3]` `[]` `[0; 3]` | the last one is three zeros; `[..xs, 1]` has the items of `xs` first |
 | Map | `{"a": 1, "b": 2}` `{1: "x"}` `{(key): 1}` `{:}` | `{:}` is the empty map; a name as key stands in parentheses |
 | Record | `{name: "a", size: 1}` `{name, size}` | the second one takes the values from variables |
 | Record with a type | `Item { name: "a", size: 1 }` | |
 | Record from another | `{size: 2, ..item}` | `size` is new, the other fields come from `item` |
 | Tuple | `(1, "a")` `(1,)` | |
 | Unit | `()` | the value of what has no value |
-| Case of an enum | `Shape::Dot` `Shape::Circle(1.5)` | |
+| Case of an enum | `Shape::Dot` `Shape::Circle(1.5)` `Dot` | without `Shape::` where only one enum can be meant |
 | Option and Result | `Some(1)` `None` `Ok(1)` `Err("why")` | |
 
 In a place for an expression, `{` begins a map when a literal or `(` and then `:` follow, a record when a name and then `:` or `,` follow, and a block in every other case. So `{x}` is a block and `{x, y}` is a record.
@@ -191,6 +192,7 @@ From strong to weak:
 | `==` `!=` `<` `<=` `>` `>=` | cannot be chained: write `a < b && b < c` |
 | `&&` | the right side runs only when the left one is true |
 | `\|\|` | the right side runs only when the left one is false |
+| `a ?? b` | the value in an Option or Result, or `b`, which runs only when it is needed |
 | `a..b` `a..=b` | range, without and with its end |
 | `=` `+=` `-=` `*=` `/=` `%=` | assignment, a statement and not a value |
 
@@ -288,7 +290,7 @@ large and odd
 
 - The condition is a Bool. There are no "truthy" values.
 - `if` without `else` has no value.
-- `if let Some(x) = e { ... } else { ... }` runs the first block when the pattern fits.
+- `if let Some(x) = e { ... } else { ... }` runs the first block when the pattern fits. More conditions can follow with `&&`: `if let Some(x) = e && x > 1 { ... }`.
 - In the head of `if`, `while`, `for` and `match`, a name before `{` ends the head. A record there stands in parentheses: `if p == (Point { x: 1 }) { ... }`.
 
 ### match
@@ -434,7 +436,8 @@ clamp(12, 0, 10)
 
 - `x.f(y)` is `f(x, y)` when no method is called `f`. So `12.clamp(0, 10)` works here too.
 - The last parameters may have a value, for calls that leave them out: `fn hi(name: Str, times: Int = 2)`. It is a literal, or built from literals and constants, as for `const`.
-- There are no named arguments, and no functions with the same name and other parameters.
+- An argument can have the name of its parameter: `hi("a", times: 3)`. [Shorter ways to write](/shorter/) has the rules.
+- There are no functions with the same name and other parameters.
 - Parameters cannot change. Write `let mut n = n;` first.
 - Functions may call themselves and each other.
 
@@ -530,7 +533,9 @@ Some forms that people and agents write by habit have only one possible meaning 
 | Written | Read as |
 |---|---|
 | `i64` `usize` `f64` `String` `&str` `Vec<T>` `HashMap<K, V>` | `Int` `Int` `Float` `Str` `Str` `[T]` `{K: V}` |
+| `trait` `impl Store for Memory { }` `&self` `&mut self` `Box::new(x)` | `interface`, [methods](/interfaces/) of the type, `self`, `mut self`, `x` |
 | `pub` `use std::fs;` `move` `ref` `#[derive(...)]` `&x` `&mut x` `*x` | nothing, or the value |
+| `x => x + 1` `f(size = 2)` `[...xs]` `Shape.Dot` `Row.new()` | `\|x\| x + 1` `f(size: 2)` `[..xs]` `Shape::Dot` `Row::new()` |
 | `.iter()` `.into_iter()` `.collect()` `.clone()` `.cloned()` `.to_vec()` `.to_owned()` `.as_str()` | the value itself |
 | `.unwrap()` `.to_string()` `String::from(x)` | the value, or a stop when it is empty; the value as text |
 | `println!` `format!` `vec!` `assert!` `assert_eq!` `panic!` `matches!` | `print`, `f"..."`, a list, `assert`, `assert a == b`, `fail`, a `match` |

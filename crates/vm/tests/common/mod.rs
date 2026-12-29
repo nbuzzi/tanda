@@ -121,11 +121,16 @@ pub fn tuple(items: Vec<Expr>) -> Expr {
     e(ExprKind::Tuple(items), ty)
 }
 pub fn point() -> Type {
-    Type::Record(Arc::new(Shape { name: Some("P".into()), args: vec![], fields: vec![("x".into(), Int), ("y".into(), Int)] }))
+    Type::Record(Arc::new(Shape {
+        name: Some("P".into()),
+        args: vec![],
+        fields: vec![("x".into(), Int), ("y".into(), Int)],
+        defaults: Default::default(),
+    }))
 }
 pub fn shape() -> Type {
     let variants = vec![("Dot".into(), vec![]), ("Circle".into(), vec![Int]), ("Box".into(), vec![Int, Int])];
-    Type::Enum(Arc::new(EnumType { name: "Shape".into(), args: vec![], variants }))
+    Type::Enum(Arc::new(EnumType { name: "Shape".into(), args: vec![], interface: false, variants }))
 }
 pub fn field(a: Expr, at: u32, ty: Type) -> Expr {
     e(ExprKind::Field(Box::new(a), at), ty)

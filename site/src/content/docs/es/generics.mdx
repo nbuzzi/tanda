@@ -173,5 +173,6 @@ En TypeScript los tipos ya no están cuando el programa corre, así que esto nec
 - **No hay conversiones.** Dos parámetros con un mismo `T` reciben valores de un solo tipo: `pair(1, 2.5)` es un error, y `pair(1.0, 2.5)` está bien.
 - **No cuesta pasos.** Una función genérica hace el mismo trabajo que una escrita para un solo tipo.
 - **Una función no se puede comparar ni mostrar,** así que no puede ocupar el lugar de un `T` que se compara o se muestra.
-- **Lo que no hay:** métodos, interfaces y clases. Se están [construyendo](/es/roadmap/). Un parámetro de tipo no tiene un valor propio, como `<T = Int>` en TypeScript, y las lambdas no tienen parámetros de tipo.
+- **Una interfaz también es un límite:** `S: Store`. Mirá [Métodos e interfaces](/es/interfaces/).
+- **Lo que no hay:** un parámetro de tipo no tiene un valor propio, como `<T = Int>` en TypeScript, y las lambdas no tienen parámetros de tipo.
 - **De otros lenguajes** se acepta `where T: Ordered`, `T extends Ordered`, `Ord` por `Ordered`, `Hash` por `Key`, y `Clone`, `Debug` y similares, que acá todos los tipos pueden hacer.

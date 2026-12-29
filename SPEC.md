@@ -138,7 +138,7 @@ Str, `bool int float`, `Vec<T>`, `HashMap<K, V>` and `BTreeMap<K, V>`, `&x`, `&m
 `print!`, `format!`, `vec![]`, `assert!`, `assert_eq!(a, b)`, `panic!(...)` (is `fail`), `"x".to_string()`, `.into()`, `String::from("x")`, `mut` on a
 parameter that is not changed, a comma or `;` too many, `and`, `or`, `not`, `True`, `False`, `null`-free code in single quotes
 (`'text'` is a Str), and `#` as a comment. `println!("{} {x}", y)` and `format!` take the Rust form of holes. `x.unwrap()` is `x?`, `.expect("...")` works on
-Result too, and `iter()`, `clone()` and `collect()` do nothing, except that `collect` makes the Str or map that the place asks for. `{}` is an empty map where a value is
+Result too. `f(size = 2)`, `[...xs, 1]`, `x => e`, `State.Open` and `Memory.open()` are `f(size: 2)`, `[..xs, 1]`, `|x| e`, `State::Open` and `Memory::open()`, and `iter()`, `clone()` and `collect()` do nothing, except that `collect` makes the Str or map that the place asks for. `{}` is an empty map where a value is
 needed. Nothing accepted this way gives a message.
 
 ## 2. Text of a program
@@ -155,8 +155,9 @@ needed. Nothing accepted this way gives a message.
 - `;` is needed between statements, except after a statement that ends in `}`. A line break where a `;` is missing between two statements that
   cannot be one is accepted. A `(` or `[` that begins a line begins a statement, unless a bracket around it is still open.
 
-From weak to strong: `= += -= *= /= %=`, `..` `..=`, `||`, `&&`, `== != < <= > >=` (cannot be chained), `+ -`, `* / %`, `- !` in front, then `? . () []`.
-`return`, `break` and lambdas reach as far right as they can. There is no `|>`; methods do that.
+From weak to strong: `= += -= *= /= %=`, `..` `..=`, `??`, `||`, `&&`, `== != < <= > >=` (cannot be chained), `+ -`, `* / %`, `- !` in front, then `? . () []`.
+`return`, `break` and lambdas reach as far right as they can. There is no `|>`; methods do that. So `a ?? b + 1` is `a ?? (b + 1)`. Two `?` with nothing between them are `??` when a value follows. Without a space before them,
+`x??.len()`, `x??[0]`, `x??(1)` and `x?? - 1` take out two values, as in `(x?)?`.
 
 A `{` where an expression is expected: `{ stmts }` and `{name}` are blocks, `{name: value, ...}` and `{name, size}` are records, `{"key": value}` or `{(expr): value}` or `{1: value}` is a
 map, `{:}` is the empty map. `{}` is one too after `=`, `==`, `!=`, `(`, `[`, `,` and `:`, and an empty block elsewhere. In the head of `if`, `while`, `for` and `match`, `Name {` begins the block and not a record, as in Rust.
@@ -168,9 +169,14 @@ map, `{:}` is the empty map. `{}` is one too after `=`, `==`, `!=`, `(`, `[`, `,
 not. Records written in a list have the same fields.
 
 - The types of parameters and results of `fn` are written. Everything else is found out, also for lambdas. `_` asks for it.
-- The last parameters of a `fn` may have a value, for calls that leave them out from the end: `fn hi(name: Str, times: Int = 2)` is called as `hi("a")`, `hi("a", 3)` and `"a".hi()`. The value is only what a `const` may be: a literal, or built from
+- The last parameters of a `fn` may have a value, for calls that leave them out: `fn hi(name: Str, times: Int = 2)` is called as `hi("a")`, `hi("a", 3)` and `"a".hi()`. The value is only what a `const` may be: a literal, or built from
   literals and constants. The checker works it out once and puts it into the call. So it costs no steps, cannot fail while the program runs, does not see the other parameters, and there is no order to think about. As a value, a function has all
-  of its parameters: `hi` is a `fn(Str, Int) -> Str`. A program in Rust that calls it gives all of them too. Arguments have no names. Lambdas and functions of `extern` have no such values.
+  of its parameters: `hi` is a `fn(Str, Int) -> Str`. A program in Rust that calls it gives all of them too. Lambdas and functions of `extern` have no such values.
+- An argument of a function or method of the program can have the name of its parameter: `hi("a", times: 3)`. All after it need names too. They can stand in any order, are evaluated in the order in which they are written, and leave out any parameter with a value. A name that is not there, one that is given twice, and a parameter that is missing are C022. Builtins, lambdas and functions of `extern` have no names for their arguments.
+- A field of a `struct` may have a value, which is what a `const` may be: `struct Job { name: Str, times: Int = 3, tags: [Str] = [] }`. `Job { name: "a" }` leaves it out, a record that fits the type may too, and so may data that is read as the type: a field that JSON, YAML, TOML or the body of a request does not have, and a column that a CSV does not have, gets its value. Rows of a
+  database need every column. A form of a page leaves out a box without a tick and an empty list, so there a Bool and a list get false and `[]`, and not their value.
+- `type Point = (Float, Float);` and `type Rows<T> = [T];` are other names for a type, and no types of their own: a `Point` is that tuple. `{Id: Str}` is a map when `Id` is such a name, and `Job::new()` works with the other name too. One that contains itself is C023.
+- `Int?` is `Option<Int>`.
 - **Nothing is converted silently**, except Int to Float where a Float is expected or the other side of an operator is Float, Range to `[Int]`, and any value
   that JSON can hold to Json where Json is expected. `1 == "1"` is an error of the checker.
 - **There is no null.** What may be missing is an `Option`. Json data has null; `j.get("a")` gives None for it.
@@ -189,6 +195,18 @@ not. Records written in a list have the same fields.
     Accepted for programs from other languages: `where T: Ordered` before the body, `T extends Ordered`, `Ord`, `PartialOrd`, `Hash`, `Serialize` and `Deserialize`, and `Clone`, `Copy`, `Debug`, `Display`, `Eq`, `PartialEq`, `Send` and `Sync`, which say nothing here.
   - The checker makes a function for each set of types that is used, with the name `f<Int, Str>`. It costs the same steps as one that was written with these types. More than 10,000, or a type with more than 500 parts, is C023: a function that calls itself with a larger type each time never ends.
   - `main`, handlers of routes and lambdas have no type parameters. A type parameter has no value of its own (`<T = Int>`), and a number cannot be one.
+- **Methods.** `fn` inside of a `struct` (after its fields) or an `enum` (after its cases) belongs to that type. Its first parameter is `self`, `mut self` or neither. `x.f(y)` looks for a method of the type of `x`, then for a builtin, then for a function `f(x, y)`.
+  A function without `self` is called as `Memory::open("data")`, and every other one can be too: `Memory::find(m, 1)`. Names have to be different only inside of one type. The type parameters of the type can be used in its methods, which may have more of their own.
+  - `self` cannot change. With `mut self` the method is called on a place that can: a `let mut`, a field or an item of one. The indexes of the place are evaluated once, then the arguments, then the method gets the value and gives it back changed. When it fails, the place is as it was. As a value and in the form `Memory::add(m, 1)`, such a function gives `(result, self)`.
+  - In `requires`, `self` is the value before. In `ensures` it is the one after, for `mut self`.
+  - `Self` is the type itself, with its type parameters.
+- **Interfaces.** `interface Store: Reader { fn find(self, id: Int) -> Str; fn has(self, id: Int) -> Bool { ... } }` is a list of methods. Some may have a body, for types that have none of their own. `struct Memory: Store, Named` and `enum E: Store` say that a type has them, and those that they name. A method that is missing or has another head is C023, with the head it needs.
+  Names of parameters do not matter. Interfaces may have type parameters: `struct Users: Repo<User>`.
+  - As a bound, `T: Store`, the interface allows its methods on `T`, and is asked of the type at the call: C023. It can be joined with the other bounds.
+  - As a type, `Store` is a value of any type that names it, and a value of such a type fits where a `Store` is expected, or an interface that `Store` names. Only its methods can be called. `match x { Memory(m) => ..., Disk(d) => ... }` finds out which type it is, and has to cover all of the program. It is compared, shown and written as JSON as the value that it is, and is never read from JSON (C023).
+  - A type, or the interface itself, that would keep such a value inside of itself is C012, as for any other type. It takes the inner one as a type parameter.
+  - What a call through an interface touches (section 5) is what the methods of all types that have it touch.
+  - Accepted for programs from other languages: `trait`, `impl Store for Memory { }`, `impl Memory { }`, `impl<T> Page<T> { }`, `&self`, `&mut self`, `implements` and `extends`, `dyn Store`, `impl Store` as a type, `Box<dyn Store>` and `Box::new(x)`.
 - `Ptr` is an address that a library gave, or `Ptr::NULL` (section 5). It can be kept, compared with `==`, and given back to a library. There is no arithmetic with it, no order, no JSON, and no way
   to read what is behind it. It is shown as `<ptr>` or `<null ptr>`, without the address.
 - **Things that stay open** have a type for each kind: `Tcp`, `Listener`, `Udp`, `Db`, `Cursor`, `Window`, `GlWindow`, `Mesh`, `Image` and `Playing` (section 5). Only builtins make them. Such a value refers to something that the host keeps, so a copy refers to the same thing, also in another
@@ -213,12 +231,18 @@ functions are refused.
 ## 4. Expressions
 
 - `if`, `match`, blocks and `try` have a value. `if` without `else` is `()`. `if let P = e { }` runs its block when the pattern fits.
-- `while let P = e { }` works e out before every turn and ends when the pattern does not fit. It is `loop { match e { P => { }, _ => break } }`, also in steps. As in `if let`, e is one value and no condition with `&&` or `||`.
+- `while let P = e { }` works e out before every turn and ends when the pattern does not fit. It is `loop { match e { P => { }, _ => break } }`, also in steps. 
+- After `if` and `while`, `let P = e` can be joined with other conditions and other `let` by `&&`, never by `||` (P007): `if let Some(a) = x && a > 2 && let Some(b) = f(a) { }`. Each part sees the names of those before it, and what comes after a part that does not hold is not evaluated. A later name hides the same name of an earlier part.
+- `a ?? b` is the value in `a`, or `b` when `a` is `None` or an `Err`. `b` is evaluated only then, so it can be `return`, `continue` or `fail(...)`. When `b` is an Option or Result too, so is the whole, and `a ?? b ?? 0` tries one after the other. An `a` that is no Option and no Result is C023. It costs no steps of its own.
 - `loop` has a value: that of the `break e` that ends it, also with a label, `break 'out e`. The values of all its `break` become one type by the rules for `if` and `match`, and a `break` without a value gives `()`. A `loop` that no `break` leaves has the type of `return`. `break` with a value out of `for`, `while` or `while let` is C050, because they may also end without it. The value begins on the line of the `break`. It costs no steps of its own.
 - `for`, `while`, `while let` and `loop` may have a label, `'out: for x in xs { }`, which `break 'out` and `continue 'out` inside of it name. Without a label they mean the nearest loop, and of two loops with the same label the nearest is meant. A label that is not around is C010. A lambda is a function of its own, so nothing in it leaves a loop around the lambda (C050). The condition of a `while`, the value of a `while let` and what a `for` goes over are outside of their loop. Only the turn of a loop that goes on is counted, as if each loop inside of it were left with `break`.
 - A label is not a text: `'name:` before `for`, `while` or `loop`, and `'name` after `break` or `continue`, are labels only where the rest of the line cannot be read with a text in single quotes that begins there. So every text in single quotes stays one.
 - `match` must cover every case: C040 lists what is missing. Patterns: `_`, names, literals, `1..=9`, `(a, b)`, `Some(x)`, `None`, `Ok(x)`, `Err(e)`, `Shape::Circle(r)`,
   `Row { name, size: 0, .. }`, `a | b`, and `if` guards.
+- A case can stand without its enum, `Open` or `Waiting("ana")`, as in a pattern: it is the one of the enum that the place expects, or of the only enum that has a case of this name. When several have it, C010 names them. A variable, constant or function of this name goes first.
+- `fn double(x: Int) -> Int => x * 2;` is a function whose body is one expression. The `;` after it may be left out inside of a `struct`.
+- `[..xs, 1, ..ys]` is `xs + [1] + ys`.
+- `print(a, b)` prints its values with a space between them, each as `print` alone does, and `print()` an empty line. It is one call.
 - `for x in e` over a list, range, map (`for (k, v) in m`), Json list or Str (its characters).
 - `/` and `%` on Int cut toward zero. Overflow and division by zero are error R001. Float follows IEEE. `sin`, `cos`, `tan`, `atan2`, `pow`, `exp`, `ln`, `log2` and
   `log10` of Float give the same bits on every system, wrong by less than 1 unit in the last place, and what C99 (annex F) says for NaN, infinity and zero.

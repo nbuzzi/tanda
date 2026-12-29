@@ -31,9 +31,8 @@ Pages from the server are measured beside React, Vue, Angular and others in [ben
 
 - **Dates:** reading a date from text. There is only `now` and `date`, from seconds to text.
 - **CSV with another separator** than the comma.
-- **Trees:** an enum that contains itself.
-- **Methods, interfaces and classes,** planned in [decision 030](docs/decisions/030-generics-interfaces-and-classes.md). Short programs do not need them, and web backends do: one service stands for another, and models share what they have in common. Done when a program with
-  a `[Shape]` of several types runs the same in the machine and in native code, and the site explains it.
+- **Trees:** an enum or struct that contains itself, also through an interface: a `Group` of `Shape` that is a `Shape`.
+- **Classes and inheritance,** planned in [decision 030](docs/decisions/030-generics-interfaces-and-classes.md). Models of a web backend share what they have in common. Done when a program with a list of a class and of those that extend it runs the same in the machine and in native code, and the site explains it.
 - **A tighter limit on memory.** `--memory` is looked at between steps, so one operation can pass it: [decision 052](docs/decisions/052-a-limit-on-all-memory.md).
 - **A run that was cut off** is noticed by the next one, which offers to take it back.
 

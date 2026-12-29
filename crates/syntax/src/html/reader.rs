@@ -1,6 +1,7 @@
 //! The text of a view: markup, `{values}` and `@if`, `@for`, `@match` and `@let`.
 use super::names::{camel, Inside};
 use super::Signatures;
+use crate::expr::{with_more, Choice};
 use crate::lexer::{lex_piece, Lexed, Until};
 use crate::parser::{Parser, MAX_DEPTH, P};
 use crate::MAX_ERRORS;
@@ -369,7 +370,19 @@ impl<'a> Reader<'a> {
         }
         let result = Some(TypeExpr { kind: TypeKind::Name("HtmlNode".into(), vec![]), span: name.span });
         let (requires, ensures) = (vec![], vec![]);
-        self.program.funcs.push(FnDecl { attrs, name, generics: vec![], params, defaults, result, requires, ensures, body, span: head });
+        self.program.funcs.push(FnDecl {
+            attrs,
+            owner: None,
+            name,
+            generics: vec![],
+            params,
+            defaults,
+            result,
+            requires,
+            ensures,
+            body,
+            span: head,
+        });
         Ok(true)
     }
 
@@ -672,8 +685,12 @@ impl<'a> Reader<'a> {
         } else {
             self.at = after;
         }
-        Ok(head.map(|(bound, value)| {
-            let kind = match bound {
+        Ok(head.map(|Choice { pat, value, more }| {
+            let kind = match pat {
+                Some(pat) if more.is_some() => {
+                    let other = other.map_or_else(|| made(ExprKind::Unit, span), |e| *e);
+                    with_more(pat, value, more, then, other)
+                }
                 Some(pat) => ExprKind::IfLet { pat, value, then, other },
                 None => ExprKind::If { cond: value, then, other },
             };
@@ -702,7 +719,7 @@ impl<'a> Reader<'a> {
             self.at = piece.end;
             let head = self.parse(piece.lexed, |p| {
                 let pat = p.pattern()?;
-                let guard = if p.eat("if") { Some(p.expr()?) } else { None };
+                let guard = if p.eat("if") { Some(p.guard()?) } else { None };
                 p.expect("=>")?;
                 Ok((pat, guard))
             });
