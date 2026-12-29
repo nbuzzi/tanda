@@ -12,6 +12,7 @@ use crate::abi::TABLE;
 use crate::flow::Flow;
 use crate::*;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 /// A function with more blocks than this stays as it is, because what is known has to be kept for each of them.
 const MOST_BLOCKS: usize = 10_000;
@@ -154,10 +155,47 @@ impl Fact {
 }
 
 /// What is known at one place, both lists in order. A cell may be there with several names for its value.
+///
+/// Each list is shared by the places that know the same, and copied only by the one that changes it. Every way out of every block keeps what
+/// is known there, and most blocks, such as those that give a value back after an error, change nothing.
 #[derive(Debug, Clone, PartialEq, Default)]
 struct Here {
-    cells: Vec<(Cell, Is)>,
-    facts: Vec<Fact>,
+    cells: Rc<Vec<(Cell, Is)>>,
+    facts: Rc<Vec<Fact>>,
+}
+
+/// Puts `x` at `at` of this list, which others that share it keep as it is.
+fn insert<T: Copy>(list: &mut Rc<Vec<T>>, at: usize, x: T) {
+    match Rc::get_mut(list) {
+        Some(own) => own.insert(at, x),
+        None => {
+            let mut new = Vec::with_capacity(list.len() + 4);
+            new.extend_from_slice(&list[..at]);
+            new.push(x);
+            new.extend_from_slice(&list[at..]);
+            *list = Rc::new(new);
+        }
+    }
+}
+
+/// Like `Vec::retain`, which asks once about each in order. The list is only copied when something goes.
+fn keep<T: Copy>(list: &mut Rc<Vec<T>>, mut stays: impl FnMut(&T) -> bool) {
+    let Some(first) = list.iter().position(|x| !stays(x)) else { return };
+    match Rc::get_mut(list) {
+        Some(own) => {
+            let mut at = 0;
+            own.retain(|x| {
+                let kept = at < first || at > first && stays(x);
+                at += 1;
+                kept
+            });
+        }
+        None => {
+            let mut new = list[..first].to_vec();
+            new.extend(list[first + 1..].iter().copied().filter(|x| stays(x)));
+            *list = Rc::new(new);
+        }
+    }
 }
 
 impl Here {
@@ -168,7 +206,7 @@ impl Here {
 
     fn note(&mut self, cell: Cell, is: Is) {
         if let (Err(i), true) = (self.cells.binary_search(&(cell, is)), self.cells.len() < MOST) {
-            self.cells.insert(i, (cell, is));
+            insert(&mut self.cells, i, (cell, is));
         }
     }
 
@@ -178,13 +216,13 @@ impl Here {
 
     fn learn(&mut self, fact: Fact) {
         if let (Err(i), true) = (self.facts.binary_search(&fact), self.facts.len() < MOST) {
-            self.facts.insert(i, fact);
+            insert(&mut self.facts, i, fact);
         }
     }
 
     /// Something is stored in this place.
     fn write(&mut self, to: &Cell) {
-        self.cells.retain(|(cell, _)| !cell.meets(to));
+        keep(&mut self.cells, |(cell, _)| !cell.meets(to));
     }
 
     fn not_negative(&self, a: Is) -> bool {
@@ -215,7 +253,7 @@ impl Here {
             _ => {}
         }
         // Next to another number
-        for fact in &self.facts {
+        for fact in self.facts.iter() {
             match (*fact, a, b) {
                 (Fact::Lt(x, Is::Int(m)), _, Is::Int(n)) if x == a && m <= n => return Some(true),
                 (Fact::Le(x, Is::Int(m)), _, Is::Int(n)) if x == a && m < n => return Some(true),
@@ -313,9 +351,12 @@ impl Here {
 }
 
 /// Keeps what is in the other list too. Both are in order.
-fn both<T: Ord>(list: &mut Vec<T>, other: &[T]) {
+fn both<T: Copy + Ord>(list: &mut Rc<Vec<T>>, other: &Rc<Vec<T>>) {
+    if Rc::ptr_eq(list, other) {
+        return;
+    }
     let mut at = 0;
-    list.retain(|x| {
+    keep(list, |x| {
         while other.get(at).is_some_and(|y| y < x) {
             at += 1;
         }
@@ -571,8 +612,8 @@ impl<'f> Known<'f> {
         if back {
             // What was known of the parameters of the last turn
             let old = |is: Is| matches!(is, Is::Val(v) if params.contains(&v));
-            here.cells.retain(|(c, is)| !params.contains(&c.root) && !c.index.is_some_and(|(v, _)| params.contains(&v)) && !old(*is));
-            here.facts.retain(|f| {
+            keep(&mut here.cells, |(c, is)| !params.contains(&c.root) && !c.index.is_some_and(|(v, _)| params.contains(&v)) && !old(*is));
+            keep(&mut here.facts, |f| {
                 let found = std::cell::Cell::new(false);
                 f.with(&|is| {
                     found.set(found.get() || old(is));
@@ -689,7 +730,7 @@ impl<'f> Known<'f> {
             Op::Store(mem, p, n, a) => match self.place(*p, *n as i64, *mem) {
                 // The state of the run is no block.
                 None if self.outside(*p) => {}
-                None => here.cells.clear(),
+                None => keep(&mut here.cells, |_| false),
                 Some(cell) => {
                     here.write(&cell);
                     // Only the lower half of a tag is stored; storing a pointer moves its reference into the block.
@@ -733,7 +774,7 @@ impl<'f> Known<'f> {
     /// Of the counts of references only those stay that are 1, for these blocks. With `ours` the one reference has to be with a value of
     /// this function.
     fn counts(&self, here: &mut Here, stays: impl Fn(Val) -> bool, ours: bool) {
-        here.cells.retain(|(c, is)| !c.is_count() || *is == Is::Int(1) && stays(c.root) && (!ours || self.ours[c.root as usize]));
+        keep(&mut here.cells, |(c, is)| !c.is_count() || *is == Is::Int(1) && stays(c.root) && (!ours || self.ours[c.root as usize]));
     }
 
     /// A function of the runtime changes no block that anybody else has. It may keep a reference to what it is given when it gives blocks.
@@ -1295,6 +1336,46 @@ impl End {
                 f(other);
             }
             End::Ret(_) | End::Trap => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `keep` is `Vec::retain`, also for a list that is shared, which stays as it was for the others.
+    #[test]
+    fn keep_takes_away_what_retain_does() {
+        for gone in 0..32u32 {
+            for shared in [false, true] {
+                let mut list = Rc::new(vec![0, 1, 2, 3, 4]);
+                let other = shared.then(|| list.clone());
+                let mut asked = vec![];
+                keep(&mut list, |x| {
+                    asked.push(*x);
+                    gone & 1 << x == 0
+                });
+                assert_eq!(*list, (0..5).filter(|x| gone & 1 << x == 0).collect::<Vec<u32>>());
+                assert_eq!(asked, [0, 1, 2, 3, 4], "each is asked about once, in order");
+                if let Some(other) = other {
+                    assert_eq!(*other, [0, 1, 2, 3, 4]);
+                    assert_eq!(Rc::ptr_eq(&list, &other), gone == 0, "copied only when something goes");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn insert_leaves_the_shared_list_alone() {
+        for at in 0..=3 {
+            let mut list = Rc::new(vec![1, 2, 3]);
+            let other = list.clone();
+            insert(&mut list, at, 9);
+            assert_eq!(list[at], 9);
+            assert_eq!((list.len(), &other[..]), (4, &[1, 2, 3][..]));
+            insert(&mut list, 0, 8);
+            assert_eq!((list[0], list.len()), (8, 5));
         }
     }
 }

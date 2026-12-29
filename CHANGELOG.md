@@ -93,6 +93,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Drawing takes less work: scenes of many triangles, and sprites in their own size.
 - `web_serve` holds up against clients that are slow, silent or many. One that does not read its answer or its messages no longer stops the server for all others (a handler that pours much into its own `ws.send` still waits for that client), and after 10 s of taking nothing it is closed. A request has to be whole 30 s after its first byte (408). At most 900 connections are open, 800 of them WebSockets: a new one takes the place of who kept silent longest.
 - `web_serve` does much less work for each request, and each idle connection costs much less.
+- Faster: `--native` begins sooner for a long program, because the pass that takes away checks no longer copies what it knows at every way between two blocks.
 
 ## 0.3.0
 
