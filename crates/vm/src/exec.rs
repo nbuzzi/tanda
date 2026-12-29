@@ -47,6 +47,8 @@ pub struct Vm<'a> {
     last_stop: Option<u32>,
     pub(crate) websockets: std::collections::HashMap<u64, crate::web::WsState>,
     pub(crate) ws_rooms: std::collections::HashMap<Arc<str>, std::collections::HashSet<u64>>,
+    /// Connections that are over, with what is still to be sent to them
+    pub(crate) ws_leaving: Vec<(Value, crate::web::Outbox)>,
     pub(crate) next_ws: u64,
     /// The sites whose pages may use this server, from `web_allow_origin`
     pub(crate) origins: Vec<String>,
@@ -179,6 +181,7 @@ impl<'a> Vm<'a> {
             ws_rooms: std::collections::HashMap::new(),
             origins: Vec::new(),
             told_origin: false,
+            ws_leaving: Vec::new(),
             next_ws: 1,
         }
     }

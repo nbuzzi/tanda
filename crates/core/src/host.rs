@@ -147,6 +147,16 @@ pub trait Host: Send + Sync {
     fn watched(&self) -> Option<&Watched> {
         None
     }
+    /// Which of these connections a `tcp.read` would not wait for now, asked for all of them at once. A server of many connections asks
+    /// this and not `tcp.wait` for each one. None: this host cannot.
+    fn readable(&self, _open: &[Value]) -> Option<Vec<bool>> {
+        None
+    }
+    /// Writes as much of `bytes` to this connection as it takes without waiting, and says how many bytes that was. A server of many
+    /// connections uses it, so that one that does not read holds up nobody else. None: this host cannot, and `tcp.write` has to do it.
+    fn write_now(&self, _open: &Value, _bytes: &[u8]) -> Option<Result<usize, Error>> {
+        None
+    }
     /// Starts platform service control integration (such as Windows SCM) when launched by a service manager.
     /// Sets `stop` to true when shutdown is requested. Dropping the returned guard reports the service as stopped.
     fn service_begin(&self, _name: &str, _stop: Arc<std::sync::atomic::AtomicBool>) -> Result<Option<Box<dyn Send>>, Error> {

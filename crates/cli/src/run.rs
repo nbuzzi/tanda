@@ -200,6 +200,12 @@ impl Host for Door<'_> {
     fn wait_any(&self, open: &[Value], longest: std::time::Duration) {
         self.host.wait_any(open, longest);
     }
+    fn readable(&self, open: &[Value]) -> Option<Vec<bool>> {
+        self.job.check().ok().and_then(|()| self.host.readable(open))
+    }
+    fn write_now(&self, open: &Value, bytes: &[u8]) -> Option<Result<usize, Error>> {
+        self.job.check().err().map(Err).or_else(|| self.host.write_now(open, bytes))
+    }
     fn going(&self) -> Result<(), Error> {
         self.job.check()?;
         self.host.going()

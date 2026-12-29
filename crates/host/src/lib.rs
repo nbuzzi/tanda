@@ -1079,6 +1079,14 @@ impl Host for LocalHost {
         self.any(open, longest);
     }
 
+    fn readable(&self, open: &[Value]) -> Option<Vec<bool>> {
+        Some(self.which_readable(open))
+    }
+
+    fn write_now(&self, open: &Value, bytes: &[u8]) -> Option<Result<usize, Error>> {
+        Some(self.write_some(open, bytes))
+    }
+
     fn going(&self) -> Result<(), Error> {
         // The message of the end of the time is one of the host when there is a window.
         if self.has_window.load(Relaxed) {

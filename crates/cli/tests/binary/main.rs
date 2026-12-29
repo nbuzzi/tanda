@@ -9,6 +9,7 @@ mod libraries;
 mod security;
 mod signin;
 mod memory;
+mod server;
 mod tests;
 mod tokens;
 mod views;
