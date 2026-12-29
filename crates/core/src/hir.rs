@@ -160,6 +160,7 @@ impl Expr {
             | ExprKind::Record(items)
             | ExprKind::Variant(_, items) => items.iter_mut().for_each(f),
             ExprKind::Let { value, .. } | ExprKind::Propagate { value, .. } => f(value),
+            ExprKind::Take(p) => place(p, f),
             ExprKind::Assign { place: p, value, .. } => {
                 place(p, f);
                 f(value);
@@ -255,6 +256,9 @@ pub enum ExprKind {
     Local(u32),
     /// A named function used as a value
     FuncRef(u32),
+    /// The value of a place that is not read again before it gets a new one. Whoever runs it may move the value out, unless an error can
+    /// come back to a variable that is older than the `try` around this.
+    Take(Place),
     /// The value of the last one, or unit when `value` is false. A slot declared inside is new on each pass of a loop.
     Block {
         items: Vec<Expr>,

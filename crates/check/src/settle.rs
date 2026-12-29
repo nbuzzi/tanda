@@ -349,6 +349,7 @@ impl Cx<'_> {
                 self.settle_pat(pat, at);
                 self.settle(value, at);
             }
+            ExprKind::Take(place) => self.settle_place(place, at),
             ExprKind::Assign { place, value, .. } => {
                 self.settle_place(place, at);
                 self.settle(value, at);

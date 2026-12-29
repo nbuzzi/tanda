@@ -7,9 +7,10 @@ use crate::generics::owns;
 use crate::typing::{ex, two_names, unit};
 use crate::Cx;
 use std::collections::{HashMap, HashSet};
+use std::mem::replace;
 use std::sync::Arc;
 use tanda_core::ast::{self, Name, Receiver, TypeExpr, TypeKind};
-use tanda_core::hir::{Arm, Expr, ExprKind, Func, Pat};
+use tanda_core::hir::{self, Arm, Expr, ExprKind, Func, Pat};
 use tanda_core::types::{EnumType, Face, Own};
 use tanda_core::{Diag, Span, Type};
 
@@ -117,7 +118,7 @@ pub fn gives_self(func: &mut Func, this: u32, own: &Type) {
             }
             // `x?` in full, because it leaves with more than the empty value.
             ExprKind::Propagate { value, leaves: true } => {
-                let value = std::mem::replace(&mut **value, unit(span));
+                let value = replace(&mut **value, unit(span));
                 let (slot, wrong) = (*slots, *slots + 1);
                 *slots += 2;
                 let leave = |e: Expr| ex(ExprKind::Return(Some(Box::new(both(e)))), Type::Never, span);
@@ -142,14 +143,14 @@ pub fn gives_self(func: &mut Func, this: u32, own: &Type) {
     walk(&mut func.body, &both, &result, &mut func.slots);
     if func.body.ty != Type::Never {
         let span = func.body.span;
-        let body = std::mem::replace(&mut func.body, unit(span));
+        let body = replace(&mut func.body, unit(span));
         func.body = both(body);
     }
     // The parameter stays as it came, for the contracts.
     let span = Span { end: func.span.start, ..func.span };
     let param = ex(ExprKind::Local(0), own.clone(), span);
     let keep = ex(ExprKind::Let { pat: Pat::Bind(this), value: Box::new(param) }, Type::Unit, span);
-    let body = std::mem::replace(&mut func.body, unit(span));
+    let body = replace(&mut func.body, unit(span));
     let (ty, span) = (body.ty.clone(), body.span);
     func.body = ex(ExprKind::Block { items: vec![keep, body], value: true }, ty, span);
     func.result = whole;
@@ -181,7 +182,7 @@ pub fn both_sides(func: &mut Func, result: u32, own: u32) {
         let span = e.span;
         let pat = Pat::Tuple(vec![Pat::Bind(result), Pat::Bind(own)]);
         let value = Box::new(ex(ExprKind::Local(func.result_slot), whole.clone(), span));
-        let cond = std::mem::replace(e, unit(span));
+        let cond = replace(e, unit(span));
         let items = vec![ex(ExprKind::Let { pat, value }, Type::Unit, span), cond];
         *e = ex(ExprKind::Block { items, value: true }, Type::Bool, span);
     }
@@ -249,7 +250,7 @@ impl Cx<'_> {
             open.reverse();
             while let Some((of, args)) = open.pop() {
                 if of.text == **name {
-                    if !std::mem::replace(&mut circle, true) {
+                    if !replace(&mut circle, true) {
                         self.error("C023", of.span, format!("{name} stands for itself"));
                     }
                     break;
@@ -433,8 +434,17 @@ impl Cx<'_> {
         let mut items = self.steady(&mut spot);
         let place = spot.again().place();
         let own = spot.ty.clone();
-        let call = self.call_func(index, with_first(spot.read(), args), written, hint, span);
-        let Type::Tuple(both) = &call.ty else { return call };
+        let mut call = self.call_func(index, with_first(spot.read(), args), written, hint, span);
+        let Type::Tuple(both) = call.ty.clone() else { return call };
+        // The arguments come first. Then the method gets the value itself and not a copy, because nobody reads the place meanwhile.
+        if let ExprKind::Call(_, args) = &mut call.kind {
+            for arg in args.iter_mut().skip(1).filter(|a| !matches!(a.kind, ExprKind::Const(_) | ExprKind::FuncRef(_))) {
+                let slot = self.slot();
+                let value = Box::new(replace(arg, ex(ExprKind::Local(slot), arg.ty.clone(), arg.span)));
+                items.push(ex(ExprKind::Let { pat: Pat::Bind(slot), value }, Type::Unit, span));
+            }
+            args[0].kind = ExprKind::Take(place.clone());
+        }
         let result = both[0].clone();
         let (first, second) = (self.slot(), self.slot());
         let pat = Pat::Tuple(vec![Pat::Bind(first), Pat::Bind(second)]);
@@ -731,7 +741,8 @@ pub fn looks(func: &mut Func, face: &str, types: &[Type], has: &dyn Fn(&Type, &s
         Arm { pat: Pat::Variant(i as u32, vec![Pat::Bind(value)]), guard: None, body }
     });
     let arms: Vec<Arm> = arms.collect();
-    let value = Box::new(ex(ExprKind::Local(0), types[0].clone(), span));
+    let own = if changes { ExprKind::Take(hir::Place { slot: 0, path: vec![], span }) } else { ExprKind::Local(0) };
+    let value = Box::new(ex(own, types[0].clone(), span));
     func.body = match arms.is_empty() {
         true => never(span),
         false => ex(ExprKind::Match { value, arms }, func.result.clone(), span),

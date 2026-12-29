@@ -1,5 +1,5 @@
 //! Sections 1, 2 and 4 of the SPEC.
-use super::{errors, program, show, shown};
+use super::{errors, parse, program, show, shown};
 use tanda_core::ast::*;
 
 fn check(cases: &[(&str, &str)]) {

@@ -484,6 +484,7 @@ impl Types {
                 items.iter().for_each(|e| self.expr(e))
             }
             K::Let { value, .. } => self.expr(value),
+            K::Take(p) => place(self, p),
             K::Assign { place: p, value, .. } => {
                 place(self, p);
                 self.expr(value);
