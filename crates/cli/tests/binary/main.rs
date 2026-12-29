@@ -550,7 +550,10 @@ fn a_session() {
     let (text, failed) = session.call("tanda", json!({"code": "needs net\nget(\"https://api.github.com/\").status"}));
     let wanted = "R011 2:1 cannot reach api.github.com: the user has not allowed it; the option --allow-net=api.github.com:443 allows it\n";
     assert!(failed && text.starts_with(wanted), "{text}");
-    assert_eq!(session.call("tanda", json!({"code": "1", "root": "/"})), ("tanda has no argument root; it takes: code, plan".into(), true));
+    assert_eq!(
+        session.call("tanda", json!({"code": "1", "root": "/"})),
+        ("tanda has no argument root; it takes: code, plan, trace".into(), true)
+    );
     assert!(session.call("tanda", json!({"plan": true})).1);
     assert!(session.call("tanda", json!({"code": "1", "plan": "yes"})).1);
     assert!(session.call("tanda_undo", json!({"x": 1})).1);
@@ -1122,4 +1125,70 @@ fn ide_server_answers_and_ends_with_its_input() {
     drop(input);
     assert!(lines.next().is_none());
     assert_eq!(child.wait().unwrap().code(), Some(0));
+}
+
+/// What a run touched, by name, when that is asked for.
+#[test]
+fn a_trace_says_what_a_run_touched() {
+    let dir = project();
+    let root = dir.path();
+    put(root, "secret.txt", "hidden contents\n");
+    let code = "needs write(\"out\"), env(\"TANDA_TRACED\")\nlet v = env(\"TANDA_TRACED\");\nwrite(\"out/a\", read(\"secret.txt\"));\nsearch(\"src/*.rs\", \"one\").len()";
+    let plain = tanda(root, &["--allow-env=TANDA_TRACED", "-e", code]);
+    assert!(plain.code == 0 && !plain.out.contains("trace") && plain.err.is_empty(), "{}{}", plain.out, plain.err);
+
+    let traced = tanda(root, &["--trace", "--allow-env=TANDA_TRACED", "-e", code]);
+    let without_time = traced.err.rsplit_once("trace: ").unwrap();
+    assert_eq!(without_time.0, "trace: read secret.txt, src/a.rs, src/b.rs, src/lib.rs\ntrace: env TANDA_TRACED\n", "{}", traced.err);
+    assert!(without_time.1.trim_end().ends_with(" ms"), "{}", traced.err);
+
+    let json: Json =
+        serde_json::from_str(&tanda(root, &["--json", "--trace", "-e", "needs write\nwrite(\"b\", read(\"secret.txt\"));"]).out).unwrap();
+    assert_eq!(json["trace"]["read"], json!(["secret.txt"]));
+    assert_eq!(json["trace"]["wrote"], json!(["b"]));
+    assert_eq!((&json["trace"]["ran"], &json["trace"]["reached"], &json["trace"]["env"]), (&json!([]), &json!([]), &json!([])));
+    assert!(json["trace"]["ms"].is_u64() && !json.to_string().contains("hidden"), "{json}");
+    let plain: Json = serde_json::from_str(&tanda(root, &["--json", "-e", "1"]).out).unwrap();
+    assert!(plain.get("trace").is_none(), "{plain}");
+
+    // A plan and a failed run wrote nothing.
+    for (options, code) in [(&["--plan"][..], "needs write\nwrite(\"c\", \"1\");"), (&[][..], "needs write\nwrite(\"c\", \"1\"); [1][3]")] {
+        let mut args = vec!["--json", "--trace"];
+        args.extend(options);
+        args.extend(["-e", code]);
+        let json: Json = serde_json::from_str(&tanda(root, &args).out).unwrap();
+        assert_eq!(json["trace"]["wrote"], json!([]), "{json}");
+    }
+
+    let mut session = Session::start(root, &[]);
+    let (text, _) = session.call("tanda", json!({"code": "read(\"secret.txt\").len()", "trace": true}));
+    assert!(text.starts_with("16\ntrace: read secret.txt\ntrace: ") && text.ends_with(" ms"), "{text}");
+    assert_eq!(session.call("tanda", json!({"code": "1"})), ("1".into(), false));
+    assert!(session.call("tanda", json!({"code": "1", "trace": 1})).1);
+    assert_eq!(session.end(), 0);
+}
+
+/// Files that somebody else changes while a run goes on are named beside its result.
+#[test]
+fn a_run_names_what_others_changed_under_it() {
+    let dir = project();
+    let root = dir.path().to_path_buf();
+    let code = "needs write\nlet port = read(\"a.json\");\nwrite(\"ready\", \"\"); save();\nwhile !exists(\"go\") { wait(0.02); }\nwrite(\"out\", port);";
+    let note = "note: changed by someone else during the run, after it was read: a.json; what was written may come from the old contents";
+    let other = std::thread::spawn({
+        let root = root.clone();
+        move || {
+            let end = Instant::now() + Duration::from_secs(60);
+            while !root.join("ready").exists() {
+                assert!(Instant::now() < end);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            put(&root, "a.json", "{}");
+            put(&root, "go", "");
+        }
+    });
+    let out = tanda(&root, &["--json", "-e", code]);
+    other.join().unwrap();
+    let json: Json = serde_json::from_str(&out.out).unwrap();
+    assert_eq!((&json["ok"], &json["printed"]), (&json!(true), &json!([note])), "{}", out.out);
 }

@@ -66,6 +66,8 @@ pub struct Settings {
     pub sound: bool,
     pub plan: bool,
     pub json: bool,
+    /// The result says what the run touched.
+    pub trace: bool,
     pub all: bool,
     pub fix: bool,
     /// None is no limit.
@@ -101,6 +103,7 @@ impl Default for Settings {
             sound: false,
             plan: false,
             json: false,
+            trace: false,
             all: false,
             fix: false,
             seconds: Some(60),
@@ -131,6 +134,7 @@ const OPTIONS: &[&str] = &[
     "--allow-sound",
     "--plan",
     "--json",
+    "--trace",
     "--all",
     "--fix",
     "--seconds",
@@ -179,6 +183,7 @@ A program reads and writes inside the project folder and nothing else, unless yo
   --allow-sound        play sound
 Other options:
   --json               the result as one JSON object
+  --trace              also what the run read, wrote, started, reached and asked for, and how long it took
   --all                do not cut long results
   --seconds N          time limit (default 60); 0 is none, and lines come out as they are printed
   --watch              start again when a file of the program is saved; pages that are open follow. No time limit
@@ -299,6 +304,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             "--allow-sound" => set.sound = true,
             "--plan" => set.plan = true,
             "--json" => set.json = true,
+            "--trace" => set.trace = true,
             "--all" => set.all = true,
             "--fix" => set.fix = true,
             "--native" => set.native = true,

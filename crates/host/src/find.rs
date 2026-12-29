@@ -1,4 +1,5 @@
 //! `files` and `search`: globs over the files as the program sees them, without what git ignores.
+use crate::disk::{Id, Seal};
 use crate::paths;
 use crate::store::failure;
 use crate::text::decode;
@@ -166,8 +167,17 @@ pub struct Hit {
     pub text: String,
 }
 
+/// The files of the disk that lines were shown of, as they were read
+pub type Shown = Vec<(PathBuf, Seal)>;
+
+/// A file that lines were shown of, when it came from the disk
+type Seen = Option<(PathBuf, Seal)>;
+
+/// What one thread found: the number of each file with its lines
+type PerFile = Vec<(usize, Vec<Hit>, Seen)>;
+
 /// The lines that fit, in the order of the files.
-pub fn search(items: Vec<Item>, pattern: &str, max: u64, in_time: InTime) -> Result<Vec<Hit>, Error> {
+pub fn search(items: Vec<Item>, pattern: &str, max: u64, in_time: InTime) -> Result<(Vec<Hit>, Shown), Error> {
     let bad = |e: regex::Error| {
         Error::new("R004", format!("bad regex {pattern:?}: {}", e.to_string().lines().last().unwrap_or("").trim_start_matches("error: ")))
     };
@@ -188,7 +198,7 @@ pub fn search(items: Vec<Item>, pattern: &str, max: u64, in_time: InTime) -> Res
         stop: AtomicBool::new(false),
     };
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8).min(items.len() / 16 + 1);
-    let mut parts: Vec<(usize, Vec<Hit>)> = vec![];
+    let mut parts: PerFile = vec![];
     if threads == 1 {
         parts = find.work(&items)?;
     } else {
@@ -203,8 +213,13 @@ pub fn search(items: Vec<Item>, pattern: &str, max: u64, in_time: InTime) -> Res
     if find.count.into_inner() > HITS || find.size.into_inner() > HIT_BYTES {
         return Err(Error::new("R009", format!("more than {HITS} lines fit: use a narrower glob or regex")));
     }
-    parts.sort_unstable_by_key(|(i, _)| *i);
-    Ok(parts.into_iter().flat_map(|(_, hits)| hits).collect())
+    parts.sort_unstable_by_key(|(i, ..)| *i);
+    let (mut hits, mut shown) = (vec![], vec![]);
+    for (_, found, seen) in parts {
+        hits.extend(found);
+        shown.extend(seen);
+    }
+    Ok((hits, shown))
 }
 
 struct Search<'a> {
@@ -219,31 +234,34 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-    fn work(&self, items: &[Item]) -> Result<Vec<(usize, Vec<Hit>)>, Error> {
+    fn work(&self, items: &[Item]) -> Result<PerFile, Error> {
         let mut out = vec![];
         while !self.stop.load(Ordering::Relaxed) {
             let i = self.next.fetch_add(1, Ordering::Relaxed);
             let Some(item) = items.get(i) else { break };
-            let hits = (self.in_time)().and_then(|_| self.file(item)).inspect_err(|_| self.stop.store(true, Ordering::Relaxed))?;
+            let (hits, seen) = (self.in_time)().and_then(|_| self.file(item)).inspect_err(|_| self.stop.store(true, Ordering::Relaxed))?;
             if !hits.is_empty() {
-                out.push((i, hits));
+                out.push((i, hits, seen));
             }
         }
         Ok(out)
     }
 
-    fn file(&self, item: &Item) -> Result<Vec<Hit>, Error> {
+    fn file(&self, item: &Item) -> Result<(Vec<Hit>, Seen), Error> {
         let read;
+        let mut seen = None;
         let bytes: &[u8] = match &item.file.data {
             Data::Memory(bytes) => bytes,
             Data::Disk(path) => {
-                read = self.read(path, &item.shown)?;
+                let (bytes, id) = self.read(path, &item.shown)?;
+                seen = id.map(|id| (path.clone(), Seal::File { len: bytes.len() as u64, hash: None, id: Some(id) }));
+                read = bytes;
                 &read
             }
         };
         let wide = bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]);
         if !wide && bytes[..bytes.len().min(8192)].contains(&0) {
-            return Ok(vec![]);
+            return Ok((vec![], None));
         }
         // Old files in other codings are still worth searching: a letter that cannot be read shows as such.
         let text = decode(bytes).map_or_else(|| String::from_utf8_lossy(bytes), |(text, _)| text);
@@ -270,16 +288,17 @@ impl Search<'_> {
             }
             at = end + 1;
         }
-        Ok(hits)
+        Ok((hits, seen))
     }
 
     /// A binary file is recognized by its beginning, and the rest is not read. A file that is deleted in this moment is empty.
-    fn read(&self, path: &Path, shown: &str) -> Result<Vec<u8>, Error> {
+    fn read(&self, path: &Path, shown: &str) -> Result<(Vec<u8>, Option<Id>), Error> {
         let io = |e| failure("read", shown, &e);
         let mut file = match crate::disk::open(path) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok((vec![], None)),
             file => file.map_err(io)?,
         };
+        let id = Id::of(&file);
         let mut bytes = Vec::with_capacity(8192);
         file.by_ref().take(8192).read_to_end(&mut bytes).map_err(io)?;
         if bytes.len() == 8192 && (!bytes.contains(&0) || bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff])) {
@@ -291,6 +310,6 @@ impl Search<'_> {
                 ));
             }
         }
-        Ok(bytes)
+        Ok((bytes, id))
     }
 }

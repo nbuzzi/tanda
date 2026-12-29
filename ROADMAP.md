@@ -34,6 +34,7 @@ Pages from the server are measured beside React, Vue, Angular and others in [ben
 - **Trees:** an enum that contains itself.
 - **Methods, interfaces and classes,** planned in [decision 030](docs/decisions/030-generics-interfaces-and-classes.md). Short programs do not need them, and web backends do: one service stands for another, and models share what they have in common. Done when a program with
   a `[Shape]` of several types runs the same in the machine and in native code, and the site explains it.
+- **A tighter limit on memory.** `--memory` is looked at between steps, so one operation can pass it: [decision 052](docs/decisions/052-a-limit-on-all-memory.md).
 - **A run that was cut off** is noticed by the next one, which offers to take it back.
 
 ## Libraries and the system

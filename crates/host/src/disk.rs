@@ -76,6 +76,13 @@ impl Seal {
         // Reading takes time, and somebody may write meanwhile.
         Ok(hash_file(path)? == *hash && look(path)?.is_some_and(|meta| Id::at(path, &meta).zip(now).is_none_or(|(a, b)| a.is(&b))))
     }
+    /// Is this the same file, with the same length and time of its last change? A no says nothing about its contents, and a yes can
+    /// be wrong for a change within the same tick of the clock as the look before: good enough for a note, and not for writing.
+    pub fn unmoved(&self, path: &Path) -> bool {
+        let Seal::File { len, id: Some(id), .. } = self else { return false };
+        let Ok(Some(meta)) = look(path) else { return false };
+        meta.is_file() && meta.len() == *len && Id::at(path, &meta).is_some_and(|now| id.is(&now))
+    }
     /// The seal of the same file after we have moved it away and back, for one that cannot be read.
     pub fn renewed(&self, path: &Path) -> Option<Seal> {
         let Seal::File { len, hash: None, id: Some(old) } = self else { return None };

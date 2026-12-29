@@ -161,7 +161,7 @@ care, and measure with `bench/agents`.
 
 ## What holds it back
 
-- One value has a limit, and all memory together has none.
+- One value has a hard limit. All memory together (`--memory`) is looked at between two operations, so one operation can pass it.
 - The limit of work is in seconds unless `--steps` is given, so the same program can end on one computer and not on another.
 - Some operations do not look at the clock before they end. The longest that are known: one regular expression over one text, where a match with groups in 200 MB takes some
   seconds and more with a larger expression; reading JSON or YAML of hundreds of MB; and what frees the memory at the end. In a program built with `panic = "abort"`, comparing and sorting do not look at it either.

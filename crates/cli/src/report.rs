@@ -69,6 +69,19 @@ impl From<Problem> for Failure {
     }
 }
 
+/// What a run did, for who asked: names, and never contents, values, headers or bodies.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Trace {
+    pub read: Vec<String>,
+    pub wrote: Vec<String>,
+    /// Programs that were started and libraries that were called
+    pub ran: Vec<String>,
+    /// Hosts with their ports
+    pub reached: Vec<String>,
+    pub env: Vec<String>,
+    pub ms: u64,
+}
+
 /// What came out of a run. `T` is its value in the form that the reader asked for.
 #[derive(Debug)]
 pub struct Report<T> {
@@ -77,12 +90,14 @@ pub struct Report<T> {
     pub live: bool,
     /// For an error: what is not taken back.
     pub stays: Stays,
+    /// Only when it was asked for, and the program was accepted
+    pub trace: Option<Trace>,
     pub end: Result<(T, Vec<Change>), Failure>,
 }
 
 impl<T> Report<T> {
     pub fn refused(failure: Failure) -> Self {
-        Report { printed: vec![], live: false, stays: Stays::default(), end: Err(failure) }
+        Report { printed: vec![], live: false, stays: Stays::default(), trace: None, end: Err(failure) }
     }
     /// For an error in this program itself, a panic.
     pub fn broken(msg: String) -> Self {
