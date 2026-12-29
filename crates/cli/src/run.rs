@@ -275,7 +275,12 @@ fn options(set: &Settings, mode: Mode) -> Options {
 }
 
 fn limits(set: &Settings) -> Limits {
-    Limits { seconds: set.seconds, steps: set.steps.unwrap_or(u64::MAX), ..Limits::default() }
+    Limits {
+        seconds: set.seconds,
+        steps: set.steps.unwrap_or(u64::MAX),
+        memory: set.memory.map(|mb| usize::try_from(mb).unwrap_or(usize::MAX)),
+        ..Limits::default()
+    }
 }
 
 /// Runs the statements of a program, or one of its tests, in the interpreter or as code of the processor.

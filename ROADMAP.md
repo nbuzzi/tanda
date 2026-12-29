@@ -32,7 +32,6 @@ Pages from the server are measured beside React, Vue, Angular and others in [ben
 - **Dates:** reading a date from text. There is only `now` and `date`, from seconds to text.
 - **CSV with another separator** than the comma.
 - **Trees:** an enum that contains itself.
-- **A limit on all memory** of a run. Today it is for each value.
 - **A run that was cut off** is noticed by the next one, which offers to take it back.
 
 ## Libraries and the system

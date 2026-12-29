@@ -7,6 +7,7 @@ mod closing;
 mod dap;
 mod fix;
 mod mcp;
+mod memory;
 mod output;
 mod pack;
 mod report;

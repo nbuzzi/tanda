@@ -5,6 +5,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- **Breaking:** all that a run holds in memory is at most 4096 MB, and more is R009. Before, a program that kept adding ended without a message, or took the server with it that it was a request of. A program that needs more says `--memory 8192`, or `--memory 0` for no limit. Built programs take the option of `tanda build`.
 - **Breaking:** a map that is written with the same key twice, as `{"a": 1, "a": 2}`, is C011. Before, one of the values was left out without a word. Write the key once.
 - Names from other languages are answered with what to write: `parse_int`, `substring`, `push_back`, `range(n)`, `console.log`, `Math.floor`, `exit` and many more. Repairs that were offered and then refused are gone, such as `.pairs()` for `m.contains(k)`, `"get"` for `.set`, `"edit"` for `exit` and `1.sleep()`. A method of another kind of value no longer finds a function that takes something else, so `xs.window(2)` does not speak of windows.
 - A word of the language where a name belongs, as in `fn match`, is said to be one.

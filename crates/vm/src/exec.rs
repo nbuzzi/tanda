@@ -199,6 +199,11 @@ impl<'a> Vm<'a> {
         if self.limits.stop.as_ref().is_some_and(|stop| stop.load(Relaxed)) {
             return Err(error("R009", "stopped".to_string()));
         }
+        if let Some(most) = self.limits.memory {
+            if tanda_core::memory::held() > most.saturating_mul(1 << 20) {
+                return Err(error("R009", format!("the program holds more than {most} MB of memory")));
+            }
+        }
         // The host first: when both know that the time is over, it can say more about it.
         clock::paused(|| self.host.going())?;
         if self.until.is_some_and(|until| Instant::now() >= until) {
