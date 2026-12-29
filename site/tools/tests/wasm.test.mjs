@@ -81,6 +81,7 @@ test("the cases of the command have the same answer", () => {
       const request = { do: "run", source: rest.slice(0, at).trimEnd(), files, cut: true };
       if (words.some((word) => word.startsWith("--allow") || word === "--json" || word === "--read-only")) continue;
       if (words.includes("--plan")) request.do = "plan";
+      if (words[0] === "test") request.do = "test";
       if (words.includes("--all")) request.cut = false;
       for (const limit of ["seconds", "steps"]) if (words.includes(`--${limit}`)) request[limit] = Number(words[words.indexOf(`--${limit}`) + 1]);
       const web = ask(request);
@@ -92,7 +93,7 @@ test("the cases of the command have the same answer", () => {
   console.log(`${count} cases compared`);
   assert.ok(count > 150);
   // A page has other words for what it can never allow.
-  const absent = /^(fails.txt: R011 (a program that the user did not allow|a library that the user did not allow|the network)|effects.txt: (a window|a picture|a sound|a test plays|a tone) [^\n]*)\n[\s\S]*web: --- 1\nR011 .* does not work here/;
+  const absent = /^(fails.txt: R011 (a program that the user did not allow|a library that the user did not allow|the network)|effects.txt: (a window|a picture|a sound|a test plays|a tone) [^\n]*|databases.txt: [^\n]*)\n[\s\S]*web: --- 1\n(FAILED [^\n]*\n)?R011 .* does not work here/;
   const said = other.filter((text) => !absent.test(text));
   assert.deepEqual(said, []);
 });

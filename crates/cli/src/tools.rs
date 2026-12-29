@@ -216,7 +216,18 @@ fn is_of_sound(builtin: &Builtin) -> bool {
 fn is_of_servers(builtin: &Builtin) -> bool {
     let starts = ["http_", "web_", "ws.", "password_", "session", "random_", "jwt_", "refresh_", "oidc_"];
     starts.iter().any(|start| builtin.name.starts_with(start))
-        || matches!(builtin.name, "el" | "text" | "fragment" | "render_html" | "mime_type" | "hmac_sha256" | "same_secret" | "rate_limit")
+        || matches!(
+            builtin.name,
+            "el" | "text"
+                | "fragment"
+                | "render_html"
+                | "mime_type"
+                | "hmac_sha256"
+                | "same_secret"
+                | "rate_limit"
+                | "openapi"
+                | "mistakes"
+        )
 }
 
 /// `tanda builtins [word]`: one line each, with the signature. `Err` when nothing fits.
@@ -294,7 +305,7 @@ mod tests {
         assert!(listens.ends_with("no env; listen 80."), "{listens}");
         for name in [
             "HttpRequest {method",
-            " web_serve/_ask ",
+            " web_serve/_ask/_use ",
             " session_start session",
             "HttpError {status code message}",
             " http_json/_text",

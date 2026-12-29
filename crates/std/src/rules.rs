@@ -168,7 +168,7 @@ fn measure(value: &Value) -> Option<(Number, Option<&'static str>)> {
 fn below(a: Number, b: Number) -> bool {
     match (a, b) {
         (Number::Int(a), Number::Int(b)) => a < b,
-        (a, b) => !(a.float() >= b.float()),
+        (a, b) => a.float().partial_cmp(&b.float()).is_none_or(|order| order.is_lt()),
     }
 }
 

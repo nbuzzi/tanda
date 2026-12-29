@@ -899,7 +899,7 @@ impl<'a> Cx<'a> {
                     fails,
                     error,
                     around,
-                    about: about(&self.source, f.attrs[0].span.start as usize),
+                    about: about(self.source, f.attrs[0].span.start as usize),
                     span: attr.span,
                 });
             }
