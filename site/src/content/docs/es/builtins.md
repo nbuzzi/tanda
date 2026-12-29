@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 317 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 321 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 317. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 321. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -41,10 +41,12 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | Forma | Toca | Qué hace |
 |---|---|---|
 | <code id="fn-sqlite"><b>sqlite</b>(Str) <i>-&#62;</i> Db</code> | `write` | Abre una base de datos de SQLite en un archivo, y la crea si no está. El programa necesita `write` para el archivo. `sqlite(":memory:")` no tiene archivo y no necesita nada. Abrir otra vez el mismo archivo da el mismo `Db`. Con `--plan` y en los tests trabaja sobre una copia en memoria. Error R010 si la carpeta no está. Mirá [Bases de datos](/es/databases/). |
+| <code id="fn-postgres"><b>postgres</b>(Str) <i>-&#62;</i> Db</code> | `net` | Se conecta a un PostgreSQL: `postgres(env("DATABASE_URL").expect("no DATABASE_URL"))` con `postgres://user:password@host:5432/database`. Con otra computadora va cifrada y se revisa el certificado; `?sslmode=require` o `disable` piden menos, y `sslrootcert=FILE` confía en otros. La misma dirección vuelve a dar el mismo `Db`, con hasta 16 conexiones detrás. |
 | <code id="fn-db-query">Db.<b>query</b>(Str, P) <i>-&#62;</i> [T]</code> | `read` | Todas las filas de una consulta, con el tipo que pedís: `db.query::<User>("select * from users where age > @min", {min: 18})`. Un struct toma las columnas que se llaman como sus campos, una tupla las toma en orden, y cualquier otro tipo toma la única columna. Sin un tipo, las filas son Json. Los parámetros son un registro, un mapa, o un solo valor cuando el SQL tiene un solo `@nombre`. Error R015 si la base rechaza el SQL, R003 si a un campo le falta su columna, y R004 si un valor no encaja, como un null sin `Option`. |
 | <code id="fn-db-one">Db.<b>one</b>(Str, P) <i>-&#62;</i> Option&#60;T&#62;</code> | `read` | La única fila, o None: `db.one::<User>("select * from users where id = @id", id)`. Más de una fila es el error R015. Los tipos y los parámetros son como en `query`. |
 | <code id="fn-db-run">Db.<b>run</b>(Str, P) <i>-&#62;</i> Int</code> | `read` | Corre SQL que cambia algo, y dice cuántas filas se insertaron, cambiaron o borraron. Con una lista de registros corre la sentencia una vez para cada uno, todos o ninguno. Sin parámetros el texto puede tener varias sentencias, como las que crean las tablas. |
 | <code id="fn-db-many">Db.<b>many</b>(Str, P) <i>-&#62;</i> T</code> | `read` | Varias sentencias de una vez, con una tupla para sus resultados: una lista toma todas las filas, y un `Option` la única. `db.many::<([User], Option<Int>)>("select * from users; select count(*) from users")`. Las sentencias que no dan filas corren y no tienen lugar en la tupla. |
+| <code id="fn-db-call">Db.<b>call</b>(Str, P) <i>-&#62;</i> [T]</code> | `read` | Llama a un stored procedure o una función de PostgreSQL por su nombre, con sus argumentos por nombre, y da sus filas: `db.call::<Move>("bank.transfer", {source: 1, target: 2})`. SQLite no tiene, y lo dice con el error R015. |
 | <code id="fn-db-cursor">Db.<b>cursor</b>(Str, P) <i>-&#62;</i> Cursor</code> | `read` | Las filas de una consulta de a una, para cuando son más de las que conviene tener en memoria: `let rows = db.cursor("select * from log"); while let Some(r) = rows.next::<Entry>() { }`. Se queda con una conexión hasta la última fila, o hasta `close()`. |
 | <code id="fn-db-transaction">Db.<b>transaction</b>(fn(Db) <i>-&#62;</i> T) <i>-&#62;</i> T</code> | `undefined` | Todo o nada. La función recibe la transacción, que también es un `Db`, y lo que hace con ella se escribe cuando termina. Un error, o un `Err` como valor, deshace todo. El valor de la función es el valor de la llamada. Una adentro de otra se puede deshacer sola. Usar el propio `db` adentro de su transacción es el error R015. |
 | <code id="fn-db-limit">Db.<b>limit</b>(Float)</code> | `read` | Los segundos que puede tardar como mucho cada sentencia de esta base desde ahora. Después se corta, con el error R015. Sin esto, solo el fin de la ejecución corta una sentencia. |
@@ -122,6 +124,8 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-refresh_start"><b>refresh_start</b>(&#123;Str: Str&#125;, Int) <i>-&#62;</i> Str</code> | Un token al azar que se renueva: `refresh_start({"user": "7"}, 1209600)` guarda el mapa en el servidor, y el token vale esos segundos. Error R001 si son más de 4096 bytes o 30 días. |
 | <code id="fn-refresh_next"><b>refresh_next</b>(Str) <i>-&#62;</i> Option&#60;(Str, &#123;Str: Str&#125;)&#62;</code> | El token siguiente y el mapa guardado, o None. Cada token sirve una vez. Si uno vuelve más tarde, alguien tiene una copia, así que termina todo ese inicio de sesión. Todos terminan cuando termina el programa. |
 | <code id="fn-refresh_end"><b>refresh_end</b>(Str) <i>-&#62;</i> Bool</code> | Termina el inicio de sesión de este token, también con uno viejo. Dice si había uno. |
+| <code id="fn-oidc_start"><b>oidc_start</b>(Str, Str, Str, Str) <i>-&#62;</i> HttpResponse</code> | Manda a un visitante a entrar con otro servicio (OpenID Connect): `oidc_start("https://accounts.google.com", client_id, "https://my.site/back", "email")` es la respuesta para la dirección del botón. El tercer texto es a dónde vuelve. Necesita `net` para los hosts del servicio. Error R001 si una dirección no es https, salvo esta computadora, y R013 si no se puede llegar al servicio. |
+| <code id="fn-oidc_finish"><b>oidc_finish</b>(HttpRequest, Str) <i>-&#62;</i> Result&#60;Json, Str&#62;</code> | Para la dirección a la que vuelve: `oidc_finish(req, client_secret)` da quién es, según el servicio, o `Err` con el motivo por el que nadie entró. `who.sub` es lo que no cambia para una persona. Después iniciá una sesión con `session_start`. Necesita `net`. Error R013 si el servicio no acepta el secreto de la app. |
 | <code id="fn-rate_limit"><b>rate_limit</b>(Str, Int, Int) <i>-&#62;</i> Bool</code> | Si algo se puede hacer una vez más. `rate_limit(f"signin {name}", 5, 300)` da true cinco veces seguidas, y después una por minuto. La clave dice qué se cuenta. Cuenta en la memoria de este programa. |
 
 ## Texto: Str

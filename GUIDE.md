@@ -87,7 +87,7 @@ conf.set("debug", true);
 write("config.json", conf.to_json_pretty() + "\n");
 ```
 
-Databases take SQL, with `@name` for what is given. The rows are structs, tuples or single values:
+Databases take SQL, with `@name` for what is given. The rows are structs, tuples or single values. `postgres(url)` is the same with `needs net("host")`, and has `db.call("procedure", {arg: 1})`:
 
 ```tanda
 struct User { id: Int, name: Str }

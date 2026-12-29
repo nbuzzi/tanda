@@ -845,7 +845,10 @@ impl Cx<'_> {
         }
         self.constraints(b.name, &letter, span);
         if builtins::may_lack_last(b.name) {
-            self.sql(b.name, &args);
+            // The second argument of `db.call` is a name.
+            if b.name != "db.call" {
+                self.sql(b.name, &args);
+            }
             let want = if b.name == "db.run" { Want::ManyParams } else { Want::Params };
             self.want(want, &letter('P'), span);
         }

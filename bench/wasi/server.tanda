@@ -1,0 +1,27 @@
+needs listen
+import web;
+
+@get("/health")
+fn health() -> HttpResponse {
+  http_json(200, {ok: true})
+}
+
+// Calls and arithmetic, nothing of the network
+fn fib(n: Int) -> Int {
+  if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
+@get("/work")
+fn work(n: Int = 20) -> Int {
+  fib(n)
+}
+
+struct Row { id: Int, name: Str }
+
+// Makes a list and writes it as JSON
+@get("/rows")
+fn rows() -> [Row] {
+  (1..=100).map(|id| Row { id, name: f"row {id}" })
+}
+
+web_serve(args()[0])

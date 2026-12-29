@@ -1,0 +1,7 @@
+# What `cargo build -p tanda-cli` needs, and nothing else.
+*
+!Cargo.toml
+!Cargo.lock
+!GUIDE.md
+!crates
+**/target

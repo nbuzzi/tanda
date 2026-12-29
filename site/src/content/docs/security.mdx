@@ -132,7 +132,7 @@ HTTP/1.1 403 Forbidden
 {"error":"this comes from another site"}
 ```
 
-With pages in place of JSON it is the same: <Repo path="blob/main/examples/web_login.tanda">web_login.tanda</Repo> has the forms.
+To let people in with the account that they have at Google or elsewhere, see [Sign in with another service](/signin/). With pages in place of JSON it is the same: <Repo path="blob/main/examples/web_login.tanda">web_login.tanda</Repo> has the forms.
 
 ## Keys for programs
 
@@ -211,8 +211,7 @@ who are you?
 | What | How it is today |
 |---|---|
 | Encryption of the connection | Missing. A proxy does it |
-| Signing in with Google and others (OpenID Connect) | Being made. [Tokens and permissions](/tokens/) are there |
-| A second factor, passkeys | Not there |
+| A second factor, passkeys | Not there. A [service that signs people in](/signin/) may ask for them |
 | Sessions after a restart, or for several servers | They are in memory. For more, keep the hash of a `random_token()` in your database |
 | Limits for each computer | `rate_limit` counts names or keys. A handler does not see the address of the visitor |
 | A slow handler | One handler runs at a time, so it holds up the others |

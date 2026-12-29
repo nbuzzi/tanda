@@ -1,12 +1,12 @@
 //! Databases for programs. The crate `tanda-db` does the work; here is what a program may open, and what a plan and a test do instead.
 //!
 //! What a database has written is not taken back when the program fails, as with a program that `exec` started: others may have seen it.
-use crate::{lock, text, wrong, LocalHost};
+use crate::{lock, refused, text, wrong, LocalHost};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tanda_core::{Error, Type, Value};
-use tanda_db::{Cursor, Database};
+use tanda_db::{Address, Cursor, Database};
 
 /// A database with the name that messages have for it
 struct Known {
@@ -76,6 +76,36 @@ impl LocalHost {
         Ok(value)
     }
 
+    pub fn postgres(&self, args: &[Value]) -> Result<Value, Error> {
+        let url = text(args, 0)?;
+        self.left()?;
+        if let Some(value) = self.opened(url) {
+            return Ok(value);
+        }
+        let address = Address::parse(url)?;
+        // The address has the password, so messages have only this.
+        let shown = address.shown();
+        self.may_reach(&address.host, address.port, &format!("{}:{}", address.host, address.port))?;
+        let roots = match &address.roots {
+            Some(path) => Some(self.read(path)?.to_vec()),
+            None => None,
+        };
+        // Two threads that open the same one at once get the same one.
+        let _one = lock(&self.databases.opening);
+        if let Some(value) = self.opened(url) {
+            return Ok(value);
+        }
+        let going = || self.goes_on();
+        // A plan reads what is there and changes nothing. A test sees what it writes, and nobody else ever does.
+        let db = match self.options.hold {
+            true => Database::postgres_trial(address, roots, &going),
+            false => Database::postgres(address, roots, self.options.plan, &going),
+        };
+        let value = self.keep_db(db.map_err(|e| Error { msg: format!("{shown}: {}", e.msg), ..e })?, &shown)?;
+        lock(&self.databases.open).insert(url.to_string(), value.clone());
+        Ok(value)
+    }
+
     fn sqlite_file(&self, name: &str) -> Result<Value, Error> {
         let path = self.writable(&self.tree(), name)?;
         let shown = self.shown(&path);
@@ -136,6 +166,7 @@ impl LocalHost {
             "db.run" => db.run(sql(args)?, given, &going).map(Value::Int),
             "db.many" => db.many(sql(args)?, given, ty, &going),
             "db.cursor" => db.cursor(sql(args)?, given, &going).and_then(|cursor| self.keep("Cursor", cursor)),
+            "db.call" => db.call(sql(args)?, given, ty, &going),
             "db.limit" => match args.get(1) {
                 Some(Value::Float(seconds)) => db.limit(*seconds).map(|()| Value::Unit),
                 _ => Err(wrong()),
@@ -155,6 +186,10 @@ impl LocalHost {
             }
             _ => Err(Error::new("R010", format!("the host has no function {name}"))),
         };
+        let done = done.map_err(|e| match self.options.plan && e.msg == tanda_db::READS_ONLY {
+            true => refused("this is only a plan, and in a plan a database on a server is only read".into()),
+            false => e,
+        });
         let rows = db.changed();
         if rows > 0 {
             self.changed(number(first), rows);

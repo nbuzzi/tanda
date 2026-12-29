@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 317 builtin functions and methods, with their types and what they touch.
+description: All 321 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 317. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 321. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -41,10 +41,12 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | Form | Touches | What it does |
 |---|---|---|
 | <code id="fn-sqlite"><b>sqlite</b>(Str) <i>-&#62;</i> Db</code> | `write` | Opens a database of SQLite in a file, and makes it when it is not there. The program needs `write` for the file. `sqlite(":memory:")` has no file and needs nothing. Opening the same file again gives the same `Db`. With `--plan` and in tests it works on a copy in memory. Error R010 when the folder is not there. See [Databases](/databases/). |
+| <code id="fn-postgres"><b>postgres</b>(Str) <i>-&#62;</i> Db</code> | `net` | Connects to a PostgreSQL: `postgres(env("DATABASE_URL").expect("no DATABASE_URL"))` with `postgres://user:password@host:5432/database`. For another computer it is encrypted and the certificate is checked; `?sslmode=require` or `disable` ask for less, and `sslrootcert=FILE` trusts others. The same address gives the same `Db` again, with up to 16 connections behind it. |
 | <code id="fn-db-query">Db.<b>query</b>(Str, P) <i>-&#62;</i> [T]</code> | `read` | Every row of a statement, as the type that is asked for: `db.query::<User>("select * from users where age > @min", {min: 18})`. A struct takes the columns with the names of its fields, a tuple takes them in their order, and any other type takes the only column. Without a type, rows are Json. The parameters are a record, a map, or one value when the SQL has one `@name`. Error R015 when the database refuses the SQL, R003 for a field without a column, and R004 for a value that does not fit, such as null without an `Option`. |
 | <code id="fn-db-one">Db.<b>one</b>(Str, P) <i>-&#62;</i> Option&#60;T&#62;</code> | `read` | The only row, or None: `db.one::<User>("select * from users where id = @id", id)`. More than one row is error R015. Types and parameters are as in `query`. |
 | <code id="fn-db-run">Db.<b>run</b>(Str, P) <i>-&#62;</i> Int</code> | `read` | Runs SQL that changes something, and says how many rows were inserted, updated or deleted. Given a list of records, it runs the statement once for each, all of them or none. Without parameters the text may have several statements, such as those that make the tables. |
 | <code id="fn-db-many">Db.<b>many</b>(Str, P) <i>-&#62;</i> T</code> | `read` | Several statements in one turn, with a tuple for their results: a list takes every row, and an `Option` the only one. `db.many::<([User], Option<Int>)>("select * from users; select count(*) from users")`. Statements that give no rows are run and have no place in the tuple. |
+| <code id="fn-db-call">Db.<b>call</b>(Str, P) <i>-&#62;</i> [T]</code> | `read` | Calls a stored procedure or a function of PostgreSQL by its name, with its arguments by their names, and gives its rows: `db.call::<Move>("bank.transfer", {source: 1, target: 2})`. SQLite has none, and says so with error R015. |
 | <code id="fn-db-cursor">Db.<b>cursor</b>(Str, P) <i>-&#62;</i> Cursor</code> | `read` | The rows of a statement one by one, for more of them than should be in memory: `let rows = db.cursor("select * from log"); while let Some(r) = rows.next::<Entry>() { }`. It keeps a connection for itself until its last row, or until `close()`. |
 | <code id="fn-db-transaction">Db.<b>transaction</b>(fn(Db) <i>-&#62;</i> T) <i>-&#62;</i> T</code> | `undefined` | All or nothing. The function gets the transaction, which is a `Db` too, and everything that it does with it is written when it ends. An error, or an `Err` as its value, takes all of it back. The value of the function is the value of the call. One inside of another can be taken back alone. Using `db` itself inside of its own transaction is error R015. |
 | <code id="fn-db-limit">Db.<b>limit</b>(Float)</code> | `read` | The most seconds that one statement of this database may take from now on. After that it is stopped, with error R015. Without it only the end of the run stops a statement. |
@@ -122,6 +124,8 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-refresh_start"><b>refresh_start</b>(&#123;Str: Str&#125;, Int) <i>-&#62;</i> Str</code> | A random token that gets a new one: `refresh_start({"user": "7"}, 1209600)` keeps the map on the server, and the token counts for so many seconds. Error R001 for more than 4096 bytes or 30 days. |
 | <code id="fn-refresh_next"><b>refresh_next</b>(Str) <i>-&#62;</i> Option&#60;(Str, &#123;Str: Str&#125;)&#62;</code> | The next token and the map that was kept, or None. Each token works once. When one comes back later, somebody has a copy, so its whole sign-in ends. All of them end when the program does. |
 | <code id="fn-refresh_end"><b>refresh_end</b>(Str) <i>-&#62;</i> Bool</code> | Ends the sign-in of this token, also with an old one. It says whether there was one. |
+| <code id="fn-oidc_start"><b>oidc_start</b>(Str, Str, Str, Str) <i>-&#62;</i> HttpResponse</code> | Sends a visitor to sign in with another service (OpenID Connect): `oidc_start("https://accounts.google.com", client_id, "https://my.site/back", "email")` is the answer for the address behind the button. The third text is where they come back to. Needs `net` for the hosts of the service. Error R001 for an address without https, apart from this computer, and R013 when the service cannot be reached. |
+| <code id="fn-oidc_finish"><b>oidc_finish</b>(HttpRequest, Str) <i>-&#62;</i> Result&#60;Json, Str&#62;</code> | For the address where they come back: `oidc_finish(req, client_secret)` gives who they are, as the service says it, or `Err` with why nobody is signed in. `who.sub` is what stays the same for a person. Then make a session with `session_start`. Needs `net`. Error R013 when the service does not take the secret of the app. |
 | <code id="fn-rate_limit"><b>rate_limit</b>(Str, Int, Int) <i>-&#62;</i> Bool</code> | Whether something may be done once more. `rate_limit(f"signin {name}", 5, 300)` is true five times at once, and then once a minute. The key says what is counted. It counts in the memory of this program. |
 
 ## Text: Str

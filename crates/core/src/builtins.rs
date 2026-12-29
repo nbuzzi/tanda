@@ -197,6 +197,12 @@ pub const ALL: &[Builtin] = &[
         Write,
         "opens a database in a file, and makes it when it is not there; \":memory:\" is one without a file",
     ),
+    host(
+        "postgres",
+        "(Str) -> Db",
+        Net,
+        "connects to PostgreSQL, encrypted unless it is on this computer: postgres(\"postgres://user:password@host/database\")",
+    ),
     host("db.query", "(Db, Str, P) -> [T]", Read, "every row: db.query::<User>(\"select * from users where age > @min\", {min: 18})"),
     host("db.one", "(Db, Str, P) -> Option<T>", Read, "the only row, or None; more than one is an error"),
     host(
@@ -210,6 +216,12 @@ pub const ALL: &[Builtin] = &[
         "(Db, Str, P) -> T",
         Read,
         "several statements at once: db.many::<([User], Option<Order>)>(\"select ...; select ...\")",
+    ),
+    host(
+        "db.call",
+        "(Db, Str, P) -> [T]",
+        Read,
+        "the rows of a stored procedure or function: db.call::<Move>(\"transfer\", {source: 1, target: 2})",
     ),
     host("db.cursor", "(Db, Str, P) -> Cursor", Read, "rows one by one with next(), for more than fit in memory"),
     machine(
@@ -471,6 +483,18 @@ pub const ALL: &[Builtin] = &[
         "the next token and the map, once for each token; one that comes back a second time ends its sign-in",
     ),
     host("refresh_end", "(Str) -> Bool", Read, "ends the sign-in of this token; was there one?"),
+    host(
+        "oidc_start",
+        "(Str, Str, Str, Str) -> HttpResponse",
+        Net,
+        "sends a visitor to sign in with another service: oidc_start(issuer, client_id, \"https://my.site/back\", \"email\")",
+    ),
+    host(
+        "oidc_finish",
+        "(HttpRequest, Str) -> Result<Json, Str>",
+        Net,
+        "oidc_finish(req, client_secret) where they come back: who they are (sub, email ...), or why not",
+    ),
     host("rate_limit", "(Str, Int, Int) -> Bool", Read, "rate_limit(key, times, seconds): may this be done once more?"),
     // What a view does with its values, by the place where they stand. No program can write these names: see `is_inner`.
     pure("html.value", "(T) -> Str", "between tags"),
@@ -609,7 +633,7 @@ pub const SAME: &[(&str, &str)] = &[
 
 /// Is the last argument of this builtin one that may be left out, as the parameters of SQL that has none?
 pub fn may_lack_last(name: &str) -> bool {
-    matches!(name, "db.query" | "db.one" | "db.run" | "db.many" | "db.cursor")
+    matches!(name, "db.query" | "db.one" | "db.run" | "db.many" | "db.cursor" | "db.call")
 }
 
 /// Methods of Rust that do nothing here, because values are copied when needed: `xs.iter().map(f).collect()` is `xs.map(f)`.

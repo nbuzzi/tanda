@@ -1,0 +1,36 @@
+# /etc/systemd/system/notes@.service. notes@8080 and notes@8081 are the same server on two ports: update.sh changes from one to the other.
+[Unit]
+Description=Notes, an API in Tanda, on port %i
+After=network-online.target
+Wants=network-online.target
+# Never give up starting it again.
+StartLimitIntervalSec=0
+
+[Service]
+User=notes
+Group=notes
+# The project folder: /var/lib/notes, made by systemd and owned by the user.
+StateDirectory=notes
+WorkingDirectory=/var/lib/notes
+EnvironmentFile=/etc/notes.env
+ExecStart=/usr/local/bin/tanda /srv/notes/%i/api.tanda --allow-listen=%i --allow-env=API_TOKEN --seconds 0 -- %i
+Restart=always
+RestartSec=1
+# tanda ends with 130 when it is asked to stop.
+SuccessExitStatus=130
+
+# What the process may not do, whatever the program says.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

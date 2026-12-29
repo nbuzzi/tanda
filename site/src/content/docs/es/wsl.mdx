@@ -1,0 +1,85 @@
+---
+title: Tanda en Windows con WSL
+description: Instalar WSL, poner el comando tanda para Linux y probar en Windows la misma API que después va a correr en el servidor.
+---
+
+Después de esta página corrés en Windows el mismo `tanda` de Linux que vas a poner en tu servidor, y abrís la API desde el navegador de Windows.
+
+**No necesitás WSL para usar Tanda en Windows.** Hay un `tanda.exe` que anda solo: mirá [Instalación](/es/install/). WSL conviene cuando el programa va a terminar en un servidor con Linux, o cuando usás Docker.
+
+## Instalar WSL
+
+En PowerShell, con Windows 11 o con Windows 10 versión 2004 o más nueva:
+
+```powershell
+wsl --install
+```
+
+Instala Ubuntu y puede pedir que reinicies. Después abrí **Ubuntu** desde el menú Inicio y elegí un usuario y una contraseña. Lo que sigue va en esa terminal.
+
+<When open>
+
+## Poner `tanda`
+
+Con Docker Desktop, que se integra con WSL, un comando compila Tanda y deja el archivo en la carpeta actual:
+
+```sh
+docker build --target binary --output . https://github.com/nbuzzi/tanda.git
+sudo install -m 755 tanda /usr/local/bin/tanda
+tanda -e '(1..=10).sum()'
+```
+
+Sin Docker, compilalo con [Rust](https://rustup.rs):
+
+```sh
+sudo apt update && sudo apt install -y build-essential git
+git clone https://github.com/nbuzzi/tanda
+cd tanda && cargo build --release -p tanda-cli
+sudo install -m 755 target/release/tanda /usr/local/bin/tanda
+```
+
+La última línea del primer bloque muestra `55`.
+
+</When>
+
+## Correr una API
+
+```tanda title="hello.tanda" listens
+needs listen
+import web;
+
+@get("/health")
+fn health() -> HttpResponse {
+  http_json(200, {ok: true})
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```sh
+tanda hello.tanda --allow-listen=8080 --seconds 0
+```
+
+Abrí `http://localhost:8080/health` en el navegador de Windows. WSL pasa los puertos de `localhost` de un lado al otro, así que no hay nada que configurar.
+
+```http ask
+GET /health
+```
+
+```http answer
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"ok":true}
+```
+
+## Lo que conviene saber
+
+- **Guardá el proyecto dentro de Linux**, en una carpeta como `~/notes`. Los archivos de `/mnt/c` son los de Windows, y desde Linux andan bastante más lento.
+- **Para abrir esa carpeta en el Explorador**, escribí `explorer.exe .` en la terminal de Ubuntu.
+- **WSL se apaga solo cuando no lo usás.** Sirve para programar y probar, no para dejar un servidor prendido. Para eso está [el VPS](/es/vps/).
+- **Las ventanas y los juegos** andan mejor con `tanda.exe`, directo en Windows.
+
+## Qué se probó
+
+Los comandos de Linux se probaron en Ubuntu 24.04. **Nadie los corrió todavía dentro de WSL**: los pasos de Windows salen de [la documentación de Microsoft](https://learn.microsoft.com/windows/wsl/setup/environment), leída el 29 de diciembre de 2026.
