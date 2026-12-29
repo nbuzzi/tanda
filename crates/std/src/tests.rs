@@ -140,6 +140,8 @@ fn numbers() {
     assert!(error("int.pow", &[i(2), i(-1)]).starts_with("R001 the exponent -1 is negative"));
     assert!(error("int.abs", &[i(i64::MIN)]).starts_with("R001"));
     assert_eq!(call("float.round", &[f(-2.5)]), i(-3));
+    // A large number is written short: not with its three hundred zeros.
+    assert_eq!(error("float.round", &[f(1e300)]), "R001 1e300 does not fit in Int");
     assert_eq!(call("float.round", &[f(0.49999999999999994)]), i(0));
     assert_eq!(call("float.floor", &[f(-0.5)]), i(-1));
     assert_eq!(call("float.ceil", &[f(0.1)]), i(1));

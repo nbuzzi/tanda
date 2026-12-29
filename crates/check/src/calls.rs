@@ -2,6 +2,7 @@
 use crate::effects;
 use crate::expr::{count, is_place, Spot};
 use crate::generics::is_number;
+use crate::habits;
 use crate::settle::Job;
 use crate::typing::{bad, cst, ex, is_postfix, list, option};
 use crate::wants::Want;
@@ -81,6 +82,32 @@ fn method_of(prefix: &str, name: &str, args: usize) -> Option<u16> {
         })
     };
     fits(name).or_else(|| builtins::SAME.iter().filter(|(other, _)| *other == name).find_map(|(_, same)| fits(same)))
+}
+
+/// Can a value of this type be the first argument? Only what can be told apart without looking further.
+fn may_take(param: &Type, ty: &Type) -> bool {
+    use std::mem::discriminant;
+    // The type of the value may not be known yet.
+    matches!(ty, Type::Var(_))
+        || matches!(param, Type::Param(_) | Type::Json)
+        || matches!((param, ty), (Type::Float, Type::Int))
+        || discriminant(param) == discriminant(ty)
+}
+
+/// Functions stand where functions are taken, and other arguments where they are not.
+fn shapes_fit(id: u16, args: &[Arg]) -> bool {
+    signature(id).params.iter().skip(1).zip(args).all(|(param, arg)| match arg {
+        Arg::Ast(ast::Expr { kind: A::Lambda { .. }, .. }) => matches!(param, Type::Fn(..)),
+        Arg::Ast(ast::Expr { kind: A::Name(_), .. }) => true,
+        _ => !matches!(param, Type::Fn(..)),
+    })
+}
+
+/// After `.list()` or `.pairs()`: is the method there for the items, whatever they are?
+fn works_after(prefix: &str, word: &str, args: &[Arg]) -> bool {
+    let any_items = ["len", "first", "last", "rev", "is_empty", "take", "skip", "get", "enumerate", "unique"];
+    let one_lambda = |a: &Arg| matches!(a, Arg::Ast(ast::Expr { kind: A::Lambda { params, .. }, .. }) if params.len() == 1);
+    method_of(prefix, word, args.len()).is_some_and(|id| shapes_fit(id, args) && (args.iter().any(one_lambda) || any_items.contains(&word)))
 }
 
 fn is_changing(name: &str) -> bool {
@@ -389,6 +416,14 @@ impl Cx<'_> {
 
     /// `len(xs)` is a method here, and other names may be typing mistakes.
     fn no_function(&mut self, name: &str, at: Span, args: &[ast::Expr], span: Span) {
+        if self.binding.as_deref() == Some(name) {
+            let msg = format!("no function \"{name}\": a lambda cannot call itself, write fn {name}(...) instead");
+            self.errors.push(Diag::new("C010", at, msg));
+            return;
+        }
+        if self.other_language(name, at, args, span) {
+            return;
+        }
         let is_method = builtins::ALL.iter().any(|b| {
             b.name.split_once('.').is_some_and(|(_, n)| n == name || builtins::SAME.iter().any(|(o, same)| *o == name && *same == n))
         });
@@ -415,6 +450,33 @@ impl Cx<'_> {
         self.unknown("C010", &format!("no function \"{name}\""), name, at, &names, hint);
     }
 
+    /// `range(3)`, `String(x)`, `exit(1)`: a name of another language. A name that is only close to it means something else.
+    fn other_language(&mut self, name: &str, at: Span, args: &[ast::Expr], span: Span) -> bool {
+        let texts: Vec<&str> = args.iter().map(|a| self.text(a.span)).collect();
+        let fix = match (name, texts.as_slice()) {
+            ("range", [end]) => Some(format!("0..{end}")),
+            ("range", [from, to]) => Some(format!("{from}..{to}")),
+            ("String", [value]) => Some(format!("str({value})")),
+            ("sleep", [seconds]) => Some(format!("wait({seconds})")),
+            _ => None,
+        };
+        if let Some(mut text) = fix {
+            // `0..3.len()` would be `0..(3.len())`.
+            let mut after = self.source[span.end as usize..].trim_start();
+            while let Some(comment) = after.strip_prefix("//") {
+                after = comment.split_once('\n').map_or("", |(_, rest)| rest).trim_start();
+            }
+            if name == "range" && after.starts_with(['.', '[', '?']) {
+                text = format!("({text})");
+            }
+            self.errors.push(Diag::new("C010", at, format!("no function \"{name}\": write {text}")).fix(span, text));
+            return true;
+        }
+        let Some(hint) = habits::function(name) else { return false };
+        self.errors.push(Diag::new("C010", at, format!("no function \"{name}\": {hint}")));
+        true
+    }
+
     fn any_enum_has(&self, name: &str) -> bool {
         self.types.values().any(|t| matches!(t, crate::Named::Done(Type::Enum(e)) if e.variants.iter().any(|(n, _)| &**n == name)))
     }
@@ -437,6 +499,19 @@ impl Cx<'_> {
                 _ => return String::new(),
             }
         };
+        if let A::Name(module) = &recv.kind {
+            let free = self.peek(module).is_none() && !self.consts.contains_key(module.as_str());
+            if let Some(hint) = habits::of(module, &name.text).filter(|_| free) {
+                let msg = format!("no name \"{module}\": {hint}");
+                let mut diag = Diag::new("C010", recv.span, msg);
+                if (module.as_str(), name.text.as_str(), args.len()) == ("console", "log", 1) {
+                    diag = diag.fix(Span { start: recv.span.start, end: name.span.end }, "print");
+                }
+                self.errors.push(diag);
+                args.iter().for_each(|a| drop(self.expr(a, None)));
+                return bad(span);
+            }
+        }
         let place = is_changing(&name.text) && is_place(recv) && self.peek(&root(recv)).is_some();
         let spot = if place { self.spot(recv) } else { None };
         let recv = match spot {
@@ -523,12 +598,21 @@ impl Cx<'_> {
         // `s.read()` of a connection has forgotten its number, and `listener.read(1)` does not exist: neither reads a file.
         let takes = |id: u16| method.is_none() && signature(id).params.first() != Some(&Type::Str);
         let plain = plain.filter(|&id| !matches!(ty, Type::Open(_)) || takes(id));
-        if let (Some(id), true) = (plain, method.is_none() || plain.is_some_and(|id| signature(id).params.len() == args.len() + 1)) {
+        // `xs.window(2)` does not open a window, and `value.get()` of an Option asks nobody.
+        let plain = plain.filter(|&id| signature(id).params.first().is_none_or(|first| may_take(first, &ty)));
+        let fits = |id: u16| signature(id).params.len() == args.len() + 1;
+        // Where another language has a name of its own, what it means is said, and not how many arguments something else takes.
+        let meant = habits::method(&ty, word, args.len()).is_some();
+        let plain = plain.filter(|&id| !meant || fits(id));
+        // `xs.max(0)` is not the larger one of a list and a number.
+        let number = |a: &Arg| matches!(a, Arg::Ast(ast::Expr { kind: A::Int(_) | A::Float(_), .. }));
+        let plain = plain.filter(|_| !(matches!(ty, Type::List(_)) && matches!(word, "min" | "max") && args.iter().any(number)));
+        if let (Some(id), true) = (plain, method.is_none() || plain.is_some_and(fits)) {
             all.push(Arg::Done(recv.read()));
             all.extend(args);
             return self.call_builtin(id, None, all, types, hint, span);
         }
-        if let Some(id) = method {
+        if let Some(id) = method.filter(|_| !meant) {
             self.wrong_count(id, true, &args, name.span);
         } else {
             self.no_method(&recv, &ty, name, &args, span);
@@ -578,6 +662,7 @@ impl Cx<'_> {
             "request" => ": request(\"PUT\", url, body, {\"content-type\": \"application/json\"})",
             "print" => ": print(f\"{a} {b}\")",
             "str.trim" => ": .strip_prefix(...) and .strip_suffix(...) take a text",
+            "float.round" => ": x.fixed(2) gives a text with 2 decimals",
             _ => "",
         };
         self.error(
@@ -614,17 +699,31 @@ impl Cx<'_> {
             let inner = self.full(&inner);
             diag.msg.push_str(&format!(": take the {inner} out first with ?"));
             diag.fix = Some(insert("?"));
+        } else if let Some((hint, same)) = habits::method(ty, word, args.len()).filter(|_| {
+            // A function of the program with almost this name is meant before anything of another language.
+            let own = self.funcs.iter().filter(|(_, i)| self.sigs[**i as usize].params.first().is_some_and(|(_, t)| t == &shown));
+            closest(word, own.map(|(n, _)| *n)).is_none()
+        }) {
+            match same {
+                Some(same) => {
+                    diag.msg.push_str(&format!(", write .{same}()"));
+                    if method_of(prefix(ty), same, args.len()).is_some_and(|id| shapes_fit(id, args)) {
+                        diag.fix = Some(Fix { span: name.span, text: same.to_string() });
+                    }
+                }
+                None => diag.msg.push_str(&format!(": {hint}")),
+            }
         } else if *ty == Type::Json && word.starts_with("is_") {
             diag.msg.push_str(": match try { j.keys() } is Ok for an object, and .list(), .str() and .int() tell the others");
         } else if *ty == Type::Json && on("list") {
             diag.msg.push_str(": write .list() before it");
-            diag.fix = Some(insert(".list()"));
+            diag.fix = works_after("list", word, args).then(|| insert(".list()"));
         } else if *ty == Type::Json && on("str") {
             diag.msg.push_str(": write .str() before it");
             diag.fix = Some(insert(".str()"));
         } else if matches!(ty, Type::Map(..)) && on("list") {
             diag.msg.push_str(": write .pairs() before it, and |(k, v)| for its items");
-            diag.fix = Some(insert(".pairs()"));
+            diag.fix = works_after("list", word, args).then(|| insert(".pairs()"));
         } else if matches!(ty, Type::Map(..)) && word == "entry" {
             diag.msg.push_str(": write m[k] = m.get(k).or(first) + more, or make the lists with xs.group_by(|x| key)");
         } else if (ty, word) == (&Type::Str, "parse") {
@@ -661,7 +760,11 @@ impl Cx<'_> {
             );
             if let Some(near) = closest(word, names.iter().copied()) {
                 diag.msg.push_str(&format!(", did you mean \"{near}\"?"));
-                diag.fix = Some(Fix { span: name.span, text: near.to_string() });
+                // Only what takes these arguments is a repair: `s.charAt(0)` is not `s.chars(0)`.
+                let own = self.funcs.get(near).map(|&i| self.sigs[i as usize].params.len() == args.len() + 1);
+                if own.unwrap_or_else(|| method_of(prefix(ty), near, args.len()).is_some_and(|id| shapes_fit(id, args))) {
+                    diag.fix = Some(Fix { span: name.span, text: near.to_string() });
+                }
             } else if word == "set" {
                 diag.msg.push_str(": write x[i] = value");
             } else if let Type::Own(own) = ty {

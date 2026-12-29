@@ -30,6 +30,9 @@ pub struct Limits {
     pub depth: usize,
     /// One text or data
     pub bytes: usize,
+    /// All that the process holds, in MB. None is no limit. It needs an allocator that counts, as the command `tanda` has one: see
+    /// `tanda_core::memory`.
+    pub memory: Option<usize>,
     /// SPEC.md, section 7, says what counts. `u64::MAX` is no limit. With one, `par_map` runs its items one after the other.
     pub steps: u64,
     /// Another thread sets it to true to end the program. It is looked at as often as the clock.
@@ -38,7 +41,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { seconds: Some(60), items: 10_000_000, depth: 1000, bytes: 256 << 20, steps: u64::MAX, stop: None }
+        Limits { seconds: Some(60), items: 10_000_000, depth: 1000, bytes: 256 << 20, steps: u64::MAX, stop: None, memory: None }
     }
 }
 

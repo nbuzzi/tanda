@@ -152,7 +152,7 @@ write(\"ran\", \"yes\"); let one = try { exec(\"other\", []) }; print(one); exec
     let version = env!("CARGO_PKG_VERSION");
     let text = format!(
         "app 1.2, made with tanda {version}\nproject folder: the one in which it is started\nread: the project folder, ../data\n\
-        write: the project folder\nexec: git\nnet: nothing\nenv: TANDA_TEST_VALUE\nlib: nothing\nseconds: 60\nsteps: 900\n"
+        write: the project folder\nexec: git\nnet: nothing\nenv: TANDA_TEST_VALUE\nlib: nothing\nseconds: 60\nsteps: 900\nmemory in MB: 4096\n"
     );
     assert_eq!((needs.code, needs.out, needs.err), (0, text, String::new()));
     assert!(names(other.path()).is_empty());

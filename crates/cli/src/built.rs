@@ -201,6 +201,7 @@ fn needs(script: &Script) -> Result<String, Failure> {
         ("sound", line(Effect::Sound, set.sound.then(Vec::new))),
         ("seconds", limit(set.seconds)),
         ("steps", limit(set.steps)),
+        ("memory in MB", limit(set.memory)),
     ] {
         if matches!(what, "listen" | "window" | "sound") && value == "nothing" {
             continue;

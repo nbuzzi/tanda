@@ -8,6 +8,7 @@ mod files;
 mod libraries;
 mod security;
 mod signin;
+mod memory;
 mod tests;
 mod tokens;
 mod views;

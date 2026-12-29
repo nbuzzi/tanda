@@ -13,6 +13,7 @@ Pasarse de uno de estos detiene el programa con R009, y no cambia ningún archiv
 |---|---|
 | Tiempo de una ejecución, con los programas que inicia y sus pedidos | 60 segundos, o `--seconds N`; con `--seconds 0` no hay |
 | Pasos | ninguno, o `--steps N` |
+| Memoria de todo lo que tiene la ejecución | 4096 MB, o `--memory MB`; con `--memory 0` no hay. Un servidor contesta con 500 el pedido que se pasa y sigue. `--native` no lo mira |
 | Elementos de una lista o un mapa que arma el programa | 10 000 000 |
 | Texto o datos en un valor | 256 MB |
 | Llamadas unas dentro de otras | 1000 |
@@ -23,7 +24,7 @@ Pasarse de uno de estos detiene el programa con R009, y no cambia ningún archiv
 | Sonidos en memoria | 1000, con 512 millones de bytes y 3600 segundos entre todos |
 | Sonidos que suenan a la vez | 128; uno más termina el más viejo que no se repite |
 
-Solo el tiempo y los pasos tienen una opción.
+Solo el tiempo, la memoria y los pasos tienen una opción.
 
 Un paso es una llamada, una vuelta de un bucle, o algo de trabajo con muchos datos. Los segundos dependen de la computadora y los pasos no: con `--steps N` un programa termina en el mismo lugar en todas partes.
 
