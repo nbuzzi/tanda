@@ -428,6 +428,12 @@ impl<'a> Parser<'a> {
         if !self.eat("let") {
             return Ok(Choice { pat: None, value: Box::new(self.head()?), more: None });
         }
+        self.chosen(words)
+    }
+
+    /// The rest of `choice`, after `let`
+    #[inline(never)]
+    fn chosen(&mut self, words: &str) -> P<Choice> {
         let pat = self.at_place(Place::default(), |p| p.pattern())?;
         if !self.is("=") {
             return Err(self.unexpected("`=` and a value"));
@@ -823,7 +829,14 @@ impl<'a> Parser<'a> {
 
     fn if_(&mut self) -> P<Expr> {
         let span = self.bump().span;
-        let Choice { pat, value, more } = self.choice("if let")?;
+        // The condition can be an `if` again, so what comes after it has a function of its own: the stack is for the levels.
+        let choice = self.choice("if let")?;
+        self.if_after(span, choice)
+    }
+
+    #[inline(never)]
+    fn if_after(&mut self, span: Span, choice: Choice) -> P<Expr> {
+        let Choice { pat, value, more } = choice;
         let then = self.block()?;
         if self.is(";") && self.is_ahead(1, "else") {
             self.bump();

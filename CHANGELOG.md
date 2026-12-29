@@ -5,6 +5,9 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Fixed: many `if` words one after the other ended the parser with a stack overflow instead of a message.
+- A list that is over the limit of a host already can lose items in the interpreter, as with `--native`.
+- Fixed: a misspelled method of the program was answered with its name, but without the repair.
 - Fixed: `--native` gave R009 where the interpreter gives R004, for Json data nested deeper than 256 levels and for a list that is too long because of the text that was cut, so `try` did not catch it.
 - `web_serve` answers the requests that it has before it ends, after Ctrl+C or a signal such as the one of `docker stop` and systemd. It takes nobody new, and waits for up to 8 s (2 s on Windows). A second Ctrl+C ends it at once.
 - Fixed: SQL could open or write any file when the name was not a text in the SQL itself, as in `attach @path` or `vacuum into @path`, and `pragma temp_store_directory` chose a folder.
