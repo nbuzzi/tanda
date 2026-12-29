@@ -729,3 +729,21 @@ edit("notes.txt", "apple", "pear");
 ```
 
 Give a longer piece of the file that is there once, or replace every one with `edit_all`.
+
+### R015
+
+A database refused a statement: SQL that it does not understand, a constraint, a table that is not there, or a lock that nobody gave back in time. Also when `db.one` finds more than one row.
+
+```tanda error=R015
+let db = sqlite(":memory:");
+db.run("create table users (email text unique)");
+db.run("insert into users values (@email)", {email: "ana@example.com"});
+db.run("insert into users values (@email)", {email: "ana@example.com"});
+```
+
+```text output
+R015 4:1 UNIQUE constraint failed: users.email
+db.run("insert into users values (@email)", {email: "ana@example.com"});
+```
+
+The words after the place are those of the database. To go on with another value, use `try { db.run(...) }`. See [Databases](/databases/).

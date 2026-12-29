@@ -67,3 +67,18 @@ fn a_file_that_waits_is_not_opened() {
     p.ok("sqlite", &["a.db"]);
     p.fails("R010", "a folder", "sqlite", &["."]);
 }
+
+#[test]
+fn the_same_file_is_open_once() {
+    let p = Project::new(&[]);
+    let db = p.ok("sqlite", &["a.db"]);
+    // A server that opens it for each request
+    for name in ["a.db", "./a.db", "a.db"].repeat(500) {
+        assert!(p.ok("sqlite", &[name]) == db);
+    }
+    p.host.call("open.close", &[db.clone()], &[]).unwrap();
+    let new = p.ok("sqlite", &["a.db"]);
+    assert!(new != db);
+    exec(&p, &new, "select 1").unwrap();
+    assert!(p.ok("sqlite", &[":memory:"]) != p.ok("sqlite", &[":memory:"]));
+}

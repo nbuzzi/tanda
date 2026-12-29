@@ -61,8 +61,10 @@ function call({ name, sig }) {
 const given = ["args", "stdin", "wait", "udp"];
 const windows = (b) => ["window", "image", "picture", "image.size"].includes(b.name) || b.name.startsWith("window.") || b.name.startsWith("gl_");
 const sounds = (b) => /^(sound|tone|playing)(\.|$)/.test(b.name);
+const databases = (b) => ["sqlite", "postgres"].includes(b.name) || /^(db|cursor)\./.test(b.name);
 const groups = [
-  { id: "files", en: "Files", es: "Archivos", has: (b) => ["read", "write"].includes(b.effect) && !b.name.includes(".") && !given.includes(b.name) && !windows(b) && !sounds(b) },
+  { id: "files", en: "Files", es: "Archivos", has: (b) => ["read", "write"].includes(b.effect) && !b.name.includes(".") && !given.includes(b.name) && !windows(b) && !sounds(b) && !databases(b) },
+  { id: "databases", en: "Databases: Db and Cursor", es: "Bases de datos: Db y Cursor", has: databases },
   { id: "programs", en: "Programs, network and environment", es: "Programas, red y entorno", has: (b) => (["exec", "net", "listen", "env"].includes(b.effect) && !b.name.includes(".")) || given.includes(b.name) },
   { id: "anywhere", en: "Everywhere", es: "En todas partes", has: (b) => !b.effect && !b.name.includes(".") },
   ...[

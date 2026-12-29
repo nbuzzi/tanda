@@ -729,3 +729,21 @@ edit("notes.txt", "apple", "pear");
 ```
 
 Dá un pedazo más largo del archivo, que esté una sola vez, o reemplazá todos con `edit_all`.
+
+### R015
+
+Una base de datos rechazó una sentencia: SQL que no entiende, una restricción, una tabla que no está, o un bloqueo que nadie soltó a tiempo. También cuando `db.one` encuentra más de una fila.
+
+```tanda error=R015
+let db = sqlite(":memory:");
+db.run("create table users (email text unique)");
+db.run("insert into users values (@email)", {email: "ana@example.com"});
+db.run("insert into users values (@email)", {email: "ana@example.com"});
+```
+
+```text output
+R015 4:1 UNIQUE constraint failed: users.email
+db.run("insert into users values (@email)", {email: "ana@example.com"});
+```
+
+Las palabras después del lugar son las de la base. Para seguir con otro valor, usá `try { db.run(...) }`. Mirá [Bases de datos](/es/databases/).

@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 281 builtin functions and methods, with their types and what they touch.
+description: All 290 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 281. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 290. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -34,6 +34,20 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-copy"><b>copy</b>(Str, Str)</code> | `write` | Copies one file. A file at the new path is replaced, and folders that are missing are created. A folder cannot be copied at once: go through `files(...)`. |
 | <code id="fn-save"><b>save</b>()</code> | `read` | Writes all changes to files so far, together, for a program that goes on for a long time. When it fails, nothing was written. A later error takes back only what came after it, also inside of `try`, and `tanda undo` takes back one `save()` at a time. In a plan and in a test it writes nothing. Inside of `par_map` it is error R011. |
 | <code id="fn-clock"><b>clock</b>() <i>-&#62;</i> Float</code> | `read` | Seconds on a clock that never goes back, to measure: `let start = clock();`, and later `clock() - start`. One value alone says nothing, because where the clock begins is not fixed. For the date there is `now()`. |
+
+## Databases: Db and Cursor
+
+| Form | Touches | What it does |
+|---|---|---|
+| <code id="fn-sqlite"><b>sqlite</b>(Str) <i>-&#62;</i> Db</code> | `write` | Opens a database of SQLite in a file, and makes it when it is not there. The program needs `write` for the file. `sqlite(":memory:")` has no file and needs nothing. Opening the same file again gives the same `Db`. With `--plan` and in tests it works on a copy in memory. Error R010 when the folder is not there. See [Databases](/databases/). |
+| <code id="fn-db-query">Db.<b>query</b>(Str, P) <i>-&#62;</i> [T]</code> | `read` | Every row of a statement, as the type that is asked for: `db.query::<User>("select * from users where age > @min", {min: 18})`. A struct takes the columns with the names of its fields, a tuple takes them in their order, and any other type takes the only column. Without a type, rows are Json. The parameters are a record, a map, or one value when the SQL has one `@name`. Error R015 when the database refuses the SQL, R003 for a field without a column, and R004 for a value that does not fit, such as null without an `Option`. |
+| <code id="fn-db-one">Db.<b>one</b>(Str, P) <i>-&#62;</i> Option&#60;T&#62;</code> | `read` | The only row, or None: `db.one::<User>("select * from users where id = @id", id)`. More than one row is error R015. Types and parameters are as in `query`. |
+| <code id="fn-db-run">Db.<b>run</b>(Str, P) <i>-&#62;</i> Int</code> | `read` | Runs SQL that changes something, and says how many rows were inserted, updated or deleted. Given a list of records, it runs the statement once for each, all of them or none. Without parameters the text may have several statements, such as those that make the tables. |
+| <code id="fn-db-many">Db.<b>many</b>(Str, P) <i>-&#62;</i> T</code> | `read` | Several statements in one turn, with a tuple for their results: a list takes every row, and an `Option` the only one. `db.many::<([User], Option<Int>)>("select * from users; select count(*) from users")`. Statements that give no rows are run and have no place in the tuple. |
+| <code id="fn-db-cursor">Db.<b>cursor</b>(Str, P) <i>-&#62;</i> Cursor</code> | `read` | The rows of a statement one by one, for more of them than should be in memory: `let rows = db.cursor("select * from log"); while let Some(r) = rows.next::<Entry>() { }`. It keeps a connection for itself until its last row, or until `close()`. |
+| <code id="fn-db-transaction">Db.<b>transaction</b>(fn(Db) <i>-&#62;</i> T) <i>-&#62;</i> T</code> | `undefined` | All or nothing. The function gets the transaction, which is a `Db` too, and everything that it does with it is written when it ends. An error, or an `Err` as its value, takes all of it back. The value of the function is the value of the call. One inside of another can be taken back alone. Using `db` itself inside of its own transaction is error R015. |
+| <code id="fn-db-limit">Db.<b>limit</b>(Float)</code> | `read` | The most seconds that one statement of this database may take from now on. After that it is stopped, with error R015. Without it only the end of the run stops a statement. |
+| <code id="fn-cursor-next">Cursor.<b>next</b>() <i>-&#62;</i> Option&#60;T&#62;</code> | `read` | The next row, or None after the last one: `rows.next::<User>()`. The types are those of `query`. |
 
 ## Programs, network and environment
 

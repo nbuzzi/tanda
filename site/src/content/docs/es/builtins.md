@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 281 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 290 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 281. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 290. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -34,6 +34,20 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-copy"><b>copy</b>(Str, Str)</code> | `write` | Copia un archivo. Si en la ruta nueva ya hay uno, lo reemplaza, y crea las carpetas que falten. No copia carpetas enteras: recorré `files(...)`. |
 | <code id="fn-save"><b>save</b>()</code> | `read` | Escribe todos los cambios de archivos hechos hasta ahí, juntos, para un programa que sigue mucho tiempo. Si falla, no se escribió nada. Un error posterior deshace solo lo que vino después, también dentro de `try`, y `tanda undo` deshace un `save()` por vez. En un plan y en un test no escribe nada. Dentro de `par_map` es error R011. |
 | <code id="fn-clock"><b>clock</b>() <i>-&#62;</i> Float</code> | `read` | Segundos en un reloj que nunca retrocede, para medir: `let start = clock();`, y después `clock() - start`. Un solo valor no dice nada, porque no está fijado desde dónde cuenta el reloj. Para la fecha está `now()`. |
+
+## Bases de datos: Db y Cursor
+
+| Forma | Toca | Qué hace |
+|---|---|---|
+| <code id="fn-sqlite"><b>sqlite</b>(Str) <i>-&#62;</i> Db</code> | `write` | Abre una base de datos de SQLite en un archivo, y la crea si no está. El programa necesita `write` para el archivo. `sqlite(":memory:")` no tiene archivo y no necesita nada. Abrir otra vez el mismo archivo da el mismo `Db`. Con `--plan` y en los tests trabaja sobre una copia en memoria. Error R010 si la carpeta no está. Mirá [Bases de datos](/es/databases/). |
+| <code id="fn-db-query">Db.<b>query</b>(Str, P) <i>-&#62;</i> [T]</code> | `read` | Todas las filas de una consulta, con el tipo que pedís: `db.query::<User>("select * from users where age > @min", {min: 18})`. Un struct toma las columnas que se llaman como sus campos, una tupla las toma en orden, y cualquier otro tipo toma la única columna. Sin un tipo, las filas son Json. Los parámetros son un registro, un mapa, o un solo valor cuando el SQL tiene un solo `@nombre`. Error R015 si la base rechaza el SQL, R003 si a un campo le falta su columna, y R004 si un valor no encaja, como un null sin `Option`. |
+| <code id="fn-db-one">Db.<b>one</b>(Str, P) <i>-&#62;</i> Option&#60;T&#62;</code> | `read` | La única fila, o None: `db.one::<User>("select * from users where id = @id", id)`. Más de una fila es el error R015. Los tipos y los parámetros son como en `query`. |
+| <code id="fn-db-run">Db.<b>run</b>(Str, P) <i>-&#62;</i> Int</code> | `read` | Corre SQL que cambia algo, y dice cuántas filas se insertaron, cambiaron o borraron. Con una lista de registros corre la sentencia una vez para cada uno, todos o ninguno. Sin parámetros el texto puede tener varias sentencias, como las que crean las tablas. |
+| <code id="fn-db-many">Db.<b>many</b>(Str, P) <i>-&#62;</i> T</code> | `read` | Varias sentencias de una vez, con una tupla para sus resultados: una lista toma todas las filas, y un `Option` la única. `db.many::<([User], Option<Int>)>("select * from users; select count(*) from users")`. Las sentencias que no dan filas corren y no tienen lugar en la tupla. |
+| <code id="fn-db-cursor">Db.<b>cursor</b>(Str, P) <i>-&#62;</i> Cursor</code> | `read` | Las filas de una consulta de a una, para cuando son más de las que conviene tener en memoria: `let rows = db.cursor("select * from log"); while let Some(r) = rows.next::<Entry>() { }`. Se queda con una conexión hasta la última fila, o hasta `close()`. |
+| <code id="fn-db-transaction">Db.<b>transaction</b>(fn(Db) <i>-&#62;</i> T) <i>-&#62;</i> T</code> | `undefined` | Todo o nada. La función recibe la transacción, que también es un `Db`, y lo que hace con ella se escribe cuando termina. Un error, o un `Err` como valor, deshace todo. El valor de la función es el valor de la llamada. Una adentro de otra se puede deshacer sola. Usar el propio `db` adentro de su transacción es el error R015. |
+| <code id="fn-db-limit">Db.<b>limit</b>(Float)</code> | `read` | Los segundos que puede tardar como mucho cada sentencia de esta base desde ahora. Después se corta, con el error R015. Sin esto, solo el fin de la ejecución corta una sentencia. |
+| <code id="fn-cursor-next">Cursor.<b>next</b>() <i>-&#62;</i> Option&#60;T&#62;</code> | `read` | La fila siguiente, o None después de la última: `rows.next::<User>()`. Los tipos son los de `query`. |
 
 ## Programas, red y entorno
 

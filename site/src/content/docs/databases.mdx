@@ -1,0 +1,289 @@
+---
+title: Databases
+description: Use SQL from Tanda in the way of Dapper. Rows become structs, parameters are checked before the program runs, and a transaction is a function. SQLite works now.
+---
+import Features from "../../components/Features.astro";
+
+After this page you can keep data in a database, read it back as structs, and change several things together so that either all of it happens or nothing.
+
+<Features lang="en" only={["databases"]} />
+
+You write the SQL, and Tanda does the rest: it puts the parameters in safely and turns the rows into your types. Who knows [Dapper](https://github.com/DapperLib/Dapper) from .NET knows the idea.
+
+:::note
+This is in the main version of Tanda and not yet in 0.3.0, the one to download. To try it today, [build it from the source](/install/).
+:::
+
+## The first one
+
+SQLite keeps a whole database in one file, and there is nothing to install. `sqlite` opens it, and makes it when it is not there:
+
+```tanda title="shop.tanda"
+needs write("shop.db")
+
+struct User { id: Int, name: Str, email: Option<Str> }
+
+let db = sqlite("shop.db");
+db.run("create table if not exists users (id integer primary key, name text not null, email text)");
+db.run("delete from users");
+
+db.run("insert into users (name, email) values (@name, @email)", {name: "Ana", email: "ana@example.com"});
+db.run("insert into users (name) values (@name)", {name: "Leo"});
+
+db.query::<User>("select id, name, email from users where name <> @not order by name", {not: "Eva"})
+```
+
+```text output
+id	name	email
+1	Ana	ana@example.com
+2	Leo	
+```
+
+- **`needs write("shop.db")`** is what the program declares, as for any other file.
+- **`@name`** is a parameter. Its value is the field with this name.
+- **`query::<User>`** gives a list of `User`. A field that may be null in the database is an `Option`.
+
+## What you can ask
+
+| Call | Gives |
+|---|---|
+| `db.query::<User>(sql, params)` | Every row, as `[User]` |
+| `db.one::<User>(sql, params)` | The only row, as `Option<User>`. More than one is an error |
+| `db.run(sql, params)` | How many rows it changed |
+| `db.many::<([User], Option<Int>)>(sql, params)` | The results of several statements in one turn |
+| `db.cursor(sql, params)` | The rows one by one, for more than fit in memory |
+| `db.transaction(\|tx\| ...)` | Everything inside of it, or nothing |
+
+The type does not have to be a struct. A tuple takes the columns in their order, and one simple type takes the only column:
+
+```tanda
+let db = sqlite(":memory:");
+db.run("create table sales (day text, cents integer); insert into sales values ('mon', 1250), ('mon', 300), ('tue', 990)");
+
+let total = db.one::<Int>("select sum(cents) from sales");
+let days = db.query::<(Str, Int)>("select day, sum(cents) from sales group by day");
+print(total);
+print(days);
+db.query("select day, cents from sales where cents > @min", 500)
+```
+
+```text output
+2540
+[["mon",1550],["tue",990]]
+[{"day":"mon","cents":1250},{"day":"tue","cents":990}]
+```
+
+- `":memory:"` is a database without a file, for tests and for a quick calculation. It needs no `needs`.
+- Where the SQL has only one parameter, its value may stand alone, like the `500` here.
+- Without a type, rows are [Json](/data/).
+
+## A slip is found before the program runs
+
+SQL is a text, and in most languages nobody looks into it before the database does. Tanda compares the parameters with what you give:
+
+```tanda error=C020
+let db = sqlite(":memory:");
+db.run("update users set name = @nmae where id = @id", {id: 7, name: "Ana"});
+```
+
+```text output
+C020 2:8 the SQL has @nmae, and no field "nmae" is in {id, name}, did you mean "@name"? fix: @name
+db.run("update users set name = @nmae where id = @id", {id: 7, name: "Ana"});
+```
+
+It also says when you give a field that the SQL does not use. And a value cannot be put into the text of the SQL by mistake, which is how most databases are broken into:
+
+```tanda error=C023
+let db = sqlite(":memory:");
+let name = "Ana";
+db.query(f"select * from users where name = '{name}'")
+```
+
+```text output
+C023 3:10 a value inside of SQL can change what it does: write @id in the SQL and give {id: id} after it. For the name of a column or table, put the text together in a let before
+db.query(f"select * from users where name = '{name}'")
+```
+
+What the tables are like is only known by the database, so a wrong column is found when the statement runs. The error has the names that are there:
+
+```tanda error=R003
+struct User { id: Int, nick: Option<Str> }
+let db = sqlite(":memory:");
+db.query::<User>("select 1 as id, 'Ana' as name")
+```
+
+```text output
+R003 3:1 no column "nick" in {id, name}
+db.query::<User>("select 1 as id, 'Ana' as name")
+```
+
+## Everything or nothing
+
+`db.transaction` calls your function with `tx`, which works like `db`. What it does with `tx` is written when the function ends. After an error nothing of it stays:
+
+```tanda
+let db = sqlite(":memory:");
+db.run("create table accounts (id integer primary key, cents integer not null check (cents >= 0));
+        insert into accounts values (1, 1000), (2, 0)");
+
+fn pay(db: Db, from: Int, to: Int, cents: Int) {
+  db.transaction(|tx| {
+    tx.run("update accounts set cents = cents + @cents where id = @to", {to, cents});
+    tx.run("update accounts set cents = cents - @cents where id = @from", {from, cents});
+  });
+}
+
+pay(db, 1, 2, 300);
+print(try { pay(db, 1, 2, 5000) });
+db.query::<{id: Int, cents: Int}>("select * from accounts")
+```
+
+```text output
+{"Err":"CHECK constraint failed: cents >= 0"}
+id	cents
+1	700
+2	300
+```
+
+An `Err(...)` as the value of the function takes everything back too, for a no that is not an accident. A transaction inside of another one can be taken back alone.
+
+## Many at once
+
+A list of records runs the same statement for each of them, in one transaction. A list after `in` needs no brackets:
+
+```tanda
+struct Item { sku: Str, stock: Int, tags: [Str] }
+
+let db = sqlite(":memory:");
+db.run("create table items (sku text primary key, stock integer, tags text)");
+let new = [
+  Item { sku: "A1", stock: 4, tags: ["new", "blue"] },
+  Item { sku: "B2", stock: 0, tags: [] },
+  Item { sku: "C3", stock: 9, tags: ["blue"] },
+];
+print(db.run("insert into items values (@sku, @stock, @tags)", new));
+db.query::<Item>("select * from items where sku in @skus", ["A1", "C3"])
+```
+
+```text output
+3
+[{"sku":"A1","stock":4,"tags":["new","blue"]},{"sku":"C3","stock":9,"tags":["blue"]}]
+```
+
+A field with several values, such as `tags`, is kept as JSON in its column and read back from it.
+
+For more rows than you want in memory, take them one by one:
+
+```tanda
+let db = sqlite(":memory:");
+let rows = db.cursor("with recursive n(x) as (select 1 union all select x + 1 from n where x < @last) select x from n", 100000);
+let mut sum = 0;
+while let Some(x) = rows.next::<Int>() { sum += x; }
+sum
+```
+
+```text output
+5000050000
+```
+
+## Plan and tests change nothing
+
+`tanda plan shop.tanda` and `tanda test` work on a copy of the database in memory. The program goes all the way and sees its own changes, and the file stays as it is:
+
+```tanda plan
+needs write("log.db")
+let db = sqlite("log.db");
+db.run("create table if not exists log (line text)");
+db.run("insert into log values (@line)", [{line: "start"}, {line: "end"}]);
+db.one::<Int>("select count(*) from log")
+```
+
+```text output
+log.db: 2 rows would change
+2
+```
+
+**In a real run it is different from files.** Files change together at the end, and an error leaves them as they were. A database is written after each statement or transaction, and an error later does not take that back: others may have seen it already. The output says so then. Put what belongs together into one transaction.
+
+## In a server
+
+Open the database in the function that needs it. The same file is opened only once, so this costs nothing for each request:
+
+```tanda title="notes.tanda" listens
+needs listen, write("notes.db")
+import web;
+
+struct Note { id: Int, text: Str }
+struct NewNote { text: Str }
+
+fn db() -> Db {
+  let db = sqlite("notes.db");
+  db.run("create table if not exists notes (id integer primary key, text text not null)");
+  db
+}
+
+@get("/notes/:id")
+fn one_note(id: Int) -> Option<Note> {
+  db().one("select id, text from notes where id = @id", id)
+}
+
+@post("/notes")
+@status(201)
+fn add(new: NewNote) -> Option<Note> {
+  db().one("insert into notes (text) values (@text) returning id, text", new)
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```http ask
+POST /notes
+Content-Type: application/json
+
+{"text": "buy milk"}
+```
+
+```http answer
+HTTP/1.1 201 Created
+Content-Type: application/json
+
+{"id":1,"text":"buy milk"}
+```
+
+```http ask
+GET /notes/1
+```
+
+```http answer
+HTTP/1.1 200 OK
+
+{"id":1,"text":"buy milk"}
+```
+
+## Which value goes into which type
+
+| In the database | Types that take it |
+|---|---|
+| `integer` | `Int`, `Float`, and `Bool` for 0 and 1 |
+| `real` | `Float` |
+| `text` | `Str`, an `enum` without values by its name, and lists, structs and `Json` when the text is JSON |
+| `blob` | `Bytes` |
+| `null` | `Option`, as `None` |
+
+Everything else is an error with the row and the column, and never a value that was guessed: `row 3, age: expected Int, found "12"`.
+
+## Coming from Dapper
+
+| Dapper | Tanda |
+|---|---|
+| `connection.Query<User>(sql, new { id })` | `db.query::<User>(sql, {id: id})` |
+| `QuerySingleOrDefault<User>` | `db.one::<User>`, which gives an `Option` and never null |
+| `Execute(sql, user)` | `db.run(sql, user)` |
+| `Execute(sql, users)` | `db.run(sql, users)`, which is a transaction here |
+| `QueryMultiple` | `db.many::<([User], [Order])>` |
+| `Query(..., buffered: false)` | `db.cursor` |
+| `where id in @ids` | the same |
+| `BeginTransaction`, `Commit`, `Rollback` | `db.transaction(\|tx\| ...)` |
+| `commandTimeout` | `db.limit(seconds)` |
+
+What is not there yet: PostgreSQL and other servers, stored procedures, migrations, and joins that fill a struct inside of a struct. The [roadmap](/roadmap/) has what comes next.

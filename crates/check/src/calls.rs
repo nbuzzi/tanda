@@ -783,6 +783,8 @@ impl Cx<'_> {
         self.constraints(b.name, &letter, span);
         if builtins::may_lack_last(b.name) {
             self.sql(b.name, &args);
+            let want = if b.name == "db.run" { Want::ManyParams } else { Want::Params };
+            self.want(want, &letter('P'), span);
         }
         if let Some((at, word)) = Word::of(b.name) {
             // Any other text is looked at when the program runs.

@@ -19,6 +19,10 @@ struct Known {
 pub struct Databases {
     /// With a plan or in a test: one copy in memory for each file, however often it is opened
     copies: Mutex<HashMap<PathBuf, Arc<Known>>>,
+    /// What is open, by the text that opened it and by its file. Opening it again gives the same one, so a function that is called for each
+    /// request of a server does not open it anew.
+    open: Mutex<HashMap<String, Value>>,
+    opening: Mutex<()>,
     /// Those of the values of the program, by the number of each
     names: Mutex<HashMap<u64, Arc<str>>>,
     /// Rows that a plan would change, by the name of the database
@@ -50,21 +54,46 @@ impl LocalHost {
         }
     }
 
+    /// The value that this opened before, unless it was closed
+    fn opened(&self, by: &str) -> Option<Value> {
+        let value = lock(&self.databases.open).get(by).cloned()?;
+        matches!(self.open.get::<Database>(&value), Some(Ok(_))).then_some(value)
+    }
+
     pub fn sqlite(&self, args: &[Value]) -> Result<Value, Error> {
         let name = text(args, 0)?;
         self.left()?;
         if name == ":memory:" {
             return self.keep_db(Database::sqlite_copy(None)?, name);
         }
+        if let Some(value) = self.opened(name) {
+            return Ok(value);
+        }
+        // Two threads that open the same file at once get the same one.
+        let _one = lock(&self.databases.opening);
+        let value = self.sqlite_file(name)?;
+        lock(&self.databases.open).insert(name.to_string(), value.clone());
+        Ok(value)
+    }
+
+    fn sqlite_file(&self, name: &str) -> Result<Value, Error> {
         let path = self.writable(&self.tree(), name)?;
         let shown = self.shown(&path);
         let file = path.to_str().ok_or_else(|| Error::new("R010", format!("the path {} is not valid text", path.display())))?;
         if path.is_dir() {
             return Err(Error::new("R010", format!("{shown} is a folder")));
         }
+        if let Some(folder) = path.parent().filter(|folder| !folder.is_dir()) {
+            return Err(Error::new("R010", format!("{shown}: the folder {} is not there", self.shown(folder))));
+        }
         // What the program has just made with `write` is not on the disk yet, and SQLite reads only there.
         if self.tree().held(&path).is_some() {
             return Err(Error::new("R010", format!("{shown} was changed by this program and is not written yet: call save() before")));
+        }
+        // A text with a zero is no path, so the two kinds of names never meet.
+        let by = format!("\0{file}");
+        if let Some(value) = self.opened(&by) {
+            return Ok(value);
         }
         let named = |e: Error| Error { msg: format!("{shown}: {}", e.msg), ..e };
         if self.options.plan || self.options.hold {
@@ -75,9 +104,13 @@ impl LocalHost {
             }
             let known = copies[&path].clone();
             drop(copies);
-            return self.keep_db(known.db.again(), &known.name);
+            let value = self.keep_db(known.db.again(), &known.name)?;
+            lock(&self.databases.open).insert(by, value.clone());
+            return Ok(value);
         }
-        self.keep_db(Database::sqlite(file).map_err(named)?, &shown)
+        let value = self.keep_db(Database::sqlite(file).map_err(named)?, &shown)?;
+        lock(&self.databases.open).insert(by, value.clone());
+        Ok(value)
     }
 
     fn keep_db(&self, db: Database, name: &str) -> Result<Value, Error> {
