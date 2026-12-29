@@ -4,7 +4,7 @@ use indexmap::map::raw_entry_v1::RawEntryMut;
 use indexmap::map::RawEntryApiV1;
 use std::hash::BuildHasher;
 use std::sync::Arc;
-use tanda_core::types::EnumType;
+use tanda_core::types::{Defaults, EnumType};
 use tanda_core::value::{EnumValue, Key, Map, Record};
 use tanda_core::{clock, Error, Type, Value};
 
@@ -70,6 +70,7 @@ pub struct Fields<'a> {
     pub name: Option<Arc<str>>,
     pub names: Arc<[Arc<str>]>,
     pub plans: Vec<Plan<'a>>,
+    pub defaults: &'a Defaults,
 }
 
 fn wanted(types: &[Type]) -> Result<Plan<'_>, Error> {
@@ -91,6 +92,7 @@ pub fn plan(ty: &Type) -> Result<Plan<'_>, Error> {
         Type::Result(t, e) => Kind::Result(boxed(t)?, boxed(e)?),
         Type::Tuple(items) => Kind::Tuple(items.iter().map(plan).collect::<Result<_, _>>()?),
         Type::Record(shape) => Kind::Record(Fields {
+            defaults: &shape.defaults,
             name: shape.name.clone(),
             names: shape.fields.iter().map(|(name, _)| name.clone()).collect(),
             plans: shape.fields.iter().map(|(_, t)| plan(t)).collect::<Result<_, _>>()?,
@@ -114,12 +116,18 @@ impl Fields<'_> {
 
     /// The record, when every field is there that has to be. `others` are the names in the data that the type does not have.
     pub fn build(&self, found: Vec<Option<Value>>, others: &mut dyn Iterator<Item = String>) -> Reading<Value> {
-        let lacks = |i: usize| found[i].is_none() && !matches!(self.plans[i].kind, Kind::Option(_));
+        let lacks = |i: usize| found[i].is_none() && !matches!(self.plans[i].kind, Kind::Option(_)) && self.defaults.of(i).is_none();
         if let Some(i) = (0..found.len()).find(|i| lacks(*i)) {
             let there = (0..found.len()).filter(|i| found[*i].is_some()).map(|i| self.names[i].to_string());
             return Err(Bad::new(format!("no field {:?} in {}", self.names[i], names(there.chain(others)))));
         }
-        Ok(self.record(found.into_iter().map(|v| v.unwrap_or(Value::None)).collect()))
+        let fields = found.into_iter().enumerate().map(|(i, v)| v.or_else(|| self.defaults.of(i).cloned()).unwrap_or(Value::None));
+        Ok(self.record(fields.collect()))
+    }
+
+    /// What the fields hold before anything is read: their default values, and None
+    pub fn start(&self) -> Vec<Value> {
+        (0..self.plans.len()).map(|i| self.defaults.of(i).cloned().unwrap_or(Value::None)).collect()
     }
 
     /// The record with these values, one for each field.

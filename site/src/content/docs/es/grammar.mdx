@@ -47,7 +47,7 @@ comment    = "//" ? to the end of the line ?
 ```
 
 - Palabras reservadas: `const struct enum fn let mut if else match while for in loop break continue return try assert true false`.
-- `needs`, `extern`, `test`, `interface`, `self`, `requires` y `ensures` son nombres, salvo donde las reglas de abajo los esperan. `result` es un nombre que da `ensures`.
+- `needs`, `extern`, `test`, `type`, `interface`, `self`, `requires` y `ensures` son nombres, salvo donde las reglas de abajo los esperan. `result` es un nombre que da `ensures`.
 - Los espacios, los saltos de línea y los comentarios separan tokens y no significan nada más, aparte de los fines de sentencia que están abajo.
 - Después de un `.`, los dígitos son una posición en una tupla y no un float: `t.0.1` es `(t.0).1`.
 
@@ -61,22 +61,24 @@ needs       = "needs" need { "," need } end ;
 need        = ( "read" | "write" | "exec" | "net" | "listen" | "env" | "lib" | "window" | "sound" ) [ "(" text { "," text } [ "," ] ")" ] ;
 test        = "test" text block ;
 
-declaration = const | struct | enum | interface | function | extern ;
+declaration = const | alias | struct | enum | interface | function | extern ;
 const       = "const" name [ ":" type ] "=" expression end ;
-struct      = "struct" name [ type-params ] [ has ] "{" [ field-type { "," field-type } [ "," ] ] { method } "}" ;
+alias       = "type" name [ type-params ] "=" type end ;
+struct      = "struct" name [ type-params ] [ has ] "{" [ struct-field { "," struct-field } [ "," ] ] { method } "}" ;
+struct-field = field-type [ "=" expression ] ;
 field-type  = field-name ":" type ;
 enum        = "enum" name [ type-params ] [ has ] "{" [ case { "," case } [ "," ] ] { method } "}" ;
 case        = name [ "(" type { "," type } [ "," ] ")" ] ;
 
 interface   = "interface" name [ type-params ] [ has ] "{" { method-head ";" | method } "}" ;
 has         = ":" type { "," type } ;
-method      = method-head block ;
+method      = method-head ( block | "=>" expression [ ";" ] ) ;
 method-head = "fn" name [ type-params ] "(" [ [ "mut" ] "self" [ "," ] ] [ parameter { "," parameter } [ "," ] ] ")" [ "->" type ]
               { "requires" head { "," head } | "ensures" head { "," head } } ;
 
 function    = "fn" name [ type-params ] "(" [ parameter { "," parameter } [ "," ] ] ")" [ "->" type ]
               { "requires" head { "," head } | "ensures" head { "," head } }
-              block ;
+              ( block | "=>" expression end ) ;
 parameter   = name ":" type [ "=" expression ] ;
 type-params = "<" type-param { "," type-param } [ "," ] ">" ;
 type-param  = name [ ":" type { "+" type } ] ;
@@ -89,7 +91,7 @@ c-type      = "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32
 
 - `use` con un texto en la misma línea toma un archivo. En cualquier otro lugar `use` es un nombre, y `use std::fs;` es una [forma de otros lenguajes](/es/syntax/#formas-de-otros-lenguajes) que se ignora.
 - En un archivo que se usa no hay sentencias, ni última expresión, ni `fn main()` sin parámetros.
-- Después de un parámetro con `=`, todos los demás también lo llevan. La expresión es lo que puede ser un `const`.
+- Después de un parámetro con `=`, todos los demás también lo llevan. La expresión es lo que puede ser un `const`, también después de un campo.
 
 Una declaración dentro de un bloque significa lo mismo que una en el nivel superior.
 
@@ -119,7 +121,8 @@ assignment  = place ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expression ;
 place       = name | postfix "." field | postfix "[" expression "]"
             | "(" place { "," place } ")" ;
 
-range       = or [ ( ".." | "..=" ) or ] ;
+range       = else [ ( ".." | "..=" ) else ] ;
+else        = or [ "??" else ] ;
 or          = and { "||" and } ;
 and         = comparison { "&&" comparison } ;
 comparison  = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
@@ -132,7 +135,8 @@ postfix     = primary { "?"
                       | "[" index "]"
                       | "." field [ [ "::" "<" types ">" ] "(" [ arguments ] ")" ] } ;
 field       = field-name | digits ;
-arguments   = expression { "," expression } [ "," ] ;
+arguments   = argument { "," argument } [ "," ] ;
+argument    = [ name ":" ] expression ;
 index       = expression | [ or ] ( ".." | "..=" ) or | [ or ] ".." ;
 types       = type { "," type } [ "," ] ;
 ```
@@ -144,12 +148,13 @@ primary     = int | float | text | ftext | "true" | "false"
             | "(" ")"
             | "(" expression ")"
             | "(" expression "," [ expression { "," expression } [ "," ] ] ")"
-            | "[" [ arguments ] "]"
+            | "[" [ item { "," item } [ "," ] ] "]"
             | "[" expression ";" expression "]"
             | record | map | lambda | block-like
             | "return" [ expression ] | "break" [ label ] [ expression ] | "continue" [ label ]
             | "assert" expression [ "," expression ] ;
 
+item        = [ ".." ] expression ;
 record      = [ name ] "{" [ field-value { "," field-value } [ "," ] ] [ ".." expression ] "}" ;
 field-value = field-name ":" expression | name ;
 map         = "{" ":" "}"
@@ -160,12 +165,14 @@ lambda-param = pattern [ ":" type ] ;
 ```
 
 - `head`, más abajo, es una expresión en la que `name {` es un nombre delante de un bloque, y no un registro. Entre paréntesis o corchetes puede volver a haber un registro.
+- Después de un argumento con nombre, todos los demás también llevan uno.
 - Sin un nombre delante, `{` empieza un mapa si siguen una clave y `:`, un registro si sigue un nombre con `:` o `,`, o si sigue `..`, y un bloque en todos los demás casos. `{}` es un bloque vacío.
 
 ```text
 head        = expression ;
 if          = "if" condition block [ "else" ( block | if ) ] ;
-condition   = head | "let" pattern "=" head ;
+condition   = head | part { "&&" part } ;             ? at least one with "let" ?
+part        = comparison | "let" pattern "=" comparison ;
 match       = "match" head "{" { arm } "}" ;
 arm         = pattern [ "if" expression ] "=>" expression [ "," ] ;
 while       = "while" condition block ;
@@ -198,7 +205,8 @@ whole       = [ "-" ] int ;
 ## Tipos
 
 ```text
-type        = "_"                                   ? only in let, lambdas and ::<...> ?
+type        = one-type { "?" } ;
+one-type    = "_"                                   ? only in let, lambdas and ::<...> ?
             | name                                  ? Int, Str, a struct, an enum ... ?
             | name "<" types ">"
             | "[" type "]"

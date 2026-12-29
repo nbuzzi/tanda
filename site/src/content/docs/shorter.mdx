@@ -1,0 +1,191 @@
+---
+title: Shorter ways to write
+description: A value or another one, arguments with names, fields with a value, other names for types, and conditions after a pattern.
+---
+
+After this page you can say in one line what took three. All of these forms have one meaning, and a program that was written without them stays as it is.
+
+:::note[Newer than the download]
+The forms on this page are in the main branch, and not in the version 0.3.0 that you can download. [Build Tanda yourself](/install/) or wait for the next version.
+:::
+
+## A value, or another one
+
+`a ?? b` is the value in an Option or a Result, or `b` when there is none. `b` is worked out only when it is needed, so it can also leave the function:
+
+```tanda
+let prices = {"tea": 3, "mate": 5};
+print(prices.get("mate") ?? 0);
+print(prices.get("coffee") ?? 0);
+
+fn port(text: Str) -> Int {
+  let (_, value) = text.split_once("=") ?? return 80;
+  value.int()
+}
+[port("port=9000"), port("nothing")]
+```
+
+```text output
+5
+0
+9000
+80
+```
+
+`Int?` is a short way to write `Option<Int>`. Several `??` try one after the other:
+
+```tanda
+let mine: Int? = None;
+let usual: Int? = Some(12);
+mine ?? usual ?? 10
+```
+
+```text output
+12
+```
+
+`??` reaches as far as `||`: `prices.get("tea") ?? 0 + 1` adds 1 only to the 0. Write `(prices.get("tea") ?? 0) + 1` for the other meaning. On a value that is always there, `??` is refused with [C023](/error-codes/#c023).
+
+## Arguments with names
+
+An argument of a function or method of the program can have the name of its parameter. Then the order does not matter, and every parameter that has a value can be left out:
+
+```tanda
+fn box(width: Int, height: Int = 2, unit: Str = "m") -> Str {
+  f"{width} x {height} {unit}"
+}
+
+print(box(3));
+print(box(3, unit: "cm"));
+box(height: 5, width: 1)
+```
+
+```text output
+3 x 2 m
+3 x 2 cm
+1 x 5 m
+```
+
+After the first argument with a name, all others have one too. They are worked out in the order in which you write them. A name that is not there is found before the program runs:
+
+```tanda error=C022
+fn hi(name: Str, times: Int = 1) -> Str { name.repeat(times) }
+hi("ho ", time: 3)
+```
+
+```text output
+C022 2:11 hi has no parameter "time", did you mean "times"? fix: times
+hi("ho ", time: 3)
+```
+
+Builtins and lambdas take their arguments without names.
+
+## Fields with a value
+
+A field of a struct can have a value for whoever leaves it out. It is a literal, or built from literals and constants. It counts for data that is read too, so an old file fits a struct that has a new field:
+
+```tanda
+struct Job { name: Str, times: Int = 3, tags: [Str] = [] }
+
+let mine = Job { name: "copy" };
+let read = """[{"name": "clean", "times": 1}, {"name": "send"}]""".json::<[Job]>();
+[mine] + read
+```
+
+```text output
+name	times	tags
+copy	3	[]
+clean	1	[]
+send	3	[]
+```
+
+This works for JSON, YAML, TOML, the columns of CSV, and the body of a request. The rows of a database need every column. In a form of a page, a box without a tick is `false` and an empty list is `[]`, whatever the struct says, because the browser does not send them.
+
+## Another name for a type
+
+```tanda
+type Point = (Float, Float);
+type Rows<T> = [T];
+
+fn far(p: Point) -> Float { (p.0 * p.0 + p.1 * p.1).sqrt() }
+let points: Rows<Point> = [(3.0, 4.0), (6.0, 8.0)];
+points.map(far)
+```
+
+```text output
+5.0
+10.0
+```
+
+It is only a name. A `Point` is that tuple, and any other tuple of two Floats fits. When a value should not be mixed up with others, make a `struct`.
+
+## Conditions after a pattern
+
+After `if` and `while`, a `let` can stand together with other conditions and other `let`, joined with `&&`:
+
+```tanda
+struct User { name: Str, age: Int, city: Str? }
+
+fn hello(user: User?) -> Str {
+  if let Some(u) = user && u.age >= 18 && let Some(city) = u.city {
+    return f"{u.name} from {city}";
+  }
+  "nobody"
+}
+
+let ana = User { name: "Ana", age: 30, city: Some("Rosario") };
+let leo = User { name: "Leo", age: 9, city: None };
+[hello(Some(ana)), hello(Some(leo)), hello(None)]
+```
+
+```text output
+Ana from Rosario
+nobody
+nobody
+```
+
+Each part sees the names of the parts before it. `||` is refused there, because after it nobody could say which names have a value.
+
+## Cases without their enum
+
+Where only one enum can be meant, its name can be left out, as it always could in patterns:
+
+```tanda
+enum State { Open, Waiting(Str), Done }
+
+fn show(s: State) -> Str {
+  match s { Open => "open", Waiting(who) => f"waits for {who}", Done => "done" }
+}
+[show(Open), show(Waiting("Ana"))]
+```
+
+```text output
+open
+waits for Ana
+```
+
+When two enums have a case with this name, the place decides, for example the type of a parameter. When it does not, [C010](/error-codes/#c010) names both. A variable, a constant or a function with this name goes first.
+
+## Small ones
+
+- `[..xs, 1]` puts the items of a list into a new one.
+- `print(a, b)` writes its values with a space between them, and `print()` an empty line.
+- `fn double(x: Int) -> Int => x * 2;` is a function whose body is one expression.
+- `x => x + 1` and `(a, b) => a + b` are the same as `|x| x + 1` and `|a, b| a + b`.
+
+```tanda
+let low = [1, 2];
+let all = [0, ..low, 3];
+print("all:", all, all.len());
+
+fn double(x: Int) -> Int => x * 2;
+all.map(double).filter(x => x > 2)
+```
+
+```text output
+all: [0,1,2,3] 4
+4
+6
+```
+
+There is no `c ? a : b`: write `if c { a } else { b }`.

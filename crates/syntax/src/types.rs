@@ -19,7 +19,13 @@ impl<'a> Parser<'a> {
     pub fn type_(&mut self) -> P<TypeExpr> {
         self.nest(|p| {
             let span = p.span();
-            let kind = p.type_kind()?;
+            let mut kind = p.type_kind()?;
+            // `Int?` is `Option<Int>`.
+            while p.is("?") {
+                let inner = TypeExpr { kind, span: p.since(span) };
+                p.bump();
+                kind = TypeKind::Name("Option".into(), vec![inner]);
+            }
             Ok(TypeExpr { kind, span: p.since(span) })
         })
     }
@@ -121,7 +127,7 @@ impl<'a> Parser<'a> {
         if matches!(self.peek(1), Tok::Name(n) if n != "_") && self.is_ahead(2, ":") || self.is_ahead(1, "}") || self.is_word_field() {
             let mut fields = self.typed_fields()?;
             let key = |name: &str| matches!(type_word(name), "Str" | "Int" | "Bool" | "Float");
-            if fields.len() == 1 && (key(&fields[0].0.text) || self.type_names.contains(&fields[0].0.text)) {
+            if fields.len() == 1 && (key(&fields[0].0.text) || self.stands_for_a_type(&fields[0].0.text)) {
                 let (name, value) = fields.remove(0);
                 let key = TypeExpr { kind: TypeKind::Name(type_word(&name.text).into(), vec![]), span: name.span };
                 return Ok(TypeKind::Map(Box::new(key), Box::new(value)));

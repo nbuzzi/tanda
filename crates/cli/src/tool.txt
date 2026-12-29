@@ -13,7 +13,7 @@ let p = match try { read("a.json").json().server.port.int() } { Ok(v) => v, Err(
 {p, next: p + 1}
 
 - needs first for write/exec/net/listen/env (reading free). try { } -> Result<T,Str>.
-- No null: Option (match, if let, .or). use "a.tanda";. No mutable captures: use for/fold.
+- No null: Int? is Option<Int> (match, if let, x ?? 0). use "a.tanda";. No mutable captures: use for/fold.
 - Types: Int Float Str Bool [T] {K:V} {a:T} (A,B). fn f<T: Ordered>(x: [T]), struct P<T>. Maps {"a":1},{:}. s[0..5], xs[-1], f"{x:.2}", r"\d+", """raw""".
 - edit(p,old,new) unique. search(glob,re). csv::<Row>()->[Row].
 - {records}

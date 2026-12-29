@@ -709,7 +709,12 @@ fn points() -> Type {
 
 /// A record with a field that owns memory
 fn row_() -> Type {
-    Type::Record(Arc::new(tanda_core::types::Shape { name: None, args: vec![], fields: vec![("n".into(), Int), ("xs".into(), ints_())] }))
+    Type::Record(Arc::new(tanda_core::types::Shape {
+        name: None,
+        args: vec![],
+        fields: vec![("n".into(), Int), ("xs".into(), ints_())],
+        defaults: Default::default(),
+    }))
 }
 fn rows_() -> Type {
     list_of(row_())

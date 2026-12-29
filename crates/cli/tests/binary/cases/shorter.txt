@@ -1,0 +1,101 @@
+=== a value or another
+fn half(n: Int?) -> Int { let n = n ?? return -1; n / 2 }
+let prices = {"tea": 3, "mate": 5};
+print(prices.get("mate") ?? 0, prices.get("coffee") ?? 0 + 1, half(Some(8)), half(None));
+let r: Result<Int, Str> = Err("no");
+print(r ?? 7, [Some(1), None].map(x => x ?? 0), None ?? Some(2) ?? 3);
+let mut asked = 0;
+print(Some(1) ?? { asked += 1; 5 }, None ?? { asked += 1; 6 }, asked);
+--- 0
+5 1 4 -1
+7 [1,0] 2
+1 6 1
+
+=== arguments with names, in the order in which they are written
+fn say(n: Int) -> Int { print("say", n); n }
+fn box(w: Int, h: Int = 2, unit: Str = "m") -> Str => f"{w}x{h}{unit}";
+print(box(3, unit: "cm"), box(h: say(5), w: say(1)), box(1, h = 5));
+struct Counter { n: Int
+  fn add(mut self, a: Int, b: Int = 1) -> Int { self.n += a * 10 + b; self.n } }
+let mut c = Counter { n: 0 };
+print(c.add(b: 2, a: 1), c.add(1), c);
+--- 0
+say 5
+say 1
+3x2cm 1x5m 1x5m
+12 23 {"n":23}
+
+=== fields with a value, also when data is read
+enum Level { Low, High }
+struct Job { name: Str, times: Int = 3, tags: [Str] = [], level: Level = High, owner: Str? = Some("me") }
+print(Job { name: "a" }, """{"name": "b", "times": 1}""".json::<Job>());
+print("name: c".yaml::<Job>(), "name = \"d\"".toml::<Job>().times);
+struct Row { a: Int, b: Int = 7, c: Str = "z", d: Float? }
+print("a,c\n1,x\n2,\"y\"".csv::<Row>());
+print("c\nx".csv::<Row>());
+--- 1
+{"name":"a","times":3,"tags":[],"level":"High","owner":"me"} {"name":"b","times":1,"tags":[],"level":"High","owner":"me"}
+{"name":"c","times":3,"tags":[],"level":"High","owner":"me"} 3
+[{"a":1,"b":7,"c":"x","d":null},{"a":2,"b":7,"c":"y","d":null}]
+R004 7:7 CSV has no column "a", only {c}
+print("c\nx".csv::<Row>());
+
+=== other names for types
+type Point = (Float, Float);
+type Id = Int;
+type Rows<T> = [T];
+fn far(p: Point) -> Float => (p.0 * p.0 + p.1 * p.1).sqrt();
+fn count<T>(rows: Rows<T>) -> Int => rows.len();
+let names: {Id: Str} = {1: "one"};
+print(far((3, 4)), count(["a"]), names);
+--- 0
+5.0 1 {"1":"one"}
+
+=== conditions after a pattern
+let x = Some(3);
+print(if let Some(a) = x && a > 2 { a } else { 0 });
+let mut left = [4, 0, 5, 6];
+let mut sum = 0;
+while let Some(n) = left.pop() && n > 0 { sum += n; }
+print(sum, left);
+fn both(a: Int?, b: Int?) -> Int {
+  if let Some(x) = a && let Some(y) = b && x < y { return x + y; }
+  0
+}
+print(both(Some(1), Some(2)), both(Some(2), Some(1)), both(None, Some(1)));
+let mut more = [1, 2];
+while more.len() > 0 && let Some(n) = more.pop() { print(n); }
+--- 0
+3
+11 [4]
+3 0 0
+2
+1
+
+=== cases, lists and short functions
+enum State { Open, Waiting(Str), Done }
+fn show(s: State) -> Str { match s { Open => "open", Waiting(who) => who, _ => "done" } }
+print(show(Open), show(Waiting("ana")), show(State.Open), State.Waiting("x") == Waiting("x"));
+let xs = [1, 2];
+print([..xs, 3, ...xs.map(x => x * 10)], [(1, 2)].map(((a, b)) => a + b));
+print();
+print("a", 1, [None, Some(2)], 1.0);
+--- 0
+open ana open true
+[1,2,3,10,20] [3]
+
+a 1 [null,2] 1.0
+
+=== mistakes
+let a = 1;
+print(a ?? 2);
+--- 2
+C023 2:7 Int always has a value, so ?? has nothing to do here. It reaches as far as ||: (x ?? 0) + 1
+print(a ?? 2);
+
+=== a name that is no parameter
+fn f(size: Int, times: Int = 1) -> Int => size * times;
+f(1, time: 2)
+--- 2
+C022 2:6 f has no parameter "time", did you mean "times"? fix: times
+f(1, time: 2)

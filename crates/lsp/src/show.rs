@@ -217,6 +217,11 @@ pub fn def_text(p: &Program, def: &Def, ty: Option<&Type>) -> String {
             let of = def.owner.as_ref().map_or(String::new(), |o| format!("{o}::"));
             format!("fn {of}{}", p.funcs.get(i).map_or(String::new(), func_text))
         }
+        Kind::Alias(i) => {
+            let a = p.aliases.get(i);
+            let name = with_params(&def.name, a.map_or(&[], |a| &a.generics));
+            format!("type {name} = {}", a.map_or("_".into(), |a| type_text(&a.ty)))
+        }
         Kind::Interface(i) => {
             let of = |f: &&FnDecl| f.owner.as_ref().is_some_and(|o| o.name.text == def.name);
             let heads = p.funcs.iter().filter(of).map(|f| format!("fn {}", func_text(f))).collect();
@@ -233,8 +238,11 @@ pub fn def_text(p: &Program, def: &Def, ty: Option<&Type>) -> String {
             format!("const {}{written}{value}", def.name)
         }
         Kind::Struct(i) => {
-            let fields =
-                p.structs.get(i).map_or(vec![], |s| s.fields.iter().map(|(n, t)| format!("{}: {}", n.text, type_text(t))).collect());
+            let fields = p.structs.get(i).map_or(vec![], |s| {
+                let value = |e: &Option<Expr>| e.as_ref().map_or(String::new(), |e| format!(" = {}", default_text(e)));
+                let fields = s.fields.iter().zip(&s.defaults);
+                fields.map(|((n, t), e)| format!("{}: {}{}", n.text, type_text(t), value(e))).collect()
+            });
             braces("struct", &with_params(&def.name, p.structs.get(i).map_or(&[], |s| &s.generics)), fields)
         }
         Kind::Enum(i) => {
@@ -296,6 +304,7 @@ pub fn word_help(word: &str) -> Option<&'static str> {
         "const" => "A value that never changes. Functions see it too.",
         "struct" => "A record with a name.",
         "enum" => "A value that is one of several cases.",
+        "type" => "Another name for a type: `type Point = (Float, Float);`.",
         "interface" => "The methods that a type says it has: `struct Memory: Store`. It is a bound, `<S: Store>`, and a type, `[Store]`.",
         "impl" => "Methods of a type, outside of it: `impl Store for Memory { }`. They can stand in the type as well.",
         "fn" => "A function. Its types are written, and its last parameters may have a value: `n: Int = 2`. It sees constants and other functions, and no variable of the top level.",
@@ -499,6 +508,43 @@ mod tests {
         assert!(items("struct X: St { n: Int }", "struct X: St").contains("\"Store\""));
         assert!(items("fn g<T: St>(t: T) { }", "<T: St").contains("\"Store\""));
         assert!(!items("", "= Memory::open();\n").contains("\"find\""));
+    }
+
+    #[test]
+    fn shorter_ways() {
+        let source = "type Rows<T> = [T];\nenum State { Open, Waiting(Str) }\nstruct Job { name: Str, times: Int = 3\n\
+            fn run(self, speed: Int = 1) -> Int => self.times * speed; }\n\
+            fn show(state: State, size: Int = 2) -> Str => match state { Open => \"-\", Waiting(who) => who.repeat(size) };\n\
+            let jobs: Rows<Job> = [Job { name: \"a\" }];\n\
+            let last: Int? = jobs.map(j => j.run(speed: 4)).last();\n\
+            show(size: last ?? 1, state: Open) + show(State.Waiting(\"b\"), size: 3)";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(doc.errors().is_empty(), "{:?}", doc.errors());
+        let hover = |at: usize| crate::help::hover(&doc, at).map(|h| h.to_string()).unwrap_or_default();
+        let (first, last) = (|what: &str| source.find(what).unwrap(), |what: &str| source.rfind(what).unwrap());
+        assert!(hover(last("Rows<Job")).contains("type Rows<T> = [T]"), "{}", hover(last("Rows<Job")));
+        assert!(hover(last("Job {")).contains("times: Int = 3"), "{}", hover(last("Job {")));
+        assert!(hover(last("size: 3")).contains("size: Int"), "{}", hover(last("size: 3")));
+        assert!(hover(last("j.run")).contains("j: Job"), "{}", hover(last("j.run")));
+        // Where it is declared, in the body and before two arguments
+        let renamed = doc.rename(last("size: 3"), "count").unwrap();
+        assert_eq!(renamed.len(), 4, "{renamed:?}");
+        assert_eq!(doc.rename(first("size: Int"), "count").unwrap(), renamed);
+        assert_eq!(doc.rename(first("speed"), "pace").unwrap().len(), 3);
+        // Where it is declared, in the pattern, alone and after the dot
+        assert_eq!(doc.rename(first("Open"), "Free").unwrap().len(), 3);
+        assert_eq!(doc.rename(first("Waiting"), "Busy").unwrap().len(), 3);
+        assert_eq!(doc.rename(first("Rows"), "All").unwrap().len(), 2);
+        assert!(doc.symbols().to_string().contains("Rows"));
+        let items = |text: &str| {
+            let doc = crate::doc::Doc::new(format!("{source};\n{text}"), 1.into());
+            crate::complete::complete(&doc, doc.text.len(), None, true).to_string()
+        };
+        assert!(items("let x: Ro").contains("\"Rows\""));
+        let case = items("State.");
+        assert!(case.contains("Waiting"), "{case}");
+        let named = items("show(st");
+        assert!(named.contains("\"state:\""), "{named}");
     }
 
     #[test]

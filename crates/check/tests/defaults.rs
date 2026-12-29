@@ -67,7 +67,10 @@ fn as_a_value_a_function_has_all_its_parameters() {
 fn refused() {
     has(&format!("{HI}hi()"), &["C022", "hi takes 1 to 3 arguments (name: Str, times: Int = 2, end: Str = \"!\"), found 0"]);
     has(&format!("{HI}hi(\"a\", 1, \"b\", 2)"), &["C022", "found 4"]);
-    has(&format!("{HI}hi(\"a\", times = 3)"), &["C022", "arguments have no names", "times ="]);
+    has(&format!("{HI}hi(\"a\", time: 3)"), &["C022", "hi has no parameter \"time\"", "fix: times"]);
+    has(&format!("{HI}hi(times: 3)"), &["C022", "hi needs name: Str"]);
+    has(&format!("{HI}hi(\"a\", name: \"b\")"), &["C022", "hi gets name twice"]);
+    has(&format!("{HI}hi(name: \"a\", 3)"), &["C022", "the arguments after name: need names too"]);
     has("fn f(a: Int = \"x\") { }", &["C023", "expected Int, found Str"]);
     has("fn g() -> Int { 1 }\nfn f(a: Int = g()) { }", &["C023", "the value of a parameter is a literal"]);
     has("fn g(k: Int = 3) -> Int { k }\nfn f(a: Int = g()) { }", &["C023", "literal"]);

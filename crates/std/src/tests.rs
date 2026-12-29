@@ -63,7 +63,7 @@ fn read(format: &str, text: &str, ty: &Type) -> Res {
 
 fn shape(name: Option<&str>, fields: &[(&str, Type)]) -> Type {
     let fields = fields.iter().map(|(n, t)| (Arc::from(*n), t.clone())).collect();
-    Type::Record(Arc::new(Shape { name: name.map(Arc::from), args: vec![], fields }))
+    Type::Record(Arc::new(Shape { name: name.map(Arc::from), args: vec![], fields, defaults: Default::default() }))
 }
 fn row() -> Type {
     shape(Some("Row"), &[("name", Type::Str), ("size", Type::Int), ("note", ty("Option<Str>"))])

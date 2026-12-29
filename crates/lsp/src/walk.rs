@@ -38,7 +38,8 @@ pub fn parts(e: &mut ExprKind) -> Vec<Node<'_>> {
         }
         ExprKind::Range { from, to, .. } => vec![N::Expr(from), N::Expr(to)],
         ExprKind::Unary(_, e) | ExprKind::Propagate(e) | ExprKind::TupleField(e, _) | ExprKind::Return(Some(e)) => vec![N::Expr(e)],
-        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => vec![N::Expr(a), N::Expr(b)],
+        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) | ExprKind::Else(a, b) => vec![N::Expr(a), N::Expr(b)],
+        ExprKind::Named(name, e) => vec![N::Name(name), N::Expr(e)],
         ExprKind::Assign { place, value, .. } => vec![N::Expr(place), N::Expr(value)],
         ExprKind::Call { func, types, args } => {
             let types = types.iter_mut().map(N::Type);

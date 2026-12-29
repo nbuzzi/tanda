@@ -120,7 +120,7 @@ function code(stream: StringStream, state: State, mode: Mode & { in: "code" }): 
       if (name === "struct" || name === "enum") state.names = "type";
       return "modifier";
     }
-    if (first && (name === "interface" || name === "impl") && /^\s+[A-Z]/.test(stream.string.slice(stream.pos))) {
+    if (first && (name === "interface" || name === "impl" || name === "type") && /^\s+[A-Z]/.test(stream.string.slice(stream.pos))) {
       state.names = "type";
       return "modifier";
     }

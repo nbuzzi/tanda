@@ -6,9 +6,10 @@ const LIMIT: Int = 1_000;
 const NAMES = ["a", "b", 'c'];
 
 #[derive(Debug, Clone)]
-struct Row { name: Str, size: Int, tags: [Str], owner: Option<Str> }
+struct Row { name: Str, size: Int = 0, tags: [Str] = [], owner: Option<Str> }
 
 struct Empty {}
+type Rows<T> = [(Int, T?)];
 
 extern "libc.so.6" {
     fn strlen(text: cstr) -> u64;
@@ -93,5 +94,8 @@ match result {
     Ok(lines) => print(lines.len()),
     Err(e) => { print(e); fail(e) }
 }
+let owner = first?.owner ?? data.get("ñ") ?? "nobody";
+let more = [..rows, rows[0], ...big(min: 3, rows: rows)].map((r) => r.size + 1).filter(n => n > 0);
+if let Some(a) = more.first() && a > 1 && let Some(b) = more.get(a) { print(a, b); }
 let pick = if total > 10 && part != "" || i == 0 { rows[..2] } else if total == 3 { rows[2..] } else { rows };
 {count: rows.len(), total, area: area(Shape::Rect(2.0, 3.5)), last: rows[-1].name}

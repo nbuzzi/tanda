@@ -149,10 +149,15 @@ impl Cx<'_> {
         }
     }
 
+    /// The type parameters of the type with this name
+    pub fn owns_of(&self, name: &str, ty: &Type) -> Vec<Arc<Own>> {
+        self.aliases.get(name).cloned().unwrap_or_else(|| owns(ty))
+    }
+
     /// A struct or enum of the program where a value of it begins: `Page { ... }`, `Found::One(1)`. What stands for `T` is open.
     pub fn opened_named(&mut self, name: &str, span: Span) -> Option<Type> {
         let ty = self.named(name, span)?;
-        let own = owns(&ty);
+        let own = self.owns_of(name, &ty);
         if own.is_empty() {
             return Some(ty);
         }

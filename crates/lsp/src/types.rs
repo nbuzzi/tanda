@@ -149,6 +149,7 @@ fn alone(program: &Program, piece: Piece) -> Program {
         needs: program.needs.clone(),
         imports: program.imports.clone(),
         consts: program.consts.clone(),
+        aliases: program.aliases.clone(),
         structs: program.structs.clone(),
         enums: program.enums.clone(),
         interfaces: program.interfaces.clone(),

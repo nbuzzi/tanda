@@ -1,5 +1,6 @@
 //! Types as the checker sees them, and the small parser for the signatures in `builtins`.
 use crate::open::Kind;
+use crate::Value;
 use std::fmt;
 use std::sync::Arc;
 
@@ -98,6 +99,30 @@ pub struct Shape {
     /// The types of a generic struct: `Int` of `Page<Int>`. They are filled in in `fields` too.
     pub args: Vec<Type>,
     pub fields: Vec<(Arc<str>, Type)>,
+    pub defaults: Defaults,
+}
+
+/// The values of the fields of a struct that may be left out, one for each field, or nothing at all. The name of a struct says which they
+/// are, so they make no difference between two types.
+#[derive(Debug, Clone, Default)]
+pub struct Defaults(pub Vec<Option<Value>>);
+
+impl Defaults {
+    pub fn of(&self, field: usize) -> Option<&Value> {
+        self.0.get(field)?.as_ref()
+    }
+}
+
+impl PartialEq for Defaults {
+    fn eq(&self, _: &Defaults) -> bool {
+        true
+    }
+}
+
+impl Eq for Defaults {}
+
+impl std::hash::Hash for Defaults {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
 }
 
 /// Enums may not contain themselves.
@@ -151,7 +176,7 @@ impl Type {
             Type::Record(s) => {
                 let args = all(&s.args);
                 let fields = s.fields.iter().map(|(n, t)| (n.clone(), t.replace(f))).collect();
-                Type::Record(Arc::new(Shape { name: s.name.clone(), args, fields }))
+                Type::Record(Arc::new(Shape { name: s.name.clone(), args, fields, defaults: s.defaults.clone() }))
             }
             Type::Enum(e) => {
                 let args = all(&e.args);
@@ -293,7 +318,12 @@ pub fn record(name: &str) -> Option<Type> {
         let (field, ty) = field.split_once(':').expect("field: type");
         (Arc::from(field.trim()), parse(ty))
     });
-    Some(Type::Record(Arc::new(Shape { name: Some(Arc::from(*name)), args: vec![], fields: fields.collect() })))
+    Some(Type::Record(Arc::new(Shape {
+        name: Some(Arc::from(*name)),
+        args: vec![],
+        fields: fields.collect(),
+        defaults: Defaults::default(),
+    })))
 }
 
 /// A signature such as `(mut [T], fn(T) -> Bool) -> [T]`.

@@ -225,7 +225,8 @@ impl Doc {
 
     pub fn uses_of(&self, def: usize) -> Vec<Use> {
         let typed = match self.names().defs[def].kind {
-            Kind::Local { .. } | Kind::Param => Some(self.names().defs[def].piece),
+            // A parameter can also stand before an argument, `f(size: 2)`.
+            Kind::Local { .. } => Some(self.names().defs[def].piece),
             _ => None,
         };
         // The method of an interface and those of the types that have it are one.
@@ -346,6 +347,9 @@ impl Doc {
             let own = p.funcs.iter().filter(|f| f.owner.as_ref().is_some_and(|o| o.name.text == of.text));
             own.map(|f| symbol(&f.name.text, 6, show::func_text(f).split_off(f.name.text.len()), f.span, f.name.span, vec![]).1).collect()
         };
+        for a in &p.aliases {
+            out.push(symbol(&a.name.text, 26, show::type_text(&a.ty), a.name.span.to(a.ty.span), a.name.span, vec![]));
+        }
         for i in &p.interfaces {
             out.push(symbol(&i.name.text, 11, String::new(), whole(i.name.span, i.name.span), i.name.span, methods(&i.name)));
         }
