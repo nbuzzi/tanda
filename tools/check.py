@@ -30,7 +30,7 @@ PARTS = {
     "examples": [[PYTHON, "tools/postgres.py", "node", "site/tools/check-examples.mjs", str(TANDA)]],
     "readme": [["node", "site/tools/check-examples.mjs", str(TANDA)]],
     "builtins": [["node", "site/tools/builtins.mjs", "--check"]],
-    "site-tools": [["node", "--test", "site/tools/tests/check-examples.test.mjs", "site/tools/tests/speed.test.mjs", "site/tools/tests/project.test.mjs"], ["in site", "node", "--test", "tools/tests/switch.test.mjs"]],
+    "site-tools": [["node", "--test", "site/tools/tests/check-examples.test.mjs", "site/tools/tests/speed.test.mjs", "site/tools/tests/project.test.mjs", "site/tools/tests/deploy.test.mjs"], ["in site", "node", "--test", "tools/tests/switch.test.mjs"]],
     "wasm": [["node", "site/tools/wasm.mjs"], ["node", "--test", "site/tools/tests/wasm.test.mjs"]],
     "tasks": [[PYTHON, "bench/agents/selftest.py", "--tanda", str(TANDA)]],
     "bench": [[PYTHON, "-m", "unittest", "discover", "bench/agents/test"]],

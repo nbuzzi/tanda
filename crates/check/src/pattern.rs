@@ -204,7 +204,7 @@ impl Cx<'_> {
             return inside(self, index, &types);
         }
         let found = match of {
-            Some(of) => match self.named(&of.text, of.span) {
+            Some(of) => match self.opened_named(&of.text, of.span) {
                 Some(t) => t,
                 None => {
                     self.unknown("C010", &format!("no enum \"{}\"", of.text), &of.text, of.span, &[], "");
@@ -256,7 +256,7 @@ impl Cx<'_> {
     ) -> Pat {
         let mut own = None;
         if let Some(name) = of {
-            match self.named(&name.text, name.span) {
+            match self.opened_named(&name.text, name.span) {
                 Some(t @ (Type::Record(_) | Type::Never)) => own = Some(t),
                 Some(t) => {
                     self.error("C041", name.span, format!("{t} is not a struct"));

@@ -54,7 +54,7 @@ impl Picture {
 
     /// Whether no pixel lets anything through.
     pub fn is_opaque(&self) -> bool {
-        self.rgba.chunks_exact(4).all(|pixel| pixel[3] == 255)
+        self.rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255)
     }
 
     /// The rectangle of `width` by `height` whose upper left corner is at `x` and `y`: one sprite of a sheet. It has to lie inside.
@@ -75,7 +75,7 @@ impl Picture {
 
     /// The picture with left and right exchanged, as in a mirror: a figure that looks the other way.
     pub fn flip_horizontal(&self) -> Picture {
-        let rgba = self.rows().flat_map(|row| row.chunks_exact(4).rev().flatten()).copied().collect();
+        let rgba = self.rows().flat_map(|row| row.as_chunks::<4>().0.iter().rev().flatten()).copied().collect();
         Picture { width: self.width, height: self.height, rgba }
     }
 
@@ -95,7 +95,7 @@ impl Picture {
         let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
         for row in self.rows() {
             let start = rgba.len();
-            for pixel in row.chunks_exact(4) {
+            for pixel in row.as_chunks::<4>().0 {
                 for _ in 0..times {
                     rgba.extend_from_slice(pixel);
                 }

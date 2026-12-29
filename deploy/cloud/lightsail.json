@@ -1,0 +1,15 @@
+{
+  "serviceName": "notes",
+  "containers": {
+    "api": {
+      "image": "IMAGE",
+      "environment": { "API_TOKEN": "KEY" },
+      "ports": { "8080": "HTTP" }
+    }
+  },
+  "publicEndpoint": {
+    "containerName": "api",
+    "containerPort": 8080,
+    "healthCheck": { "path": "/health", "successCodes": "200" }
+  }
+}

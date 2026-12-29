@@ -1,0 +1,123 @@
+---
+title: Tanda en AWS
+description: Llevar una API en Tanda a un contenedor de Lightsail o a un servidor EC2, con los comandos, lo que cuesta por mes y cómo borrar todo.
+---
+
+Después de esta página tenés tu API en AWS con HTTPS, sabés cuánto pagás por mes y cómo borrar todo cuando no la quieras más.
+
+:::caution[Nadie corrió estos pasos en una cuenta todavía]
+Los comandos se revisaron contra la herramienta `aws` y la documentación, sin cuenta. La imagen y la API sí se probaron, en Docker. Si un paso falla, contalo en el repositorio.
+:::
+
+## Cuál elegir
+
+| | Contenedor en Lightsail | Servidor EC2 |
+|---|---|---|
+| Por mes | **7 USD**, fijo | **Unos 12 USD**: `t3.micro` 7,60, dirección IPv4 3,65 y disco de 8 GB 0,64 |
+| HTTPS | Viene con una dirección lista | Lo pone Caddy, con tu dominio |
+| Los archivos que guarda tu programa | Se pierden en cada versión y cada reinicio | Quedan |
+| Trabajo | Poco | Mantenés un servidor |
+
+Precios de la lista oficial de AWS para Virginia (`us-east-1`), vigente desde el 1 de diciembre de 2026, con 730 horas por mes. Lightsail incluye 500 GB de tráfico. Una cuenta nueva recibe 100 USD de crédito y hasta 100 más. Miralos otra vez antes de empezar: [Lightsail](https://aws.amazon.com/lightsail/pricing/), [EC2](https://aws.amazon.com/ec2/pricing/on-demand/).
+
+App Runner ya no acepta clientes nuevos, y ECS suma el costo de un balanceador. Por eso no están acá.
+
+## Un contenedor en Lightsail
+
+Necesitás [`aws`](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) con tu cuenta, su [complemento de Lightsail](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-install-software.html) y [la imagen de Tanda](/es/docker/) construida en tu computadora.
+
+**1. Crear el servicio.** Desde este momento se paga, aunque no tenga nada adentro:
+
+```sh
+aws lightsail create-container-service --service-name notes --power nano --scale 1
+aws lightsail get-container-services --service-name notes --query 'containerServices[0].[state,url]'
+```
+
+Repetí la segunda línea hasta que diga `READY`. También muestra la dirección que va a tener.
+
+**2. Subir la imagen**, desde la carpeta de la guía de Docker:
+
+```sh
+docker build -t notes-api .
+aws lightsail push-container-image --service-name notes --label api --image notes-api
+```
+
+La última línea que muestra tiene el nombre que le puso, como `:notes.api.1`.
+
+**3. Desplegarla.** Este archivo dice qué corre y cómo se revisa:
+
+```json title="lightsail.json"
+{
+  "serviceName": "notes",
+  "containers": {
+    "api": {
+      "image": "IMAGE",
+      "environment": { "API_TOKEN": "KEY" },
+      "ports": { "8080": "HTTP" }
+    }
+  },
+  "publicEndpoint": {
+    "containerName": "api",
+    "containerPort": 8080,
+    "healthCheck": { "path": "/health", "successCodes": "200" }
+  }
+}
+```
+
+```sh
+export API_TOKEN=$(openssl rand -hex 32)
+sed "s/IMAGE/:notes.api.1/; s/KEY/$API_TOKEN/" lightsail.json > deploy.json
+aws lightsail create-container-service-deployment --cli-input-json file://deploy.json
+```
+
+`deploy.json` tiene tu clave: no lo subas a Git. Cuando el estado es `RUNNING`, abrí la dirección del paso 1 con `/health` al final.
+
+**Para actualizar**, repetí los pasos 2 y 3 con el nombre nuevo. Si la versión nueva no responde, queda la anterior.
+
+## Un servidor EC2
+
+Crea un Ubuntu 24.04 que solo acepta SSH desde tu dirección:
+
+```sh
+aws ec2 create-key-pair --key-name notes --key-type ed25519 \
+  --query KeyMaterial --output text > notes.pem
+chmod 600 notes.pem
+
+aws ec2 create-security-group --group-name notes --description "Notes API"
+aws ec2 authorize-security-group-ingress --group-name notes --ip-permissions \
+  "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=$(curl -s https://checkip.amazonaws.com)/32}]" \
+  "IpProtocol=tcp,FromPort=80,ToPort=80,IpRanges=[{CidrIp=0.0.0.0/0}]" \
+  "IpProtocol=tcp,FromPort=443,ToPort=443,IpRanges=[{CidrIp=0.0.0.0/0}]"
+
+aws ec2 run-instances --instance-type t3.micro --key-name notes --security-groups notes \
+  --image-id resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id \
+  --metadata-options HttpTokens=required \
+  --query 'Instances[0].InstanceId' --output text
+```
+
+La última línea da el nombre del servidor, como `i-0abc`. Dale una dirección que no cambie:
+
+```sh
+aws ec2 allocate-address --query '[PublicIp,AllocationId]' --output text
+aws ec2 associate-address --instance-id i-0abc --allocation-id eipalloc-0abc
+```
+
+Apuntá tu dominio a esa dirección y seguí [la guía del VPS](/es/vps/). El usuario es `ubuntu`, y la clave va con `scp -i notes.pem` y `ssh -i notes.pem`.
+
+## Borrar todo
+
+**Apagar no alcanza**: Lightsail cobra el servicio también cuando está deshabilitado, y EC2 cobra el disco y la dirección.
+
+```sh
+aws lightsail delete-container-service --service-name notes
+```
+
+```sh
+aws ec2 terminate-instances --instance-ids i-0abc
+aws ec2 wait instance-terminated --instance-ids i-0abc
+aws ec2 release-address --allocation-id eipalloc-0abc
+aws ec2 delete-security-group --group-name notes
+aws ec2 delete-key-pair --key-name notes
+```
+
+Después mirá la página de facturación al otro día. Conviene poner desde el principio una [alerta de presupuesto](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html).

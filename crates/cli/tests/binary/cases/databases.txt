@@ -133,6 +133,17 @@ for i in 0..5 { db.transaction(|tx| tx.run("select @i", i)); }
 --- 0
 done
 
+=== rows of a type parameter
+struct User { id: Int, name: Str }
+fn all<T: Row>(db: Db, sql: Str) -> [T] { db.query::<T>(sql) }
+let db = sqlite(":memory:");
+db.run("create table users (id integer, name text)");
+db.run("insert into users values (@id, @name)", User { id: 1, name: "Ana" });
+let users: [User] = all(db, "select * from users");
+(users[0].name, all::<{name: Str}>(db, "select name from users"))
+--- 0
+["Ana",[{"name":"Ana"}]]
+
 === C010 a database on another computer is the network
 let db = postgres("postgres://me:secret@db.example.com/shop");
 db.query("select 1")

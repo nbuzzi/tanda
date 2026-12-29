@@ -6,7 +6,7 @@ use crate::wants::Want;
 use crate::Cx;
 use std::sync::Arc;
 use tanda_core::hir::{Expr, ExprKind, Pat};
-use tanda_core::types::Shape;
+use tanda_core::types::{EnumType, Shape};
 use tanda_core::{Diag, Span, Type, Value};
 
 /// A slot with this bit is the position of a captured value. `settle` puts captured values after the arguments.
@@ -118,6 +118,12 @@ pub struct Fun {
     /// Types that somebody has to know: parameters of lambdas
     pub must: Vec<(String, Type, Span)>,
     pub touch: Touch,
+    /// Generic functions that are used, and the types of each use
+    pub uses: Vec<crate::generics::Use>,
+    /// Bounds that types have to have
+    pub asked: Vec<crate::generics::Asked>,
+    /// A constant of a generic type is used where the type is another one.
+    pub retype: bool,
 }
 
 pub fn ex(kind: ExprKind, ty: Type, span: Span) -> Expr {
@@ -216,8 +222,14 @@ impl Cx<'_> {
                 Type::Fn(params, Box::new(go(result)))
             }
             Type::Record(shape) => {
+                let args = shape.args.iter().map(&mut go).collect();
                 let fields = shape.fields.iter().map(|(n, t)| (n.clone(), go(t))).collect();
-                Type::Record(Arc::new(Shape { name: shape.name.clone(), fields }))
+                Type::Record(Arc::new(Shape { name: shape.name.clone(), args, fields }))
+            }
+            Type::Enum(e) => {
+                let args = e.args.iter().map(&mut go).collect();
+                let variants = e.variants.iter().map(|(n, types)| (n.clone(), types.iter().map(&mut go).collect())).collect();
+                Type::Enum(Arc::new(EnumType { name: e.name.clone(), args, variants }))
             }
             other => other.clone(),
         }
@@ -267,8 +279,12 @@ impl Cx<'_> {
             (Type::Record(a), Type::Record(b)) => {
                 Arc::ptr_eq(a, b)
                     || !two_names(a, b)
+                        && a.args.iter().zip(&b.args).all(|(a, b)| self.unify(a, b))
                         && a.fields.len() == b.fields.len()
                         && a.fields.iter().zip(&b.fields).all(|((n, a), (m, b))| n == m && self.unify(a, b))
+            }
+            (Type::Enum(a), Type::Enum(b)) if a.name == b.name && a.args.len() == b.args.len() => {
+                a.args.iter().zip(&b.args).all(|(a, b)| self.unify(a, b))
             }
             _ => a == b,
         }
@@ -338,7 +354,8 @@ impl Cx<'_> {
             Type::Map(a, b) | Type::Result(a, b) => self.contains(a, var) || self.contains(b, var),
             Type::Tuple(items) => items.iter().any(|t| self.contains(t, var)),
             Type::Fn(params, r) => params.iter().any(|t| self.contains(t, var)) || self.contains(r, var),
-            Type::Record(s) => s.fields.iter().any(|(_, t)| self.contains(t, var)),
+            Type::Record(s) => s.args.iter().chain(s.fields.iter().map(|(_, t)| t)).any(|t| self.contains(t, var)),
+            Type::Enum(e) => e.args.iter().any(|t| self.contains(t, var)),
             _ => false,
         }
     }
@@ -358,6 +375,14 @@ impl Cx<'_> {
             (Type::Never, _) | (_, Type::Never) => return e,
             (Type::Var(_), _) | (_, Type::Var(_)) => {}
             (Type::Json, Type::Json) => return e,
+            (_, Type::Own(_)) => {
+                if let Some(e) = self.as_own(&e, &want) {
+                    return e;
+                }
+            }
+            (Type::Own(_), Type::Float) if crate::generics::is_number(&have) => {
+                return ex(ExprKind::IntToFloat(Box::new(e)), want, span);
+            }
             (_, Type::Json) => {
                 self.want(Want::Data, &have, value_span(&e));
                 return match e.kind {
@@ -658,7 +683,9 @@ fn has_open(ty: &Type) -> bool {
         Type::Map(a, b) | Type::Result(a, b) => has_open(a) || has_open(b),
         Type::Tuple(items) => items.iter().any(has_open),
         Type::Fn(params, r) => params.iter().any(has_open) || has_open(r),
-        Type::Record(s) => s.name.is_none() && s.fields.iter().any(|(_, t)| has_open(t)),
+        Type::Record(s) if s.name.is_some() => s.args.iter().any(has_open),
+        Type::Record(s) => s.fields.iter().any(|(_, t)| has_open(t)),
+        Type::Enum(e) => e.args.iter().any(has_open),
         _ => false,
     }
 }

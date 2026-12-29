@@ -9,10 +9,9 @@ use std::sync::Arc;
 use tanda_core::Error;
 
 /// Active service guard. Dropping it signals `ServiceMain` to report `SERVICE_STOPPED` and waits for the dispatcher thread.
+#[cfg(windows)]
 pub struct ServiceGuard {
-    #[cfg(windows)]
     done_tx: Option<std::sync::mpsc::Sender<()>>,
-    #[cfg(windows)]
     thread: Option<std::thread::JoinHandle<()>>,
 }
 

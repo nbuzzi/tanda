@@ -206,7 +206,7 @@ Needed for a compiler, as far as seen today:
 - **Arguments and standard input,** and limits that can be set for a program that runs for long.
 - Texts that are compared often become numbers in a table. That is a way to write the compiler, and needs nothing new.
 
-Not needed, and not to be added on the way: classes, traits, generics of one's own, macros, exceptions, `async`, a package manager.
+Not needed for it, and not to be added on the way: classes, traits, macros, exceptions, `async`, a package manager.
 
 ## 10. How to know that it is right
 

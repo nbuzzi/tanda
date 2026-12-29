@@ -339,7 +339,7 @@ impl Cx<'_> {
         };
         let sig = &self.sigs[at];
         let params: Vec<Type> = sig.params.iter().map(|(_, ty)| ty.clone()).collect();
-        let found = if sig.defaults.is_empty() { fits(self, &params, &sig.result) } else { None };
+        let found = if sig.defaults.is_empty() && sig.generics.is_empty() { fits(self, &params, &sig.result) } else { None };
         if found.is_none() {
             self.error("C023", *span, format!("the {kind} {name} must be a {shape}"));
         }

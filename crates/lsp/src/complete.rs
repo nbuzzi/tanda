@@ -21,6 +21,8 @@ enum Place {
     /// A value, or the beginning of a statement
     Value,
     Type,
+    /// After `<T:`
+    Bound,
     /// In a pattern, for the value at this place
     Pattern(Option<Span>),
     /// `Row { na }`: the struct, the place of the record, and the fields that are there
@@ -62,7 +64,12 @@ pub fn complete(doc: &Doc, at: usize, trigger: Option<&str>, snippets: bool) -> 
             None => list.every_method(),
         },
         Place::Case(of) => list.cases(&of),
-        Place::Type => list.types(),
+        Place::Type => list.types(at),
+        Place::Bound => {
+            for b in tanda_core::types::Bound::ALL {
+                list.add(b.word(), 8, "", b.help(), "1", b.word().into());
+            }
+        }
         Place::Effect => {
             for effect in tanda_core::Effect::ALL {
                 let word = effect.word();
@@ -113,6 +120,12 @@ fn look(p: &mut Program) -> Option<Place> {
         return Some(Place::Effect);
     }
     let mut found = None;
+    let params =
+        p.funcs.iter().map(|f| &f.generics).chain(p.structs.iter().map(|s| &s.generics)).chain(p.enums.iter().map(|e| &e.generics));
+    for param in params.flatten() {
+        found = found.or_else(|| new(&param.name));
+        found = found.or_else(|| param.bounds.iter().any(|b| marks(&b.text)).then_some(Place::Bound));
+    }
     for s in &mut p.structs {
         found = found.or_else(|| new(&s.name));
         for (name, ty) in &mut s.fields {
@@ -352,10 +365,9 @@ impl List<'_> {
             }
         }
         // Functions of the program whose first parameter takes it
-        let shown = ty.to_string();
         let doc = self.doc;
         for f in &doc.read().program.funcs {
-            if f.params.first().is_some_and(|(_, t)| show::type_text(t) == shown) && !marks(&f.name.text) {
+            if f.params.first().is_some_and(|(_, t)| show::may_take(t, ty, &f.generics)) && !marks(&f.name.text) {
                 let (params, result) = show::func_parts(f);
                 let (text, _) = show::call_text(&f.name.text, &params[1..], &result);
                 let new = self.call(&f.name.text, &vec![Type::Unit; (params.len() - f.defaults.len()).max(1) - 1]);
@@ -487,9 +499,14 @@ impl List<'_> {
         }
     }
 
-    fn types(&mut self) {
+    fn types(&mut self, at: usize) {
         let doc = self.doc;
         let p = &doc.read().program;
+        for f in p.funcs.iter().filter(|f| (f.span.start as usize) < at && at <= f.span.end as usize) {
+            for param in &f.generics {
+                self.add(&param.name.text, 25, &show::with_params("", std::slice::from_ref(param)), "", "1", param.name.text.clone());
+            }
+        }
         for def in doc.names().defs.iter().filter(|d| matches!(d.kind, Kind::Struct(_) | Kind::Enum(_)) && !marks(&d.name)) {
             let kind = if let Kind::Struct(_) = def.kind { 22 } else { 13 };
             self.add(&def.name, kind, &show::def_text(p, def, None), "", "1", def.name.clone());

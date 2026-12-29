@@ -113,6 +113,10 @@ fn loops() {
 fn web() {
     run("web.txt");
 }
+#[test]
+fn generics() {
+    run("generics.txt");
+}
 
 #[test]
 fn databases() {
@@ -163,6 +167,10 @@ mod native {
     #[test]
     fn web() {
         compare("web.txt", true);
+    }
+    #[test]
+    fn generics() {
+        compare("generics.txt", true);
     }
     #[test]
     fn databases() {

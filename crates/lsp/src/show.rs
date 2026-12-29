@@ -75,7 +75,43 @@ pub fn extern_parts(f: &ExternDecl) -> (Vec<String>, String) {
 
 pub fn func_text(f: &FnDecl) -> String {
     let (params, result) = func_parts(f);
-    call_text(&f.name.text, &params, &result).0
+    call_text(&with_params(&f.name.text, &f.generics), &params, &result).0
+}
+
+/// `largest<T: Ordered>`
+pub fn with_params(name: &str, params: &[TypeParam]) -> String {
+    let one = |p: &TypeParam| {
+        let bounds: Vec<&str> = p.bounds.iter().map(|b| b.text.as_str()).collect();
+        if bounds.is_empty() {
+            p.name.text.clone()
+        } else {
+            format!("{}: {}", p.name.text, bounds.join(" + "))
+        }
+    };
+    let params: Vec<String> = params.iter().map(one).collect();
+    if params.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name}<{}>", params.join(", "))
+    }
+}
+
+/// Can a value of this type stand where the type is written, for some types in the place of the type parameters?
+pub fn may_take(t: &TypeExpr, ty: &Type, params: &[TypeParam]) -> bool {
+    let go = |t: &TypeExpr, ty: &Type| may_take(t, ty, params);
+    match (&t.kind, ty) {
+        (TypeKind::Name(name, _), _) if params.iter().any(|p| p.name.text == *name) => true,
+        (TypeKind::List(t), Type::List(ty)) => go(t, ty),
+        (TypeKind::List(t), Type::Range) => go(t, &Type::Int),
+        (TypeKind::Map(a, b), Type::Map(c, d)) => go(a, c) && go(b, d),
+        (TypeKind::Tuple(items), Type::Tuple(types)) => items.len() == types.len() && items.iter().zip(types).all(|(t, ty)| go(t, ty)),
+        (TypeKind::Name(name, args), Type::Option(ty)) => name == "Option" && args.iter().all(|t| go(t, ty)),
+        (TypeKind::Name(name, args), Type::Record(s)) => {
+            s.name.as_deref() == Some(name) && args.iter().zip(&s.args).all(|(t, ty)| go(t, ty))
+        }
+        (TypeKind::Name(name, args), Type::Enum(e)) => *e.name == **name && args.iter().zip(&e.args).all(|(t, ty)| go(t, ty)),
+        _ => type_text(t) == ty.to_string(),
+    }
 }
 
 /// The signature of a builtin with the letters filled in that the type of its first argument decides: `[Row]` makes `T` a `Row`.
@@ -182,11 +218,11 @@ pub fn def_text(p: &Program, def: &Def, ty: Option<&Type>) -> String {
         Kind::Struct(i) => {
             let fields =
                 p.structs.get(i).map_or(vec![], |s| s.fields.iter().map(|(n, t)| format!("{}: {}", n.text, type_text(t))).collect());
-            braces("struct", &def.name, fields)
+            braces("struct", &with_params(&def.name, p.structs.get(i).map_or(&[], |s| &s.generics)), fields)
         }
         Kind::Enum(i) => {
             let list = p.enums.get(i).map_or(vec![], |e| e.variants.iter().map(|v| variant(&v.0.text, &v.1)).collect());
-            braces("enum", &def.name, list)
+            braces("enum", &with_params(&def.name, p.enums.get(i).map_or(&[], |e| &e.generics)), list)
         }
         Kind::Variant(i, j) => {
             let e = p.enums.get(i);

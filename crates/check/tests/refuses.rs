@@ -664,6 +664,12 @@ fn handlers_with_types_guards_and_a_status() {
         "() -> Int { 1 }",
         &["C023", "must be a fn(HttpRequest, Str) -> Option<HttpResponse>"],
     );
+    // Which types would it get?
+    refused(
+        "fn any<T>(req: HttpRequest) -> Option<HttpResponse> { None }\n@get(\"/a\")\n@guard(\"any\")",
+        "() -> Int { 1 }",
+        &["C023", "must be a fn(HttpRequest) -> Option<HttpResponse>"],
+    );
     refused("@get(\"/a\")\n@guard()", "() -> Int { 1 }", &["C022", "the name of a function"]);
     refused("@get(\"/a\")\n@status(99)", "() -> Int { 1 }", &["C022", "from 200 to 599"]);
     refused("@get(\"/a\")\n@status(201)", "() -> HttpResponse { http_text(200, \"\") }", &["C023", "has one already"]);

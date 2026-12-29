@@ -107,6 +107,12 @@ impl Around {
         let guards = self.guards.iter().map(|(func, _)| *func);
         self.middleware.iter().copied().chain(guards).chain(interceptors).chain(self.filters.iter().map(|f| f.func))
     }
+
+    pub fn funcs_mut(&mut self) -> impl Iterator<Item = &mut u32> {
+        let guards = self.guards.iter_mut().map(|(func, _)| func);
+        let interceptors = self.interceptors.iter_mut().map(|i| &mut i.func);
+        self.middleware.iter_mut().chain(guards).chain(interceptors).chain(self.filters.iter_mut().map(|f| &mut f.func))
+    }
 }
 
 /// A `struct` with `@controller("/prefix")`: what holds for every request whose path is there or below.
@@ -139,7 +145,10 @@ pub struct Route {
 #[derive(Debug, Clone)]
 pub struct Program {
     pub needs: Vec<Need>,
+    /// One for each function, and one for each use of a generic function with other types, with a name such as `largest<Int>`.
     pub funcs: Vec<Func>,
+    /// Generic functions as they were written, with `Type::Own` in them. For editors: nothing runs them, and the numbers of calls in them mean nothing.
+    pub generics: Vec<Func>,
     /// Functions of libraries of the system
     pub externs: Vec<Arc<Extern>>,
     /// Annotated HTTP routes served by `web_serve`.

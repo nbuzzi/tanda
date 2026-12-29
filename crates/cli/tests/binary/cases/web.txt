@@ -248,3 +248,27 @@ web_ask("GET", "/x%0A500%20GET%20/fake%1B%5B31m", "", {:}).status
 --- 0
 500 GET /x\n500 GET /fake\u{1b}[31m R008 x\n500 GET /fake\u{1b}[31m
 500
+
+=== generic functions change the numbers of the others
+struct Page<T> { items: [T], total: Int }
+fn page<T>(items: [T]) -> Page<T> { Page { total: items.len(), items } }
+fn unused<T>(x: T) -> T { x }
+@controller("/a") @middleware("m") @guard("g", "1") @filter("f") struct A {}
+fn m(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse { print("m"); next(req) }
+fn g(req: HttpRequest, s: Str) -> Option<HttpResponse> { print(f"g{s}"); None }
+fn i(req: HttpRequest, next: fn() -> Json) -> Json { print("i"); next() }
+fn f(e: HttpError, req: HttpRequest) -> HttpResponse { http_text(e.status, "f") }
+@get("/a/b") @guard("g", "2") @interceptor("i") fn b() -> Page<Str> { page(["x"]) }
+@get("/a/c") fn c() -> Int { fail("no") }
+print(web_ask("GET", "/a/b", "", {:}).body);
+print(web_ask("GET", "/a/c", "", {:}).body)
+--- 0
+m
+g1
+g2
+i
+{"items":["x"],"total":1}
+m
+g1
+500 GET /a/c R008 no
+f

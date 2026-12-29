@@ -705,7 +705,7 @@ fn points() -> Type {
 
 /// A record with a field that owns memory
 fn row_() -> Type {
-    Type::Record(Arc::new(tanda_core::types::Shape { name: None, fields: vec![("n".into(), Int), ("xs".into(), ints_())] }))
+    Type::Record(Arc::new(tanda_core::types::Shape { name: None, args: vec![], fields: vec![("n".into(), Int), ("xs".into(), ints_())] }))
 }
 fn rows_() -> Type {
     list_of(row_())
@@ -1429,7 +1429,16 @@ fn make(seed: u64) -> Program {
         result: Some(CType::I64),
         span: Default::default(),
     };
-    Program { needs: vec![], externs: vec![Arc::new(mix)], routes: vec![], places: vec![], funcs: maker.funcs, main, tests: vec![] }
+    Program {
+        generics: vec![],
+        needs: vec![],
+        externs: vec![Arc::new(mix)],
+        routes: vec![],
+        places: vec![],
+        funcs: maker.funcs,
+        main,
+        tests: vec![],
+    }
 }
 
 /// A program as text, for the message when something differs.

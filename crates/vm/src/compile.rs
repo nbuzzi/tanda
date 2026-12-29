@@ -258,10 +258,7 @@ impl<'e> Compiler<'e> {
     /// The same, with the functions of the code. Their registers are filled from outside, so they are always cleared.
     fn around(&mut self, around: &hir::Around) -> hir::Around {
         let mut out = around.clone();
-        let filters = out.filters.iter_mut().map(|f| &mut f.func);
-        let inner = out.interceptors.iter_mut().map(|i| &mut i.func);
-        let guards = out.guards.iter_mut().map(|(func, _)| func);
-        for func in out.middleware.iter_mut().chain(guards).chain(inner).chain(filters) {
+        for func in out.funcs_mut() {
             *func = self.func(*func);
             self.out.protos[*func as usize].owns = true;
         }

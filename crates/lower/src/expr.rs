@@ -360,7 +360,7 @@ impl<'e> Lower<'e> {
                 Some(vec![])
             }
             ExprKind::Interp(parts) => self.interp(parts),
-            ExprKind::Extern(_, _) => return self.broken("not supported in native mode yet"),
+            ExprKind::Extern(_, _) => self.broken("not supported in native mode yet"),
         }
     }
 

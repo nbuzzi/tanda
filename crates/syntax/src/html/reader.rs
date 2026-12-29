@@ -369,7 +369,7 @@ impl<'a> Reader<'a> {
         }
         let result = Some(TypeExpr { kind: TypeKind::Name("HtmlNode".into(), vec![]), span: name.span });
         let (requires, ensures) = (vec![], vec![]);
-        self.program.funcs.push(FnDecl { attrs, name, params, defaults, result, requires, ensures, body, span: head });
+        self.program.funcs.push(FnDecl { attrs, name, generics: vec![], params, defaults, result, requires, ensures, body, span: head });
         Ok(true)
     }
 
