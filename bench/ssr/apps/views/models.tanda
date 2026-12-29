@@ -1,0 +1,3 @@
+struct Link { text: Str, href: Str }
+struct Product { id: Int, name: Str, about: Str, price: Str, stock: Int, tags: [Str] }
+struct Data { title: Str, nav: [Link], products: [Product] }

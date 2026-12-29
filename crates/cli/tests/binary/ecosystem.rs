@@ -403,7 +403,7 @@ fn wasm_bundle_command_checks_and_emits_files() {
     assert!(!dir.path().join("bad-dist").exists());
 }
 
-fn ws_connect(port: u16, path: &str, key: &str) -> TcpStream {
+pub(super) fn ws_connect(port: u16, path: &str, key: &str) -> TcpStream {
     let mut ws = TcpStream::connect(("127.0.0.1", port)).unwrap();
     ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let req = format!(
@@ -628,4 +628,66 @@ web_serve(\"127.0.0.1:0\")
 
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[test]
+fn a_file_of_a_folder_is_served_and_nothing_beside_it() {
+    let dir = project();
+    put(dir.path(), "public/a.txt", "hello\n");
+    put(dir.path(), "public/.env", "secret\n");
+    put(dir.path(), "outside.txt", "outside\n");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(".env", dir.path().join("public/env")).unwrap();
+    let code = "\
+needs listen, read(\"public\")
+@get(\"/files/{path...}\") fn file(path: Str) -> HttpResponse { http_file(\"public\", path) }
+fn file_instead(req: HttpRequest) -> Option<HttpResponse> { Some(http_file(\"public\", \"a.txt\")) }
+@get(\"/guarded\") @guard(\"file_instead\") fn guarded() -> Int { 1 }
+web_serve(\"127.0.0.1:0\")
+";
+    let (mut child, port) = serve(dir.path(), code);
+    let get = |path: &str| {
+        let (status, _, body) = sent(port, "GET", path, "", "");
+        (status, body)
+    };
+    assert_eq!(get("/files/a.txt"), (200, "hello\n".into()));
+    assert_eq!(get("/guarded"), (200, "hello\n".into()), "a guard may answer with a file too");
+    for path in ["/files/.env", "/files/env", "/files/..%2foutside.txt", "/files//outside.txt", "/files/missing"] {
+        assert_eq!(get(path), (404, "Not Found\n".into()), "{path}");
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// The handler waits for its client inside of a transaction, and what comes is a fault: the transaction has to be taken back.
+#[test]
+fn a_socket_that_dies_inside_of_a_transaction_leaves_the_database_free() {
+    let dir = project();
+    let code = "\
+needs listen
+needs write(\"t.db\")
+@get(\"/count\") fn count() -> [Int] { sqlite(\"t.db\").query::<Int>(\"select count(*) from t\", ()) }
+@ws(\"/tx\") fn tx(ws: WebSocket) {
+  sqlite(\"t.db\").transaction(|tx| {
+    tx.run(\"insert into t values (1)\")
+    ws.send(\"in\")
+    ws.recv()
+  })
+}
+sqlite(\"t.db\").run(\"create table if not exists t(x int)\")
+web_serve(\"127.0.0.1:0\")
+";
+    let (mut child, port) = serve(dir.path(), code);
+    let mut ws = ws_connect(port, "/tx", "dGhlIHNhbXBsZSBub25jZQ==");
+    assert_eq!(ws_read_server_frame(&mut ws), (1, b"in".to_vec()));
+    ws_write_client_frame(&mut ws, 2, b"binary", [1, 2, 3, 4]);
+    assert_eq!(ws_read_server_frame(&mut ws).0, 8);
+    let mut http = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    http.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    http.write_all(b"GET /count HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    http.read_to_string(&mut answer).unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(answer.ends_with("\r\n\r\n[0]"), "{answer}");
 }

@@ -346,6 +346,10 @@ test "a long body is refused" {
 2 passed, 0 failed
 ```
 
+## Slow and silent clients
+
+A client that reads slowly or not at all holds up nobody else. Its answer waits for it, and it is closed when it takes nothing for 10 seconds. A request has to arrive whole within 30 seconds, or the answer is 408. When 900 connections are open, a new one takes the place of the one that kept silent longest. A handler that takes long still holds up everybody: there is one thread.
+
 ## Other sites, and WebSocket
 
 A server is closed to the pages of other sites until `web_allow_origin` names one. Then they can read answers, send requests and open WebSockets. The question that a browser asks before (`OPTIONS`) is answered by itself. A function with `@ws` gets the open connection, and pings are answered for it:

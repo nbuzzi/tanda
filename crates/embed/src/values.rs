@@ -398,6 +398,12 @@ impl Host for Checked<'_> {
     fn wait_any(&self, open: &[Value], longest: std::time::Duration) {
         self.host.wait_any(open, longest);
     }
+    fn readable(&self, open: &[Value]) -> Option<Vec<bool>> {
+        self.host.readable(open)
+    }
+    fn write_now(&self, open: &Value, bytes: &[u8]) -> Option<Result<usize, Error>> {
+        self.host.write_now(open, bytes)
+    }
     fn going(&self) -> Result<(), Error> {
         self.host.going()
     }

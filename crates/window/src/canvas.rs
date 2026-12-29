@@ -173,6 +173,16 @@ fn over(low: u32, color: Color) -> u32 {
     mix(low >> 16, color.r) << 16 | mix(low >> 8, color.g) << 8 | mix(low, color.b)
 }
 
+/// A pixel of an image over one of a canvas
+#[inline(always)]
+fn put(to: &mut u32, [r, g, b, a]: [u8; 4]) {
+    match a {
+        0 => {}
+        255 => *to = Color { r, g, b, a }.word(),
+        _ => *to = over(*to, Color { r, g, b, a }),
+    }
+}
+
 /// What is drawn into. It has no alpha of its own and begins black.
 #[derive(Debug, Clone)]
 pub struct Canvas {
@@ -181,6 +191,8 @@ pub struct Canvas {
     pixels: Vec<u32>,
     clip: (Range<usize>, Range<usize>),
     letters: Letters,
+    /// Room in which `image_part` notes its columns, kept so that a sprite asks for no memory
+    columns: Vec<(usize, usize)>,
 }
 
 /// Two are the same when they show the same.
@@ -212,7 +224,7 @@ impl std::fmt::Debug for Letters {
 impl Canvas {
     pub fn new(width: u32, height: u32) -> Result<Canvas, Error> {
         let pixels = vec![0; pixels(width, height)?];
-        Ok(Canvas { width, height, pixels, clip: (0..width as usize, 0..height as usize), letters: Letters::default() })
+        Ok(Canvas { width, height, pixels, clip: (0..width as usize, 0..height as usize), letters: Letters::default(), columns: vec![] })
     }
 
     pub fn width(&self) -> u32 {
@@ -282,16 +294,21 @@ impl Canvas {
         }
         let (xs, ys) = (touched(left, right, &self.clip.0), touched(top, bottom, &self.clip.1));
         let radius = radius.min(rect.width / 2.0).min(rect.height / 2.0).max(0.0);
+        // The pixels of a row that no corner and no side touches, between sides that are `round` further in
+        let whole = |v: f64| v.clamp(xs.start as f64, xs.end as f64) as usize;
+        let between = |round: f64| {
+            let start = whole((left + round).ceil());
+            start..whole((right - round).floor()).max(start)
+        };
+        // The same in every row of a rectangle with sharp corners
+        let straight = between(0.0);
         for y in ys {
             let high = cover(y, top, bottom);
             // How far the middle of this row is above or below the straight part of the sides
             let middle = y as f64 + 0.5;
             let up = (top + radius - middle).max(middle - (bottom - radius)).max(0.0);
             let round = if up > 0.0 { radius } else { 0.0 };
-            // The pixels that no corner and no side touches
-            let whole = |v: f64| v.clamp(xs.start as f64, xs.end as f64) as usize;
-            let start = whole((left + round).ceil());
-            let inner = start..whole((right - round).floor()).max(start);
+            let inner = if round > 0.0 { between(round) } else { straight.clone() };
             self.part(y, inner.clone(), color, high);
             for x in (xs.start..inner.start).chain(inner.end..xs.end) {
                 let middle = x as f64 + 0.5;
@@ -418,12 +435,8 @@ impl Canvas {
         let first = |start: usize, from: f64| (start as f64 + 0.5 - from).floor().max(0.0) as usize;
         let (left, top) = (first(xs.start, x), first(ys.start, y));
         for (y, line) in ys.zip(image.rgba.chunks_exact(width * 4).skip(top)) {
-            for (to, &[r, g, b, a]) in self.pixels[y * row..][xs.clone()].iter_mut().zip(line.as_chunks().0.iter().skip(left)) {
-                match a {
-                    0 => {}
-                    255 => *to = Color { r, g, b, a }.word(),
-                    _ => *to = over(*to, Color { r, g, b, a }),
-                }
+            for (to, &color) in self.pixels[y * row..][xs.clone()].iter_mut().zip(line.as_chunks().0.iter().skip(left)) {
+                put(to, color);
             }
         }
     }
@@ -438,27 +451,39 @@ impl Canvas {
         let source = |pixel: usize, start: f64, size: f64, first: f64, length: f64, flip: bool, end: u32| {
             let part = (pixel as f64 + 0.5 - start) / size;
             let part = if flip { 1.0 - part } else { part };
-            let at = (first + part * length).floor();
+            let at = first + part * length;
+            // Cutting off is `floor` for what is not below 0, without the call that `floor` is on some processors.
             (at >= 0.0 && at < f64::from(end)).then_some(at as usize)
         };
         let row = self.width as usize;
         // Which column of the image each column of the canvas shows, the same for all rows
-        let columns: Vec<(usize, usize)> = span(to.x, to.x + to.width, &self.clip.0)
-            .filter_map(|x| Some((x, source(x, to.x, to.width, from.x, from.width, flip, image.width)? * 4)))
-            .collect();
+        let mut columns = std::mem::take(&mut self.columns);
+        columns.clear();
+        columns.extend(
+            span(to.x, to.x + to.width, &self.clip.0)
+                .filter_map(|x| Some((x, source(x, to.x, to.width, from.x, from.width, flip, image.width)?))),
+        );
+        // As they are in the image, one beside the other: a sprite in its own size that is not mirrored
+        let aside = columns.windows(2).all(|two| two[1].0 == two[0].0 + 1 && two[1].1 == two[0].1 + 1);
+        let aside = columns.first().copied().filter(|_| aside);
         for y in span(to.y, to.y + to.height, &self.clip.1) {
             let Some(line) = source(y, to.y, to.height, from.y, from.height, false, image.height) else { continue };
-            let line = &image.rgba[line * image.width as usize * 4..][..image.width as usize * 4];
+            let line = image.rgba[line * image.width as usize * 4..][..image.width as usize * 4].as_chunks::<4>().0;
             let pixels = &mut self.pixels[y * row..][..row];
-            for &(x, at) in &columns {
-                let color = Color { r: line[at], g: line[at + 1], b: line[at + 2], a: line[at + 3] };
-                match color.a {
-                    0 => {}
-                    255 => pixels[x] = color.word(),
-                    _ => pixels[x] = over(pixels[x], color),
+            match aside {
+                Some((x, at)) => {
+                    for (to, &color) in pixels[x..][..columns.len()].iter_mut().zip(&line[at..]) {
+                        put(to, color);
+                    }
+                }
+                None => {
+                    for &(x, at) in &columns {
+                        put(&mut pixels[x], line[at]);
+                    }
                 }
             }
         }
+        self.columns = columns;
     }
 
     /// Text with its left upper corner here. `size` is the height of a line, and below 1 there is nothing to see. It is sharpest when `y`

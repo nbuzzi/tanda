@@ -118,6 +118,8 @@ R003 3:1 no column "nick" in {id, name}
 db.query::<User>("select 1 as id, 'Ana' as name")
 ```
 
+A cursor that is not read to its end keeps its connection until you close it with `close()`. A database has 16 of them; when your own cursors keep all of them, the next statement is R015 instead of a wait without an end. A database with only one connection, one in memory or a copy of `plan` and `test`, runs everything else on the connection of the cursor.
+
 ## Everything or nothing
 
 `db.transaction` calls your function with `tx`, which works like `db`. What it does with `tx` is written when the function ends. After an error nothing of it stays:

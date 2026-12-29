@@ -5,6 +5,13 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Fixed: while a cursor was open, the next statement of a database in memory waited forever. Cursors that keep all connections are now an error.
+- Fixed: a WebSocket handler that died inside of a transaction left the database taken.
+- Fixed: `http_file` gave a hidden file when a link with another name led to it.
+- Fixed: many `if` words one after the other ended the parser with a stack overflow instead of a message.
+- A list that is over the limit of a host already can lose items in the interpreter, as with `--native`.
+- Fixed: a misspelled method of the program was answered with its name, but without the repair.
+- Fixed: `--native` gave R009 where the interpreter gives R004, for Json data nested deeper than 256 levels and for a list that is too long because of the text that was cut, so `try` did not catch it.
 - `web_serve` answers the requests that it has before it ends, after Ctrl+C or a signal such as the one of `docker stop` and systemd. It takes nobody new, and waits for up to 8 s (2 s on Windows). A second Ctrl+C ends it at once.
 - Fixed: SQL could open or write any file when the name was not a text in the SQL itself, as in `attach @path` or `vacuum into @path`, and `pragma temp_store_directory` chose a folder.
 - Fixed: a view wrote a refused address or style as it was when it had the same length as what replaces it, such as `javascript:alert(123)` in `href` or `</style` in a style.
@@ -31,10 +38,16 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `db.insert("users", user)` and `db.update("users", user, "id")` write a struct or a list of them without the SQL.
 - New error code R015: a database refused a statement.
 - **Breaking:** `Db` and `Cursor` are types now, so a `struct` or `enum` needs another name.
+- **Breaking:** all that a run holds in memory is at most 4096 MB, and more is R009. Before, a program that kept adding ended without a message, or took the server with it that it was a request of. A program that needs more says `--memory 8192`, or `--memory 0` for no limit. Built programs take the option of `tanda build`.
+- **Breaking:** a map that is written with the same key twice, as `{"a": 1, "a": 2}`, is C011. Before, one of the values was left out without a word. Write the key once.
+- Names from other languages are answered with what to write: `parse_int`, `substring`, `push_back`, `range(n)`, `console.log`, `Math.floor`, `exit` and many more. Repairs that were offered and then refused are gone, such as `.pairs()` for `m.contains(k)`, `"get"` for `.set`, `"edit"` for `exit` and `1.sleep()`. A method of another kind of value no longer finds a function that takes something else, so `xs.window(2)` does not speak of windows.
+- A word of the language where a name belongs, as in `fn match`, is said to be one.
+- A run that writes says when somebody else changed, during the run, a file that it had only read: `note: changed by someone else during the run, after it was read: config.json; ...`. It is a line of the output, also in `--json` and in the MCP server, and no error.
+- `--trace`, and `"trace": true` for the MCP tool, say what a run did: the files that it read and wrote, the programs that it started, the hosts that it reached, the variables that it asked for, and how long it took. Names only, never contents, values or more of an address than its host. With `--json` it is a field `trace`.
+
 - Views: files of HTML with values and logic, `use "views/shop.tanda.html";`. `@view shop(items: [Item])` makes a function that gives an `HtmlNode`, with `{values}`, `@if`, `@for`, `@match`, components as `<Card title="...">`, layouts and sections. The checker knows every type in them and says the line in the HTML. Values are
   escaped by their place: text, attributes, addresses, styles and JSON. New code P011. The example is `examples/tickets/`, an application with accounts and a database.
-- Forms that come back with their mistakes: a handler takes `Result<New, Form>`, and `Err` has what was typed and what is wrong with each field. `form(new)` makes a `Form` for rules of your own. An `@action` may answer 422 with the whole page or 303, and both work with JavaScript and without it. **Breaking:** `Form` is a type now, so a
-  `struct` or `enum` needs another name.
+- Forms that come back with their mistakes: a handler takes `Result<New, Form>`, and `Err` has what was typed and what is wrong with each field. `form(new)` makes a `Form` for rules of your own. An `@action` may answer 422 with the whole page or 303, and both work with JavaScript and without it.
 - `http_file("public", path)` answers with a file of a folder, and never with one outside of it.
 - **Breaking:** an `HtmlNode` can no longer be read from JSON or a form (C023), because its markup is sent as it stands. Read a Str, and show it with `text(...)`.
 - Gamepads and the mouse in 3D: `gamepad(0)` gives sticks, triggers and buttons. `gl_look(w, true)` holds the mouse in the window and gives how far it went, to look around; `gl_mouse`, `gl_clicked` and `gl_dragging` are for menus. The example is `examples/games/moon_garden.tanda`. **Breaking:** `Gamepad` is a type now, so a `struct` or
@@ -71,6 +84,15 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Cookies: `req.http_cookies()` reads them, and `res.http_set_cookie(name, value, seconds)` sets one, safe by default. An answer can set several.
 - Each answer of a server has `X-Content-Type-Options: nosniff`, a referrer policy, and a content policy when it is HTML. What the program sets itself stays. [What Tanda protects and what not](https://tandalang.dev/security/).
 - A `Dockerfile` for the command, 18 MB to download and without root, and guides with all their files for Docker, WSL, a server with Ubuntu, AWS, Azure and Google Cloud: `deploy/`.
+- Faster: a text that grows piece by piece, as every view does, is no longer made anew for each short piece. On Windows the command has an allocator of its own, because the one of the system made programs that build many values take about twice as long; a program starts a few milliseconds later there.
+- Faster: a view writes each value straight at the end of its page, without making a text for it first, and `render_html` gives the HTML of a node without copying it. Text with little to escape is escaped and written as JSON sixteen bytes at a time. The steps a program counts are the same as before, and so is what it gives, apart from the repair below.
+- Fixed in views: an address or a style that is refused was written as it stands when it was exactly as long as what replaces it, such as `javascript:alert(123)` in `href="{url}..."` or `</style` in a `<style>`.
+- `tanda --native` starts programs with loops sooner: it looks at each function in fewer rounds. A function with many loops one after the other, such as more than about 18 that count up to a number, got no checks removed at all before.
+- A 3D window on Linux: a key that is held is pressed once, and not again each time the system repeats it. A window that somebody destroys, or whose connection to the screen is cut, closes, and no longer ends the whole run.
+- The first `gl_show` gives 0, as the first `w.show()` does, and not the time that the program took until then.
+- Drawing takes less work: scenes of many triangles, and sprites in their own size.
+- `web_serve` holds up against clients that are slow, silent or many. One that does not read its answer or its messages no longer stops the server for all others (a handler that pours much into its own `ws.send` still waits for that client), and after 10 s of taking nothing it is closed. A request has to be whole 30 s after its first byte (408). At most 900 connections are open, 800 of them WebSockets: a new one takes the place of who kept silent longest.
+- `web_serve` does much less work for each request, and each idle connection costs much less.
 
 ## 0.3.0
 

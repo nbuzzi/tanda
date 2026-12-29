@@ -373,6 +373,49 @@ fn a_copy_changes_nothing() {
     assert_eq!(db.q("select count(*) from t", Value::Unit, Type::Int).unwrap(), "[1]");
 }
 
+/// A wait that would never end fails the test after two seconds, and does not hang it.
+fn soon() -> impl Fn() -> Result<(), Error> {
+    let end = Instant::now() + Duration::from_secs(2);
+    move || match Instant::now() < end {
+        true => Ok(()),
+        false => Err(Error::new("R009", "waited for itself")),
+    }
+}
+
+#[test]
+fn a_database_in_memory_can_be_used_while_a_cursor_of_it_is_open() {
+    let db = memory();
+    db.r("create table t (x integer)", Value::Unit).unwrap();
+    db.r("insert into t values (1), (2)", Value::Unit).unwrap();
+    let going = soon();
+    let cursor = db.cursor(&sql("select x from t order by x"), &Value::Unit, &going).unwrap();
+    assert_eq!(tanda_std::text(&cursor.next(&Type::Int, &going).unwrap()), "1");
+    assert_eq!(db.run(&sql("update t set x = x + 10 where x = 2"), &Value::Unit, &going).unwrap(), 1);
+    let second = db.cursor(&sql("select count(*) from t"), &Value::Unit, &going).unwrap();
+    assert_eq!(tanda_std::text(&second.next(&Type::Int, &going).unwrap()), "2");
+    assert_eq!(tanda_std::text(&cursor.next(&Type::Int, &going).unwrap()), "2");
+    assert_eq!(db.changed(), 3);
+    // Several rows at once are a transaction of their own, also now.
+    let rows = Value::list(vec![record(&[("x", Value::Int(3))]), record(&[("x", Value::Int(4))])]);
+    assert_eq!(db.run(&sql("insert into t values (@x)"), &rows, &going).unwrap(), 2);
+    drop((cursor, second));
+    db.q("select x from t", Value::Unit, Type::Json).unwrap();
+}
+
+#[test]
+fn cursors_that_are_never_read_to_the_end_are_an_error_and_no_endless_wait() {
+    let path = std::env::temp_dir().join(format!("tanda-cursors-{}.db", std::process::id()));
+    let db = Database::sqlite(path.to_str().unwrap()).unwrap();
+    let going = soon();
+    let open: Vec<_> = (0..16).map(|_| db.cursor(&sql("select 1"), &Value::Unit, &going).unwrap()).collect();
+    fails(db.query(&sql("select 1"), &Value::Unit, &Type::Json, &going), "R015", "cursors");
+    // One that is closed makes room.
+    open[0].close();
+    db.query(&sql("select 1"), &Value::Unit, &Type::Json, &going).unwrap();
+    drop(open);
+    let _ = std::fs::remove_file(path);
+}
+
 #[test]
 fn more_of_a_file_stays_in_memory() {
     let dir = tempfile::tempdir().unwrap();

@@ -346,6 +346,10 @@ test "a long body is refused" {
 2 passed, 0 failed
 ```
 
+## Clientes lentos y callados
+
+Un cliente que lee despacio o no lee no frena a nadie. Su respuesta lo espera, y se cierra si no recibe nada durante 10 segundos. Un pedido tiene que llegar entero en 30 segundos, o la respuesta es 408. Con 900 conexiones abiertas, una nueva ocupa el lugar de la que lleva más tiempo callada. Un handler lento sí frena a todos: hay un solo hilo.
+
 ## Otros sitios, y WebSocket
 
 Un servidor está cerrado para las páginas de otros sitios hasta que `web_allow_origin` nombra uno. Ahí esas páginas pueden leer respuestas, mandar pedidos y abrir WebSockets. La pregunta que un navegador hace antes (`OPTIONS`) se responde sola. Una función con `@ws` recibe la conexión abierta, y los pings se responden por ella:

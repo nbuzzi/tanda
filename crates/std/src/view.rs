@@ -1,22 +1,56 @@
 //! What a view (`x.tanda.html`) does with its values. The compiler knows the place of each one, and calls the builtin for that place.
-//! What comes out can be written into the page as it is.
+//! What comes out can be written into the page as it is. A view has the machine write it straight at the end of its page, with `writer`.
 use crate::ssr::html_node_record;
 use crate::{arg, bad, room, show, string, text, wrong, Lib, Table};
-use std::borrow::Cow;
 use std::sync::Arc;
 use tanda_core::value::{Key, Map, Record};
 use tanda_core::{Error, Value};
 
+/// Writes what one of these builtins gives at the end of `out`. After an error, what it has written so far is still there.
+pub type ViewFn = fn(&[Value], &mut String) -> Result<(), Error>;
+
+/// The builtins whose whole result can be written at the end of a text.
+pub fn writer(name: &str) -> Option<ViewFn> {
+    Some(match name {
+        "html.value" => |a, out| content(arg(a, 0)?, out),
+        "html.part" => |a, out| inline(arg(a, 0)?, escape, out),
+        "html.attr" => |a, out| attribute(string(a, 0)?, arg(a, 1)?, escape, out),
+        "html.attr_url" => |a, out| attribute(string(a, 0)?, arg(a, 1)?, if is_list(string(a, 0)?) { addresses } else { address }, out),
+        "html.attr_css" => |a, out| attribute(string(a, 0)?, arg(a, 1)?, style, out),
+        "html.url" => |a, out| inline(arg(a, 0)?, address, out),
+        "html.url_part" => |a, out| inline(arg(a, 0)?, encode, out),
+        "html.css" => |a, out| inline(arg(a, 0)?, style, out),
+        "html.data" => |a, out| data(arg(a, 0)?, out),
+        _ => return None,
+    })
+}
+
+/// The same builtin as a value of its own.
+fn alone(name: &str, args: &[Value]) -> Result<Value, Error> {
+    let write = writer(name).ok_or_else(|| bad(format!("{name} writes nothing")))?;
+    let mut out = String::new();
+    write(args, &mut out)?;
+    // Nothing in the text had to change: the two share it.
+    let given = args.last().map(|value| match value {
+        Value::Some(inner) => &**inner,
+        value => value,
+    });
+    Ok(match given {
+        Some(Value::Str(text)) if **text == *out => Value::Str(text.clone()),
+        _ => Value::str(out),
+    })
+}
+
 pub const TABLE: Table = &[
-    ("html.value", Lib::Pure(|a, _| content(arg(a, 0)?))),
-    ("html.part", Lib::Pure(|a, _| inline(arg(a, 0)?, |text| Ok(escaped(text))))),
-    ("html.attr", Lib::Pure(|a, _| attribute(string(a, 0)?, arg(a, 1)?, escaped))),
-    ("html.attr_url", Lib::Pure(|a, _| attribute(string(a, 0)?, arg(a, 1)?, if is_list(string(a, 0)?) { addresses } else { address }))),
-    ("html.attr_css", Lib::Pure(|a, _| attribute(string(a, 0)?, arg(a, 1)?, |text| Cow::Borrowed(style(text))))),
-    ("html.url", Lib::Pure(|a, _| inline(arg(a, 0)?, |text| Ok(address(text))))),
-    ("html.url_part", Lib::Pure(|a, _| inline(arg(a, 0)?, |text| Ok(Cow::Owned(encoded(text)))))),
-    ("html.css", Lib::Pure(|a, _| inline(arg(a, 0)?, |text| Ok(Cow::Borrowed(style(text)))))),
-    ("html.data", Lib::Pure(|a, _| data(arg(a, 0)?))),
+    ("html.value", Lib::Pure(|a, _| alone("html.value", a))),
+    ("html.part", Lib::Pure(|a, _| alone("html.part", a))),
+    ("html.attr", Lib::Pure(|a, _| alone("html.attr", a))),
+    ("html.attr_url", Lib::Pure(|a, _| alone("html.attr_url", a))),
+    ("html.attr_css", Lib::Pure(|a, _| alone("html.attr_css", a))),
+    ("html.url", Lib::Pure(|a, _| alone("html.url", a))),
+    ("html.url_part", Lib::Pure(|a, _| alone("html.url_part", a))),
+    ("html.css", Lib::Pure(|a, _| alone("html.css", a))),
+    ("html.data", Lib::Pure(|a, _| alone("html.data", a))),
     ("form", Lib::Pure(|a, _| form(arg(a, 0)?))),
     ("html.node", Lib::Pure(|a, _| Ok(html_node_record(arg(a, 0)?.clone())))),
 ];
@@ -27,71 +61,53 @@ const BLOCKED: &str = "about:invalid#blocked";
 const NO_STYLE: &str = "blocked";
 
 /// Text for between tags and for between quotes
-fn escaped(text: &str) -> Cow<'_, str> {
-    let special = |b: &u8| matches!(b, b'&' | b'<' | b'>' | b'"' | b'\'');
-    let Some(first) = text.bytes().position(|b| special(&b)) else { return Cow::Borrowed(text) };
-    let mut out = String::with_capacity(text.len() + 16);
-    out.push_str(&text[..first]);
-    let mut from = first;
-    for (at, b) in text.bytes().enumerate().skip(first) {
-        let with = match b {
+fn escape(text: &str, out: &mut String) {
+    let mut rest = text;
+    loop {
+        let at = show::plain(rest.as_bytes(), |b| (b == b'&') | (b == b'<') | (b == b'>') | (b == b'"') | (b == b'\''));
+        out.push_str(&rest[..at]);
+        let Some(&b) = rest.as_bytes().get(at) else { return };
+        out.push_str(match b {
             b'&' => "&amp;",
             b'<' => "&lt;",
             b'>' => "&gt;",
             b'"' => "&quot;",
-            b'\'' => "&#39;",
-            _ => continue,
-        };
-        out.push_str(&text[from..at]);
-        out.push_str(with);
-        from = at + 1;
+            _ => "&#39;",
+        });
+        rest = &rest[at + 1..];
     }
-    out.push_str(&text[from..]);
-    Cow::Owned(out)
 }
 
-fn made(text: Cow<str>, was: &Value) -> Result<Value, Error> {
-    room(text.len())?;
-    Ok(match (text, was) {
-        // Nothing in it had to change.
-        (Cow::Borrowed(new), Value::Str(old)) if std::ptr::eq(new, &**old) => was.clone(),
-        (text, _) => Value::str(text),
-    })
-}
-
-fn content(value: &Value) -> Result<Value, Error> {
+fn content(value: &Value, out: &mut String) -> Result<(), Error> {
+    let start = out.len();
     match value {
-        Value::Str(s) => made(escaped(s), value),
-        Value::Int(_) | Value::Float(_) => Ok(Value::str(text(value))),
-        Value::None => Ok(Value::str("")),
-        Value::Some(inner) => content(inner),
-        Value::Record(_) => crate::ssr::html(value).map(Value::str),
+        Value::Str(s) => escape(s, out),
+        Value::Int(x) => show::int(out, *x),
+        Value::Float(_) => out.push_str(&text(value)),
+        Value::None => {}
+        Value::Some(inner) => return content(inner, out),
+        Value::Record(_) => out.push_str(crate::ssr::html(value)?),
         Value::List(items) => {
-            let mut out = String::new();
             for item in items.iter() {
-                if let Value::Str(one) = content(item)? {
-                    out.push_str(&one);
-                }
-                room(out.len())?;
+                content(item, out)?;
+                room(out.len() - start)?;
             }
-            Ok(Value::str(out))
         }
-        other => Err(wrong("a value that a page can show", Some(other))),
+        other => return Err(wrong("a value that a page can show", Some(other))),
     }
+    room(out.len() - start)
 }
 
-fn inline(value: &Value, write: impl Fn(&str) -> Result<Cow<'_, str>, Error>) -> Result<Value, Error> {
+fn inline(value: &Value, write: fn(&str, &mut String), out: &mut String) -> Result<(), Error> {
+    let start = out.len();
     match value {
-        Value::Str(s) => made(write(s)?, value),
-        Value::Int(_) | Value::Float(_) => {
-            let text = text(value);
-            let out = write(&text)?.into_owned();
-            Ok(Value::str(out))
-        }
-        Value::None => Ok(Value::str("")),
-        Value::Some(inner) => inline(inner, write),
-        other => Err(wrong("a value for an attribute", Some(other))),
+        Value::Str(s) => write(s, out),
+        Value::Int(_) | Value::Float(_) => write(&text(value), out),
+        Value::None => {}
+        Value::Some(inner) => return inline(inner, write, out),
+        other => return Err(wrong("a value for an attribute", Some(other))),
     }
+    room(out.len() - start)
 }
 
 /// Attributes for which "false" is a word of its own
@@ -101,27 +117,36 @@ fn has_words(name: &str) -> bool {
 }
 
 /// ` name="value"`, ` name` or nothing
-fn attribute(name: &str, value: &Value, write: impl Fn(&str) -> Cow<'_, str>) -> Result<Value, Error> {
-    let quoted = |text: &str| {
-        let text = write(text);
-        room(text.len())?;
-        Ok(Value::str([" ", name, "=\"", &text, "\""].concat()))
+fn attribute(name: &str, value: &Value, write: fn(&str, &mut String), out: &mut String) -> Result<(), Error> {
+    let quoted = |text: &str, out: &mut String| {
+        out.push(' ');
+        out.push_str(name);
+        out.push_str("=\"");
+        let start = out.len();
+        write(text, out);
+        room(out.len() - start)?;
+        out.push('"');
+        Ok(())
     };
     match value {
-        Value::None => Ok(Value::str("")),
-        Value::Some(inner) => attribute(name, inner, write),
-        Value::Bool(on) if has_words(name) => quoted(if *on { "true" } else { "false" }),
-        Value::Bool(true) => Ok(Value::str([" ", name].concat())),
-        Value::Bool(false) => Ok(Value::str("")),
-        Value::Str(s) => quoted(s),
-        Value::Int(_) | Value::Float(_) => quoted(&text(value)),
+        Value::None => Ok(()),
+        Value::Some(inner) => attribute(name, inner, write, out),
+        Value::Bool(on) if has_words(name) => quoted(if *on { "true" } else { "false" }, out),
+        Value::Bool(true) => {
+            out.push(' ');
+            out.push_str(name);
+            Ok(())
+        }
+        Value::Bool(false) => Ok(()),
+        Value::Str(s) => quoted(s, out),
+        Value::Int(_) | Value::Float(_) => quoted(&text(value), out),
         Value::List(items) => {
             let words = items.iter().map(|item| match item {
                 Value::Str(word) => Ok(&**word),
                 other => Err(wrong("Str", Some(other))),
             });
             let words: Vec<&str> = words.collect::<Result<_, Error>>()?;
-            quoted(&words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "))
+            quoted(&words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "), out)
         }
         other => Err(wrong("a value for an attribute", Some(other))),
     }
@@ -129,20 +154,20 @@ fn attribute(name: &str, value: &Value, write: impl Fn(&str) -> Cow<'_, str>) ->
 
 /// An address that somebody else may have written. Only those that load something or write to somebody are let through: a list of
 /// what is good cannot be cheated with spaces and line breaks inside of `javascript:`.
-fn address(text: &str) -> Cow<'_, str> {
+fn address(text: &str, out: &mut String) {
     if leads_out(text) {
-        escaped(text)
+        escape(text, out);
     } else {
-        Cow::Borrowed(BLOCKED)
+        out.push_str(BLOCKED);
     }
 }
 
 /// `a.png 1x, b.png 2x`
-fn addresses(text: &str) -> Cow<'_, str> {
+fn addresses(text: &str, out: &mut String) {
     if text.split(',').all(leads_out) {
-        escaped(text)
+        escape(text, out);
     } else {
-        Cow::Borrowed(BLOCKED)
+        out.push_str(BLOCKED);
     }
 }
 
@@ -158,34 +183,38 @@ fn leads_out(url: &str) -> bool {
 
 /// One part of a path or of a query, which cannot become two
 pub fn encoded(text: &str) -> String {
+    let mut out = String::new();
+    encode(text, &mut out);
+    out
+}
+
+/// The same, at the end of `out`.
+fn encode(text: &str, out: &mut String) {
     use std::fmt::Write;
-    let mut out = String::with_capacity(text.len());
+    out.reserve(text.len());
     for b in text.bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
             _ => drop(write!(out, "%{b:02X}")),
         }
     }
-    out
 }
 
 /// A color, a size or a name. Nothing that ends the value, loads something or is a comment.
-fn style(text: &str) -> &str {
+fn style(text: &str, out: &mut String) {
     let good = |b: u8| b.is_ascii_alphanumeric() || b >= 128 || matches!(b, b' ' | b'#' | b'.' | b',' | b'%' | b'-' | b'+' | b'_');
-    if text.bytes().all(good) {
-        text
-    } else {
-        NO_STYLE
-    }
+    out.push_str(if text.bytes().all(good) { text } else { NO_STYLE });
 }
 
 /// JSON that cannot end the script that it stands in
-fn data(value: &Value) -> Result<Value, Error> {
+fn data(value: &Value, out: &mut String) -> Result<(), Error> {
     let json = show::written(value, false).map_err(|e| bad(e.msg))?;
     if !json.contains(['<', '>', '&', '\u{2028}', '\u{2029}']) {
-        return Ok(Value::str(json));
+        out.push_str(&json);
+        return Ok(());
     }
-    let mut out = String::with_capacity(json.len() + 32);
+    let start = out.len();
+    out.reserve(json.len() + 32);
     for c in json.chars() {
         match c {
             '<' => out.push_str("\\u003c"),
@@ -196,8 +225,7 @@ fn data(value: &Value) -> Result<Value, Error> {
             c => out.push(c),
         }
     }
-    room(out.len())?;
-    Ok(Value::str(out))
+    room(out.len() - start)
 }
 
 /// `Form { values, errors }`
@@ -231,6 +259,49 @@ mod tests {
         }
     }
 
+    /// What is refused is replaced, also when the replacement is exactly as long as it.
+    #[test]
+    fn a_refused_text_of_the_length_of_its_replacement_is_refused() {
+        for (name, given, written) in [("html.css", "</style", NO_STYLE), ("html.url", "javascript:alert(123)", BLOCKED)] {
+            assert_eq!(given.len(), written.len());
+            assert_eq!(run(name, &[Value::str(given)]), written, "{name}");
+            assert_eq!(run(name, &[Value::some(Value::str(given))]), written, "{name}");
+        }
+    }
+
+    /// Native code calls these builtins for their value. A long text that needs no escaping is not there twice then.
+    #[test]
+    fn text_that_needs_no_change_is_shared() {
+        let given = Value::str("plain ".repeat(100));
+        for name in ["html.value", "html.part", "html.css"] {
+            for value in [given.clone(), Value::some(given.clone())] {
+                let Some(Lib::Pure(run)) = TABLE.iter().find(|(n, _)| *n == name).map(|(_, lib)| *lib) else { panic!("{name}") };
+                let (Ok(Value::Str(out)), Value::Str(text)) = (run(&[value], &[]), &given) else { panic!("{name}") };
+                assert!(std::sync::Arc::ptr_eq(&out, text), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_builtin_adds_to_what_is_there_already() {
+        for (name, args, written) in [
+            ("html.value", vec![Value::list(vec![Value::str("<"), Value::Int(1), Value::None])], "&lt;1"),
+            ("html.part", vec![Value::str("a&b")], "a&amp;b"),
+            ("html.attr", vec![Value::str("title"), Value::str("\"")], " title=\"&quot;\""),
+            ("html.attr_url", vec![Value::str("href"), Value::str("javascript:x")], " href=\"about:invalid#blocked\""),
+            ("html.attr_css", vec![Value::str("style"), Value::str("red")], " style=\"red\""),
+            ("html.url", vec![Value::str("/a")], "/a"),
+            ("html.url_part", vec![Value::str("a b")], "a%20b"),
+            ("html.css", vec![Value::str("a:b")], "blocked"),
+            ("html.data", vec![Value::str("<")], "\"\\u003c\""),
+        ] {
+            let mut out = String::from("é<");
+            writer(name).unwrap()(&args, &mut out).unwrap();
+            assert_eq!(out, format!("é<{written}"), "{name}");
+        }
+        assert!(writer("html.node").is_none());
+    }
+
     #[test]
     fn text_is_escaped() {
         assert_eq!(run("html.value", &[Value::str("<b a=\"1\" c='2'>&é")]), "&lt;b a=&quot;1&quot; c=&#39;2&#39;&gt;&amp;é");
@@ -238,6 +309,18 @@ mod tests {
         assert_eq!(run("html.value", &[Value::Int(-3)]), "-3");
         assert_eq!(run("html.value", &[Value::None]), "");
         assert_eq!(run("html.value", &[Value::some(Value::str("<"))]), "&lt;");
+    }
+
+    /// Text is looked at sixteen bytes at a time, so what has to change stands at every place of such a piece.
+    #[test]
+    fn what_has_to_change_is_found_at_every_place() {
+        for before in 0..40 {
+            for (special, written) in [("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ("\"", "&quot;"), ("'", "&#39;")] {
+                let (a, b) = ("x".repeat(before), "é".repeat(20));
+                let text = [&a, special, &b, special].concat();
+                assert_eq!(run("html.value", &[Value::str(text)]), [&a, written, &b, written].concat(), "{before} {special}");
+            }
+        }
     }
 
     #[test]
@@ -297,15 +380,5 @@ mod tests {
     fn data_cannot_end_its_script() {
         assert_eq!(run("html.data", &[Value::str("</script><!--&\u{2028}")]), "\"\\u003c/script\\u003e\\u003c!--\\u0026\\u2028\"");
         assert_eq!(run("html.data", &[Value::list(vec![Value::Int(1)])]), "[1]");
-    }
-
-    /// What is refused is replaced, also when the replacement is exactly as long as it.
-    #[test]
-    fn a_refused_text_of_the_length_of_its_replacement_is_refused() {
-        for (name, given, written) in [("html.css", "</style", NO_STYLE), ("html.url", "javascript:alert(123)", BLOCKED)] {
-            assert_eq!(given.len(), written.len());
-            assert_eq!(run(name, &[Value::str(given)]), written, "{name}");
-            assert_eq!(run(name, &[Value::some(Value::str(given))]), written, "{name}");
-        }
     }
 }

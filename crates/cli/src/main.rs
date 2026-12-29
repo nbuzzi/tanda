@@ -8,6 +8,7 @@ mod dap;
 mod db;
 mod fix;
 mod mcp;
+mod memory;
 mod output;
 mod pack;
 mod report;
@@ -26,6 +27,10 @@ use std::time::{Duration, Instant};
 use tanda_core::{Error, Sources, Span};
 
 const GUIDE: &str = include_str!("../../../GUIDE.md");
+
+#[cfg(windows)]
+#[global_allocator]
+static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 /// Something that kept `tanda` from doing what was asked: one line on stderr, and this exit code.
 struct Stop(i32, String);
@@ -292,6 +297,10 @@ fn run(script: &Script, set: &Settings, stdin: bool) -> Result<i32, Stop> {
         let (text, error) = output::text(&report, set.plan, how);
         show(&text);
         write(std::io::stderr(), &error);
+        // Beside the result, so that stdout stays what the program gave.
+        if let Some(trace) = &report.trace {
+            write(std::io::stderr(), &output::trace(trace, how));
+        }
         report.end.map(|_| ())
     };
     Ok(end.as_ref().err().map_or(0, exit_code))

@@ -1,11 +1,13 @@
 //! What a reader sees who pays for every word: SPEC, section 6.
-use crate::run::{Failure, Problem, Report, Stays, Tested};
+use crate::run::{Failure, Problem, Report, Stays, Tested, Trace};
 use serde_json::{json, Value as Json};
 use tanda_core::{Change, Error, Value};
 
 const LINES: usize = 200;
 const BYTES: usize = 16 * 1024;
 const ERRORS: usize = 10;
+/// So many names stand on one line of a trace.
+const NAMES: usize = 50;
 
 /// How much is shown, and what the last line says about seeing more.
 #[derive(Clone, Copy)]
@@ -209,6 +211,22 @@ pub fn stays(stays: &Stays, how: Cut) -> String {
     out
 }
 
+/// One line for each kind of thing that the run touched, and how long it took.
+pub fn trace(trace: &Trace, how: Cut) -> String {
+    let kinds = [("read", &trace.read), ("wrote", &trace.wrote), ("ran", &trace.ran), ("reached", &trace.reached), ("env", &trace.env)];
+    let most = if matches!(how, Cut::No) { usize::MAX } else { NAMES };
+    let mut out = String::new();
+    for (word, names) in kinds.into_iter().filter(|(_, names)| !names.is_empty()) {
+        let mut line = format!("trace: {word} {}", names.iter().take(most).map(|name| row(name)).collect::<Vec<_>>().join(", "));
+        if names.len() > most {
+            line.push_str(&format!(" and {} more", names.len() - most));
+        }
+        under(&mut out, &line);
+    }
+    under(&mut out, &format!("trace: {} ms", trace.ms));
+    out
+}
+
 pub fn failed(failure: &Failure) -> String {
     match failure {
         Failure::Failed(one) => problem(one),
@@ -282,7 +300,7 @@ pub fn failed_json(failure: &Failure) -> Json {
 }
 
 pub fn json(report: &Report<Json>, plan: bool) -> Json {
-    match &report.end {
+    let mut out = match &report.end {
         Ok((value, list)) => {
             let list: Vec<Json> = list.iter().map(|c| change_json(c, plan)).collect();
             json!({"ok": true, "value": value, "printed": report.printed, "changes": list})
@@ -301,7 +319,11 @@ pub fn json(report: &Report<Json>, plan: bool) -> Json {
             }
             out
         }
+    };
+    if let Some(t) = &report.trace {
+        out["trace"] = json!({"read": t.read, "wrote": t.wrote, "ran": t.ran, "reached": t.reached, "env": t.env, "ms": t.ms});
     }
+    out
 }
 
 // ---- Tests of a program
@@ -367,6 +389,7 @@ mod tests {
             printed: printed.iter().map(|s| s.to_string()).collect(),
             live: false,
             stays: Stays::default(),
+            trace: None,
             end: Ok((Shown::new(&value), list)),
         }
     }
@@ -531,7 +554,8 @@ mod tests {
 
     #[test]
     fn a_failed_run_says_what_it_printed_and_started() {
-        let report = Report::<Shown> { printed: vec!["one".into()], live: false, stays: some_stays(), end: Err(a_problem().into()) };
+        let report =
+            Report::<Shown> { printed: vec!["one".into()], live: false, stays: some_stays(), trace: None, end: Err(a_problem().into()) };
         let (out, error) = text(&report, false, Cut::Command);
         assert_eq!(out, "one\n");
         let ran = "already ran: git; what it did is not taken back";
@@ -546,11 +570,12 @@ mod tests {
             printed: vec!["p".into()],
             live: false,
             stays: Stays::default(),
+            trace: None,
             end: Ok((json!([1]), vec![edit("a", "edit", 1, 2)])),
         };
         let expected = r#"{"ok":true,"value":[1],"printed":["p"],"changes":[{"path":"a","kind":"edit","added":1,"removed":2}]}"#;
         assert_eq!(json(&report, false).to_string(), expected);
-        let report = Report { printed: vec![], live: false, stays: Stays::default(), end: Err(a_problem().into()) };
+        let report = Report { printed: vec![], live: false, stays: Stays::default(), trace: None, end: Err(a_problem().into()) };
         let expected =
             r#"{"ok":false,"errors":[{"code":"R003","line":7,"column":12,"msg":"no field \"sise\" in {name, size}","fix":null}]}"#;
         assert_eq!(json(&report, false).to_string(), expected);

@@ -17,7 +17,6 @@ struct GlPane {
 
 struct GlState {
     window: GlWindow,
-    frames: u64,
     late: u32,
 }
 
@@ -97,7 +96,7 @@ impl LocalHost {
         }
         .map_err(failed)?;
         self.has_window.store(true, Relaxed);
-        self.keep("GlWindow", GlPane { state: Mutex::new(GlState { window, frames: 0, late: 0 }), _room: room })
+        self.keep("GlWindow", GlPane { state: Mutex::new(GlState { window, late: 0 }), _room: room })
     }
 
     /// It takes a part of the memory that windows and images have: 7 numbers of 4 bytes for each corner.
@@ -207,11 +206,9 @@ impl LocalHost {
                         return Err(Error::new("R010", "the user has closed this 3D window, and the program goes on: check gl_is_open(w)"));
                     }
                 }
-                let first = state.frames == 0;
-                state.frames += 1;
                 let dt = state.window.show().map_err(failed)?;
                 self.left()?;
-                Ok(Value::Float(if first && self.options.hold { 0.0 } else { dt }))
+                Ok(Value::Float(dt))
             }
             "gl_key_held" => {
                 let key_name = text(args, 1)?;

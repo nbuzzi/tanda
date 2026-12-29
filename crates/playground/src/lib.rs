@@ -129,7 +129,7 @@ fn run(mut sources: Sources, files: Files, given: Given, limits: &Limits, plan: 
     let end = end.map_err(|e| Failure::from(Problem::error(e, &sources)));
     let kept = end.is_err() && host.give_up();
     let saved = if kept { host.commit().unwrap_or_default() } else { vec![] };
-    let report = Report { printed: host.printed(), live: false, stays: Stays { ran: vec![], saved }, end };
+    let report = Report { printed: host.printed(), live: false, stays: Stays { ran: vec![], saved }, trace: None, end };
     let (out, error) = output::text(&report, plan, cut);
     let mut answer = json!({"ok": report.end.is_ok(), "out": out, "error": error, "problems": problems, "steps": steps});
     if let Ok((_, changes)) = &report.end {

@@ -220,6 +220,12 @@ pub enum Op {
         start: R,
         call: u32,
     },
+    /// What a view does with a value: the builtin of `call` writes its result at the end of the text in `d`.
+    Html {
+        d: R,
+        start: R,
+        call: u32,
+    },
     Change {
         d: R,
         slot: R,
@@ -661,6 +667,8 @@ pub struct SetCode {
 pub struct CallCode {
     pub builtin: &'static Builtin,
     pub lib: Option<tanda_std::Lib>,
+    /// For `Op::Html`
+    pub write: Option<tanda_std::ViewFn>,
     pub cost: Cost,
     /// Too many values in its result are a mistake of its text and not a limit of the run.
     pub cuts: bool,

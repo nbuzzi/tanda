@@ -111,12 +111,16 @@ pub struct Settings {
     pub sound: bool,
     pub plan: bool,
     pub json: bool,
+    /// The result says what the run touched.
+    pub trace: bool,
     pub all: bool,
     pub fix: bool,
     /// None is no limit.
     pub seconds: Option<u64>,
     /// None is no limit.
     pub steps: Option<u64>,
+    /// In MB. None is no limit.
+    pub memory: Option<u64>,
     /// What stands after `--`, for the program
     pub args: Vec<String>,
     /// Runs programs as code of the processor. Not in the help yet: it is only tried here and there.
@@ -144,10 +148,12 @@ impl Default for Settings {
             sound: false,
             plan: false,
             json: false,
+            trace: false,
             all: false,
             fix: false,
             seconds: Some(60),
             steps: None,
+            memory: Some(4096),
             args: vec![],
             native: false,
             watch: false,
@@ -173,11 +179,13 @@ const OPTIONS: &[&str] = &[
     "--allow-sound",
     "--plan",
     "--json",
+    "--trace",
     "--all",
     "--fix",
     "--seconds",
     "--steps",
     "--watch",
+    "--memory",
     "--ide",
     "-o",
     "--out",
@@ -223,10 +231,12 @@ A program reads and writes inside the project folder and nothing else, unless yo
   --allow-sound        play sound
 Other options:
   --json               the result as one JSON object
+  --trace              also what the run read, wrote, started, reached and asked for, and how long it took
   --all                do not cut long results
   --seconds N          time limit (default 60); 0 is none, and lines come out as they are printed
   --watch              start again when a file of the program is saved; pages that are open follow. No time limit
   --steps N            limit on calls, turns of loops and work on big data, the same on every computer
+  --memory MB          limit on all that the program holds (default 4096); 0 is none
 
 With tanda build, the options above say what the built program may do. It cannot get more later, and NAME --tanda-needs shows it.
   -o NAME              the file to make; for Windows it ends in .exe
@@ -309,6 +319,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
                 let steps = text.parse().ok().filter(|n| *n > 0).ok_or(format!("--steps needs a whole number from 1, not {text}"))?;
                 set.steps = Some(steps);
             }
+            "--memory" => {
+                let text = needs("a number of MB")?;
+                let memory: u64 = text.parse().map_err(|_| format!("--memory needs a whole number of MB from 0, not {text}"))?;
+                set.memory = Some(memory).filter(|n| *n > 0);
+            }
             "--allow-exec" | "--allow-net" | "--allow-listen" | "--allow-env" | "--allow-lib" => {
                 let grant = match name.as_str() {
                     "--allow-exec" => &mut set.exec,
@@ -341,6 +356,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             "--allow-sound" => set.sound = true,
             "--plan" => set.plan = true,
             "--json" => set.json = true,
+            "--trace" => set.trace = true,
             "--all" => set.all = true,
             "--fix" => set.fix = true,
             "--native" => set.native = true,

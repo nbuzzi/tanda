@@ -269,3 +269,46 @@ b9:
     let out = tanda_ir::print(&module);
     assert!(!out.contains("ult v3"), "outer loop index bounds check should be eliminated:\n{out}");
 }
+
+/// Each loop used to wait for the one before it, one round each, so that in a function with a few loops the rounds ran out and nothing in it
+/// was known: every index was asked about, and every length was loaded again. A loop up to a number was the worst: what comes after it is
+/// not reached at all until its counter is no number any more.
+#[test]
+fn many_loops_one_after_the_other_are_all_looked_at() {
+    for limit in ["load.int v0 + 16", "int 10"] {
+        let mut body = String::from("v9 = int 0|v8 = load.int v0 + 16|");
+        let mut sum = "v9".to_string();
+        for k in 0..30 {
+            let [from, end, i, total, more, len, inside, past, again, at, item, x, next, one, ran, five, status, zero] =
+                std::array::from_fn(|n| format!("v{}", 100 * (k + 1) + n));
+            let [head, b2, b3, b4, b5, b6] = std::array::from_fn(|n| format!("b{}", 6 * k + n + 1));
+            body += &format!(
+                "{from} = int 0|{end} = {limit}|jump {head}({from}, {sum})|{head}({i}: int, {total}: int):|{more} = lt {i}, {end}|\
+                 br {more}, {b2}, {b6}|{b2}:|{len} = load.int v0 + 16|{inside} = ult {i}, {len}|br {inside}, {b4}({i}), {b3}|\
+                 {b3} cold:|{past} = add {i}, {len}|{again} = ult {past}, {len}|br {again}, {b4}({past}), {b5}|{b4}({at}: int):|\
+                 {item} = item v0, {at}, 16 + 32|{x} = load.int {item} + 0|{next} = add {total}, {x}|{one} = int 1|{ran} = add {i}, {one}|\
+                 jump {head}({ran}, {next})|{b5} cold:|{five} = int 5|{status} = rt fail_index({i}, {len}, {five})|release v0|release v3|\
+                 {zero} = int 0|ret {status}, {zero}|{b6}:|"
+            );
+            sum = total;
+        }
+        body += &format!("release v0|release v3|v90 = int 0|ret v90, {sum}");
+        let text = after(&body);
+        assert_eq!(count(&text, "+ 16\n"), 1, "{limit}\n{text}");
+        if limit.starts_with("load") {
+            assert_eq!((count(&text, "ult"), count(&text, "fail_index")), (0, 0), "{text}");
+        }
+    }
+}
+
+/// A list that a loop writes to has one reference on every turn, also when the loop counts up to a number.
+#[test]
+fn a_list_that_a_counting_loop_changes_stays_the_own_one() {
+    let body = format!(
+        "v9 = int 0|v10 = int 8|v11 = rt list_new(v9, v10)|jump b1(v9, v11)|b1(v12: int, v13: ptr):|v14 = int 10|v15 = lt v12, v14|\
+         br v15, b2, b5|b2:|{}v30 = int 1|v31 = add v12, v30|jump b1(v31, v24)|b5:|release v13|release v3|v90 = int 0|release v0|ret v90, v90",
+        own(20, 13, 3)
+    );
+    let text = after(&body);
+    assert_eq!(count(&text, "list_own"), 0, "{text}");
+}

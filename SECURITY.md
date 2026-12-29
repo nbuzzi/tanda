@@ -26,7 +26,7 @@ These are security problems:
 - **Everything in the project folder can be read**, also files with keys, and what a program shows goes to the agent and to the provider of its model.
 - **A proxy of the environment sees every host that a program asks for**, and can read what is sent over http. It is used only when `--allow-net` allows its host and port too, and
   otherwise nothing is sent.
-- **The time limit is checked while a program runs.** Limits on size are for one value each, and there is no limit on all memory together.
+- **The time limit is checked while a program runs.** Limits on size are for one value each. The limit on all memory together (`--memory`) is looked at as often as the clock, so one operation can pass it, and the code of `--native` does not look at it.
 - **`undo` is no backup.** It keeps the last 20 runs, 200 MB at most, and only files that are still as the run left them. Use Git as well.
 
 `tanda` sends nothing anywhere by itself: no telemetry, no search for updates.

@@ -100,7 +100,11 @@ fn options(program: &Program, dir: &Path) -> (Options, Limits) {
             "--allow-env" => options.env = allow(),
             "--read-only" => options.read_only = true,
             "--plan" => options.plan = true,
-            "--seconds" => limits.seconds = Some(words.next().unwrap().parse().unwrap()),
+            // The host ends what waits, and the machine what computes.
+            "--seconds" => {
+                limits.seconds = Some(words.next().unwrap().parse().unwrap());
+                options.seconds = limits.seconds;
+            }
             "--steps" => limits.steps = words.next().unwrap().parse().unwrap(),
             _ => {}
         }
@@ -209,7 +213,18 @@ fn counted() -> Vec<Program> {
     let part = |name: &str| text.split(&format!("```rust {name}\n")).nth(1).unwrap().split("\n```").next().unwrap().to_string();
     let (data, lines) = (part("data"), part("counted"));
     let lines = lines.lines().filter(|line| !line.is_empty() && !line.starts_with("//"));
-    lines.map(|line| Program { name: line.into(), options: vec![], code: format!("{data}\n{line}") }).collect()
+    // Native code cannot call a C library, so only the lines that call one keep its declarations.
+    let (before, rest) = data.split_once("extern ").unwrap();
+    let library: Vec<&str> = before.lines().filter(|line| line.starts_with("needs lib")).collect();
+    assert!(!library.is_empty(), "docs/steps.md declares its library before `extern`");
+    let without = rest.split_once("\n}\n").unwrap().1;
+    lines
+        .map(|line| {
+            let calls = line.contains("seen(") || line.contains("mix(");
+            let data = if calls { &data } else { without };
+            Program { name: line.into(), options: vec![], code: format!("{data}\n{line}") }
+        })
+        .collect()
 }
 
 #[test]

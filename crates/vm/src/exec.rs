@@ -10,6 +10,7 @@ use std::sync::Arc;
 use tanda_core::ast::BinOp;
 use tanda_core::builtins::{self, Cost};
 use tanda_core::clock::{self, Instant};
+use tanda_core::value::keeps_to;
 use tanda_core::{Host, Value};
 use tanda_std::Lib;
 
@@ -48,6 +49,8 @@ pub struct Vm<'a> {
     last_stop: Option<u32>,
     pub(crate) websockets: std::collections::HashMap<u64, crate::web::WsState>,
     pub(crate) ws_rooms: std::collections::HashMap<Arc<str>, std::collections::HashSet<u64>>,
+    /// Connections that are over, with what is still to be sent to them
+    pub(crate) ws_leaving: Vec<(Value, crate::web::Outbox)>,
     pub(crate) next_ws: u64,
     /// The requests that are being answered
     pub(crate) way: crate::way::Way,
@@ -186,6 +189,7 @@ impl<'a> Vm<'a> {
             ws_rooms: std::collections::HashMap::new(),
             origins: Vec::new(),
             told_origin: false,
+            ws_leaving: Vec::new(),
             later: Default::default(),
             cache: Default::default(),
             next_ws: 1,
@@ -221,6 +225,11 @@ impl<'a> Vm<'a> {
         self.rest = all - self.left;
         if self.limits.stop.as_ref().is_some_and(|stop| stop.load(Relaxed)) {
             return Err(error("R009", "stopped".to_string()));
+        }
+        if let Some(most) = self.limits.memory {
+            if tanda_core::memory::held() > most.saturating_mul(1 << 20) {
+                return Err(error("R009", format!("the program holds more than {most} MB of memory")));
+            }
         }
         // The host first: when both know that the time is over, it can say more about it.
         clock::paused(|| self.host.going())?;
@@ -280,7 +289,8 @@ impl<'a> Vm<'a> {
         if steps > all {
             return Err(too_many(self.limits.steps));
         }
-        Ok(())
+        // Statements one after the other have no next step that would look, and each one may make much.
+        self.look()
     }
 
     /// Work that does not count, because it only comes from how this machine does it. The clock is looked at sooner.
@@ -338,6 +348,13 @@ impl<'a> Vm<'a> {
         match self.run_inner(stack, func, base, None, false)? {
             RunOutcome::Done(value) => Ok(value),
             RunOutcome::YieldedWs { .. } => Err(fault("unexpected WebSocket yield")),
+        }
+    }
+
+    /// Takes back the transactions of a handler that will never be resumed, from the inside out.
+    pub(crate) fn abandon(&mut self, saved: Suspended) {
+        for tx in saved.trys.into_iter().rev().filter_map(|h| h.transaction) {
+            let _ = clock::paused(|| self.host.call("db.rollback", &[tx], &[]));
         }
     }
 
@@ -1238,6 +1255,15 @@ impl<'a> Vm<'a> {
                 }
                 r!(d) = value;
             }
+            Op::Html { d, start, call } => {
+                let call = &code.calls[call as usize];
+                let Some(write) = call.write else { return Err(fault("a builtin of a view")) };
+                // Out of its register, so that the arguments can be read where they are.
+                let mut page = take_value(&mut r!(d));
+                let result = self.write_view(&mut page, write, &regs[start as usize..start as usize + call.args]);
+                r!(d) = page;
+                result?;
+            }
             Op::Host { d, start, call } => {
                 let call = &code.calls[call as usize];
                 let args = &regs[start as usize..start as usize + call.args];
@@ -1334,10 +1360,16 @@ impl<'a> Vm<'a> {
                     if call.cost == Cost::Place {
                         price = weight(place);
                     }
+                    let count = |place: &Value| match place {
+                        Value::List(items) => items.len(),
+                        Value::Map(map) => map.len(),
+                        _ => 0,
+                    };
+                    let before = count(place);
                     let value = run(place, &regs[start as usize..start as usize + call.args])?;
                     match &*place {
-                        Value::List(items) if items.len() > self.limits.items => Err(too_large(self.limits.items)),
-                        Value::Map(map) if map.len() > self.limits.items => Err(too_large(self.limits.items)),
+                        // Only what grows can go over the limit: taking away from a list that is over it already is allowed.
+                        place if count(place) > self.limits.items && count(place) > before => Err(too_large(self.limits.items)),
                         _ => Ok(value),
                     }
                 });
@@ -1596,6 +1628,31 @@ impl<'a> Vm<'a> {
         }
         self.pay(cost)?;
         Ok(yes)
+    }
+
+    /// The same as a builtin whose result is then added to `page`, with the same limits and steps, but without that text in between.
+    fn write_view(&mut self, page: &mut Value, write: tanda_std::ViewFn, args: &[Value]) -> Result<(), Fault> {
+        let price = args.iter().map(weight).sum::<usize>();
+        self.hurry(price);
+        let text = buffer(page)?;
+        let before = text.len();
+        let written = write(args, text);
+        let (more, total) = (text.len() - before, text.len());
+        if written.is_err() || total > self.limits.bytes {
+            text.truncate(before);
+        }
+        written?;
+        if more > self.limits.bytes {
+            return Err(too_long(self.limits.bytes));
+        }
+        self.pay(price + more / 1024)?;
+        self.hurry(before / 1024);
+        // What was added counts also when together it is too much.
+        self.pay(more / 1024)?;
+        if total > self.limits.bytes {
+            return Err(too_long(self.limits.bytes));
+        }
+        Ok(())
     }
 
     /// Adds at the end of a text that belongs to one variable.

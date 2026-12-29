@@ -26,7 +26,7 @@ impl Tools for Tanda {
                 "description": about(&self.settings),
                 "inputSchema": {
                     "type": "object",
-                    "properties": {"code": code, "plan": plan},
+                    "properties": {"code": code, "plan": plan, "trace": {"type": "boolean"}},
                     "required": ["code"],
                     "additionalProperties": false
                 }
@@ -54,7 +54,7 @@ impl Tools for Tanda {
 
     fn call(&self, name: &str, args: &Map<String, Json>, job: &Job) -> Option<Reply> {
         let known: &[&str] = match name {
-            "tanda" => &["code", "plan"],
+            "tanda" => &["code", "plan", "trace"],
             "tanda_undo" => &[],
             "ide" if self.settings.ide => &["what"],
             _ => return None,
@@ -92,11 +92,22 @@ impl Tools for Tanda {
             Some(_) => return bad("plan has to be true or false".into()),
         };
         let plan = plan || self.settings.plan;
+        let trace = match args.get("trace") {
+            None | Some(Json::Null) => false,
+            Some(Json::Bool(trace)) => *trace,
+            Some(_) => return bad("trace has to be true or false".into()),
+        };
+        let settings = Settings { trace: trace || self.settings.trace, ..self.settings.clone() };
         let script = Script { text: code.into(), file: None, pack: None };
-        let report =
-            run::run(&script, &self.settings, run::Mode { plan, ..Default::default() }, job, |value| Ok(output::Shown::new(value)));
+        let report = run::run(&script, &settings, run::Mode { plan, ..Default::default() }, job, |value| Ok(output::Shown::new(value)));
         let (mut text, error) = output::text(&report, plan, Cut::Tool);
         text.push_str(&error);
+        if let Some(trace) = &report.trace {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&output::trace(trace, Cut::Tool));
+        }
         Some(Reply { text, failed: report.end.is_err() })
     }
 }

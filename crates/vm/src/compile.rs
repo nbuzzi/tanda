@@ -426,7 +426,9 @@ impl<'e> Compiler<'e> {
                 self.does.writes = true;
                 self.does.light = false;
             }
-            Op::Pure { .. } | Op::Change { .. } | Op::Combine { .. } | Op::Loop { .. } | Op::NextInt { .. } => self.does.light = false,
+            Op::Pure { .. } | Op::Html { .. } | Op::Change { .. } | Op::Combine { .. } | Op::Loop { .. } | Op::NextInt { .. } => {
+                self.does.light = false
+            }
             Op::NextItem { .. } | Op::NextPair { .. } | Op::NextChar { .. } => self.does.light = false,
             _ => {}
         }
@@ -1253,6 +1255,11 @@ impl<'e> Compiler<'e> {
     /// Adds `parts` at the end of the text, list or Bytes in `d`, after all of them have run. Each instruction counts the weight of its part;
     /// a list that is written there with few items weighs nothing.
     fn append(&mut self, d: R, parts: &[&'e Expr]) {
+        if let [part] = parts {
+            if self.written(d, part) {
+                return;
+            }
+        }
         let mut ready = vec![];
         for (i, part) in parts.iter().enumerate() {
             match &part.kind {
@@ -1294,6 +1301,38 @@ impl<'e> Compiler<'e> {
                 }
             }
         }
+    }
+
+    /// `d += html.value(x)` and its relatives, which only views have: the builtin writes at the end of `d`, and no text of its own is made
+    /// that would be added and thrown away. False when `e` is something else.
+    fn written(&mut self, d: R, e: &'e Expr) -> bool {
+        let ExprKind::Builtin { id, types, change: None, args } = &e.kind else { return false };
+        let Some(b) = builtins::ALL.get(*id as usize) else { return false };
+        let Some(write) = tanda_std::view_writer(b.name) else { return false };
+        let span = replace(&mut self.span, e.span);
+        let single = match &args[..] {
+            [a] => Some(self.operand(a, &[])),
+            _ => None,
+        };
+        let start = single.map_or_else(|| self.window(args), |o| o.reg);
+        self.out.calls.push(CallCode {
+            builtin: b,
+            lib: None,
+            write: Some(write),
+            cost: builtins::cost(b.name),
+            cuts: false,
+            types: types.to_vec(),
+            args: args.len(),
+            path: vec![],
+            above: 0,
+        });
+        let call = self.out.calls.len() as u32 - 1;
+        self.emit(Op::Html { d, start, call });
+        for (i, a) in args.iter().enumerate() {
+            self.done(Operand { reg: start + i as R, temp: single.is_none_or(|o| o.temp) }, &a.ty);
+        }
+        self.span = span;
+        true
     }
 
     /// `d = a op b` for numbers, where `a` was read already.
@@ -2017,6 +2056,7 @@ impl<'e> Compiler<'e> {
         self.out.calls.push(CallCode {
             builtin: b,
             lib,
+            write: None,
             cost: builtins::cost(b.name),
             cuts: builtins::cuts(b.name),
             types: types.to_vec(),
