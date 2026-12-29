@@ -34,6 +34,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `bench/agents` | Does an agent need fewer tokens with it? Tasks, runner and report |
 | `bench/speed` | How fast programs run, next to other languages |
 | `bench/ssr` | How long the same page takes on the server, next to React, Vue, Angular and others |
+| `Dockerfile`, `deploy/` | The image of the command, and a sample API with all that a server needs. The pages `docker` and `vps` show these files, and a test compares them. [docs/decisions/051-containers-and-servers.md](docs/decisions/051-containers-and-servers.md) |
 | `site/` | The website, in English and Spanish. [site/README.md](site/README.md) |
 | `tools/` | `check.py` runs all tests, `lab.sh` runs a command on another machine, `feedback.py` runs the program of a report |
 | `docs/` | [architecture.md](docs/architecture.md) goes deeper than this page, [embedding.md](docs/embedding.md), [steps.md](docs/steps.md) says what each part of a program costs, [feedback.md](docs/feedback.md), [releasing.md](docs/releasing.md) |
