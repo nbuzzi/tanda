@@ -7,10 +7,13 @@
 #![forbid(unsafe_code)]
 mod limit;
 mod password;
+mod refresh;
 mod session;
+pub mod token;
 
 pub use limit::Limits;
 pub use password::{check as check_password, hash as hash_password, MAX_PASSWORD};
+pub use refresh::Refresh;
 pub use session::{Sessions, LONGEST};
 
 use aws_lc_rs::{constant_time, digest, hmac, rand};

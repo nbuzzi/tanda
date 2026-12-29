@@ -33,6 +33,9 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Passwords: `password_hash(password)` gives what to keep, with Argon2id, and `password_check(password, kept)` says if it fits.
 - Sessions: `session_start(req, res, {"user": id}, seconds)` signs in, `session(req)` says who asks, and `session_end(req, res)` signs out. The browser gets a random number in a cookie that no script and no other site can use.
 - `random_token()` and `random_bytes(n)`, `hmac_sha256(key, text)` for webhooks, `same_secret(a, b)`, and `rate_limit(key, times, seconds)` against many tries.
+- Signed tokens for APIs (JWT): `jwt_sign(claims, key, seconds)` and `jwt_check(token, [key], issuer, audience)`, and `jwt_from(token, url, issuer, audience)` for tokens of another service, by its public keys. Issuer, audience, time and signature are always checked. `refresh_start`, `refresh_next` and `refresh_end` give tokens that work
+  once and get a new one, and `req.http_bearer()` reads the token of a request. The example is `examples/web_tokens.tanda`.
+- `@guard("may", "orders:write")` gives the function of a guard a text more, so one function can guard many handlers.
 - Cookies: `req.http_cookies()` reads them, and `res.http_set_cookie(name, value, seconds)` sets one, safe by default. An answer can set several.
 - Each answer of a server has `X-Content-Type-Options: nosniff`, a referrer policy, and a content policy when it is HTML. What the program sets itself stays. [What Tanda protects and what not](https://tandalang.dev/security/).
 

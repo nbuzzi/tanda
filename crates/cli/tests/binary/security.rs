@@ -25,7 +25,12 @@ impl Drop for Server {
 
 impl Server {
     pub fn start(dir: &Path, file: &str) -> Server {
-        let mut child = command(dir, &["--allow-listen=127.0.0.1:0", "--seconds", "0", file])
+        Server::with(dir, &[file], &[])
+    }
+
+    pub fn with(dir: &Path, options: &[&str], env: &[(&str, &str)]) -> Server {
+        let mut child = command(dir, &[&["--allow-listen=127.0.0.1:0", "--seconds", "0"], options].concat())
+            .envs(env.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
@@ -57,12 +62,20 @@ impl Server {
         panic!("{word:?} was not printed: {}", self.lines.lock().unwrap().join("\n"))
     }
 
-    fn ask(&self, method: &str, path: &str, headers: &str) -> (u16, Vec<(String, String)>, String) {
+    pub fn ask(&self, method: &str, path: &str, headers: &str) -> (u16, Vec<(String, String)>, String) {
         http_request_full(self.port, method, path, "", headers)
     }
 
     fn form(&self, path: &str, body: &str, headers: &str) -> (u16, Vec<(String, String)>, String) {
-        let kind = format!("Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n", body.len());
+        self.post("application/x-www-form-urlencoded", path, body, headers)
+    }
+
+    pub fn json(&self, path: &str, body: &str) -> (u16, Vec<(String, String)>, String) {
+        self.post("application/json", path, body, "")
+    }
+
+    fn post(&self, kind: &str, path: &str, body: &str, headers: &str) -> (u16, Vec<(String, String)>, String) {
+        let kind = format!("Content-Type: {kind}\r\nContent-Length: {}\r\n", body.len());
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
         let port = self.port;
