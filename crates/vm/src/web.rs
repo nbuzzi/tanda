@@ -884,8 +884,9 @@ impl Vm<'_> {
                 let whole = || build_http_request(request, &params);
                 let save = clock::paused(|| self.host.savepoint());
                 let result = (|| -> Result<Result<Response, String>, Fault> {
-                    for guard in &route.guards {
-                        if let Value::Some(answer) = self.invoke_func(stack, base, *guard, &[whole()])? {
+                    for (guard, texts) in &route.guards {
+                        let args: Vec<Value> = std::iter::once(whole()).chain(texts.iter().cloned()).collect();
+                        if let Value::Some(answer) = self.invoke_func(stack, base, *guard, &args)? {
                             return Ok(extract_http_response(&answer));
                         }
                     }

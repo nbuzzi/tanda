@@ -217,8 +217,9 @@ impl<'e> Compiler<'e> {
         for route in &self.hir.routes {
             let func = self.func(route.func);
             self.out.protos[func as usize].owns = true;
-            let guards = route.guards.iter().map(|guard| self.func(*guard)).collect::<Vec<_>>();
-            for guard in &guards {
+            let guards =
+                route.guards.iter().map(|(guard, texts)| (self.func(*guard), texts.iter().map(Value::str).collect())).collect::<Vec<_>>();
+            for (guard, _) in &guards {
                 self.out.protos[*guard as usize].owns = true;
             }
             self.out.routes.push(CompiledRoute {

@@ -8,13 +8,13 @@ export const groups = [
   {
     label: "Build",
     es: "Qué hacer",
-    pages: ["tools", "web", "apis", "web-api", "ssr", "views", "forms", "security", "desktop-apps", "games", "games-2d", "games-3d", "godot", "examples"],
+    pages: ["tools", "web", "apis", "web-api", "ssr", "views", "forms", "security", "tokens", "desktop-apps", "games", "games-2d", "games-3d", "godot", "examples"],
   },
   { label: "Tools", es: "Herramientas", pages: ["playground", "ide", "vscode", "command", "mcp"] },
   {
     label: "Guide",
     es: "Guía",
-    pages: ["tour", "types", "functions", "errors", "files", "programs-and-network", "windows", "data", "databases", "contracts-and-tests", "cookbook", "build", "from-python", "from-rust"],
+    pages: ["tour", "types", "functions", "errors", "files", "programs-and-network", "windows", "data", "databases", "postgres", "contracts-and-tests", "cookbook", "build", "from-python", "from-rust"],
   },
   { label: "Reference", es: "Referencia", pages: ["syntax", "type-system", "effects", "builtins", "output", "error-codes", "limits", "grammar"] },
   { label: "Project", es: "Proyecto", pages: ["benchmarks", "design", "status", "roadmap", "faq"] },

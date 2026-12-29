@@ -82,3 +82,35 @@ fn the_same_file_is_open_once() {
     exec(&p, &new, "select 1").unwrap();
     assert!(p.ok("sqlite", &[":memory:"]) != p.ok("sqlite", &[":memory:"]));
 }
+
+#[test]
+fn a_server_is_reached_like_any_other() {
+    // Nobody is asked before both have said yes, and no message has the password.
+    let p = Project::with(&[], |o| o.net = Allow::These(vec!["db.example.com".into()]));
+    p.fails(
+        "R011",
+        "cannot reach other.example.com:5432: the user has not allowed it",
+        "postgres",
+        &["postgres://me:secret@other.example.com/shop"],
+    );
+    p.host.declare(&[need(Effect::Net, &["localhost"])]).unwrap_err();
+    p.fails("R013", "write postgres://user:password@host", "postgres", &["mysql://me:secret@db.example.com/shop"]);
+
+    // With `python3 tools/postgres.py cargo test`
+    let Ok(at) = std::env::var("TANDA_TEST_POSTGRES") else { return };
+    let mut p = Project::with(&[], |o| o.net = Allow::All);
+    let db = p.ok("postgres", &[&at]);
+    assert!(p.ok("postgres", &[&at]) == db);
+    exec(&p, &db, "drop table if exists t; create table t (a int); insert into t values (1)").unwrap();
+    assert!(p.host.started().iter().all(|s| s.starts_with("the database postgres on localhost:")), "{:?}", p.host.started());
+    p.again(|o| (o.net, o.hold) = (Allow::All, true));
+    let db = p.ok("postgres", &[&at]);
+    exec(&p, &db, "insert into t values (2)").unwrap();
+    assert_eq!(count(&p, &db).unwrap(), some(2));
+    assert!(p.host.started().is_empty());
+    p.again(|o| (o.net, o.plan) = (Allow::All, true));
+    let db = p.ok("postgres", &[&at]);
+    assert_eq!(count(&p, &db).unwrap(), some(1));
+    let e = exec(&p, &db, "insert into t values (3)").unwrap_err();
+    assert!(e.msg.contains("only a plan"), "{e}");
+}

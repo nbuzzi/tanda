@@ -9,6 +9,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - An action changes only what is different in the page. The focus, what is being typed in other fields and what is open stay. `data-key` names the rows of a list, and `data-tanda-keep` leaves an element to a script.
 - `tanda check views/shop.tanda.html` checks a view by itself.
 - Databases with SQL: `sqlite("shop.db")` opens one in a file, and `db.query::<User>("select * from users where age > @min", {min: 18})` gives the rows as structs. `db.one`, `db.run`, `db.many`, `db.cursor` for many rows, and `db.transaction(|tx| ...)`, which takes everything back after an error. The checker compares each `@name` in the SQL with the fields that are given. A plan and a test work on a copy. [Decision 040](docs/decisions/040-databases.md)
+- PostgreSQL: `postgres(env("DATABASE_URL").expect("..."))` with the same functions, and `db.call::<Move>("transfer", {source: 1, target: 2})` for stored procedures and functions. Up to 16 connections are shared, statements stay prepared, and a connection to another computer is encrypted and checked by itself. A plan only reads, and a test takes everything back.
 - New error code R015: a database refused a statement.
 - **Breaking:** `Db` and `Cursor` are types now, so a `struct` or `enum` needs another name.
 - Views: files of HTML with values and logic, `use "views/shop.tanda.html";`. `@view shop(items: [Item])` makes a function that gives an `HtmlNode`, with `{values}`, `@if`, `@for`, `@match`, components as `<Card title="...">`, layouts and sections. The checker knows every type in them and says the line in the HTML. Values are
@@ -36,6 +37,9 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Passwords: `password_hash(password)` gives what to keep, with Argon2id, and `password_check(password, kept)` says if it fits.
 - Sessions: `session_start(req, res, {"user": id}, seconds)` signs in, `session(req)` says who asks, and `session_end(req, res)` signs out. The browser gets a random number in a cookie that no script and no other site can use.
 - `random_token()` and `random_bytes(n)`, `hmac_sha256(key, text)` for webhooks, `same_secret(a, b)`, and `rate_limit(key, times, seconds)` against many tries.
+- Signed tokens for APIs (JWT): `jwt_sign(claims, key, seconds)` and `jwt_check(token, [key], issuer, audience)`, and `jwt_from(token, url, issuer, audience)` for tokens of another service, by its public keys. Issuer, audience, time and signature are always checked. `refresh_start`, `refresh_next` and `refresh_end` give tokens that work
+  once and get a new one, and `req.http_bearer()` reads the token of a request. The example is `examples/web_tokens.tanda`.
+- `@guard("may", "orders:write")` gives the function of a guard a text more, so one function can guard many handlers.
 - Cookies: `req.http_cookies()` reads them, and `res.http_set_cookie(name, value, seconds)` sets one, safe by default. An answer can set several.
 - Each answer of a server has `X-Content-Type-Options: nosniff`, a referrer policy, and a content policy when it is HTML. What the program sets itself stays. [What Tanda protects and what not](https://tandalang.dev/security/).
 

@@ -1,4 +1,4 @@
-//! Pure HTTP helpers: `http_json`, `http_text`, `http_html`, `http_response`, `http_cors`, `http_cookies`, `http_set_cookie`, `mime_type`.
+//! Pure HTTP helpers: `http_json`, `http_text`, `http_html`, `http_response`, `http_cors`, `http_cookies`, `http_bearer`, `http_set_cookie`, `mime_type`.
 use crate::{arg, string, wrong, Lib, Table};
 use std::sync::{Arc, OnceLock};
 use tanda_core::value::{Key, Map, Record};
@@ -11,6 +11,7 @@ pub const TABLE: Table = &[
     ("http_response", Lib::Pure(|a, _| http_response(int_status(arg(a, 0)?)?, string(a, 1)?, map(arg(a, 2)?)?))),
     ("http_cors", Lib::Pure(|a, _| http_cors(arg(a, 0)?, string(a, 1)?))),
     ("http_cookies", Lib::Pure(|a, _| http_cookies(arg(a, 0)?))),
+    ("http_bearer", Lib::Pure(|a, _| http_bearer(arg(a, 0)?))),
     ("http_set_cookie", Lib::Pure(|a, _| http_set_cookie(arg(a, 0)?, string(a, 1)?, string(a, 2)?, arg(a, 3)?))),
     ("mime_type", Lib::Pure(|a, _| Ok(Value::str(mime_type(string(a, 0)?))))),
 ];
@@ -91,12 +92,28 @@ fn http_cors(res: &Value, origin: &str) -> Result<Value, Error> {
     Ok(response_record(*status, body.to_string(), Arc::new(headers)))
 }
 
-fn http_cookies(req: &Value) -> Result<Value, Error> {
+/// The headers of an `HttpRequest`
+fn sent(req: &Value) -> Result<&Map, Error> {
     let headers = match req {
         Value::Record(rec) => rec.names.iter().position(|name| &**name == "headers").and_then(|at| rec.fields.get(at)),
         _ => None,
     };
     let Some(Value::Map(headers)) = headers else { return Err(wrong("HttpRequest", Some(req))) };
+    Ok(headers)
+}
+
+/// RFC 6750, 2.1. A header of another form has no token.
+fn http_bearer(req: &Value) -> Result<Value, Error> {
+    let Some(Value::Str(header)) = sent(req)?.get(&Key(Value::str("authorization"))) else { return Ok(Value::None) };
+    let token =
+        header.split_once(' ').filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer")).map(|(_, token)| token.trim_matches(' '));
+    let known = |b: u8| b.is_ascii_alphanumeric() || b"-._~+/=".contains(&b);
+    let token = token.filter(|token| !token.is_empty() && token.bytes().all(known));
+    Ok(token.map_or(Value::None, |token| Value::some(Value::str(token))))
+}
+
+fn http_cookies(req: &Value) -> Result<Value, Error> {
+    let headers = sent(req)?;
     let mut all = Map::default();
     if let Some(Value::Str(sent)) = headers.get(&Key(Value::str("cookie"))) {
         for (name, value) in tanda_web::cookie::parse_cookies(sent) {

@@ -13,6 +13,7 @@ mod programs;
 mod reading;
 mod sockets;
 mod sounds;
+mod tokens;
 mod web;
 mod windows;
 

@@ -197,6 +197,12 @@ pub const ALL: &[Builtin] = &[
         Write,
         "opens a database in a file, and makes it when it is not there; \":memory:\" is one without a file",
     ),
+    host(
+        "postgres",
+        "(Str) -> Db",
+        Net,
+        "connects to PostgreSQL, encrypted unless it is on this computer: postgres(\"postgres://user:password@host/database\")",
+    ),
     host("db.query", "(Db, Str, P) -> [T]", Read, "every row: db.query::<User>(\"select * from users where age > @min\", {min: 18})"),
     host("db.one", "(Db, Str, P) -> Option<T>", Read, "the only row, or None; more than one is an error"),
     host(
@@ -210,6 +216,12 @@ pub const ALL: &[Builtin] = &[
         "(Db, Str, P) -> T",
         Read,
         "several statements at once: db.many::<([User], Option<Order>)>(\"select ...; select ...\")",
+    ),
+    host(
+        "db.call",
+        "(Db, Str, P) -> [T]",
+        Read,
+        "the rows of a stored procedure or function: db.call::<Move>(\"transfer\", {source: 1, target: 2})",
     ),
     host("db.cursor", "(Db, Str, P) -> Cursor", Read, "rows one by one with next(), for more than fit in memory"),
     machine(
@@ -423,6 +435,7 @@ pub const ALL: &[Builtin] = &[
     pure("http_cors", "(HttpResponse, Str) -> HttpResponse", "adds CORS headers for origin"),
     pure("mime_type", "(Str) -> Str", "MIME content type for a file path"),
     pure("http_cookies", "(HttpRequest) -> {Str: Str}", "the cookies that the browser sent"),
+    pure("http_bearer", "(HttpRequest) -> Option<Str>", "the token of the header Authorization: Bearer ..."),
     pure(
         "http_set_cookie",
         "(HttpResponse, Str, Str, Int) -> HttpResponse",
@@ -444,6 +457,32 @@ pub const ALL: &[Builtin] = &[
     ),
     host("session", "(HttpRequest) -> Option<{Str: Str}>", Read, "the map that session_start kept for this visitor"),
     host("session_end", "(HttpRequest, HttpResponse) -> HttpResponse", Read, "signs out, on the server and in the browser"),
+    host(
+        "jwt_sign",
+        "(T, Str, Int) -> Str",
+        Read,
+        "jwt_sign(claims, key, seconds): a signed token (JWT, HS256). The claims are a map or a struct with iss and aud",
+    ),
+    host(
+        "jwt_check",
+        "(Str, [Str], Str, Str) -> Result<Json, Str>",
+        Read,
+        "jwt_check(token, [key, old_key], iss, aud): the claims of a token of jwt_sign, or why it does not count",
+    ),
+    host(
+        "jwt_from",
+        "(Str, Str, Str, Str) -> Result<Json, Str>",
+        Net,
+        "jwt_from(token, jwks_url, iss, aud): the same for a token that another service signed, by its public keys",
+    ),
+    host("refresh_start", "({Str: Str}, Int) -> Str", Read, "a token that gets a new one: refresh_start({\"user\": id}, seconds)"),
+    host(
+        "refresh_next",
+        "(Str) -> Option<(Str, {Str: Str})>",
+        Read,
+        "the next token and the map, once for each token; one that comes back a second time ends its sign-in",
+    ),
+    host("refresh_end", "(Str) -> Bool", Read, "ends the sign-in of this token; was there one?"),
     host("rate_limit", "(Str, Int, Int) -> Bool", Read, "rate_limit(key, times, seconds): may this be done once more?"),
     // What a view does with its values, by the place where they stand. No program can write these names: see `is_inner`.
     pure("html.value", "(T) -> Str", "between tags"),
@@ -582,7 +621,7 @@ pub const SAME: &[(&str, &str)] = &[
 
 /// Is the last argument of this builtin one that may be left out, as the parameters of SQL that has none?
 pub fn may_lack_last(name: &str) -> bool {
-    matches!(name, "db.query" | "db.one" | "db.run" | "db.many" | "db.cursor")
+    matches!(name, "db.query" | "db.one" | "db.run" | "db.many" | "db.cursor" | "db.call")
 }
 
 /// Methods of Rust that do nothing here, because values are copied when needed: `xs.iter().map(f).collect()` is `xs.map(f)`.

@@ -1,0 +1,178 @@
+---
+title: PostgreSQL
+description: Connect Tanda to a PostgreSQL with one line. Connections are kept and shared, statements stay ready on the server, and stored procedures are called by their name.
+---
+import Features from "../../components/Features.astro";
+
+After this page your program works with a PostgreSQL: it asks for rows as structs, calls stored procedures, and serves many requests with few connections.
+
+<Features lang="en" only={["postgres"]} />
+
+Everything of the page [Databases](/databases/) works the same here. Only the first line is another one, and there is one function more, `db.call`.
+
+:::note
+This is in the main version of Tanda and not yet in 0.3.0, the one to download. To try it today, [build it from the source](/install/).
+:::
+
+## Connect
+
+```tanda title="shop.tanda" postgres
+needs net("localhost"), env("DATABASE_URL")
+
+struct User { id: Int, name: Str, joined: Str, tags: [Str] }
+
+let db = postgres(env("DATABASE_URL").expect("DATABASE_URL is not set"));
+
+db.run("drop table if exists users;
+        create table users (id serial primary key, name text not null, joined date not null, tags text[] not null)");
+db.run("insert into users (name, joined, tags) values (@name, @joined, @tags)", [
+  {name: "Ana", joined: "2026-03-01", tags: ["admin", "eu"]},
+  {name: "Leo", joined: "2026-11-20", tags: []},
+]);
+
+db.query::<User>("select * from users where joined > @day and id in @ids", {day: "2026-01-01", ids: [1, 2, 3]})
+```
+
+```text output
+id	name	joined	tags
+1	Ana	2026-03-01	["admin","eu"]
+2	Leo	2026-11-20	[]
+```
+
+Give it the address in the environment, so that the password stands in no file of the project:
+
+```sh
+export DATABASE_URL="postgres://user:password@localhost:5432/shop"
+tanda shop.tanda --allow-net=localhost:5432 --allow-env=DATABASE_URL
+```
+
+- **`needs net("localhost")`** is the computer of the database, as for any other thing on the network. Nothing is sent before the program has declared it and you have allowed it.
+- A character such as `@` or `/` in the password is written `%40` or `%2F`.
+- No message of Tanda shows the password.
+
+## Encrypted by itself
+
+When the database is on another computer, the connection is encrypted and the certificate has to belong to that name. You do not have to ask for it, and it is not left out in silence when the server cannot do it. The end of the address changes that:
+
+| At the end of the address | What it does |
+|---|---|
+| nothing | `verify-full` for another computer, and `disable` for this one |
+| `?sslmode=verify-full` | Encrypted, and the certificate is checked |
+| `?sslmode=verify-full&sslrootcert=ca.pem` | The same, for a server whose certificate your provider or company has signed itself |
+| `?sslmode=require` | Encrypted, and nobody checks who answers. Better than nothing, and no protection from somebody in between |
+| `?sslmode=disable` | Not encrypted: only inside of a network that you trust |
+
+It logs in with `scram-sha-256`, `md5` or a password, as the server wants it. A password goes over the network as it is only when the connection is encrypted.
+
+## Stored procedures and functions
+
+`db.call` calls one by its name, with its arguments by their names, and gives its rows. A function and a procedure are called the same way:
+
+```tanda postgres
+needs net("localhost"), env("DATABASE_URL")
+
+struct Account { id: Int, cents: Int }
+
+let db = postgres(env("DATABASE_URL").expect("DATABASE_URL is not set"));
+db.run("drop table if exists accounts cascade;
+  create table accounts (id int primary key, cents bigint not null check (cents >= 0));
+  insert into accounts values (1, 1000), (2, 0);
+
+  create or replace procedure transfer(source int, target int, amount bigint) language sql as $$
+    update accounts set cents = cents - amount where id = source;
+    update accounts set cents = cents + amount where id = target;
+  $$;
+
+  create or replace function richer_than(above bigint) returns table (id int, cents bigint) language sql as $$
+    select id, cents from accounts where cents > above order by id
+  $$");
+
+db.call("transfer", {source: 1, target: 2, amount: 300});
+print(try { db.call("transfer", {source: 1, target: 2, amount: 5000}) });
+db.call::<Account>("richer_than", {above: 100})
+```
+
+```text output
+{"Err":"new row for relation \"accounts\" violates check constraint \"accounts_cents_check\""}
+id	cents
+1	700
+2	300
+```
+
+- `bank.transfer` is the one in the schema `bank`.
+- What an `inout` or `out` argument gives comes back as a row too.
+- The message of an error has the words of PostgreSQL and not its details, because those can have data of other people in them.
+
+## Connections are shared
+
+`postgres` may be called as often as you like with the same address: it gives the same `Db`. Behind it are up to 16 connections, which are opened when they are needed and kept for the next one. So a server asks for it in each request:
+
+```tanda title="api.tanda" check
+needs listen, net("localhost"), env("DATABASE_URL")
+import web;
+
+struct Product { id: Int, name: Str, price: Str }
+
+fn db() -> Db { postgres(env("DATABASE_URL").expect("DATABASE_URL is not set")) }
+
+@get("/products/:id")
+fn product(id: Int) -> Option<Product> {
+  db().one("select id, name, price from products where id = @id", id)
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+- A statement is prepared the first time that a connection sees it. After that only its number and the values travel.
+- A connection that the server has closed in the meantime, because it started again for instance, is noticed and replaced.
+- A transaction and a cursor have a connection for themselves until they end.
+- A pooler in front of the database, such as PgBouncer, has to keep prepared statements: version 1.21 or newer, with `max_prepared_statements` above 0. Tanda has not been tried with one yet.
+
+## Plan and tests
+
+- **`tanda plan`** only reads. The first statement that would change something ends it, with an error that says so.
+- **`tanda test`** may write. All of it happens in one transaction that is taken back at the end, so every test finds the database as it was and others never see it. Use a database for tests all the same: numbers that a `serial` has given are not taken back, and rows that a test has changed wait for others.
+
+```tanda postgres test
+needs net("localhost"), env("DATABASE_URL")
+
+fn db() -> Db { postgres(env("DATABASE_URL").expect("DATABASE_URL is not set")) }
+
+test "a table for a moment" {
+  db().run("create table only_here (n int); insert into only_here values (1), (2)");
+  assert db().one::<Int>("select count(*) from only_here") == Some(2);
+}
+
+test "and it is gone" {
+  assert db().one::<Bool>("select to_regclass('only_here') is null") == Some(true);
+}
+```
+
+## Which value goes into which type
+
+| In PostgreSQL | Types that take it |
+|---|---|
+| `smallint`, `integer`, `bigint` | `Int`, `Float` |
+| `real`, `double precision` | `Float` |
+| `numeric` | `Str` with every digit, or `Int` when it is whole. Not `Float`, which would round money |
+| `text`, `varchar`, `char`, an enum of the database | `Str`, and an `enum` without values by its name |
+| `boolean` | `Bool` |
+| `date`, `time`, `timestamp` | `Str`: `2026-01-31`, `07:05:00`, `2026-01-31T07:05:00` |
+| `timestamptz` | `Str` in UTC: `2026-01-31T10:05:00Z` |
+| `uuid` | `Str` |
+| `json`, `jsonb` | A struct, a list, a map or `Json` |
+| `bytea` | `Bytes` |
+| Arrays, such as `text[]` and `int[]` | A list |
+| Everything else | `Str`, as `psql` shows it |
+
+A value that you give goes the same way back. Where nothing in the SQL says what a parameter is, PostgreSQL takes it as text. Say the type then: `select @n::int as n`.
+
+## When it does not connect
+
+| The message says | What helps |
+|---|---|
+| `the user has not allowed it` | `--allow-net=HOST:5432` |
+| `the connection was refused` | Nothing listens there: is PostgreSQL running, and is the port right? |
+| `password authentication failed` | The user or password of the address |
+| `asks for a password, and its address has none` | `postgres://user:PASSWORD@...` |
+| something about a `certificate` | Give `sslrootcert` with the file of your provider |
