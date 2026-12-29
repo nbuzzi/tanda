@@ -230,6 +230,16 @@ mod tests {
         }
     }
 
+    /// What is refused is replaced, also when the replacement is exactly as long as it.
+    #[test]
+    fn a_refused_text_of_the_length_of_its_replacement_is_refused() {
+        for (name, given, written) in [("html.css", "</style", NO_STYLE), ("html.url", "javascript:alert(123)", BLOCKED)] {
+            assert_eq!(given.len(), written.len());
+            assert_eq!(run(name, &[Value::str(given)]), written, "{name}");
+            assert_eq!(run(name, &[Value::some(Value::str(given))]), written, "{name}");
+        }
+    }
+
     /// Native code calls these builtins for their value. A long text that needs no escaping is not there twice then.
     #[test]
     fn text_that_needs_no_change_is_shared() {

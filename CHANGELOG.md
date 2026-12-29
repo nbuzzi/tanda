@@ -23,7 +23,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Pages from the server are made several times faster: a node holds its finished HTML and no tree. A wrong tag is an error at its `el` now, and not at `render_html`.
 - **Breaking:** an `@action` answers 403 when a browser sends the request from another site. For an address that others may use, write `@post`.
 - Faster: a text that grows piece by piece, as every view does, is no longer made anew for each short piece. On Windows the command has an allocator of its own, because the one of the system made programs that build many values take about twice as long; a program starts a few milliseconds later there.
-- Faster: a view writes each value straight at the end of its page, without making a text for it first, and `render_html` gives the HTML of a node without copying it. Text with little to escape is escaped and written as JSON sixteen bytes at a time. What a program gives and the steps it counts are the same as before.
+- Faster: a view writes each value straight at the end of its page, without making a text for it first, and `render_html` gives the HTML of a node without copying it. Text with little to escape is escaped and written as JSON sixteen bytes at a time. The steps a program counts are the same as before, and so is what it gives, apart from the repair below.
+- Fixed in views: an address or a style that is refused was written as it stands when it was exactly as long as what replaces it, such as `javascript:alert(123)` in `href="{url}..."` or `</style` in a `<style>`.
 
 ## 0.3.0
 
