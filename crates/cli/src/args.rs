@@ -18,6 +18,8 @@ pub enum Command {
     Test(Vec<Source>),
     Build(Source),
     Undo,
+    /// Migrations
+    Db(Migrate),
     Guide,
     Builtins(Option<String>),
     Mcp,
@@ -32,6 +34,49 @@ pub enum Command {
     IdeServer,
     Help,
     Version,
+}
+
+/// What `tanda db` shall do
+#[derive(Debug, Clone, PartialEq)]
+pub struct Migrate {
+    pub what: Ask,
+    pub url: Option<String>,
+    pub folder: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ask {
+    New(String),
+    State,
+    /// At most so many
+    Up(usize),
+    Down(usize),
+}
+
+impl Migrate {
+    fn parse(words: Vec<String>, set: &mut Settings, url: Option<String>, folder: Option<PathBuf>) -> Result<Migrate, String> {
+        let mut words = words.into_iter();
+        let what = words.next().unwrap_or_else(|| "state".into());
+        let rest: Vec<String> = words.collect();
+        let count = |usual: usize| match rest.as_slice() {
+            [] => Ok(usual),
+            [n] => n.parse().ok().filter(|n| *n > 0).ok_or(format!("tanda db {what} takes how many, and not {n}")),
+            _ => Err(format!("too many arguments: {}", rest[1])),
+        };
+        let what = match what.as_str() {
+            "new" if !rest.is_empty() => Ask::New(rest.join("_")),
+            "new" => return Err("tanda db new needs a name, such as: tanda db new add_email".into()),
+            "state" if rest.is_empty() => Ask::State,
+            "plan" => {
+                set.plan = true;
+                Ask::Up(count(usize::MAX)?)
+            }
+            "up" => Ask::Up(count(usize::MAX)?),
+            "down" => Ask::Down(count(1)?),
+            _ => return Err("after db comes new NAME, state, plan, up or down".into()),
+        };
+        Ok(Migrate { what, url, folder: folder.unwrap_or_else(|| "migrations".into()) })
+    }
 }
 
 /// What the user allows for programs, the network, listening, variables or libraries. None is nothing, and an empty list is everything.
@@ -110,7 +155,7 @@ impl Default for Settings {
 }
 
 const COMMANDS: &[&str] =
-    &["check", "test", "plan", "build", "undo", "guide", "builtins", "mcp", "lsp", "dap", "wasm", "ide-server", "help"];
+    &["check", "test", "plan", "build", "undo", "db", "guide", "builtins", "mcp", "lsp", "dap", "wasm", "ide-server", "help"];
 const OPTIONS: &[&str] = &[
     "--root",
     "--allow-read",
@@ -152,6 +197,9 @@ tanda check FILE       only check it; --fix applies the repairs that the message
 tanda test FILE...     run its tests, or those of all programs in a folder; what they change in files is taken back
 tanda build FILE       make one file that runs without tanda (-o NAME says which)
 tanda undo             take back the last run that wrote files
+tanda db up            run the migrations that a database does not have yet: files of SQL in migrations/.
+                       new NAME makes one, state says what has run, plan shows the SQL, down takes back the last.
+                       --url says which database, or DATABASE_URL; --folder DIR another folder
 tanda guide            the language, for agents
 tanda builtins [WORD]  the functions and methods
 tanda mcp              serve the tools 'tanda' and 'tanda_undo' over stdio; --ide adds a look at what the IDE has open
@@ -195,6 +243,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     let mut out_dir: Option<PathBuf> = None;
     let mut runtime: Option<PathBuf> = None;
     let mut open_grant: Option<String> = None;
+    let mut url: Option<String> = None;
+    let mut folder: Option<PathBuf> = None;
 
     while let Some(arg) = args.next() {
         if arg == "--" {
@@ -226,6 +276,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         };
         match name.as_str() {
             "--root" => set.root = needs("a folder")?.into(),
+            "--url" => url = Some(needs("a database")?),
+            "--folder" => folder = Some(needs("a folder")?.into()),
             "-o" | "--out" => out_dir = Some(needs("an output folder")?.into()),
             "--runtime" => runtime = Some(needs("a file")?.into()),
             "--target" => {
@@ -302,6 +354,17 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         Some(word) if set.native && word == "run" => words.remove(0),
         _ => "run".into(),
     };
+    if command == "db" && code.is_none() {
+        let words = std::mem::take(&mut words);
+        let ask = Migrate::parse(words, &mut set, url, folder)?;
+        if set.json && ask.what != Ask::State {
+            return Err("--json goes with tanda db state".into());
+        }
+        return Ok((Command::Db(ask), set));
+    }
+    if url.is_some() || folder.is_some() {
+        return Err("--url and --folder go with tanda db".into());
+    }
     let takes = match command.as_str() {
         "run" | "check" | "plan" | "build" | "builtins" | "dap" | "wasm" => 1,
         // After an option without names it is probably one of them: `--allow-exec git a.tanda` must not allow everything.

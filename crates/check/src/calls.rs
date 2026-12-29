@@ -890,6 +890,7 @@ impl Cx<'_> {
             "str.json" | "str.jsonl" | "str.yaml" | "str.toml" | "json.to" => (Want::Read, 'T'),
             "db.query" | "db.one" | "db.call" | "cursor.next" => (Want::DbRow, 'T'),
             "db.many" => (Want::DbRows, 'T'),
+            "db.insert" | "db.update" => (Want::ManyParams, 'P'),
             _ => return,
         };
         self.want(want.0, &letter(want.1), span);

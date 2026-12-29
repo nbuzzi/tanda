@@ -77,6 +77,7 @@ tanda -e '(1..=10).sum()'      # 55
 tanda plan rename.tanda        # the diffs, and nothing is written
 tanda rename.tanda             # run it
 tanda undo                     # take back the last run that wrote files
+tanda db up --url shop.db      # run the migrations that a database does not have
 tanda build rename.tanda       # one file that runs without tanda, for Windows or Linux
 ```
 

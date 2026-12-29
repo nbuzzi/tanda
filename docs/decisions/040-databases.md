@@ -85,6 +85,8 @@ With `--plan` and in `tanda test` nothing is written: SQLite runs on a copy in m
 - A value goes from the page of SQLite or the buffer of the socket into the value of the program, with nothing in between.
 - A list of records for `db.run` is one transaction with one statement, and on a server many of them travel together.
 
+It keeps up to 16 MB of a file of SQLite in memory for each connection, and not 2 MB as SQLite does when nobody says anything. Several statements that only read look at the file once.
+
 Whether it is faster than Dapper is what [bench/db](../../bench/db) measures, with the same database, statements and machine. The numbers are published as they come out.
 
 ### 10. Migrations are files with SQL

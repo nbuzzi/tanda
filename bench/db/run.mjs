@@ -122,7 +122,7 @@ try {
         postgres: databases.includes("postgres") ? execFileSync("psql", [process.env.TANDA_TEST_POSTGRES, "-Atc", "show server_version"], { encoding: "utf8" }).trim().split(" ")[0] : undefined,
       },
       settings: { runs, starts, warm, seconds }, cases: Object.fromEntries(cases.map((c) => [c, CASES[c]])),
-      databases: Object.fromEntries(Object.entries(results).map(([d, byCase]) => [d, Object.fromEntries([...cases, "first"].map((c) => [c, Object.fromEntries(apps.map((a) => [a, numbers(byCase[c][a])]))]))])),
+      databases: Object.fromEntries(databases.map((d) => [d, results[d]]).map(([d, byCase]) => [d, Object.fromEntries([...cases, "first"].map((c) => [c, Object.fromEntries(apps.map((a) => [a, numbers(byCase[c][a])]))]))])),
     };
     writeFileSync(out, `${JSON.stringify(data, null, 1)}\n`);
     console.log(`${out}: ${data.quiet ? "" : "the machine was not quiet, "}node report.mjs shows it`);

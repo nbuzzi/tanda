@@ -1,5 +1,7 @@
 //! What the tests of all databases use
 #![allow(dead_code)]
+pub mod migrations;
+
 use std::sync::Arc;
 use tanda_core::types::Shape;
 use tanda_core::value::Record;

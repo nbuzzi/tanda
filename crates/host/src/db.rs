@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tanda_core::{Error, Type, Value};
-use tanda_db::{Address, Cursor, Database};
+use tanda_db::{Address, Cursor, Database, Migration};
 
 /// A database with the name that messages have for it
 struct Known {
@@ -166,6 +166,9 @@ impl LocalHost {
             "db.run" => db.run(sql(args)?, given, &going).map(Value::Int),
             "db.many" => db.many(sql(args)?, given, ty, &going),
             "db.cursor" => db.cursor(sql(args)?, given, &going).and_then(|cursor| self.keep("Cursor", cursor)),
+            "db.insert" => db.insert(sql(args)?, given, &going).map(Value::Int),
+            "db.update" => db.update(sql(args)?, given, text(args, 3)?, &going).map(Value::Int),
+            "db.migrate" => self.migrate(&db, text(args, 1)?),
             "db.call" => db.call(sql(args)?, given, ty, &going),
             "db.limit" => match args.get(1) {
                 Some(Value::Float(seconds)) => db.limit(*seconds).map(|()| Value::Unit),
@@ -198,6 +201,21 @@ impl LocalHost {
             lock(&self.databases.names).remove(&number(first));
         }
         done
+    }
+
+    fn migrate(&self, db: &Database, folder: &str) -> Result<Value, Error> {
+        // A folder that is not there is a slip, and one without files is not.
+        if !self.exists(folder)? {
+            return Err(Error::new("R010", format!("the folder {folder} is not there")));
+        }
+        let mut files = vec![];
+        for item in self.files(&format!("{}/*.sql", folder.trim_end_matches(['/', '\\'])))? {
+            let Value::Str(text) = self.read_text(&item.shown)? else { return Err(wrong()) };
+            files.push((item.shown.rsplit(['/', '\\']).next().unwrap_or("").to_string(), text.to_string()));
+        }
+        let mut names = vec![];
+        db.migrate(&Migration::all(files)?, usize::MAX, &|| self.goes_on(), &mut |m| names.push(Value::str(&*m.name)))?;
+        Ok(Value::list(names))
     }
 
     /// Notes that a database has changed, for what is said at the end.
