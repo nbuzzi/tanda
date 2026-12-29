@@ -31,7 +31,7 @@ fn map(value: &Value) -> Result<Arc<Map>, Error> {
     }
 }
 
-pub(crate) fn response_record(status: i64, body: String, headers: Arc<Map>) -> Value {
+pub fn response_record(status: i64, body: String, headers: Arc<Map>) -> Value {
     type Shape = (Arc<str>, Arc<[Arc<str>]>);
     static NAMES: OnceLock<Shape> = OnceLock::new();
     let (label, names) = NAMES
@@ -144,7 +144,7 @@ fn http_set_cookie(res: &Value, name: &str, value: &str, seconds: &Value) -> Res
     Ok(response_record(*status, body.to_string(), Arc::new(headers)))
 }
 
-fn mime_type(path: &str) -> &'static str {
+pub fn mime_type(path: &str) -> &'static str {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let ext = match name.rsplit_once('.') {
         Some((_, ext)) => ext.to_ascii_lowercase(),
@@ -155,6 +155,21 @@ fn mime_type(path: &str) -> &'static str {
         "css" => "text/css; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",
         "json" => "application/json",
+        "map" => "application/json",
+        "webmanifest" => "application/manifest+json",
+        "xml" => "application/xml",
+        "csv" => "text/csv; charset=utf-8",
+        "pdf" => "application/pdf",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",

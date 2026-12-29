@@ -9,6 +9,14 @@ fn scalar(ty: &Type) -> bool {
     matches!(ty, Type::Str | Type::Int | Type::Float | Type::Bool)
 }
 
+/// `Result<New, Form>`: the handler looks at what is wrong itself.
+fn checked(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::Result(inner, form) if matches!(&**form, Type::Record(s) if s.name.as_deref() == Some("Form")) => Some(inner),
+        _ => None,
+    }
+}
+
 /// The names in `/users/:id/files/{rest...}`
 fn names(path: &str) -> Vec<&str> {
     let name = |part: &'_ str| -> Option<(usize, usize)> {
@@ -50,6 +58,8 @@ impl Cx<'_> {
                     ));
                 } else if let Some(first) = out.iter().find(|p| p.from == RouteFrom::Body) {
                     wrong = Some(format!("{} and {name} would both be the body: put them into one struct", first.name));
+                } else if let Some(inner) = checked(ty).filter(|t| !matches!(t, Type::Record(_))) {
+                    wrong = Some(format!("{name} is a form that may be wrong, so it has a struct for its fields and not {inner}"));
                 } else if !holds(Want::Read, ty) {
                     wrong = Some(format!("{name} would be the body, and {ty} cannot be read from JSON"));
                 }

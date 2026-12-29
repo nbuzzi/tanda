@@ -557,6 +557,42 @@ impl LocalHost {
         Ok(bytes)
     }
 
+    /// The answer with a file of this folder. The server reads the file when it sends it. A visitor wrote `path`, so it cannot lead out of
+    /// the folder, and names that begin with a dot are not there for them.
+    fn http_file(&self, folder: &str, path: &str) -> Result<Value, Error> {
+        let answer = |status, body: &str, file: Option<String>| {
+            let mut headers = tanda_core::value::Map::default();
+            let mut add = |name: &str, value: &str| headers.insert(tanda_core::value::Key(Value::str(name)), Value::str(value));
+            add("X-Content-Type-Options", "nosniff");
+            // The server says the type of a file, by its name.
+            if file.is_none() {
+                add("Content-Type", "text/plain; charset=utf-8");
+            }
+            if let Some(file) = file {
+                add("Cache-Control", "no-cache");
+                add(tanda_core::net::FILE_HEADER, &[tanda_core::net::file_mark(), &file].concat());
+            }
+            record("HttpResponse", vec![Value::Int(status), Value::str(body), Value::Map(Arc::new(headers))])
+        };
+        let good =
+            |part: &str| !part.is_empty() && !part.starts_with('.') && !part.ends_with(['.', ' ']) && !part.contains(['\\', ':', '\0']);
+        let full = format!("{}/{path}", folder.trim_end_matches('/'));
+        let there = path.split('/').all(good) && {
+            let tree = self.tree();
+            // A link in the folder can lead out of it.
+            match (self.found(&tree, folder, false), self.found(&tree, &full, false)) {
+                (Ok((folder, Found::Dir)), Ok((file, Found::File(_)))) => file.starts_with(folder),
+                _ => false,
+            }
+        };
+        if !there {
+            // A folder that this program may not read is a mistake of the program, and no page that is missing.
+            self.exists(folder)?;
+            return Ok(answer(404, "Not Found\n", None));
+        }
+        Ok(answer(200, "", Some(full)))
+    }
+
     fn read_text(&self, name: &str) -> Result<Value, Error> {
         let bytes = self.read(name)?;
         let (text, _) = text::decode(&bytes).ok_or_else(|| not_text(name, "read_bytes reads it"))?;
@@ -824,6 +860,7 @@ impl LocalHost {
         match name {
             "read" => self.read_text(text(args, 0)?),
             "read_bytes" => self.read(text(args, 0)?).map(Value::Bytes),
+            "http_file" => self.http_file(text(args, 0)?, text(args, 1)?),
             "exists" => self.exists(text(args, 0)?).map(Value::Bool),
             "stat" => self.stat(text(args, 0)?),
             "files" => {
