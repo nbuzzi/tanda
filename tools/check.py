@@ -22,12 +22,12 @@ SHOWN = 60  # lines of a log that failed
 MESSAGE = 6  # lines that a panic says, each cut to WIDTH
 WIDTH = 300
 
-# `readme` is `examples` with DOCS set to a folder that has only the README.
+# PostgreSQL is started for the tests and the pages when this computer has it. `readme` is `examples` with DOCS set to a folder that has only the README.
 PARTS = {
     "fmt": [["cargo", "fmt", "--all", "--", "--check"]],
     "clippy": [["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"]],
-    "test": [["cargo", "test", "--workspace", "--locked", "--no-fail-fast"]],
-    "examples": [["node", "site/tools/check-examples.mjs", str(TANDA)]],
+    "test": [[PYTHON, "tools/postgres.py", "cargo", "test", "--workspace", "--locked", "--no-fail-fast"]],
+    "examples": [[PYTHON, "tools/postgres.py", "node", "site/tools/check-examples.mjs", str(TANDA)]],
     "readme": [["node", "site/tools/check-examples.mjs", str(TANDA)]],
     "builtins": [["node", "site/tools/builtins.mjs", "--check"]],
     "site-tools": [["node", "--test", "site/tools/tests/check-examples.test.mjs", "site/tools/tests/speed.test.mjs", "site/tools/tests/project.test.mjs"], ["in site", "node", "--test", "tools/tests/switch.test.mjs"]],

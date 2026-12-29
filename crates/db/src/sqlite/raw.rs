@@ -249,7 +249,9 @@ impl Stmt {
                 Raw::Bool(b) => ffi::sqlite3_bind_int64(s, i, i64::from(b)),
                 Raw::Int(x) => ffi::sqlite3_bind_int64(s, i, x),
                 Raw::Float(x) => ffi::sqlite3_bind_double(s, i, x),
-                Raw::Text(t) | Raw::Json(t) => {
+                // Only a server has lists.
+                Raw::List(_) => ffi::SQLITE_MISMATCH,
+                Raw::Text(t) | Raw::Json(t) | Raw::Exact(t) => {
                     ffi::sqlite3_bind_text64(s, i, t.as_ptr().cast(), t.len() as u64, life, ffi::SQLITE_UTF8 as u8)
                 }
                 Raw::Blob([]) => ffi::sqlite3_bind_zeroblob(s, i, 0),
@@ -303,7 +305,7 @@ impl Stmt {
     /// # Safety
     /// `step` said that there is a row, `at` is one of its columns, and the result is gone before the next `step`, `reset` or `drop`.
     #[inline]
-    pub unsafe fn column<'a>(&self, at: usize) -> Result<Raw<'a>, String> {
+    pub unsafe fn column(&self, at: usize) -> Result<Raw<'_>, String> {
         let (s, i) = (self.stmt, at as c_int);
         // SAFETY: the caller promises that there is a row. Length and address belong together, because nothing converts the value between.
         unsafe {
