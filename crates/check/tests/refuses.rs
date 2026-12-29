@@ -659,6 +659,12 @@ fn handlers_with_types_guards_and_a_status() {
     refused("@get(\"/a\")", "() -> HtmlNode { text(\"a\") }", &["C023", "a page is given by @page"]);
     refused("@get(\"/a\")\n@guard(\"chek\")", "() -> Int { 1 }", &["C010", "did you mean \"check\"?"]);
     refused("@get(\"/a\")\n@guard(\"f\")", "() -> Int { 1 }", &["C023", "must be a fn(HttpRequest) -> Option<HttpResponse>"]);
+    refused(
+        "@get(\"/a\")\n@guard(\"check\", \"admin\")",
+        "() -> Int { 1 }",
+        &["C023", "must be a fn(HttpRequest, Str) -> Option<HttpResponse>"],
+    );
+    refused("@get(\"/a\")\n@guard()", "() -> Int { 1 }", &["C022", "the name of a function"]);
     refused("@ws(\"/a\")\n@guard(\"check\")", "(w: WebSocket) { }", &["C023", "does not go with @ws"]);
     refused("@get(\"/a\")\n@status(99)", "() -> Int { 1 }", &["C022", "from 200 to 599"]);
     refused("@get(\"/a\")\n@status(201)", "() -> HttpResponse { http_text(200, \"\") }", &["C023", "has one already"]);

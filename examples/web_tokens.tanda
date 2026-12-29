@@ -1,0 +1,105 @@
+// An API for apps, with signed tokens (JWT), tokens that get new ones, and permissions by role.
+// TOKEN_KEY=$(openssl rand -hex 32) tanda --allow-listen=8080 --allow-env=TOKEN_KEY --seconds 0 examples/web_tokens.tanda -- 127.0.0.1:8080
+//
+//   curl -d '{"name":"ana","password":"open sesame"}' -H 'Content-Type: application/json' localhost:8080/tokens
+//   curl -H "Authorization: Bearer $ACCESS" localhost:8080/orders
+needs listen, env("TOKEN_KEY")
+import web;
+
+const ISSUER: Str = "https://api.example.com";
+const AUDIENCE: Str = "shop";
+/// A signed token cannot be taken back, so it is short. The other one can.
+const MINUTES_15: Int = 900;
+const DAYS_14: Int = 1209600
+;
+struct Login { name: Str, password: Str }
+struct Again { refresh: Str }
+
+/// What each role may do. A role stands in the token, and its permissions here, so they can change without new tokens.
+fn allows(role: Str, what: Str) -> Bool {
+  match role {
+    "seller" => ["orders:read", "orders:write"].contains(what),
+    "reader" => what == "orders:read",
+    _ => false,
+  }
+}
+
+/// The key comes from outside. The program does not start without it.
+fn key() -> Str {
+  match env("TOKEN_KEY") {
+    Some(key) if key.len() >= 32 => key,
+    _ => fail("set TOKEN_KEY to 32 random characters or more"),
+  }
+}
+
+/// With a second key in the list, tokens of an old key count until they are over.
+fn who(req: HttpRequest) -> Result<Json, Str> {
+  match req.http_bearer() {
+    Some(token) => jwt_check(token, [key()], ISSUER, AUDIENCE),
+    None => Err("send the header Authorization: Bearer"),
+  }
+}
+
+fn may(req: HttpRequest, what: Str) -> Option<HttpResponse> {
+  match who(req) {
+    Err(why) => Some(http_response(401, to_json({"error": why}), {"Content-Type": "application/json", "WWW-Authenticate": "Bearer"})),
+    Ok(claims) => if allows(claims.role.to::<Str>(), what) { None } else { Some(http_json(403, {"error": f"this needs {what}"})) },
+  }
+}
+
+fn tokens(user: Str, role: Str, refresh: Str) -> HttpResponse {
+  let access = jwt_sign({"iss": ISSUER, "aud": AUDIENCE, "sub": user, "role": role}, key(), MINUTES_15);
+  http_json(200, {"access": access, "refresh": refresh})
+}
+
+/// A database has these. The hash is of "open sesame", from `password_hash`.
+fn user(name: Str) -> Option<(Str, Str)> {
+  let hash = "$argon2id$v=19$m=19456,t=2,p=1$iv3Dq3buGK1OHMbhP8U/fA$ET6N3FKPFnZSqfdShDYTBH+E4QdKarDbltcryc/fFTQ";
+  match name {
+    "ana" => Some(("seller", hash)),
+    "leo" => Some(("reader", hash)),
+    _ => None,
+  }
+}
+
+@post("/tokens")
+fn sign_in(login: Login) -> HttpResponse {
+  if !rate_limit("sign in " + login.name, 5, 60) {
+    return http_json(429, {"error": "too many tries, wait a minute"});
+  }
+  let (role, kept) = user(login.name).or(("", ""));
+  if !password_check(login.password, kept) {
+    return http_json(401, {"error": "wrong name or password"});
+  }
+  tokens(login.name, role, refresh_start({"user": login.name}, DAYS_14))
+}
+
+@post("/tokens/refresh")
+fn again(sent: Again) -> HttpResponse {
+  match refresh_next(sent.refresh) {
+    // The role is looked up again, so a change counts after 15 minutes at most.
+    Some((next, kept)) => tokens(kept["user"], user(kept["user"]).or(("", "")).0, next),
+    None => http_json(401, {"error": "sign in again"}),
+  }
+}
+
+@post("/tokens/end")
+fn sign_out(sent: Again) -> HttpResponse {
+  refresh_end(sent.refresh);
+  http_json(200, {"ok": true})
+}
+
+@get("/orders")
+@guard("may", "orders:read")
+fn orders() -> [Str] {
+  ["12 lamps", "3 chairs"]
+}
+
+@delete("/orders/:id")
+@guard("may", "orders:write")
+fn remove_order(id: Int) -> Str {
+  f"order {id} is gone"
+}
+
+key();
+web_serve(args().first().or("127.0.0.1:0"));

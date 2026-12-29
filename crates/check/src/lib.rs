@@ -435,6 +435,7 @@ impl<'a> Cx<'a> {
                             "HttpRequest",
                             "HttpResponse",
                             "HtmlNode",
+                            "Form",
                         ];
                         let open = tanda_core::open::KINDS.iter().map(|k| k.name);
                         let scope: Vec<Arc<str>> = self.own.iter().map(|o| o.name.clone()).collect();
@@ -708,7 +709,9 @@ impl<'a> Cx<'a> {
                     }
                 }
                 "guard" | "status" if target != "fn" => cx.error("C023", attr.span, format!("@{name} only goes on `fn`")),
-                "guard" if attr.args.len() != 1 => cx.error("C022", attr.span, "@guard takes the name of 1 function"),
+                "guard" if attr.args.is_empty() => {
+                    cx.error("C022", attr.span, "@guard takes the name of a function, and then what to tell it")
+                }
                 "status" => {
                     if attr.args.len() != 1 || !matches!(attr.args[0].0.parse(), Ok(200..=599u16)) {
                         cx.error("C022", attr.span, "@status takes 1 number from 200 to 599");

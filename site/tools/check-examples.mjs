@@ -56,7 +56,7 @@ function listen(program, folder, extra) {
   writeFileSync(log, "");
   const out = openSync(log, "a");
   writeFileSync(join(folder, "server.tanda"), program);
-  const child = spawn(tanda[0], [...tanda.slice(1), "server.tanda", "--allow-listen", "--seconds", "0", ...extra, "--", "127.0.0.1:0"], { cwd: folder, env: { ...process.env, API_TOKEN: "demo" }, stdio: ["ignore", out, out] });
+  const child = spawn(tanda[0], [...tanda.slice(1), "server.tanda", "--allow-listen", "--seconds", "0", ...extra, "--", "127.0.0.1:0"], { cwd: folder, env: { ...process.env, API_TOKEN: "demo", TOKEN_KEY: "only for the examples of the pages" }, stdio: ["ignore", out, out] });
   closeSync(out);
   const said = () => readFileSync(log, "utf8");
   const stop = () => {

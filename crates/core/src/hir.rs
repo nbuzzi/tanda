@@ -69,8 +69,8 @@ pub struct Route {
     pub status: Option<u16>,
     /// `@page("/", "Title")`
     pub title: Option<String>,
-    /// Functions of `@guard`, asked in this order before the handler
-    pub guards: Vec<u32>,
+    /// Functions of `@guard`, asked in this order before the handler, each with the texts that stand behind its name
+    pub guards: Vec<(u32, Vec<String>)>,
     pub span: Span,
 }
 

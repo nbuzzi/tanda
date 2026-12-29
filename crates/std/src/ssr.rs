@@ -36,9 +36,19 @@ ul.list li{display:flex;align-items:center;justify-content:space-between;gap:.5r
 
 const PROGRESSIVE_JS: &str = r#"(function(){
 function swap(target,html){
+  if(/^\s*<(!doctype|html)[\s>]/i.test(html)){
+    var d=new DOMParser().parseFromString(html,'text/html'),same=null;
+    if(target.id)same=d.getElementById(target.id);
+    else if(target.hasAttribute('data-tanda-island'))same=d.querySelector('[data-tanda-island="'+CSS.escape(target.getAttribute('data-tanda-island'))+'"]');
+    if(!same){target=document.body;same=d.body;}
+    target.replaceWith(document.adoptNode(same));
+    return;
+  }
   var t=document.createElement('template');
   t.innerHTML=html.trim();
   var f=t.content.firstElementChild;
+  // Without a target, a part with an id goes to its place.
+  if(target===document.body&&f&&f.id)target=document.getElementById(f.id)||target;
   if(f&&((target.id&&f.id===target.id)||(target.hasAttribute('data-tanda-island')&&f.getAttribute('data-tanda-island')===target.getAttribute('data-tanda-island')))){
     target.replaceWith(t.content);
   }else{
@@ -57,10 +67,14 @@ function send(el,action,payload){
     headers:{'Content-Type':'application/json','X-Tanda-Action':'1'},
     body:JSON.stringify(payload)
   }).then(function(r){
-    if(!r.ok)throw new Error('HTTP '+r.status);
+    if(!r.ok&&r.status!==422)throw new Error('HTTP '+r.status);
+    if(r.redirected){location.assign(r.url);return null;}
     return r.text();
   }).then(function(html){
+    if(html===null)return;
     swap(target,html);
+    var wrong=document.querySelector('[aria-invalid="true"]');
+    if(wrong)wrong.focus();
   }).catch(function(err){
     if(console&&console.error)console.error('tanda action failed:',err);
   });
@@ -71,7 +85,7 @@ document.addEventListener('click',function(e){
   var ev=el.getAttribute('data-tanda-event')||'click';
   if(ev!=='click'||el.tagName==='FORM')return;
   e.preventDefault();
-  var payload={};
+  var payload=Object.create(null);
   for(var k in el.dataset){
     if(k!=='tandaAction'&&k!=='tandaEvent'&&k!=='tandaTarget')payload[k]=el.dataset[k];
   }
@@ -84,9 +98,9 @@ document.addEventListener('submit',function(e){
   var ev=form.getAttribute('data-tanda-event')||'submit';
   if(!action||ev!=='submit')return;
   e.preventDefault();
-  var payload={};
+  var payload=Object.create(null);
   var fd=new FormData(form,e.submitter);
-  fd.forEach(function(v,k){payload[k]=String(v);});
+  fd.forEach(function(v,k){v=String(v);payload[k]=k in payload?[].concat(payload[k],v):v;});
   send(form,action,payload);
 });
 })();"#;
@@ -262,6 +276,11 @@ fn has_doctype(html: &str) -> bool {
     html.get(..9).is_some_and(|start| start.eq_ignore_ascii_case("<!doctype"))
 }
 
+/// Is this node a whole page, which needs nothing around it?
+pub fn is_page(value: &Value) -> bool {
+    html(value).is_ok_and(is_document)
+}
+
 /// Renders a complete HTML5 document string with minimal dark/light CSS and progressive enhancement JS.
 pub fn render_page_html(title: &str, body: &Value) -> Result<String, Error> {
     let rendered = html(body)?;
@@ -321,12 +340,19 @@ pub fn page_policy(body: &Value) -> Result<String, Error> {
             _ if is("iframe") => (&mut frames, "iframe"),
             _ => continue,
         };
-        // Values are escaped, so the first `>` ends the tag.
-        let Some((attrs, inside)) = rest[tag.len()..].split_once('>') else { continue };
+        // A `>` in quotes does not end the tag: the program may have written one there.
+        let mut quoted = false;
+        let end = rest[tag.len()..].find(|c| {
+            quoted ^= c == '"';
+            c == '>' && !quoted
+        });
+        let Some((attrs, inside)) = end.map(|end| (&rest[tag.len()..tag.len() + end], &rest[tag.len() + end + 1..])) else { continue };
         let from = attrs.to_ascii_lowercase().find(" src=\"").map(|at| attrs[at + 6..].split('"').next().unwrap_or(""));
         let more = match from {
             Some(address) => origin(address),
-            None if tag == "script" => Some(script_hash(inside.split("</").next().unwrap_or(""))),
+            // Data that a script reads is no script, and needs no leave.
+            None if tag == "script" && attrs.contains("json\"") => None,
+            None if tag == "script" => Some(script_hash(code(inside))),
             None => None,
         };
         if let Some(more) = more.filter(|more| !list.split(' ').any(|before| before == more)) {
@@ -340,6 +366,12 @@ pub fn page_policy(body: &Value) -> Result<String, Error> {
         return Err(Error::new("R009", "the page has too many scripts of its own for one policy: put them into a file, and give its src"));
     }
     Ok(policy)
+}
+
+/// The text of a script. It may have other end tags in it, and ends only at its own.
+fn code(inside: &str) -> &str {
+    let ends = |at: usize| inside.get(at..at + 8).is_some_and(|end| end.eq_ignore_ascii_case("</script"));
+    inside.match_indices("</").find(|(at, _)| ends(*at)).map_or(inside, |(at, _)| &inside[..at])
 }
 
 fn script_hash(code: &str) -> String {

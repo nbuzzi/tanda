@@ -12,6 +12,9 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - **Breaking:** `Db` and `Cursor` are types now, so a `struct` or `enum` needs another name.
 - Views: files of HTML with values and logic, `use "views/shop.tanda.html";`. `@view shop(items: [Item])` makes a function that gives an `HtmlNode`, with `{values}`, `@if`, `@for`, `@match`, components as `<Card title="...">`, layouts and sections. The checker knows every type in them and says the line in the HTML. Values are
   escaped by their place: text, attributes, addresses, styles and JSON. New code P011. The example is `examples/tickets/`.
+- Forms that come back with their mistakes: a handler takes `Result<New, Form>`, and `Err` has what was typed and what is wrong with each field. `form(new)` makes a `Form` for rules of your own. An `@action` may answer 422 with the whole page or 303, and both work with JavaScript and without it. **Breaking:** `Form` is a type now, so a
+  `struct` or `enum` needs another name.
+- `http_file("public", path)` answers with a file of a folder, and never with one outside of it.
 - **Breaking:** an `HtmlNode` can no longer be read from JSON or a form (C023), because its markup is sent as it stands. Read a Str, and show it with `text(...)`.
 - Gamepads and the mouse in 3D: `gamepad(0)` gives sticks, triggers and buttons. `gl_look(w, true)` holds the mouse in the window and gives how far it went, to look around; `gl_mouse`, `gl_clicked` and `gl_dragging` are for menus. The example is `examples/games/moon_garden.tanda`. **Breaking:** `Gamepad` is a type now, so a `struct` or
   `enum` needs another name.
@@ -32,6 +35,9 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Passwords: `password_hash(password)` gives what to keep, with Argon2id, and `password_check(password, kept)` says if it fits.
 - Sessions: `session_start(req, res, {"user": id}, seconds)` signs in, `session(req)` says who asks, and `session_end(req, res)` signs out. The browser gets a random number in a cookie that no script and no other site can use.
 - `random_token()` and `random_bytes(n)`, `hmac_sha256(key, text)` for webhooks, `same_secret(a, b)`, and `rate_limit(key, times, seconds)` against many tries.
+- Signed tokens for APIs (JWT): `jwt_sign(claims, key, seconds)` and `jwt_check(token, [key], issuer, audience)`, and `jwt_from(token, url, issuer, audience)` for tokens of another service, by its public keys. Issuer, audience, time and signature are always checked. `refresh_start`, `refresh_next` and `refresh_end` give tokens that work
+  once and get a new one, and `req.http_bearer()` reads the token of a request. The example is `examples/web_tokens.tanda`.
+- `@guard("may", "orders:write")` gives the function of a guard a text more, so one function can guard many handlers.
 - Cookies: `req.http_cookies()` reads them, and `res.http_set_cookie(name, value, seconds)` sets one, safe by default. An answer can set several.
 - Each answer of a server has `X-Content-Type-Options: nosniff`, a referrer policy, and a content policy when it is HTML. What the program sets itself stays. [What Tanda protects and what not](https://tandalang.dev/security/).
 

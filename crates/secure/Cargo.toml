@@ -10,3 +10,5 @@ argon2 = "0.6"
 # The one that TLS uses here already, so there is one library for both.
 aws-lc-rs = "1"
 base64 = "0.22"
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
+serde_json.workspace = true

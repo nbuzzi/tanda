@@ -6,12 +6,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{title} | Tickets</title>
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/static/site.css">
 </head>
 <body>
   <nav>
     <a href="/" aria-current={active == "all"}>All</a>
     <a href="/?only_open=true" aria-current={active == "open"}>Open</a>
+    <a href="/tickets/new" aria-current={active == "new"}>New</a>
   </nav>
   <main>{children}</main>
   @if let Some(more) = aside {
