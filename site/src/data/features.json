@@ -74,7 +74,7 @@
     { "id": "services", "group": "backend", "state": "works", "after": ["pipeline"],
       "en": { "name": "Services, state and sessions", "text": "Values that live longer than a request, and who the visitor is." },
       "es": { "name": "Services, estado y sesiones", "text": "Valores que viven más que un pedido, y quién es el visitante." } },
-    { "id": "validation", "group": "backend", "state": "planned", "after": ["pipeline"],
+    { "id": "validation", "group": "backend", "state": "works", "after": ["pipeline"],
       "en": { "name": "Rules for values, and OpenAPI", "text": "Least and most, lengths and patterns beside a field, and a description of the API that others can read." },
       "es": { "name": "Reglas para los valores, y OpenAPI", "text": "Mínimos y máximos, largos y patrones junto a un campo, y una descripción de la API que otros pueden leer." } },
     { "id": "sqlite", "group": "backend", "state": "works",

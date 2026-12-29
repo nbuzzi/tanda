@@ -210,4 +210,4 @@ print(same.get());
 | found by the checker | found when the server starts | found when it starts or at the first request |
 | `shared(0)` | a field of a provider | a field of a singleton, with a lock of your own |
 
-What both have and Tanda does not have yet: a service behind an interface, and putting another one in its place in a test. Both are planned. <Repo path="blob/main/docs/decisions/036-services-and-state.md">Decision 036</Repo> has the reasons.
+What both have and Tanda does not have yet is a service behind an interface. In a test, `web_use` puts another one in its place: [Rules, OpenAPI and tests](/validation/). <Repo path="blob/main/docs/decisions/036-services-and-state.md">Decision 036</Repo> has the reasons.

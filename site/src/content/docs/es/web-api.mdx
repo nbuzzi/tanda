@@ -423,14 +423,14 @@ Las annotations se parecen a los decoradores de NestJS, y detrás hay mucho meno
 |---|---|
 | `@Controller()`, `@Get()`, `@Post()` | `@controller`, `@get`, `@post`. El prefijo se escribe en cada función, porque no hay clases. Lo que comparten va en un `struct` con `@controller` |
 | `@Param()`, `@Query()`, `ParseIntPipe` | Parámetros con tipos: `id: Int`, `page: Int = 1` |
-| `@Body()` con un DTO y `ValidationPipe` | Un struct como parámetro. Revisa campos y tipos, y no tiene reglas como "al menos 3 letras" |
+| `@Body()` con un DTO y `ValidationPipe` | Un struct como parámetro. Revisa campos, tipos y reglas como `@min(3)`: [Reglas, OpenAPI y tests](/es/validation/) |
 | `@HttpCode()`, `NotFoundException` | `@status(201)`, None de un `Option`, o un `HttpResponse`. Un error que nadie atrapó es 500 |
 | `@UseGuards()` | `@guard("signed_in")` |
 | Interceptors, middleware, filtros | `@interceptor`, `@middleware`, `@filter`: [Alrededor de tus handlers](/es/middleware/) |
-| Providers e inyección | Faltan. Un handler llama funciones, y [`use`](/es/functions/) las trae de otros archivos |
+| Providers e inyección | `@singleton` y `@scoped`: [Services y estado](/es/services/) |
 | Módulos | Archivos del proyecto |
 | Gateways de WebSocket | `@ws`, con salas: `ws.join`, `ws.leave` y `ws.broadcast` |
-| OpenAPI | Falta |
+| `@nestjs/swagger` | [`openapi("Shop", "1.0")`](/es/validation/) |
 | Módulo de testing | `test`, con valores, o con `web_ask` por todo el recorrido |
 
 ## Lo que conviene saber antes de usarlo

@@ -1,0 +1,53 @@
+// What the handlers ask for by its type. Each function says how one of them is made.
+needs write("shop.db"), env("TOKEN_KEY", "SELLER")
+use "models.tanda";
+
+struct Settings {
+  /// The key of the tokens
+  key: Str,
+  /// Whose account may change products
+  seller: Str,
+}
+
+/// The program does not start without a key.
+@singleton
+fn settings() -> Settings {
+  let key = env("TOKEN_KEY").or("");
+  if key.len() < 32 { fail("set TOKEN_KEY to 32 random characters or more"); }
+  Settings { key, seller: env("SELLER").or("") }
+}
+
+@singleton
+fn database() -> Db { with_tables(sqlite("shop.db")) }
+
+fn with_tables(db: Db) -> Db {
+  db.run("create table if not exists users (id integer primary key, name text not null, mail text not null unique, hash text not null);
+    create table if not exists products (id integer primary key, name text not null, cents integer not null, stock integer not null check (stock >= 0));
+    create table if not exists orders (id integer primary key, user integer not null references users, cents integer not null, note text);
+    create table if not exists lines (ord integer not null references orders, product integer not null references products, units integer not null)");
+  db
+}
+
+const ISSUER: Str = "tanda-shop";
+const HOUR: Int = 3600;
+
+fn token_for(id: Int, settings: Settings) -> Token {
+  Token { token: jwt_sign({"iss": ISSUER, "aud": ISSUER, "sub": f"{id}"}, settings.key, HOUR), seconds: HOUR }
+}
+
+fn refused(status: Int, code: Str, message: Str) -> HttpError {
+  HttpError { status, code, message }
+}
+
+/// Made once for each request, and only for those that need it
+@scoped
+fn user(req: HttpRequest, settings: Settings, db: Db) -> Result<User, HttpError> {
+  let token = req.http_bearer().ok_or(refused(401, "signed_out", "send the header Authorization: Bearer"))?;
+  let claims = match jwt_check(token, [settings.key], ISSUER, ISSUER) {
+    Ok(claims) => claims,
+    Err(why) => return Err(refused(401, "signed_out", why)),
+  };
+  let found = db.one::<User>("select id, name, mail = @seller as seller from users where id = @id",
+    {seller: settings.seller, id: claims.sub.to::<Str>()});
+  found.ok_or(refused(401, "signed_out", "this account is gone"))
+}

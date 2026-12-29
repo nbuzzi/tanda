@@ -943,8 +943,11 @@ fn rules_of_the_whole_value() {
 
 #[test]
 fn services_are_replaced_in_tests_only() {
-    has(&(SERVICES.to_string() + "web_use(User { name: \"a\" });"), &["C023", "so it stands in a `test`"]);
-    has(&(SERVICES.to_string() + "fn f() { web_use(User { name: \"a\" }) }"), &["C023", "so it stands in a `test`"]);
+    has(&(SERVICES.to_string() + "web_use(User { name: \"a\" });"), &["C023", "so only a `test` calls it"]);
+    has(
+        &(SERVICES.to_string() + "fn f() { web_use(User { name: \"a\" }) }\nfn g() { f() }\n@get(\"/a\") fn a() { g() }"),
+        &["C023", "so only a `test` calls it"],
+    );
     has(&(SERVICES.to_string() + "test \"a\" { web_use(1); }"), &["C023", "no function with @singleton or @scoped gives a Int"]);
-    common::ok(&format!("{SERVICES}test \"a\" {{ web_use(User {{ name: \"a\" }}); let f = || web_use(User {{ name: \"b\" }}); f() }}\n1"));
+    common::ok(&format!("{SERVICES}test \"a\" {{ web_use(User {{ name: \"a\" }}); let f = || web_use(User {{ name: \"b\" }}); f(); g() }}\nfn g() {{ web_use(User {{ name: \"c\" }}) }}\n1"));
 }

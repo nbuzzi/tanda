@@ -532,7 +532,7 @@ impl Vm<'_> {
         out: &mut Map,
     ) -> Result<(), Fault> {
         let code = self.code;
-        if rules::simple(value, deep) || code.rules.iter().all(|rules| rules.checks.is_empty()) {
+        if rules::full(out) || rules::simple(value, deep) || code.rules.iter().all(|rules| rules.checks.is_empty()) {
             return Ok(());
         }
         for func in rules::of(&code.rules, value).into_iter().flat_map(|rules| &rules.checks) {

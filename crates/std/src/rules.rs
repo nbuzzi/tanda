@@ -10,6 +10,11 @@ const MOST: usize = 50;
 /// Only JSON without a type nests deeper than its struct says, and rules stand on structs.
 const DEEP: usize = 64;
 
+/// Are there enough mistakes to say?
+pub fn full(out: &Map) -> bool {
+    out.len() >= MOST
+}
+
 /// Checks a pattern of `@pattern` before the program runs.
 pub fn check_pattern(pattern: &str) -> Result<(), Error> {
     regexes::fits(pattern, "").map(|_| ())
@@ -74,7 +79,7 @@ fn short(key: &str) -> String {
 }
 
 fn look(all: &[Rules], value: &Value, deep: usize, at: &mut String, out: &mut Map) -> Result<(), Error> {
-    if out.len() >= MOST || simple(value, deep) {
+    if full(out) || simple(value, deep) {
         return Ok(());
     }
     if let (Some(rules), Value::Record(record)) = (of(all, value), value) {
@@ -139,7 +144,11 @@ fn broken(asks: &Demand, value: &Value) -> Result<Option<String>, Error> {
 }
 
 fn many(what: &str, n: Number) -> String {
-    if n == Number::Int(1) { what.to_string() } else { format!("{what}s") }
+    if n == Number::Int(1) {
+        what.to_string()
+    } else {
+        format!("{what}s")
+    }
 }
 
 /// A number itself, or how long something is, and of what
@@ -168,10 +177,20 @@ fn is_email(text: &str) -> bool {
     let Some((who, host)) = text.rsplit_once('@') else { return false };
     let known = |c: char| c.is_alphanumeric() || "!#$%&'*+/=?^_`{|}~-.".contains(c);
     let part = |part: &str| {
-        !part.is_empty() && part.len() <= 63 && !part.starts_with('-') && !part.ends_with('-') && part.chars().all(|c| c.is_alphanumeric() || c == '-')
+        !part.is_empty()
+            && part.len() <= 63
+            && !part.starts_with('-')
+            && !part.ends_with('-')
+            && part.chars().all(|c| c.is_alphanumeric() || c == '-')
     };
     let dots = !who.starts_with('.') && !who.ends_with('.') && !who.contains("..");
-    text.len() <= 254 && !who.is_empty() && who.len() <= 64 && dots && who.chars().all(known) && host.contains('.') && host.split('.').all(part)
+    text.len() <= 254
+        && !who.is_empty()
+        && who.len() <= 64
+        && dots
+        && who.chars().all(known)
+        && host.contains('.')
+        && host.split('.').all(part)
 }
 
 /// `https://` or `http://` with a host. Not `javascript:` and what else a browser would run.
@@ -183,7 +202,7 @@ fn is_url(text: &str) -> bool {
 /// A map with what `@check` of the same value said, for places that have no mistake yet.
 pub fn add(out: &mut Map, at: &str, said: &Arc<Map>) {
     for (name, why) in said.iter() {
-        if out.len() >= MOST {
+        if full(out) {
             return;
         }
         let name = text(&name.0);

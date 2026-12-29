@@ -98,7 +98,11 @@ impl Cx<'_> {
                     self.error("C022", *span, format!("@{name} of {field} says {what}, as in @{name}(1)"));
                     return None;
                 };
-                if name == "min" { Demand::Min(number) } else { Demand::Max(number) }
+                if name == "min" {
+                    Demand::Min(number)
+                } else {
+                    Demand::Max(number)
+                }
             }
             "pattern" => {
                 let (text, span) = &attr.args[0];

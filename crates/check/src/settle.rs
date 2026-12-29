@@ -251,7 +251,7 @@ impl Cx<'_> {
         self.check_wants();
         for (ty, span, in_test) in std::mem::take(&mut self.f.replaced) {
             let ty = self.full(&ty);
-            self.replaced.push((ty, span, in_test));
+            self.replaced.push((ty, span, in_test, self.index));
         }
         for (name, ty, span) in std::mem::take(&mut self.f.must) {
             if let Type::Var(v) = self.shallow(&ty) {

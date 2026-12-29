@@ -35,7 +35,7 @@
 - **Whoever chooses the key fills the map.** Counting by address or by name grows with the visitors. A map ends at the limit for values of the program and the change is an error then, but the memory is used. `rate_limit` forgets by itself.
 - **Taking `@scoped` away changes what a parameter means.** `fn pay(user: User, order: Order)` without a service for `User` has two bodies and is C023. `fn pay(user: User)` alone would read `User` from the body, which the visitor writes. A type for who is signed in should hold something that JSON cannot, or its service should be in the same file. A stricter rule was looked at: a mark on each parameter, as `[FromServices]`. It costs a word in every handler and is forgotten in the same way.
 - **No service by a name,** and none by an interface yet. When interfaces are there, a service that gives a type with the interface `Mail` will be what `Mail` asks for, and two of them will be C011 as two of one type are now.
-- **No replacement for tests yet.** `web_ask` uses the services of the program. Putting another one in its place in a `test` belongs to 037.
+- **A test has others** with `web_use`, from [037](037-rules-openapi-and-tests.md).
 
 ## Tried
 

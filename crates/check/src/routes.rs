@@ -97,9 +97,10 @@ impl Cx<'_> {
 
     /// `web_use(value)`: is there a service that it can stand for?
     pub(crate) fn uses_of_services(&mut self, services: &[Service]) {
-        for (ty, span, in_test) in std::mem::take(&mut self.replaced) {
-            if !in_test {
-                self.error("C023", span, "web_use puts a value in the place of a service for one test, so it stands in a `test`");
+        for (ty, span, in_test, func) in std::mem::take(&mut self.replaced) {
+            if !in_test && func.is_none_or(|func| self.reached.contains(&func)) {
+                let msg = "web_use puts a value in the place of a service for one test, so only a `test` calls it, or a function that only tests call";
+                self.error("C023", span, msg);
             } else if !matches!(ty, Type::Never) && self.service(services, &ty).is_none() {
                 self.error("C023", span, format!("no function with @singleton or @scoped gives a {ty}, so nothing asks for it"));
             }

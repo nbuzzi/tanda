@@ -210,4 +210,4 @@ print(same.get());
 | lo encuentra el verificador | se encuentra cuando arranca el servidor | se encuentra al arrancar o en el primer pedido |
 | `shared(0)` | un campo de un provider | un campo de un singleton, con un lock tuyo |
 
-Lo que los dos tienen y Tanda todavía no: un service detrás de una interfaz, y poner otro en su lugar en un test. Las dos cosas están planeadas. <Repo path="blob/main/docs/decisions/036-services-and-state.md">La decisión 036</Repo> tiene los motivos.
+Lo que los dos tienen y Tanda todavía no es un service detrás de una interfaz. En un test, `web_use` pone otro en su lugar: [Reglas, OpenAPI y tests](/es/validation/). <Repo path="blob/main/docs/decisions/036-services-and-state.md">La decisión 036</Repo> tiene los motivos.

@@ -33,7 +33,7 @@ fn http_request(port: u16, method: &str, path: &str, body: &str) -> (u16, String
 #[test]
 fn every_example_checks_cleanly() {
     let mut count = 0;
-    for folder in ["examples", "examples/games", "examples/tickets"] {
+    for folder in ["examples", "examples/games", "examples/tickets", "examples/shop"] {
         for entry in std::fs::read_dir(repo_root().join(folder)).expect("examples dir") {
             let path = entry.unwrap().path();
             if path.extension().and_then(|e| e.to_str()) != Some("tanda") {
@@ -52,6 +52,12 @@ fn every_example_checks_cleanly() {
 fn the_tickets_pass_their_tests() {
     let out = tanda(repo_root(), &["test", "examples/tickets/app.tanda", "examples/tickets/models.tanda"]);
     assert_eq!((out.out.as_str(), out.err.as_str()), ("4 passed, 0 failed\n", ""));
+}
+
+#[test]
+fn the_shop_passes_its_tests() {
+    let out = tanda(repo_root(), &["test", "examples/shop/app.tanda", "examples/shop/models.tanda"]);
+    assert_eq!((out.out.as_str(), out.err.as_str()), ("5 passed, 0 failed\n", ""));
 }
 
 /// The rules of the games have tests of their own. In a test a window has no screen, and nothing is heard.

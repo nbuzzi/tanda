@@ -257,13 +257,8 @@ impl Cx<'_> {
         self.contracts(uses);
         self.several(uses);
 
-        let mut seen: HashSet<u32> = HashSet::new();
-        let mut open: Vec<u32> = vec![];
         let mut all: Vec<&Use> = vec![];
-        for touch in &uses.roots {
-            all.extend(&touch.uses);
-            open.extend(&touch.calls);
-        }
+        let mut open: Vec<u32> = vec![];
         // Route handlers are invoked dynamically by web_serve.
         for route in routes {
             open.push(route.func);
@@ -272,11 +267,20 @@ impl Cx<'_> {
         open.extend(places.iter().flat_map(|place| place.around.funcs()));
         open.extend(services.iter().map(|service| service.func));
         open.extend(rules.iter().flat_map(|rules| &rules.checks));
-        while let Some(index) = open.pop() {
-            if seen.insert(index) {
-                let touch = &uses.funcs[index as usize];
-                all.extend(&touch.uses);
-                open.extend(&touch.calls);
+        let mut seen: HashSet<u32> = HashSet::new();
+        // The program itself first, then its tests.
+        for (i, touch) in uses.roots.iter().enumerate() {
+            all.extend(&touch.uses);
+            open.extend(&touch.calls);
+            while let Some(index) = open.pop() {
+                if seen.insert(index) {
+                    let touch = &uses.funcs[index as usize];
+                    all.extend(&touch.uses);
+                    open.extend(&touch.calls);
+                }
+            }
+            if i == 0 {
+                self.reached = seen.clone();
             }
         }
         // What a file does and also declares is asked for once, in the words of its `needs`.

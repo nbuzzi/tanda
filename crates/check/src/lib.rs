@@ -97,8 +97,10 @@ pub(crate) struct Cx<'a> {
     pub uses: Vec<generics::Use>,
     /// Which type parameters a function compares or shows
     pub plain: mono::Plain,
-    /// See `Fun::replaced`
-    pub replaced: Vec<(Type, Span, bool)>,
+    /// See `Fun::replaced`, with the number of the function in which it stands
+    pub replaced: Vec<(Type, Span, bool, Option<u32>)>,
+    /// The functions that the program itself may call. The others are for tests.
+    pub reached: HashSet<u32>,
     /// The number of the function that is being checked
     pub index: Option<u32>,
     /// Unknown names that were already reported
@@ -128,6 +130,7 @@ impl<'a> Cx<'a> {
             uses: vec![],
             plain: HashMap::new(),
             replaced: vec![],
+            reached: HashSet::new(),
             index: None,
             unknown: HashSet::new(),
             f: Fun::default(),
@@ -197,8 +200,8 @@ impl<'a> Cx<'a> {
         self.check_imports(p);
         let (mut routes, mut places, mut services) = self.check_attrs(p);
         let mut rules = self.rules(p);
-        self.uses_of_services(&services);
         let needs = self.effects(p, &uses, &routes, &places, &services, &rules);
+        self.uses_of_services(&services);
 
         let mut main = main;
         let made = if self.errors.is_empty() {

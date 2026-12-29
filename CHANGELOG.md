@@ -38,6 +38,11 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - A handler can give `Result<T, E>`. `Err(HttpError { status: 409, code: "taken", message: "..." })` is an answer with that status, and a type of your own goes to the `@filter` that takes it.
 - `@limit("body", "5 MB")` and `@limit("time", "2 s")` for a handler or for all below a path. Without them a body has at most 1 MB, and a request is worked on for 30 seconds at most, so a handler without an end no longer stops the server.
 - `web_ask("GET", "/orders/1", "", {:})` asks the routes of the program itself, without a port. So a `test` can try a whole API.
+- Rules beside the fields of a struct: `struct NewUser { @filled name: Str, @email mail: Str, @min(10) password: Str }`. A body that breaks one is answered with 422 and what is wrong with each field, before the handler runs. `@min`, `@max`, `@pattern`, `@filled`, `@email`, `@url`, a text of your own for each, and
+  `@check("dates")` for rules about the whole value. `mistakes(value)` asks for them anywhere.
+- `openapi("Shop", "1.0")` describes the routes of the program in OpenAPI 3.1, with their types and rules, for clients and tools: `@get("/openapi.json") fn docs() -> Json { openapi("Shop", "1.0") }`.
+- `web_use(value)` in a `test` puts something else in the place of a service, such as a database in memory, for every `web_ask` after it.
+- The example `examples/shop/` is a whole API: accounts, tokens, products and orders in SQLite, with rules, its description, and tests without a port.
 - Services: `@singleton fn db() -> Db { sqlite("shop.db") }` is made once, before the server listens, and every handler, guard, middleware or filter with a parameter of type `Db` gets it. `@scoped` is made once for each request and can refuse it, so `fn pay(user: User)` runs only for who is signed in. Circles, and a singleton that keeps something of one request, are found before the program runs.
 - `Shared<T>` is a value that requests change together: `hits.update(|n| n + 1)`. **Breaking:** `Shared` is a type of the language now, so a `struct` or `enum` needs another name.
 - The description of the MCP tool names the builtins for servers only when the user allows `listen`.

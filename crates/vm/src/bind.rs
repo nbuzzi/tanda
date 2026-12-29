@@ -185,7 +185,8 @@ pub(crate) fn invalid(form: &Value) -> (String, Response) {
         }));
     }
     let message = lines.join("; ");
-    let map: Map = [("error", Value::str(&message)), ("errors", errors)].into_iter().map(|(name, value)| (Key(Value::str(name)), value)).collect();
+    let map: Map =
+        [("error", Value::str(&message)), ("errors", errors)].into_iter().map(|(name, value)| (Key(Value::str(name)), value)).collect();
     (message, json(422, map))
 }
 
