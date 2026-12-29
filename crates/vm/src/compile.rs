@@ -2062,6 +2062,37 @@ impl<'e> Compiler<'e> {
                 self.emit(Op::WebServe { d, addr: o.reg });
                 self.done(o, &addr.ty);
             }
+            ("later", [make, meanwhile]) => {
+                let (f, a) = (self.operand(make, &[meanwhile]), self.operand(meanwhile, &[]));
+                self.does.host = true;
+                self.does.light = false;
+                let there = self.emit(Op::Later { d, f: f.reg, a: a.reg, to: 0 });
+                self.apply(&Callee::Value(f), &[], false, d);
+                self.land([there]);
+                self.done(f, &make.ty);
+                self.done(a, &meanwhile.ty);
+            }
+            ("html_cached", [key, seconds, make]) => {
+                let (k, s) = (self.operand(key, &[seconds, make]), self.operand(seconds, &[make]));
+                let f = self.callee(make);
+                let t = self.temp();
+                self.left.push(t);
+                self.does.host = true;
+                self.does.light = false;
+                let there = self.emit(Op::CacheGet { d: t, key: k.reg, to: 0 });
+                self.apply(&f, &[], false, t);
+                self.emit(Op::CachePut { key: k.reg, seconds: s.reg, a: t });
+                self.land([there]);
+                self.emit(Op::Move(d, t));
+                self.done(k, &key.ty);
+                self.done(s, &seconds.ty);
+            }
+            ("html_forget", [key]) => {
+                let k = self.operand(key, &[]);
+                self.does.host = true;
+                self.emit(Op::CacheForget { d, key: k.reg });
+                self.done(k, &key.ty);
+            }
             ("web_ask", args @ [_, _, _, _]) => {
                 let start = self.next as R;
                 for _ in args {

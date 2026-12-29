@@ -84,6 +84,8 @@ El nombre del cliente tiene un `<b>`, y sigue siendo texto. No tuviste que hacer
 | `@for x in list { }` | una vez por cada uno |
 | `@match state { State::Done => { } _ => { } }` | uno de varios casos. Si falta uno, es un error |
 | `@let total = a + b;` | un nombre para algo |
+| `@later { } @else { }` | [una parte que llega después](#partes-que-tardan) |
+| `@cache "menu", 60 { }` | una parte que se guarda 60 segundos |
 | `<Card title="Hi">...</Card>` | [un componente](#componentes) |
 | `@* solo para vos *@` | un comentario que no se manda |
 | `{"{"}`, `&lt;`, `@@if` | los signos `{`, `<` y `@` |
@@ -281,6 +283,54 @@ Content-Type: text/html; charset=utf-8
 
 Una vista que empieza con `<!doctype html>` es el documento entero. Las demás reciben el estilo chico de [`@page`](/es/ssr/). La carpeta <Repo path="tree/main/examples/tickets">`examples/tickets`</Repo> tiene una app con una lista, una página de detalle, un layout, formularios y tests. Cómo vuelve un formulario con sus errores está en [Formularios y el estado de una página](/es/forms/).
 
+## Partes que tardan
+
+Muchas veces una página espera por una sola parte lenta: opiniones, un informe, la respuesta de otro servidor. `@later` manda primero el resto de la página. Lo que está en `@else` se ve hasta que llega la parte:
+
+```html title="views/shop.tanda.html"
+@view shop(name: Str)
+<h1>{name}</h1>
+@cache "menu", 60 {
+  <nav>{menu_text()}</nav>
+}
+@later {
+  <p>{reviews()}</p>
+} @else {
+  <p>One moment...</p>
+}
+```
+
+```tanda title="shop.tanda" listens
+needs listen
+import web;
+use "views/shop.tanda.html";
+
+fn menu_text() -> Str { "Bread, Coffee" }
+
+// Something that takes time
+fn reviews() -> Str { wait(0.2); "Very good" }
+
+@page("/", "Shop")
+fn home() -> HtmlNode { shop("Ana's shop") }
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+En el navegador no hay que escribir nada. El servidor manda cada parte detrás de la página cuando está lista, y el script de la página la pone en su lugar.
+
+- Un navegador sin JavaScript recibe la página entera de una vez, y un cliente viejo también.
+- Si una parte falla, queda lo que está en `@else`, el mensaje sale en la salida, y la página recibe el evento [`tanda:error`](/es/forms/#cuando-hay-un-script-tuyo-en-la-página).
+- En una `@action`, en un test y en `render_html`, la parte se hace en el momento.
+- Las partes se hacen una después de la otra, y entre dos se atiende a otros visitantes. Mientras se hace una esperan, como con cualquier handler.
+
+`@cache "menu", 60 { ... }` hace una parte una vez y la guarda 60 segundos, para todos los visitantes. El primer texto es su clave. Ahí tiene que estar todo de lo que depende la parte: `@cache f"menu {language}", 60`.
+
+:::caution
+Lo que un visitante ve de `@cache`, lo ven todos los demás. No pongas ahí nunca lo que es de una persona, salvo que la clave diga de quién es.
+:::
+
+`html_forget("menu")` saca una parte, por ejemplo después de que una acción la cambió. Lo guardado está en memoria, 64 MB como mucho, y se pierde al arrancar de nuevo.
+
 ## Editá con la página abierta
 
 ```sh
@@ -313,5 +363,4 @@ Con `--watch`, Tanda arranca el programa de nuevo cuando guardás uno de sus arc
 
 ## Qué saber antes de usarlo
 
-- Una página se manda cuando está toda lista.
 - El editor muestra los archivos como HTML. Todavía no ayuda con los valores que tienen adentro.
