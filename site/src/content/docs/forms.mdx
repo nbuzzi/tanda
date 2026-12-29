@@ -170,10 +170,12 @@ The action above says nothing about JavaScript, and works both ways:
 
 | | Without JavaScript | With the script of the page |
 |---|---|---|
-| Something is wrong | The browser shows the page of the answer | The script takes the form out of that page, by its `id`, and puts it in its place. The rest of the page stays, and the first wrong field gets the focus |
+| Something is wrong | The browser shows the page of the answer | The script compares that page with the one that is there and changes what is different. Nothing is loaded again, and the first wrong field gets the focus |
 | All is well | The browser goes to `Location` | The script goes there |
 
-The script finds the form by the `id`, or by `data-tanda-island`. An action may also give only the part, as in [Pages from the server](/ssr/): that is less to send, and then a browser without JavaScript goes back to the page and does not see the mistakes.
+With `data-tanda-target="#signup"` on the form, the script takes only the element with this `id` out of the answer. An action may also give only the part, as in [Pages from the server](/ssr/): that is less to send, and then a browser without JavaScript goes back to the page and does not see the mistakes.
+
+While the answer is on its way, the form has `aria-busy="true"`, for a style that shows it. What was sent becomes what the answer says, so a form that comes back empty is empty. What somebody typed since then stays.
 
 A `Location` on another site does not work: the script cannot follow it, and without the script some browsers refuse it too, because the policy of the page sends its forms only to its own site. Give a page with a link instead.
 
@@ -263,6 +265,15 @@ When one action changes two places of a page, put both into one element with an 
 | Rules | A function | Attributes such as `[Range(1, 8)]`, or a function | By hand, or with a library |
 | Against requests of other sites | `Sec-Fetch-Site` and `Origin` | A token in each form | `Origin` |
 | Without JavaScript | Works | Works | Works with Server Actions |
+
+## When a script of yours is on the page
+
+| You write | It means |
+|---|---|
+| `data-key="7"`, or an `id` | This element is the same one, wherever it stands in the new list |
+| `data-tanda-keep` | A script fills this element. It is left alone, as long as the new part has it too |
+| The event `tanda:update` | A part was changed: `event.target` is the part, `event.detail.action` the address |
+| The event `tanda:error` | An action failed. With `event.preventDefault()` the console says nothing, and you say it |
 
 ## What to know before you use it
 

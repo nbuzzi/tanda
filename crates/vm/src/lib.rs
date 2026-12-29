@@ -8,6 +8,7 @@ mod info;
 mod parallel;
 mod shield;
 mod values;
+mod watch;
 mod way;
 mod web;
 

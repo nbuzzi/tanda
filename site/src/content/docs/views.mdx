@@ -281,6 +281,22 @@ Content-Type: text/html; charset=utf-8
 
 A view that begins with `<!doctype html>` is the whole document. Any other gets the small style of [`@page`](/ssr/). The folder <Repo path="tree/main/examples/tickets">`examples/tickets`</Repo> has an app with a list, a detail page, a layout, forms and tests. How a form comes back with its mistakes is in [Forms and the state of a page](/forms/).
 
+## Edit with the page open
+
+```sh
+tanda --watch app.tanda --allow-listen=8080
+```
+
+With `--watch`, Tanda starts the program again when one of its files is saved, also a view, and the page in your browser follows. What you had typed into a form is still there, because only what is different is changed.
+
+- A style of [`http_file`](/forms/#files-of-the-site) changes without a new start.
+- When the checker finds a mistake, the message stands over the page, and the program from before goes on until you have repaired it.
+- An error in a handler shows its message in the page. Without `--watch` a visitor only reads `internal error`.
+- What the program keeps in memory, such as [sessions](/security/), is gone after a new start.
+- Give the server a port that stays the same. With port 0 it is another one each time, and the page cannot follow.
+
+`tanda check views/invoice.tanda.html` checks a view by itself.
+
 ## Beside Razor
 
 | In Razor | In Tanda |
@@ -297,6 +313,5 @@ A view that begins with `<!doctype html>` is the whole document. Any other gets 
 
 ## What to know before you use it
 
-- A change in a view needs a new start of the server. Reloading while you edit is not there yet.
 - A page is sent when all of it is ready.
 - The editor shows the files as HTML. It has no help for the values inside of them yet.

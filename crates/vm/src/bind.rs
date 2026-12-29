@@ -14,7 +14,7 @@ use tanda_web::response::Response;
 /// What a visitor did wrong, with its status
 pub(crate) type Refused = (u16, String);
 
-fn call(name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
+pub(crate) fn call(name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
     match tanda_std::lookup(name) {
         Some(Lib::Pure(run)) => run(args, types),
         _ => Err(Error::new("R004", format!("there is no {name}"))),

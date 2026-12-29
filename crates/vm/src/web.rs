@@ -12,6 +12,7 @@ use crate::code::{Closure, CompiledRoute};
 use crate::exec::{too_deep, RunOutcome, Suspended, Vm};
 use crate::shield;
 use crate::values::{error, fault, owns, Fault};
+use crate::watch;
 use crate::way::Table;
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -341,11 +342,17 @@ impl Vm<'_> {
                     }
                     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
                     let ctx = Context::of(&request).at(now);
-                    let served = self.serve(stack, base, table, request.clone());
-                    let Ok(response) = served.map(|response| shield::finish(response, &request, &self.origins)) else {
+                    let watched = self.host.watched();
+                    let served = match watched.filter(|_| request.path.starts_with(watch::HERE)) {
+                        Some(watched) => Ok(watch::news(watched, &request, self.host)),
+                        None => self.serve(stack, base, table, request.clone()),
+                    };
+                    let Ok(response) = served else {
                         conn.closed = true;
                         return (progressed, false, true);
                     };
+                    let response = if watched.is_some() { watch::with_script(response, &request) } else { response };
+                    let response = shield::finish(response, &request, &self.origins);
                     match response.to_bytes(&ctx) {
                         Ok(written) => {
                             if !self.send_bytes(&conn.tcp, &written.bytes) {
@@ -1041,13 +1048,18 @@ pub(crate) fn extract_http_response(value: &Value) -> Result<Response, String> {
     Ok(resp)
 }
 
-/// Puts the file into the answer, or says that the browser has it already.
-pub(crate) fn with_file(mut response: Response, request: &Request, path: &str, bytes: &[u8]) -> Result<Response, String> {
+/// The name of this version of a file, in quotes
+pub(crate) fn tag_of(bytes: &[u8]) -> String {
     use std::hash::Hasher;
     #[allow(deprecated)]
     let mut hash = std::hash::SipHasher::new();
     hash.write(bytes);
-    let tag = format!("\"{:x}-{:016x}\"", bytes.len(), hash.finish());
+    format!("\"{:x}-{:016x}\"", bytes.len(), hash.finish())
+}
+
+/// Puts the file into the answer, or says that the browser has it already.
+pub(crate) fn with_file(mut response: Response, request: &Request, path: &str, bytes: &[u8]) -> Result<Response, String> {
+    let tag = tag_of(bytes);
     response = response.with("ETag", &tag).map_err(|e| e.to_string())?;
     if response.header("content-type").is_none() {
         response = response.with("Content-Type", tanda_std::web::mime_type(path)).map_err(|e| e.to_string())?;

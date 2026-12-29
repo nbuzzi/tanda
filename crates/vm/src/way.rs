@@ -8,6 +8,7 @@ use crate::code::{Closure, Code, CompiledRoute};
 use crate::exec::Vm;
 use crate::shield;
 use crate::values::{error, fault, owns, Fault};
+use crate::watch;
 use crate::web::{build_http_request, extract_http_response, route_pattern, with_file, ws_route_pattern};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -255,6 +256,9 @@ impl Vm<'_> {
         if !answer.body.is_empty() || path.is_empty() {
             return answer;
         }
+        if let Some(watched) = self.host.watched() {
+            watch::sent(watched, &served.request.path, path);
+        }
         let made = match clock::paused(|| self.host.call("read_bytes", &[Value::str(path)], &[])) {
             Ok(Value::Bytes(bytes)) => with_file(answer, &served.request, path, &bytes).map_err(|why| error("R004", why)),
             Ok(_) => Err(fault("Bytes")),
@@ -262,7 +266,7 @@ impl Vm<'_> {
         };
         made.unwrap_or_else(|fault| {
             self.log(served, 500, fault.code, &fault.msg);
-            internal()
+            self.internal(served, &fault.msg)
         })
     }
 
@@ -474,7 +478,7 @@ impl Vm<'_> {
                 };
                 return match self.filter(served, of.as_ref()) {
                     Some(func) => self.filtered(stack, base, served, func, value),
-                    None => Ok(internal()),
+                    None => Ok(self.internal(served, "no filter takes this Err")),
                 };
             }
             Wrong::Http { status, code, message } => {
@@ -492,7 +496,7 @@ impl Vm<'_> {
         }
         match self.filter(served, None) {
             Some(func) => self.filtered(stack, base, served, func, http_error_value(status, &code, &message)),
-            None => Ok(usual.unwrap_or_else(internal)),
+            None => Ok(usual.unwrap_or_else(|| self.internal(served, &message))),
         }
     }
 
@@ -544,8 +548,16 @@ impl Vm<'_> {
                 return Err(fault);
             }
             self.log(served, 500, if fault.code == RAISED { "R009" } else { fault.code }, &format!("in a filter: {}", fault.msg));
-            Ok(internal())
+            Ok(self.internal(served, &fault.msg))
         })
+    }
+
+    /// A visitor only learns that something went wrong. With `--watch` the visitor is who writes the program.
+    fn internal(&self, served: &Served, message: &str) -> Response {
+        match self.host.watched() {
+            Some(_) => watch::mistake(message, &served.request),
+            None => bind::refusal(500, "internal error", ""),
+        }
     }
 
     /// One line for whoever runs the server. What a visitor sent cannot begin another one.
@@ -704,10 +716,6 @@ enum Nexts {
     Request,
     /// `next()`
     Nothing,
-}
-
-fn internal() -> Response {
-    bind::refusal(500, "internal error", "")
 }
 
 fn http_error(value: &Value) -> Result<Wrong, Fault> {
