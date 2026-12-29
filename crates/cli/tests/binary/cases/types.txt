@@ -276,11 +276,3 @@ let s = shared([]); let n = shared(0);
 (s.get().len(), s.get()[4999], s.get()[2])
 --- 0
 [5000,12497500,3]
-
-=== updates inside of updates end with an error and not with the stack
-fn deep(all: [Shared<Int>], i: Int) -> Int { if i == all.len() { i } else { all[i].update(|x| deep(all, i + 1)) } }
-let all = (0..2000).map(|i| shared(i));
-deep(all, 0)
---- 1
-R009 1:95 more than 1000 calls inside of each other
-fn deep(all: [Shared<Int>], i: Int) -> Int { if i == all.len() { i } else { all[i].update(|x| deep(all, i + 1)) } }

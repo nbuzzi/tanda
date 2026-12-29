@@ -1,6 +1,6 @@
 //! A server on a real port, asked by visitors who mean it badly. What needs no port is in `cases/web.txt`.
 use super::ecosystem::{header_val, sent, serve, ws_read_server_frame, ws_write_client_frame};
-use super::project;
+use super::{project, tanda};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::process::Child;
@@ -205,4 +205,13 @@ fn a_server_without_one_of_its_services_does_not_begin() {
     let out = super::tanda(dir.path(), &["--allow-listen=127.0.0.1:0", "--seconds", "5", "a.tanda"]);
     let text = out.out + &out.err;
     assert!(text.contains("R007") && text.contains("a gave Err(no database)") && !text.contains("listening"), "{text}");
+}
+
+/// In a browser there are fewer, because its stack is small, so this is no case that both have.
+#[test]
+fn updates_inside_of_updates_end_with_an_error() {
+    let code = "fn deep(all: [Shared<Int>], i: Int) -> Int { if i == all.len() { i } else { all[i].update(|x| deep(all, i + 1)) } }\n\
+                deep((0..2000).map(|i| shared(i)), 0)";
+    let out = tanda(project().path(), &["-e", code]);
+    assert!(out.code == 1 && out.err.contains("R009") && out.err.contains("more than 1000 calls inside of each other"), "{}", out.err);
 }
