@@ -708,7 +708,13 @@ impl Cx<'_> {
         if let Some(id) = method_of(prefix(&ty), word, args.len()) {
             let mut args = args;
             if signature(id).params.len() == args.len() + 2 {
-                args.push(Arg::Done(crate::typing::unit(Span { start: span.end, end: span.end })));
+                let nowhere = Span { start: span.end, end: span.end };
+                // The parameters of SQL, or the angle of a sprite
+                let left = match builtins::ALL[id as usize].name {
+                    "window.sprite" => cst(Value::Float(0.0), Type::Float, nowhere),
+                    _ => crate::typing::unit(nowhere),
+                };
+                args.push(Arg::Done(left));
             }
             return self.call_builtin(id, Some(recv), args, types, hint, span);
         }
@@ -1089,7 +1095,7 @@ impl Cx<'_> {
             self.f.touch.several.extend(calls);
         }
         self.constraints(b.name, &letter, span);
-        if builtins::may_lack_last(b.name) {
+        if builtins::may_lack_last(b.name) && b.name.starts_with("db.") {
             // The second argument of `db.call` is a name.
             if b.name != "db.call" {
                 // `COLUMNS + " where id = @id"` is as sure as one text, and costs nothing when the program runs.

@@ -57,7 +57,7 @@ test "a slow frame gives more steps, and a very slow one stops at five" {
 | | Godot | Tanda |
 |---|---|---|
 | Formas y líneas | sí, también con textura | rectángulos, círculos, líneas, polígonos, con bordes suaves |
-| Sprites | archivos, animados, una hoja | desde bytes. Desde archivos PNG, con partes de una hoja. Sin girar |
+| Sprites | archivos, animados, una hoja | desde bytes. Desde archivos PNG, con partes de una hoja, giradas por un ángulo |
 | Nivel de bloques | un editor para pintar, capas, formas para chocar | un texto en el programa, y unas 20 líneas. Mirá [Lanterns](/es/games-2d/#lanterns) |
 | Cámara | una que acompaña con suavidad | un número que se resta, tres líneas |
 | Partículas | en la placa y en el procesador | una lista de puntos, diez líneas |
@@ -68,8 +68,8 @@ test "a slow frame gives more steps, and a very slow one stops at five" {
 
 | | Godot | Tanda |
 |---|---|---|
-| Formas | modelos, cajas y más | cubos y triángulos. Modelos que el programa arma una vez |
-| Modelos desde archivos | glTF, Blender, FBX, Collada, OBJ | ninguno |
+| Formas | modelos, cajas y más | cubos y triángulos. Modelos que el programa arma una vez, o su forma leída de un archivo OBJ |
+| Modelos desde archivos | glTF, Blender, FBX, Collada, OBJ | OBJ: forma y nombres de los materiales |
 | Material | color, metal, rugosidad, mapas de normales y más | un color por punta |
 | Luz | sol, lámparas, focos, áreas, y luz que rebota | un sol y niebla. Sin sombras |
 | Shaders | un lenguaje propio, y un editor para armarlos | ninguno. Con `extern` podés llamar a OpenGL por tu cuenta |

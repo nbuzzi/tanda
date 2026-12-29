@@ -2,6 +2,8 @@
 //! polygons as much as the area that is inside, and for what is round it follows from the distance to the edge. At whole numbers all edges
 //! are sharp. Images are not smoothed: a pixel shows the one of the image below its middle.
 //!
+//! A camera moves and zooms what is drawn after it. A part of a picture can be turned.
+//!
 //! Nothing here depends on the computer: `+ - * /`, `sqrt` and rounding give the same bits everywhere, and `sin`, `hypot` and others do
 //! not, so they are not used.
 //!
@@ -193,6 +195,26 @@ pub struct Canvas {
     letters: Letters,
     /// Room in which `image_part` notes its columns, kept so that a sprite asks for no memory
     columns: Vec<(usize, usize)>,
+    camera: Camera,
+}
+
+/// The place that is shown at the left upper corner, and how many pixels one step is there
+#[derive(Debug, Clone, Copy)]
+struct Camera {
+    x: f64,
+    y: f64,
+    zoom: f64,
+}
+
+impl Camera {
+    fn place(&self, (x, y): (f64, f64)) -> (f64, f64) {
+        ((x - self.x) * self.zoom, (y - self.y) * self.zoom)
+    }
+
+    fn rect(&self, r: Rect) -> Rect {
+        let (x, y) = self.place((r.x, r.y));
+        Rect::new(x, y, r.width * self.zoom, r.height * self.zoom)
+    }
 }
 
 /// Two are the same when they show the same.
@@ -224,7 +246,15 @@ impl std::fmt::Debug for Letters {
 impl Canvas {
     pub fn new(width: u32, height: u32) -> Result<Canvas, Error> {
         let pixels = vec![0; pixels(width, height)?];
-        Ok(Canvas { width, height, pixels, clip: (0..width as usize, 0..height as usize), letters: Letters::default(), columns: vec![] })
+        Ok(Canvas {
+            width,
+            height,
+            pixels,
+            clip: (0..width as usize, 0..height as usize),
+            letters: Letters::default(),
+            columns: vec![],
+            camera: Camera { x: 0.0, y: 0.0, zoom: 1.0 },
+        })
     }
 
     pub fn width(&self) -> u32 {
@@ -253,6 +283,15 @@ impl Canvas {
             Some(r) => (span(r.x, r.x + r.width, &width), span(r.y, r.y + r.height, &height)),
             None => (width, height),
         };
+    }
+
+    /// From now on what is drawn is seen from here: the point `x`, `y` comes to the left upper corner, and everything is `zoom` times as
+    /// big. `camera(0.0, 0.0, 1.0)` is the canvas itself again, for what stays on the screen. It moves shapes, pictures and text, and not
+    /// `clip` or `clear`. Numbers that are no camera (not finite, or no zoom above 0) change nothing.
+    pub fn camera(&mut self, x: f64, y: f64, zoom: f64) {
+        if x.is_finite() && y.is_finite() && zoom.is_finite() && zoom > 0.0 {
+            self.camera = Camera { x, y, zoom };
+        }
     }
 
     /// Everything in one color. Alpha counts, so a dark color with a small alpha makes what was there fade away.
@@ -288,6 +327,7 @@ impl Canvas {
 
     /// A rectangle whose corners are quarters of a circle. The radius is at most half of the shorter side.
     pub fn round_rect(&mut self, rect: Rect, radius: f64, color: Color) {
+        let (rect, radius) = (self.camera.rect(rect), radius * self.camera.zoom);
         let (left, top, right, bottom) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
         if radius.is_nan() {
             return;
@@ -323,6 +363,7 @@ impl Canvas {
     }
 
     pub fn circle(&mut self, x: f64, y: f64, radius: f64, color: Color) {
+        let ((x, y), radius) = (self.camera.place((x, y)), radius * self.camera.zoom);
         if radius.is_nan() || radius <= 0.0 {
             return;
         }
@@ -350,8 +391,9 @@ impl Canvas {
         if width.is_nan() {
             return;
         }
-        let half = width.clamp(1.0, FAR) / 2.0;
-        let middle = |(x, y): (f64, f64)| (x + 0.5, y + 0.5);
+        let camera = self.camera;
+        let half = (width * camera.zoom).clamp(1.0, FAR) / 2.0;
+        let middle = |(x, y): (f64, f64)| camera.place((x + 0.5, y + 0.5));
         let Some(((ax, ay), (bx, by))) = shorten(middle(from), middle(to)) else { return };
         let (dx, dy) = (bx - ax, by - ay);
         let length = (dx * dx + dy * dy).sqrt();
@@ -369,7 +411,9 @@ impl Canvas {
         if corners.len() > MAX_CORNERS {
             return Err(Error::Limit(format!("a polygon has {} corners, and at most {MAX_CORNERS} are possible", corners.len())));
         }
-        self.fill(corners, color);
+        let camera = self.camera;
+        let seen: Vec<(f64, f64)> = corners.iter().map(|&corner| camera.place(corner)).collect();
+        self.fill(&seen, color);
         Ok(())
     }
 
@@ -425,6 +469,11 @@ impl Canvas {
 
     /// The whole image in its own size, with its left upper corner here
     pub fn image(&mut self, image: &Image, x: f64, y: f64) {
+        if self.camera.zoom != 1.0 {
+            let (width, height) = (f64::from(image.width), f64::from(image.height));
+            return self.image_part(image, Rect::new(0.0, 0.0, width, height), Rect::new(x, y, width, height), false);
+        }
+        let (x, y) = self.camera.place((x, y));
         let (width, row) = (image.width as usize, self.width as usize);
         let xs = span(x, x + f64::from(image.width), &self.clip.0);
         let ys = span(y, y + f64::from(image.height), &self.clip.1);
@@ -444,6 +493,7 @@ impl Canvas {
     /// A part of the image, made as big as `to`, and mirrored from left to right with `flip`. Each pixel is the one of the image that
     /// lies below its middle. What `from` has outside of the image stays empty.
     pub fn image_part(&mut self, image: &Image, from: Rect, to: Rect, flip: bool) {
+        let to = self.camera.rect(to);
         let good = |r: &Rect| r.width > 0.0 && r.height > 0.0;
         if !good(&from) || !good(&to) {
             return;
@@ -486,9 +536,49 @@ impl Canvas {
         self.columns = columns;
     }
 
+    /// The same, turned by `angle` around the middle of `to`: in radians, and clockwise as it is seen. After `flip`, so a figure that
+    /// looks to the left turns as one that looks to the right does. An angle that is no finite number paints nothing.
+    pub fn image_turned(&mut self, image: &Image, from: Rect, to: Rect, flip: bool, angle: f64) {
+        if angle == 0.0 {
+            return self.image_part(image, from, to, flip);
+        }
+        let good = |r: &Rect| r.width > 0.0 && r.height > 0.0;
+        if !angle.is_finite() || !good(&from) || !good(&to) {
+            return;
+        }
+        let to = self.camera.rect(to);
+        let (sin, cos) = turn(angle);
+        let (half_wide, half_high) = (to.width / 2.0, to.height / 2.0);
+        let (middle_x, middle_y) = (to.x + half_wide, to.y + half_high);
+        // As far as a corner can be from the middle, to each side
+        let reach_x = cos.abs() * half_wide + sin.abs() * half_high;
+        let reach_y = sin.abs() * half_wide + cos.abs() * half_high;
+        let xs = touched(middle_x - reach_x, middle_x + reach_x, &self.clip.0);
+        let row = self.width as usize;
+        for y in touched(middle_y - reach_y, middle_y + reach_y, &self.clip.1) {
+            let down = y as f64 + 0.5 - middle_y;
+            for x in xs.clone() {
+                let right = x as f64 + 0.5 - middle_x;
+                // Where this pixel lies in the picture before it was turned, from 0 to 1 across it and down it
+                let across = (right * cos + down * sin + half_wide) / to.width;
+                let along = (down * cos - right * sin + half_high) / to.height;
+                if !((0.0..1.0).contains(&across) && (0.0..1.0).contains(&along)) {
+                    continue;
+                }
+                let across = if flip { 1.0 - across } else { across };
+                let (at_x, at_y) = (from.x + across * from.width, from.y + along * from.height);
+                if at_x >= 0.0 && at_x < f64::from(image.width) && at_y >= 0.0 && at_y < f64::from(image.height) {
+                    let at = (at_y as usize * image.width as usize + at_x as usize) * 4;
+                    put(&mut self.pixels[y * row + x], [image.rgba[at], image.rgba[at + 1], image.rgba[at + 2], image.rgba[at + 3]]);
+                }
+            }
+        }
+    }
+
     /// Text with its left upper corner here. `size` is the height of a line, and below 1 there is nothing to see. It is sharpest when `y`
     /// is a whole number.
     pub fn text(&mut self, x: f64, y: f64, size: f64, text: &str, color: Color) {
+        let ((x, y), size) = (self.camera.place((x, y)), size * self.camera.zoom);
         if !(x.is_finite() && y.is_finite()) || !(1.0..=MAX_TEXT).contains(&size) {
             return;
         }
@@ -562,6 +652,31 @@ impl Canvas {
                 }
             }
         }
+    }
+}
+
+/// The sine and the cosine of an angle, the same to the last bit on every computer, which those of the system are not. A quarter of a
+/// turn, a half and three quarters are exact, so a picture turned by them keeps every pixel.
+fn turn(angle: f64) -> (f64, f64) {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+    let angle = angle % TAU;
+    let quarters = (angle / FRAC_PI_2).round();
+    // At most an eighth of a turn to each side, where the two sums below are exact enough after a few terms
+    let rest = angle - quarters * FRAC_PI_2;
+    let square = rest * rest;
+    let (mut sin, mut cos, mut odd, mut even) = (rest, 1.0, rest, 1.0);
+    for n in 1..9 {
+        let twice = f64::from(2 * n);
+        even *= -square / (twice * (twice - 1.0));
+        odd *= -square / (twice * (twice + 1.0));
+        cos += even;
+        sin += odd;
+    }
+    match (quarters as i64).rem_euclid(4) {
+        0 => (sin, cos),
+        1 => (cos, -sin),
+        2 => (-sin, -cos),
+        _ => (-cos, sin),
     }
 }
 

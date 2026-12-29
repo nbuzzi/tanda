@@ -1,0 +1,189 @@
+needs window, sound
+
+// Star run, a game in 2D: fly a ship through a sky bigger than the window and bring home every star.
+// Left and right turn, up gives thrust, enter begins again, escape ends it. The camera follows the ship and draws back when it is fast,
+// and one picture is turned to where the ship looks.
+// tanda --seconds 0 --allow-window --allow-sound examples/games/star_run.tanda
+
+const WIDE = 800.0;
+const HIGH = 500.0;
+const SKY = 2400.0;
+const STARS = 14;
+const QUARTER = 1.5707963267948966;
+
+// The ship as it looks to the top, one letter for each pixel
+const SHIP = """
+  ......ww......
+  ......ww......
+  .....wbbw.....
+  .....wbbw.....
+  ....wwbbww....
+  ....wwwwww....
+  ...gwwwwwwg...
+  ..ggwwwwwwgg..
+  .gggwwwwwwggg.
+  gggggwwwwggggg
+  gg..gwwwwg..gg
+  g....rrrr....g
+  .....r..r.....
+  """;
+
+struct Ship { x: Float, y: Float, vx: Float, vy: Float, angle: Float }
+struct Star { x: Float, y: Float }
+struct View { x: Float, y: Float, zoom: Float }
+
+// A number from 0 to 1 that looks like chance: the same n gives the same number
+fn chance(n: Int) -> Float {
+  let a = n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+  let b = a.bit_xor(a.shr(32)).wrapping_mul(6364136223846793005);
+  b.shr(40).bit_and(0xfffff).float() / 1048576.0
+}
+
+fn color(sign: Str) -> [Int] {
+  match sign {
+    "w" => [232, 240, 255, 255],
+    "b" => [80, 200, 255, 255],
+    "g" => [120, 134, 176, 255],
+    "r" => [255, 130, 70, 255],
+    _ => [0, 0, 0, 0],
+  }
+}
+
+fn pixels(rows: [Str]) -> Image {
+  image(rows[0].len(), rows.len(), rows.flat_map(|row| row.chars().flat_map(|sign| color(sign))).bytes())
+}
+
+fn new_ship() -> Ship { Ship { x: SKY / 2.0, y: SKY / 2.0, vx: 0.0, vy: 0.0, angle: -QUARTER } }
+
+fn new_stars(game: Int) -> [Star] {
+  (0..STARS).map(|i| Star {
+    x: 100.0 + chance(game * 100 + i * 2) * (SKY - 200.0),
+    y: 100.0 + chance(game * 100 + i * 2 + 1) * (SKY - 200.0),
+  })
+}
+
+// One frame of flying. The sky has walls, and a ship that meets one stops there.
+fn flown(s: Ship, turn: Float, thrust: Bool, dt: Float) -> Ship {
+  let angle = s.angle + turn * 3.8 * dt;
+  let push = if thrust { 420.0 * dt } else { 0.0 };
+  let keep = 0.5.pow(dt);
+  let vx = (s.vx + angle.cos() * push) * keep;
+  let vy = (s.vy + angle.sin() * push) * keep;
+  let x = max(min(s.x + vx * dt, SKY - 20.0), 20.0);
+  let y = max(min(s.y + vy * dt, SKY - 20.0), 20.0);
+  Ship { x, y, angle, vx: if x == s.x + vx * dt { vx } else { 0.0 }, vy: if y == s.y + vy * dt { vy } else { 0.0 } }
+}
+
+fn reached(s: Ship, star: Star) -> Bool {
+  (s.x - star.x).pow(2.0) + (s.y - star.y).pow(2.0) < 34.0 * 34.0
+}
+
+// What the camera wants to show: the ship in the middle, a little ahead of where it goes, and more of the sky when it is fast
+fn wanted(s: Ship) -> View {
+  let zoom = 1.3 - min((s.vx * s.vx + s.vy * s.vy).sqrt() / 500.0, 0.6);
+  View { x: s.x + s.vx * 0.3 - WIDE / 2.0 / zoom, y: s.y + s.vy * 0.3 - HIGH / 2.0 / zoom, zoom }
+}
+
+// The camera goes there softly: the same part of the way in each second, whatever a frame takes
+fn follow(now: View, to: View, dt: Float) -> View {
+  let part = 1.0 - 0.02.pow(dt);
+  View {
+    x: now.x + (to.x - now.x) * part,
+    y: now.y + (to.y - now.y) * part,
+    zoom: now.zoom + (to.zoom - now.zoom) * part,
+  }
+}
+
+let picture_of_ship = pixels(SHIP.lines());
+let (wide, high) = picture_of_ship.size();
+let take = tone("sine", 880.0, 0.18);
+let w = window("Star run", 800, 500);
+let mut game = 1;
+let mut ship = new_ship();
+let mut stars = new_stars(game);
+let mut view = wanted(ship);
+let mut time = 0.0;
+let mut dt = 0.0;
+
+while w.is_open() && !w.pressed("escape") {
+  if w.pressed("enter") {
+    game += 1;
+    (ship, stars, time) = (new_ship(), new_stars(game), 0.0);
+    view = wanted(ship);
+  }
+  let turn = (if w.held("right") { 1.0 } else { 0.0 }) - (if w.held("left") { 1.0 } else { 0.0 });
+  let thrust = w.held("up");
+  ship = flown(ship, turn, thrust, dt);
+  let before = stars.len();
+  stars = stars.filter(|star| !reached(ship, star));
+  if stars.len() < before { take.play(0.4); }
+  if !stars.is_empty() { time += dt; }
+  view = follow(view, wanted(ship), dt);
+
+  w.clear("#0a0e1f");
+  // The sky and all that is in it are seen through the camera
+  w.camera(view.x, view.y, view.zoom);
+  w.rect(-20.0, -20.0, SKY + 40.0, 20.0, "#2b355c");
+  w.rect(-20.0, SKY, SKY + 40.0, 20.0, "#2b355c");
+  w.rect(-20.0, 0.0, 20.0, SKY, "#2b355c");
+  w.rect(SKY, 0.0, 20.0, SKY, "#2b355c");
+  for i in 0..400 {
+    w.circle(chance(i * 3) * SKY, chance(i * 3 + 1) * SKY, 0.8 + chance(i * 3 + 2), "#c9d8ff80");
+  }
+  for star in stars {
+    w.circle(star.x, star.y, 18.0, "#ffd86b30");
+    w.circle(star.x, star.y, 7.0, "#ffd86b");
+  }
+  // The picture looks to the top, and an angle of 0 is to the right: so a quarter more
+  w.sprite(picture_of_ship, (0, 0, wide, high), (ship.x - 21.0, ship.y - 19.5, 42.0, 39.0), false, ship.angle + QUARTER);
+
+  // What stays on the screen is drawn without a camera
+  w.camera(0.0, 0.0, 1.0);
+  w.text(20.0, 14.0, 24.0, f"{STARS - stars.len()} of {STARS}", "white");
+  w.text(20.0, 42.0, 15.0, f"{time:.1} s", "#8fa3d8");
+  // A small map in the corner, with what is still to find
+  w.rect(WIDE - 110.0, 10.0, 100.0, 100.0, "#ffffff14");
+  for star in stars { w.circle(WIDE - 110.0 + star.x / SKY * 100.0, 10.0 + star.y / SKY * 100.0, 2.0, "#ffd86b"); }
+  w.circle(WIDE - 110.0 + ship.x / SKY * 100.0, 10.0 + ship.y / SKY * 100.0, 2.5, "#64d2ff");
+  if stars.is_empty() {
+    let words = f"All home in {time:.1} s. Enter: again";
+    w.text((WIDE - w.text_width(26.0, words)) / 2.0, 220.0, 26.0, words, "white");
+  }
+  dt = min(w.show(), 0.05);
+}
+f"{STARS - stars.len()} of {STARS}"
+
+test "the picture of the ship has rows of one length" {
+  assert SHIP.lines().all(|row| row.len() == 14);
+}
+
+test "thrust goes where the ship looks, and turning changes where" {
+  let up = flown(new_ship(), 0.0, true, 0.1);
+  assert up.y < new_ship().y && (up.x - new_ship().x).abs() < 0.001;
+  assert flown(new_ship(), 1.0, false, 0.1).angle > new_ship().angle;
+}
+
+test "the walls of the sky stop the ship" {
+  let s = flown(Ship { x: 21.0, vx: -500.0, ..new_ship() }, 0.0, false, 0.1);
+  assert s.x == 20.0 && s.vx == 0.0;
+}
+
+test "a ship that stands is in the middle of the view" {
+  let s = new_ship();
+  let v = wanted(s);
+  assert ((s.x - v.x) * v.zoom - WIDE / 2.0).abs() < 0.001;
+  assert ((s.y - v.y) * v.zoom - HIGH / 2.0).abs() < 0.001;
+}
+
+test "the camera comes to where it wants to be" {
+  let to = wanted(new_ship());
+  let mut view = View { x: 0.0, y: 0.0, zoom: 1.0 };
+  for i in 0..120 { view = follow(view, to, 1.0 / 60.0); }
+  assert (view.x - to.x).abs() < 1.0 && (view.zoom - to.zoom).abs() < 0.01;
+}
+
+test "a star is taken only when the ship is there" {
+  let s = new_ship();
+  assert reached(s, Star { x: s.x + 30.0, y: s.y });
+  assert !reached(s, Star { x: s.x + 40.0, y: s.y });
+}

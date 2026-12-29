@@ -128,3 +128,16 @@ match ready { true => 1, false => 0 }
 --- 0
 yes
 1
+
+=== a model from the text of an OBJ file
+let ship = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nusemtl hull\nf 1 2 3 4";
+let model = ship.obj();
+(model.points.len(), model.points[2], model.materials)
+--- 0
+[6,[1.0,1.0,0.0],["hull","hull"]]
+
+=== a face with a point that is not there
+"v 0 0 0\nf 1 2 3".obj().materials
+--- 1
+R004 1:1 OBJ line 2: there is no point "2" among the 1 before this face
+"v 0 0 0\nf 1 2 3".obj().materials

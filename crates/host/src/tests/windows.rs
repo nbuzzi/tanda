@@ -461,3 +461,27 @@ fn a_file_that_is_no_picture_is_refused() {
     ok(&p, "open.close", one(&last));
     ok(&p, "picture", &png(200, 200, &more));
 }
+
+#[test]
+fn a_camera_and_a_turned_sprite() {
+    let p = held(|_| {});
+    let (w, r) = window(&p, 4, 2);
+    let sheet = ok(&p, "picture", &png(2, 1, &[255, 0, 0, 255, 0, 0, 255, 255]));
+    let area = |sides: [f64; 4]| Value::Tuple(Arc::new(sides.map(f).to_vec()));
+    let sprite = [sheet.clone(), area([0.0, 0.0, 2.0, 1.0]), area([0.0, 0.0, 2.0, 1.0]), Value::Bool(false)];
+    let shown = || {
+        of(&p, &w, "show", &[]);
+        r.shown().unwrap().0
+    };
+    let (red, blue) = (0xFF0000, 0x0000FF);
+    of(&p, &w, "sprite", &[sprite.to_vec(), vec![f(std::f64::consts::PI)]].concat());
+    assert_eq!(shown(), [blue, red, 0, 0, 0, 0, 0, 0]);
+    of(&p, &w, "clear", &[s("black")]);
+    assert_eq!(of(&p, &w, "camera", &[f(-1.0), f(0.0), f(2.0)]), Value::Unit);
+    of(&p, &w, "sprite", &sprite);
+    assert_eq!(shown(), [0, 0, red, red, 0, 0, red, red]);
+    for [x, y, zoom] in [[0.0, 0.0, 0.0], [0.0, 0.0, -2.0], [f64::NAN, 0.0, 1.0], [0.0, f64::INFINITY, 1.0]] {
+        let args = [w.clone(), f(x), f(y), f(zoom)];
+        fails(&p, "R001 a camera has a place and a zoom above 0", "window.camera", &args);
+    }
+}

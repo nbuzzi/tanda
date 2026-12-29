@@ -660,6 +660,7 @@ fn no_call_of_a_window_runs_inside_of_par_map() {
         ("window.text_width", "w.text_width(12.0, \"a\")"),
         ("window.image", "w.image(i, 0.0, 0.0)"),
         ("window.sprite", "w.sprite(i, (0.0, 0.0, 1.0, 1.0), (0.0, 0.0, 2.0, 2.0), false)"),
+        ("window.camera", "w.camera(0.0, 0.0, 1.0)"),
         ("window.view", "w.view()"),
     ];
     let head = "needs window, lib\nlet w = window(\"a\", 1, 1); let i = image(1, 1, \"abcd\".bytes());";

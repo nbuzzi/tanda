@@ -16,6 +16,7 @@ mod format;
 mod json;
 mod lists;
 mod maps;
+mod obj;
 mod read;
 mod regexes;
 mod scan;

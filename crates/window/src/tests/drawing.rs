@@ -448,3 +448,94 @@ fn an_image_in_its_own_size_is_the_same_as_a_part_with_all_of_it() {
         }
     }
 }
+
+/// Two pixels beside each other on white and gray, and below them black and white: `#`, `?`, nothing, `#`
+fn corners_picture() -> Image {
+    Image::from_rgba(2, 2, vec![255, 255, 255, 255, 128, 128, 128, 255, 0, 0, 0, 0, 255, 255, 255, 255]).unwrap()
+}
+
+#[test]
+fn a_part_of_a_picture_turns_around_its_middle() {
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    let image = corners_picture();
+    let all = Rect::new(0.0, 0.0, 2.0, 2.0);
+    let turned = |angle: f64, flip: bool| draw(2, 2, |c| c.image_turned(&image, all, all, flip, angle));
+    assert_eq!(turned(0.0, false), "#?\n.#");
+    // Clockwise, and quarters keep every pixel
+    assert_eq!(turned(FRAC_PI_2, false), ".#\n#?");
+    assert_eq!(turned(PI, false), "#.\n?#");
+    assert_eq!(turned(-FRAC_PI_2, false), "?#\n#.");
+    assert_eq!(turned(3.0 * FRAC_PI_2, false), "?#\n#.");
+    assert_eq!(turned(TAU, false), "#?\n.#");
+    // Mirrored it is `?#` over `#.`, and that turned a quarter is the picture again.
+    assert_eq!(turned(FRAC_PI_2, true), "#?\n.#", "mirrored first and turned then");
+    for never in [f64::NAN, f64::INFINITY] {
+        assert_eq!(turned(never, false), "..\n..");
+    }
+}
+
+#[test]
+fn a_turned_picture_covers_what_it_should() {
+    let white = Image::from_rgba(1, 1, vec![255; 4]).unwrap();
+    let one = Rect::new(0.0, 0.0, 1.0, 1.0);
+    // A bar that lies flat stands after a quarter of a turn, around the same middle.
+    let bar = |angle: f64| draw(5, 5, |c| c.image_turned(&white, one, Rect::new(0.0, 2.0, 5.0, 1.0), false, angle));
+    assert_eq!(bar(std::f64::consts::FRAC_PI_2), "..#..\n..#..\n..#..\n..#..\n..#..");
+    // An eighth: the diagonal from the left upper corner, as clockwise on a screen is
+    assert_eq!(bar(std::f64::consts::FRAC_PI_4), ".....\n.#...\n..#..\n...#.\n.....");
+    // A square that stands on its corner: its area stays, however far outside of the canvas parts of it are.
+    let mut canvas = Canvas::new(100, 100).unwrap();
+    canvas.image_turned(&white, one, Rect::new(30.0, 30.0, 40.0, 40.0), false, 0.7);
+    assert!((area(&canvas) - 1600.0).abs() < 20.0, "{}", area(&canvas));
+    canvas.clear(Color::BLACK);
+    canvas.image_turned(&white, one, Rect::new(-1e12, -1e12, 2e12, 2e12), false, 0.7);
+    assert_eq!(painted(&canvas), 10_000);
+}
+
+#[test]
+fn a_camera_moves_and_zooms_what_is_drawn() {
+    let seen = |with: &dyn Fn(&mut Canvas)| {
+        draw(6, 4, |c| {
+            c.camera(10.0, 20.0, 2.0);
+            with(c);
+        })
+    };
+    let block = "......\n..##..\n..##..\n......";
+    assert_eq!(seen(&|c| c.rect(Rect::new(11.0, 20.5, 1.0, 1.0), W)), block);
+    assert_eq!(seen(&|c| c.round_rect(Rect::new(11.0, 20.5, 1.0, 1.0), 0.0, W)), block);
+    let square = [(11.0, 20.5), (12.0, 20.5), (12.0, 21.5), (11.0, 21.5)];
+    assert_eq!(seen(&|c| c.polygon(&square, W).unwrap()), block);
+    // A line of one step is two pixels thick, over the same pixels as its two ends.
+    assert_eq!(seen(&|c| c.line((10.0, 20.0), (12.0, 20.0), 1.0, W)), "######\n######\n......\n......");
+    let white = Image::from_rgba(1, 1, vec![255; 4]).unwrap();
+    let one = Rect::new(0.0, 0.0, 1.0, 1.0);
+    assert_eq!(seen(&|c| c.image(&white, 11.0, 20.5)), block);
+    assert_eq!(seen(&|c| c.image_part(&white, one, Rect::new(11.0, 20.5, 1.0, 1.0), false)), block);
+    assert_eq!(seen(&|c| c.image_turned(&white, one, Rect::new(11.0, 20.5, 1.0, 1.0), false, std::f64::consts::PI)), block);
+}
+
+#[test]
+fn what_a_camera_shows_is_what_would_be_drawn_there() {
+    let scene = |c: &mut Canvas, x: f64, y: f64, zoom: f64| {
+        let at = |v: f64, from: f64| (v - from) * zoom;
+        c.circle(at(20.0, x), at(15.0, y), 6.0 * zoom, W);
+        c.text(at(8.0, x), at(22.0, y), 12.0 * zoom, "Ab", W);
+    };
+    let mut by_hand = Canvas::new(80, 80).unwrap();
+    scene(&mut by_hand, 4.0, 2.0, 1.5);
+    let mut by_camera = Canvas::new(80, 80).unwrap();
+    by_camera.camera(4.0, 2.0, 1.5);
+    scene(&mut by_camera, 0.0, 0.0, 1.0);
+    assert_eq!(by_camera, by_hand);
+    // It ends, `clear` and `clip` are places of the canvas, and what is no camera changes nothing.
+    by_camera.camera(0.0, 0.0, 1.0);
+    for wrong in [(f64::NAN, 0.0, 1.0), (0.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, f64::INFINITY, 1.0)] {
+        by_camera.camera(wrong.0, wrong.1, wrong.2);
+    }
+    by_camera.clear(Color::BLACK);
+    by_camera.rect(Rect::new(0.0, 0.0, 2.0, 1.0), W);
+    assert_eq!(painted(&by_camera), 2);
+    by_camera.camera(100.0, 100.0, 3.0);
+    by_camera.clear(W);
+    assert_eq!(painted(&by_camera), 6400);
+}
