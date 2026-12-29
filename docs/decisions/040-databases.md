@@ -105,7 +105,7 @@ Whether it is faster than Dapper is what [bench/db](../../bench/db) measures, wi
 
 | | |
 |---|---|
-| Size of the command | 18.1 MB before and 20.5 MB with SQLite, for Linux on x86-64 (December 2026) |
+| Size of the command | 18.1 MB before, 20.5 MB with SQLite and 21.7 MB with PostgreSQL too, for Linux on x86-64 (December 2026) |
 | Description of the MCP tool | It has the new names, and stays under its limit |
 | New names of types | `Db` and `Cursor`: **Breaking** for a struct with one of them |
 | New code | R015: a database refused a statement, or gave another number of rows than was asked for |

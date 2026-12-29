@@ -129,8 +129,8 @@ fn null_needs_an_option_and_a_wrong_type_is_an_error() {
     assert_eq!(db.q("select 1 as id, null::text as name", Value::Unit, user.clone()).unwrap(), r#"[{"id":1,"name":null}]"#);
     fails(db.q("select null::int as id, 'a' as name", Value::Unit, user.clone()), "R004", "found null");
     fails(db.q("select 'x' as id, 'a' as name", Value::Unit, user.clone()), "R004", "row 1, id: expected Int");
-    fails(db.q("select 1 as id", Value::Unit, user), "R015", "name");
-    fails(db.q("select 1.5::numeric", Value::Unit, Type::Int), "R015", "");
+    fails(db.q("select 1 as id", Value::Unit, user), "R003", "no column \"name\"");
+    fails(db.q("select 1.5::numeric", Value::Unit, Type::Int), "R004", "found 1.5");
     // The same connection goes on.
     assert_eq!(db.q("select 7", Value::Unit, Type::Int).unwrap(), "[7]");
 }
@@ -227,8 +227,8 @@ fn several_results_come_in_one_way() {
     let db = db!();
     db.r("create table u (id int, name text); create table o (u int, total float8); insert into u values (1, 'Ana'); insert into o values (1, 2.5), (1, 3)", Value::Unit)
         .unwrap();
-    let types = Type::Tuple(vec![option(Type::Str), Type::List(Box::new(Type::Float))].into());
-    let one = Type::Tuple(vec![option(Type::Str)].into());
+    let types = Type::Tuple(vec![option(Type::Str), Type::List(Box::new(Type::Float))]);
+    let one = Type::Tuple(vec![option(Type::Str)]);
     let text = sql("select name from u where id = @id; select total from o where u = @id order by total");
     for _ in 0..2 {
         let all = db.many(&text, &record(&[("id", Value::Int(1))]), &types, &go).unwrap();
@@ -390,7 +390,7 @@ fn what_a_test_writes_is_taken_back() {
     db.r("create table a (n int)", Value::Unit).unwrap();
     let name = db.q("select current_database()::text", Value::Unit, Type::Str).unwrap();
     let at = std::env::var("TANDA_TEST_POSTGRES").unwrap().replace("/postgres", &format!("/{}", name.trim_matches(['[', ']', '"'])));
-    let trial = Database::postgres_trial(Address::parse(&at.replacen("postgres:/", "postgres:/", 1)).unwrap(), None, &go).unwrap();
+    let trial = Database::postgres_trial(Address::parse(&at).unwrap(), None, &go).unwrap();
     let count = "select count(*) from a";
     trial.r("insert into a values (1)", Value::Unit).unwrap();
     // An error leaves what was written before.
