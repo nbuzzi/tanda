@@ -126,7 +126,7 @@ web_serve(args().first().or("127.0.0.1:8080"))
 - Una sentencia se prepara la primera vez que una conexión la ve. Después viajan solo su número y los valores.
 - Si el servidor cerró una conexión mientras tanto, por ejemplo porque se reinició, se nota y se reemplaza.
 - Una transacción y un cursor tienen una conexión para ellos solos hasta que terminan.
-- Un pooler delante de la base, como PgBouncer, tiene que conservar las sentencias preparadas: versión 1.21 o más nueva, con `max_prepared_statements` mayor que 0.
+- Un pooler delante de la base, como PgBouncer, tiene que conservar las sentencias preparadas: versión 1.21 o más nueva, con `max_prepared_statements` mayor que 0. Todavía no probamos Tanda con uno.
 
 ## Plan y tests
 

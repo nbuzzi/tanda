@@ -126,7 +126,7 @@ web_serve(args().first().or("127.0.0.1:8080"))
 - A statement is prepared the first time that a connection sees it. After that only its number and the values travel.
 - A connection that the server has closed in the meantime, because it started again for instance, is noticed and replaced.
 - A transaction and a cursor have a connection for themselves until they end.
-- A pooler in front of the database, such as PgBouncer, has to keep prepared statements: version 1.21 or newer, with `max_prepared_statements` above 0.
+- A pooler in front of the database, such as PgBouncer, has to keep prepared statements: version 1.21 or newer, with `max_prepared_statements` above 0. Tanda has not been tried with one yet.
 
 ## Plan and tests
 
