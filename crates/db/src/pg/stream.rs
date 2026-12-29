@@ -145,7 +145,8 @@ impl Stream {
             return Err(network(msg));
         }
         let Stream::Plain(tcp) = stream else { return Err(network("no socket")) };
-        let name = rustls::pki_types::ServerName::try_from(address.host.clone()).map_err(|_| network("the host has a name that no certificate can have"))?;
+        let name = rustls::pki_types::ServerName::try_from(address.host.clone())
+            .map_err(|_| network("the host has a name that no certificate can have"))?;
         let conn = rustls::ClientConnection::new(config(address.safety, roots)?, name).map_err(|e| network(e.to_string()))?;
         let mut tls = Box::new(rustls::StreamOwned::new(conn, tcp));
         while tls.conn.is_handshaking() {

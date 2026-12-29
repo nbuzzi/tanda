@@ -77,7 +77,8 @@ fn values_go_in_and_come_out_the_same() {
         ("l", Value::list(vec![Value::Int(1), Value::Int(-2)])),
         ("ls", Value::list(vec![Value::str("a,b"), Value::str("\"{}\\"), Value::str("NULL"), Value::str("")])),
     ]);
-    let n = db.r("insert into t values (@i2, @i4, @i8, @f4, @f8, @n, @s, @c, @b, @y, @j, @jb, @d, @ts, @tz, @tm, @u, @l, @ls)", given).unwrap();
+    let n =
+        db.r("insert into t values (@i2, @i4, @i8, @f4, @f8, @n, @s, @c, @b, @y, @j, @jb, @d, @ts, @tz, @tm, @u, @l, @ls)", given).unwrap();
     assert_eq!(n, 1);
     let list = |ty| Type::List(Box::new(ty));
     let all = [
@@ -92,8 +93,8 @@ fn values_go_in_and_come_out_the_same() {
         ("c", Type::Enum(kind), "Guest"),
         ("b", Type::Bytes, "[0, 255]"),
         ("y", Type::Bool, "true"),
-        ("j", Type::Json, r#"{"a":[1,null]}"#),
-        ("jb", Type::Json, r#"{"a":[1,null]}"#),
+        ("j", Type::Json, r#"{"j":{"a":[1,null]}}"#),
+        ("jb", Type::Json, r#"{"jb":{"a":[1,null]}}"#),
         ("d", Type::Str, "2024-02-29"),
         ("ts", Type::Str, "2024-02-29T23:59:59.5"),
         ("tz", Type::Str, "2024-02-29T21:59:59Z"),
@@ -126,8 +127,8 @@ fn null_needs_an_option_and_a_wrong_type_is_an_error() {
     let db = db!();
     let user = shape(&[("id", Type::Int), ("name", option(Type::Str))]);
     assert_eq!(db.q("select 1 as id, null::text as name", Value::Unit, user.clone()).unwrap(), r#"[{"id":1,"name":null}]"#);
-    fails(db.q("select null::int as id, 'a' as name", Value::Unit, user.clone()), "R015", "null");
-    fails(db.q("select 'x' as id, 'a' as name", Value::Unit, user.clone()), "R015", "id");
+    fails(db.q("select null::int as id, 'a' as name", Value::Unit, user.clone()), "R004", "found null");
+    fails(db.q("select 'x' as id, 'a' as name", Value::Unit, user.clone()), "R004", "row 1, id: expected Int");
     fails(db.q("select 1 as id", Value::Unit, user), "R015", "name");
     fails(db.q("select 1.5::numeric", Value::Unit, Type::Int), "R015", "");
     // The same connection goes on.
@@ -233,8 +234,8 @@ fn several_results_come_in_one_way() {
         let all = db.many(&text, &record(&[("id", Value::Int(1))]), &types, &go).unwrap();
         assert_eq!(tanda_std::text(&all), r#"["Ana",[2.5,3.0]]"#);
     }
-    fails(db.many(&text, &record(&[("id", Value::Int(1))]), &one, &go).map(drop), "R015", "2");
-    fails(db.many(&sql("select total from o; select 1"), &Value::Unit, &types, &go).map(drop), "R015", "");
+    fails(db.many(&text, &record(&[("id", Value::Int(1))]), &one, &go).map(drop), "R015", "more");
+    fails(db.many(&sql("select total from o; select 1"), &Value::Unit, &types, &go).map(drop), "R004", "total: expected Str");
     assert_eq!(db.q("select 1", Value::Unit, Type::Int).unwrap(), "[1]");
 }
 
@@ -294,7 +295,8 @@ fn changed_tables_and_lost_connections_are_noticed() {
     let tx = db.begin(&go).unwrap();
     let another = std::thread::scope(|s| s.spawn(|| db.q("select 1", Value::Unit, Type::Int)).join().unwrap());
     assert_eq!(another.unwrap(), "[1]");
-    let away = "select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()";
+    let away =
+        "select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()";
     tx.query(&sql(away), &Value::Unit, &Type::Int, &go).unwrap();
     tx.commit(&go).unwrap();
     std::thread::sleep(Duration::from_millis(100));
@@ -335,7 +337,8 @@ fn a_password_and_a_certificate_are_checked() {
     let e = open(wrong, None).map(drop).unwrap_err();
     assert!(e.code == "R013" && e.msg.contains("password authentication failed") && !e.msg.contains("other"), "{e}");
     // The two older ways to log in
-    db.r("set password_encryption = 'md5'; create role old login password 'x y'; create role plain login password 'x y'", Value::Unit).unwrap();
+    db.r("set password_encryption = 'md5'; create role old login password 'x y'; create role plain login password 'x y'", Value::Unit)
+        .unwrap();
     for user in ["old", "plain"] {
         let at = at.replacen("tester:p%40ss%20word%3A1%2F%C3%B1@localhost", &format!("{user}:x%20y@127.0.0.1"), 1);
         assert_eq!(open(at, None).unwrap().q("select current_user::text", Value::Unit, Type::Str).unwrap(), format!("[\"{user}\"]"));
@@ -348,4 +351,60 @@ fn one_that_only_reads_changes_nothing() {
     let db = Database::postgres(at, None, true, &go).unwrap();
     assert_eq!(db.q("select 1", Value::Unit, Type::Int).unwrap(), "[1]");
     fails(db.r("create table never (n int)", Value::Unit), "R015", "only be read");
+}
+
+#[test]
+fn procedures_and_functions_are_called_by_name() {
+    let db = db!();
+    db.r(
+        "create table accounts (id int primary key, cents bigint not null check (cents >= 0));
+         insert into accounts values (1, 500), (2, 0);
+         create procedure transfer(source int, target int, amount bigint, inout moved bigint default 0) language plpgsql as $$
+           begin
+             update accounts set cents = cents - amount where id = source;
+             update accounts set cents = cents + amount where id = target;
+             moved := amount;
+           end $$;
+         create function richer(than bigint) returns table (id int, cents bigint) language sql as $$ select id, cents from accounts where cents > than order by id $$;
+         create schema bank; create function bank.total() returns bigint language sql as $$ select sum(cents)::bigint from accounts $$",
+        Value::Unit,
+    )
+    .unwrap();
+    let call = |name: &str, given: Value, ty: Type| db.call(name, &given, &ty, &go).map(|v| tanda_std::text(&v));
+    let pay = |cents| record(&[("source", Value::Int(1)), ("target", Value::Int(2)), ("amount", Value::Int(cents))]);
+    for _ in 0..2 {
+        assert_eq!(call("transfer", pay(100), Type::Int).unwrap(), "[100]");
+    }
+    fails(call("transfer", pay(1000), Type::Int), "R015", "accounts_cents_check");
+    assert_eq!(call("richer", record(&[("than", Value::Int(250))]), Type::Json).unwrap(), r#"[{"id":1,"cents":300}]"#);
+    assert_eq!(call("bank.total", Value::Unit, Type::Int).unwrap(), "[500]");
+    fails(call("nothing", Value::Unit, Type::Int), "R015", "no procedure and no function nothing");
+    fails(call("richer(1); drop table accounts; --", Value::Unit, Type::Int), "R015", "not the name");
+    fails(call("richer", record(&[("then", Value::Int(1))]), Type::Int), "R015", "does not exist");
+    fails(call("richer", Value::Int(1), Type::Int), "R015", "by their names");
+}
+
+#[test]
+fn what_a_test_writes_is_taken_back() {
+    let db = db!();
+    db.r("create table a (n int)", Value::Unit).unwrap();
+    let name = db.q("select current_database()::text", Value::Unit, Type::Str).unwrap();
+    let at = std::env::var("TANDA_TEST_POSTGRES").unwrap().replace("/postgres", &format!("/{}", name.trim_matches(['[', ']', '"'])));
+    let trial = Database::postgres_trial(Address::parse(&at.replacen("postgres:/", "postgres:/", 1)).unwrap(), None, &go).unwrap();
+    let count = "select count(*) from a";
+    trial.r("insert into a values (1)", Value::Unit).unwrap();
+    // An error leaves what was written before.
+    assert!(trial.r("insert into a values ('x')", Value::Unit).is_err());
+    let rows = (0..3).map(|n| record(&[("n", Value::Int(n))])).collect();
+    trial.r("insert into a values (@n)", Value::list(rows)).unwrap();
+    let tx = trial.begin(&go).unwrap();
+    tx.r("insert into a values (9)", Value::Unit).unwrap();
+    assert_eq!(tx.q(count, Value::Unit, Type::Int).unwrap(), "[5]");
+    tx.rollback().unwrap();
+    let rows = trial.cursor(&sql("select n from a"), &Value::Unit, &go).unwrap();
+    rows.next(&Type::Int, &go).unwrap();
+    drop(rows);
+    assert_eq!(trial.q(count, Value::Unit, Type::Int).unwrap(), "[4]");
+    drop(trial);
+    assert_eq!(db.q(count, Value::Unit, Type::Int).unwrap(), "[0]");
 }

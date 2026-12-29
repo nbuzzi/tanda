@@ -85,7 +85,9 @@ mod tests {
         let answer = s.answer(server).unwrap();
         assert!(answer.starts_with("c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p="));
         assert!(s.check("v=AAAA").is_err() && s.check("e=other-error").is_err());
-        for wrong in ["", "r=other,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096", "r=rOprNGfwEbeRWgbNEkqO,s=AA==,i=1", "r=rOprNGfwEbeRWgbNEkqOx,s=AA==,i=0"] {
+        for wrong in
+            ["", "r=other,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096", "r=rOprNGfwEbeRWgbNEkqO,s=AA==,i=1", "r=rOprNGfwEbeRWgbNEkqOx,s=AA==,i=0"]
+        {
             assert!(s.answer(wrong).is_err(), "{wrong}");
         }
         assert_eq!(md5("md5_user", "password", &[0x2a, 0x3d, 0x8f, 0xe0]), "md562af4dd09bbb41884907a838a3233294");

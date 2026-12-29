@@ -897,6 +897,7 @@ impl LocalHost {
             "sound.play_loop" => self.play(args, true),
             _ if name.starts_with("playing.") => self.playing(name, args),
             "sqlite" => self.sqlite(args),
+            "postgres" => self.postgres(args),
             _ if name.starts_with("db.") || name.starts_with("cursor.") => self.db(name, args, types),
             "env" => self.env(text(args, 0)?),
             "args" => Ok(Value::list(self.options.args.iter().map(Value::str).collect())),

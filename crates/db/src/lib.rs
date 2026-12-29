@@ -9,6 +9,7 @@ mod sqlite;
 
 pub use pg::Address;
 use row::refused;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::ThreadId;
@@ -57,6 +58,10 @@ trait Connection: Send {
     fn changed(&mut self) -> u64;
     /// Can somebody else use it now? Not in a transaction, and not when the other side is gone.
     fn is_good(&self) -> bool;
+    /// The SQL that calls this procedure or function with these arguments
+    fn call(&mut self, _name: &str, _args: &[&str], _going: Going) -> Result<String, Error> {
+        Err(refused("SQLite has no stored procedures: write the SQL in the program, and use db.query, db.run or db.many".into()))
+    }
     /// Is the other side still there? Asked before a connection is used that nobody used for a while.
     fn is_there(&self) -> bool {
         true
@@ -93,6 +98,8 @@ struct Pool {
     limit: AtomicU64,
     /// Rows that were changed, and stay so
     changed: AtomicU64,
+    /// The SQL of the procedures that were called, by their names and those of their arguments
+    calls: Mutex<HashMap<String, Arc<str>>>,
 }
 
 #[derive(Default)]
@@ -131,6 +138,14 @@ impl Pool {
             }
             state = self.news.wait_timeout(state, PIECE).unwrap_or_else(|e| e.into_inner()).0;
             going()?;
+        }
+    }
+
+    /// The transaction of this thread is over.
+    fn left(&self, thread: ThreadId) {
+        let mut state = lock(&self.state);
+        if let Some(i) = state.within.iter().position(|t| *t == thread) {
+            state.within.swap_remove(i);
         }
     }
 
@@ -205,6 +220,14 @@ struct Transaction {
     over: AtomicBool,
 }
 
+impl Drop for Transaction {
+    fn drop(&mut self) {
+        if self.depth == 0 && !self.over.load(SeqCst) {
+            self.held.pool.left(self.thread);
+        }
+    }
+}
+
 /// A database, or a transaction of one. A program sees both as `Db`.
 pub struct Database {
     pool: Arc<Pool>,
@@ -214,7 +237,7 @@ pub struct Database {
 impl Database {
     fn new(most: usize, open: Open) -> Database {
         let (limit, changed) = (AtomicU64::new(0), AtomicU64::new(0));
-        let pool = Pool { open, most, state: Mutex::default(), news: Condvar::new(), limit, changed };
+        let pool = Pool { open, most, state: Mutex::default(), news: Condvar::new(), limit, changed, calls: Mutex::default() };
         Database { pool: Arc::new(pool), transaction: None }
     }
 
@@ -235,6 +258,22 @@ impl Database {
         let address = Arc::new(address);
         let open: Open = Box::new(move |going| Ok(Box::new(pg::Pg::open(&address, roots.as_deref(), reads_only, going)?)));
         let db = Database::new(MOST, open);
+        db.pool.give(db.pool.take(going)?);
+        Ok(db)
+    }
+
+    /// The same for a test: everything happens in one transaction, which nobody ends, so the server takes it back.
+    pub fn postgres_trial(address: Address, roots: Option<Vec<u8>>, going: Going) -> Result<Database, Error> {
+        let address = Arc::new(address);
+        // One connection: what one thread writes another one has to see.
+        let once = AtomicBool::new(false);
+        let open: Open = Box::new(move |going| {
+            if once.swap(true, SeqCst) {
+                return Err(refused("the connection of this test is lost, and with it what the test had written".into()));
+            }
+            Ok(Box::new(pg::Trial::open(&address, roots.as_deref(), going)?))
+        });
+        let db = Database::new(1, open);
         db.pool.give(db.pool.take(going)?);
         Ok(db)
     }
@@ -309,6 +348,27 @@ impl Database {
         self.with(going, |conn, going| conn.many(&Ask { sql, given, going }, types)).map(|all| Value::Tuple(Arc::new(all)))
     }
 
+    /// Calls a stored procedure or a function, and gives its rows.
+    pub fn call(&self, name: &str, given: &Value, ty: &Type, going: Going) -> Result<Value, Error> {
+        let args: Vec<&str> = match given {
+            Value::Unit => vec![],
+            Value::Record(r) => r.names.iter().map(|n| &**n).collect(),
+            Value::Map(map) => map.keys().filter_map(|k| if let Value::Str(k) = &k.0 { Some(&**k) } else { None }).collect(),
+            _ => return Err(refused(format!("{name} takes its arguments by their names, as in db.call(\"{name}\", {{id: 7}})"))),
+        };
+        let by = [name, "("].into_iter().chain(args.iter().flat_map(|a| [*a, ","])).collect::<String>();
+        let known = lock(&self.pool.calls).get(&by).cloned();
+        let sql = match known {
+            Some(sql) => sql,
+            None => {
+                let sql: Arc<str> = self.with(going, |conn, going| conn.call(name, &args, going))?.into();
+                lock(&self.pool.calls).insert(by, sql.clone());
+                sql
+            }
+        };
+        self.query(&sql, given, ty, going)
+    }
+
     /// Begins a transaction, or a part of this one that can be taken back alone.
     pub fn begin(&self, going: Going) -> Result<Database, Error> {
         let thread = std::thread::current().id();
@@ -360,11 +420,7 @@ impl Database {
         let done = tx.held.with(|conn| work(tx, conn));
         if tx.depth == 0 {
             let conn = lock(&tx.held.conn).take();
-            let mut state = lock(&self.pool.state);
-            if let Some(i) = state.within.iter().position(|t| *t == tx.thread) {
-                state.within.swap_remove(i);
-            }
-            drop(state);
+            self.pool.left(tx.thread);
             if let Some(conn) = conn {
                 self.pool.give(conn);
             }

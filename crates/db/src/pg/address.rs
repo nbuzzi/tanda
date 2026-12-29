@@ -87,7 +87,7 @@ impl Address {
                         _ => return Err(bad("has another sslmode than disable, require or verify-full")),
                     }
                 }
-                "sslrootcert" => roots = Some(decoded(value)?),
+                "sslrootcert" => roots = Some(decoded(value)?).filter(|file| file != "system"),
                 // Said by many providers, and nothing that changes what a program does
                 "application_name" | "channel_binding" | "target_session_attrs" | "connect_timeout" => {}
                 _ => return Err(bad(&format!("has the option {name:?}, and only sslmode and sslrootcert are known"))),
@@ -110,13 +110,25 @@ mod tests {
     #[test]
     fn reads_addresses() {
         let a = Address::parse("postgres://ana:p%40ss%3A@db.example.com/shop?sslmode=require").unwrap();
-        assert_eq!((&*a.host, a.port, &*a.user, a.password.as_deref(), &*a.database), ("db.example.com", 5432, "ana", Some("p@ss:"), "shop"));
+        assert_eq!(
+            (&*a.host, a.port, &*a.user, a.password.as_deref(), &*a.database),
+            ("db.example.com", 5432, "ana", Some("p@ss:"), "shop")
+        );
         assert_eq!((a.safety, a.shown()), (Safety::Encrypted, "shop on db.example.com:5432".to_string()));
         let a = Address::parse("postgresql://ana@[::1]:6000").unwrap();
         assert_eq!((&*a.host, a.port, a.password, &*a.database, a.safety), ("::1", 6000, None, "ana", Safety::Off));
         assert_eq!(Address::parse("postgres://a@DB.example.com/x").unwrap().safety, Safety::Verified);
         assert_eq!(Address::parse("postgres://a@127.0.0.1/x").unwrap().safety, Safety::Off);
-        for wrong in ["mysql://a@b/c", "postgres://b/c", "postgres://a@/c", "postgres://a:secret@b:x/c", "postgres://a:secret%4@b/c", "postgres://a:secret@b/c?sslmode=prefer", "postgres://a:secret@b/c?x=1", "postgres://:secret@b/c"] {
+        for wrong in [
+            "mysql://a@b/c",
+            "postgres://b/c",
+            "postgres://a@/c",
+            "postgres://a:secret@b:x/c",
+            "postgres://a:secret%4@b/c",
+            "postgres://a:secret@b/c?sslmode=prefer",
+            "postgres://a:secret@b/c?x=1",
+            "postgres://:secret@b/c",
+        ] {
             let e = Address::parse(wrong).err().unwrap_or_else(|| panic!("{wrong}"));
             assert!(e.code == "R013" && !e.msg.contains("secret"), "{e}");
         }

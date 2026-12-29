@@ -300,7 +300,10 @@ pub fn put(out: &mut Vec<u8>, oid: u32, value: &Value, called: &str) -> Result<b
                 Param::Blob(_) => "Bytes",
                 _ => "a value with parts",
             };
-            let msg = format!("@{called} is {} for the database, and the program gives {is}: say what it is in the SQL, as in @{called}::int8", name(oid));
+            let msg = format!(
+                "@{called} is {} for the database, and the program gives {is}: say what it is in the SQL, as in @{called}::int8",
+                name(oid)
+            );
             Err(refused(msg))
         }
     }
@@ -315,7 +318,9 @@ fn list(out: &mut String, oid: u32, value: &Value, called: &str) -> Result<(), E
         }
         match param(value) {
             Param::Null => out.push_str("NULL"),
-            Param::Data(_) if kind(of) == Kind::List => return Err(refused(format!("@{called}: a list inside of a list has to go in as JSON"))),
+            Param::Data(_) if kind(of) == Kind::List => {
+                return Err(refused(format!("@{called}: a list inside of a list has to go in as JSON")))
+            }
             _ => {
                 // The same checks as for a value alone
                 let mut bytes = vec![];

@@ -6,9 +6,11 @@
 mod address;
 mod login;
 mod stream;
+mod trial;
 mod types;
 
 pub use address::Address;
+pub use trial::Trial;
 pub use types::List;
 
 use crate::given::Names;
@@ -18,6 +20,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use stream::{gone, network, Stream};
 use tanda_core::sql::{self, In};
+use tanda_core::value::Record;
 use tanda_core::{Error, Type, Value};
 use types::Kind;
 
@@ -102,7 +105,9 @@ fn failure(message: &[u8]) -> (Error, String) {
     let (code, msg) = (find(b'C').unwrap_or_default(), find(b'M').unwrap_or_else(|| "an error without words".into()));
     // Classes 08 and 28 are the connection and the login, 57P what ends it. The detail is left out: it has values of other people.
     let error = match &code {
-        c if c.starts_with("08") || c.starts_with("28") || c.starts_with("57P") || c.starts_with("53") => network(format!("the database says: {msg}")),
+        c if c.starts_with("08") || c.starts_with("28") || c.starts_with("57P") || c.starts_with("53") => {
+            network(format!("the database says: {msg}"))
+        }
         c if c == "25006" => refused("the database can only be read here".into()),
         _ => refused(msg),
     };
@@ -121,7 +126,14 @@ fn short(data: &[u8], at: usize) -> Result<usize, Error> {
 }
 
 /// Reads a row: the places of its columns, and then its values.
-fn read_row(data: &[u8], row: &Row, columns: &[Arc<str>], kinds: &[(Kind, u32)], offsets: &mut Vec<(usize, i32)>, at: usize) -> Result<Value, Error> {
+fn read_row(
+    data: &[u8],
+    row: &Row,
+    columns: &[Arc<str>],
+    kinds: &[(Kind, u32)],
+    offsets: &mut Vec<(usize, i32)>,
+    at: usize,
+) -> Result<Value, Error> {
     offsets.clear();
     let mut place = 2;
     for _ in 0..short(data, 0)? {
@@ -162,6 +174,11 @@ fn changed_by(tag: &[u8]) -> i64 {
 }
 
 impl Pg {
+    /// Can it be asked something?
+    pub fn goes(&self) -> bool {
+        !self.broken && !self.open
+    }
+
     pub fn open(address: &Arc<Address>, roots: Option<&[u8]>, reads_only: bool, going: Going) -> Result<Pg, Error> {
         let mut pg = Pg {
             stream: Stream::open(address, roots, going)?,
@@ -189,7 +206,8 @@ impl Pg {
     fn login(&mut self, reads_only: bool, going: Going) -> Result<(), Error> {
         let address = self.address.clone();
         let mut start = 196_608u32.to_be_bytes().to_vec();
-        let mut options = vec![("user", &*address.user), ("database", &*address.database), ("client_encoding", "UTF8"), ("application_name", "tanda")];
+        let mut options =
+            vec![("user", &*address.user), ("database", &*address.database), ("client_encoding", "UTF8"), ("application_name", "tanda")];
         if reads_only {
             options.push(("default_transaction_read_only", "on"));
         }
@@ -239,7 +257,11 @@ impl Pg {
                             scram.as_ref().ok_or_else(bad_message)?.check(&text(&data[4..]))?;
                             continue;
                         }
-                        _ => return Err(network("the database asks for a way to log in that is not supported: scram-sha-256, md5 and password are")),
+                        _ => {
+                            return Err(network(
+                                "the database asks for a way to log in that is not supported: scram-sha-256, md5 and password are",
+                            ))
+                        }
                     };
                     self.put(b'p', |o| o.extend(answer.into_bytes()));
                     self.flush(going)?;
@@ -351,7 +373,11 @@ impl Pg {
 
     /// Reads until the server is ready for the next question. `each` gets every message on the way, and its first error is the result,
     /// after the rest was read.
-    fn until_ready(&mut self, going: Going, mut each: impl FnMut(&mut Self, u8, std::ops::Range<usize>) -> Result<(), Error>) -> Result<(), Error> {
+    fn until_ready(
+        &mut self,
+        going: Going,
+        mut each: impl FnMut(&mut Self, u8, std::ops::Range<usize>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let mut error = None;
         loop {
             let (tag, range) = self.message(going)?;
@@ -794,22 +820,22 @@ impl Connection for Pg {
             let (mut which, mut result) = (0, 0);
             let mut rows = 0;
             done = self.until_ready(ask.going, |me, tag, range| {
-                    match tag {
-                        b'D' => {
-                            let ready = &all[which].1;
-                            let Some((_, row)) = &ready.row else { return Ok(()) };
-                            let at = out[result].len();
-                            out[result].push(read_row(&me.input[range], row, &ready.columns, &ready.kinds, &mut me.offsets, at)?);
-                        }
-                        b'C' | b'I' => {
-                            rows += changed_by(&me.input[range]);
-                            result += usize::from(!all[which].1.columns.is_empty());
-                            which += 1;
-                        }
-                        _ => {}
+                match tag {
+                    b'D' => {
+                        let ready = &all[which].1;
+                        let Some((_, row)) = &ready.row else { return Ok(()) };
+                        let at = out[result].len();
+                        out[result].push(read_row(&me.input[range], row, &ready.columns, &ready.kinds, &mut me.offsets, at)?);
                     }
-                    Ok(())
-                });
+                    b'C' | b'I' => {
+                        rows += changed_by(&me.input[range]);
+                        result += usize::from(!all[which].1.columns.is_empty());
+                        which += 1;
+                    }
+                    _ => {}
+                }
+                Ok(())
+            });
             self.count(rows);
         }
         all.into_iter().for_each(|(by, ready)| self.keep(&by, ready));
@@ -836,7 +862,9 @@ impl Connection for Pg {
         self.settle(going)?;
         match self.status {
             b'I' => return Err(refused("the transaction is over already: the SQL has ended it".into())),
-            b'E' => return Err(refused("the transaction cannot be written: a statement in it has failed, and its error was caught".into())),
+            b'E' => {
+                return Err(refused("the transaction cannot be written: a statement in it has failed, and its error was caught".into()))
+            }
             _ => {}
         }
         self.simple(&if depth == 0 { "commit".into() } else { format!("release savepoint tanda_{depth}") });
@@ -853,7 +881,11 @@ impl Connection for Pg {
         if depth == 0 {
             self.cursors.clear();
         }
-        self.simple(&if depth == 0 { "rollback".into() } else { format!("rollback to savepoint tanda_{depth}; release savepoint tanda_{depth}") });
+        self.simple(&if depth == 0 {
+            "rollback".into()
+        } else {
+            format!("rollback to savepoint tanda_{depth}; release savepoint tanda_{depth}")
+        });
         self.flush(&going)?;
         let _ = self.settle(&going);
         self.until_ready(&going, |_, _, _| Ok(()))
@@ -914,6 +946,31 @@ impl Connection for Pg {
 
     fn is_good(&self) -> bool {
         !self.broken && !self.open && self.status == b'I'
+    }
+
+    fn call(&mut self, name: &str, args: &[&str], going: Going) -> Result<String, Error> {
+        // The name becomes a part of the SQL, so it has to be nothing but a name.
+        let is_name = |part: &str| {
+            part.starts_with(|c: char| c.is_alphabetic() || c == '_') && part.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+        };
+        if name.split('.').count() > 2 || !name.split('.').all(is_name) {
+            return Err(refused(format!("{name:?} is not the name of a procedure: it looks like transfer or bank.transfer")));
+        }
+        const KIND: &str = "select p.prokind::text from pg_proc p where p.oid in (select oid from pg_proc where proname = lower(@name)) and
+            case when @schema = '' then pg_function_is_visible(p.oid) else p.pronamespace = to_regnamespace(@schema) end limit 1";
+        let (schema, short) = name.split_once('.').unwrap_or(("", name));
+        let given = Value::Record(Arc::new(Record {
+            name: None,
+            names: [Arc::from("name"), Arc::from("schema")].into(),
+            fields: [Value::str(short), Value::str(schema)].into(),
+        }));
+        let kind = self.one(&Ask { sql: &Arc::from(KIND), given: &given, going }, &Type::Str)?;
+        let Value::Some(kind) = kind else {
+            return Err(refused(format!("the database has no procedure and no function {name}")));
+        };
+        let args: Vec<String> = args.iter().map(|a| format!("\"{}\" => @{a}", a.to_lowercase())).collect();
+        let args = args.join(", ");
+        Ok(if *kind == Value::str("p") { format!("call {name}({args})") } else { format!("select * from {name}({args})") })
     }
 
     fn is_there(&self) -> bool {

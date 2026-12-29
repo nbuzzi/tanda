@@ -14,7 +14,6 @@ pub enum Raw<'a> {
     Text(&'a str),
     Blob(&'a [u8]),
     /// JSON as text, from a column that says so
-    #[allow(dead_code)] // SQLite keeps it as text
     Json(&'a str),
     /// The digits of a number that no Float has exactly
     Exact(&'a str),
@@ -133,7 +132,9 @@ impl Cell {
         let hint = match (self, raw) {
             (_, Raw::Null) => format!(": what may be missing is Option<{}>", self.shown()),
             (Cell::Int, Raw::Float(_)) => ": read a Float".into(),
-            (Cell::Float, Raw::Exact(_)) => ", a numeric, whose digits a Float may not have: read a Str, or write ::float8 in the SQL".into(),
+            (Cell::Float, Raw::Exact(_)) => {
+                ", a numeric, whose digits a Float may not have: read a Str, or write ::float8 in the SQL".into()
+            }
             (Cell::Bool, Raw::Int(_)) => ": only 0 and 1 are one".into(),
             _ => String::new(),
         };

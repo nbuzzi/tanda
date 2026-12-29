@@ -197,6 +197,12 @@ pub const ALL: &[Builtin] = &[
         Write,
         "opens a database in a file, and makes it when it is not there; \":memory:\" is one without a file",
     ),
+    host(
+        "postgres",
+        "(Str) -> Db",
+        Net,
+        "connects to PostgreSQL, encrypted unless it is on this computer: postgres(\"postgres://user:password@host/database\")",
+    ),
     host("db.query", "(Db, Str, P) -> [T]", Read, "every row: db.query::<User>(\"select * from users where age > @min\", {min: 18})"),
     host("db.one", "(Db, Str, P) -> Option<T>", Read, "the only row, or None; more than one is an error"),
     host(
@@ -210,6 +216,12 @@ pub const ALL: &[Builtin] = &[
         "(Db, Str, P) -> T",
         Read,
         "several statements at once: db.many::<([User], Option<Order>)>(\"select ...; select ...\")",
+    ),
+    host(
+        "db.call",
+        "(Db, Str, P) -> [T]",
+        Read,
+        "the rows of a stored procedure or function: db.call::<Move>(\"transfer\", {source: 1, target: 2})",
     ),
     host("db.cursor", "(Db, Str, P) -> Cursor", Read, "rows one by one with next(), for more than fit in memory"),
     machine(
@@ -580,7 +592,7 @@ pub const SAME: &[(&str, &str)] = &[
 
 /// Is the last argument of this builtin one that may be left out, as the parameters of SQL that has none?
 pub fn may_lack_last(name: &str) -> bool {
-    matches!(name, "db.query" | "db.one" | "db.run" | "db.many" | "db.cursor")
+    matches!(name, "db.query" | "db.one" | "db.run" | "db.many" | "db.cursor" | "db.call")
 }
 
 /// Methods of Rust that do nothing here, because values are copied when needed: `xs.iter().map(f).collect()` is `xs.map(f)`.

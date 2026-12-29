@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tanda_core::open::Thing;
 use tanda_core::types::EnumType;
-use tanda_core::{Type, Value};
+use tanda_core::{Error, Type, Value};
 use tanda_db::Database;
 
 fn memory() -> Database {
