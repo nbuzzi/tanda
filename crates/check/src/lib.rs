@@ -361,6 +361,7 @@ impl<'a> Cx<'a> {
                             "HttpRequest",
                             "HttpResponse",
                             "HtmlNode",
+                            "Form",
                         ];
                         let open = tanda_core::open::KINDS.iter().map(|k| k.name);
                         let names: Vec<&str> = own.into_iter().chain(known).chain(open).collect();

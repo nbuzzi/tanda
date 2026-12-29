@@ -856,6 +856,7 @@ impl Cx<'_> {
             "print" | "str" => (Want::Show, 'T'),
             "to_json" | "to_json_pretty" | "to_yaml" => (Want::Data, 'T'),
             "tcp.write" | "udp.send_to" | "udp.reply" => (Want::Sent, 'T'),
+            "form" => (Want::Fields, 'T'),
             "html.value" => (Want::Content, 'T'),
             "html.part" | "html.url" | "html.url_part" | "html.css" => (Want::Inline, 'T'),
             "html.attr" | "html.attr_url" | "html.attr_css" => (Want::Attribute, 'T'),

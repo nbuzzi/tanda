@@ -25,8 +25,8 @@ mod strings;
 #[cfg(test)]
 mod tests;
 mod toml;
-mod view;
-mod web;
+pub mod view;
+pub mod web;
 mod yaml;
 
 pub use basic::compare;

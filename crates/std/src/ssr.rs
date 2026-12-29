@@ -36,9 +36,19 @@ ul.list li{display:flex;align-items:center;justify-content:space-between;gap:.5r
 
 const PROGRESSIVE_JS: &str = r#"(function(){
 function swap(target,html){
+  if(/^\s*<(!doctype|html)[\s>]/i.test(html)){
+    var d=new DOMParser().parseFromString(html,'text/html'),same=null;
+    if(target.id)same=d.getElementById(target.id);
+    else if(target.hasAttribute('data-tanda-island'))same=d.querySelector('[data-tanda-island="'+CSS.escape(target.getAttribute('data-tanda-island'))+'"]');
+    if(!same){target=document.body;same=d.body;}
+    target.replaceWith(document.adoptNode(same));
+    return;
+  }
   var t=document.createElement('template');
   t.innerHTML=html.trim();
   var f=t.content.firstElementChild;
+  // Without a target, a part with an id goes to its place.
+  if(target===document.body&&f&&f.id)target=document.getElementById(f.id)||target;
   if(f&&((target.id&&f.id===target.id)||(target.hasAttribute('data-tanda-island')&&f.getAttribute('data-tanda-island')===target.getAttribute('data-tanda-island')))){
     target.replaceWith(t.content);
   }else{
@@ -57,10 +67,14 @@ function send(el,action,payload){
     headers:{'Content-Type':'application/json','X-Tanda-Action':'1'},
     body:JSON.stringify(payload)
   }).then(function(r){
-    if(!r.ok)throw new Error('HTTP '+r.status);
+    if(!r.ok&&r.status!==422)throw new Error('HTTP '+r.status);
+    if(r.redirected){location.assign(r.url);return null;}
     return r.text();
   }).then(function(html){
+    if(html===null)return;
     swap(target,html);
+    var wrong=document.querySelector('[aria-invalid="true"]');
+    if(wrong)wrong.focus();
   }).catch(function(err){
     if(console&&console.error)console.error('tanda action failed:',err);
   });
@@ -86,7 +100,7 @@ document.addEventListener('submit',function(e){
   e.preventDefault();
   var payload={};
   var fd=new FormData(form,e.submitter);
-  fd.forEach(function(v,k){payload[k]=String(v);});
+  fd.forEach(function(v,k){v=String(v);payload[k]=k in payload?[].concat(payload[k],v):v;});
   send(form,action,payload);
 });
 })();"#;
@@ -252,6 +266,11 @@ fn is_document(html: &str) -> bool {
 
 fn has_doctype(html: &str) -> bool {
     html.get(..9).is_some_and(|start| start.eq_ignore_ascii_case("<!doctype"))
+}
+
+/// Is this node a whole page, which needs nothing around it?
+pub fn is_page(value: &Value) -> bool {
+    html(value).is_ok_and(is_document)
 }
 
 /// Renders a complete HTML5 document string with minimal dark/light CSS and progressive enhancement JS.
