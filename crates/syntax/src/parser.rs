@@ -13,6 +13,8 @@ const NONE: usize = usize::MAX;
 /// The error was written down, and what is being read is given up.
 pub(crate) struct Stop;
 pub(crate) type P<T> = Result<T, Stop>;
+/// Parameters with their types, and the values of the last ones
+pub(crate) type Params = (Vec<(Name, TypeExpr)>, Vec<Expr>);
 
 /// What is different at this place. Inside of brackets nothing is.
 #[derive(Clone, Copy, Default)]
@@ -72,6 +74,12 @@ impl<'a> Parser<'a> {
             misplaced: None,
             type_names: vec![],
         }
+    }
+
+    /// Reads a piece of a file of views, which lies this deep inside of others.
+    pub fn at_depth(mut self, depth: usize) -> Self {
+        self.depth = depth;
+        self
     }
 
     pub fn program(mut self) -> Result<Program, Vec<Diag>> {
@@ -508,7 +516,7 @@ impl<'a> Parser<'a> {
         Err(self.unexpected("`;`"))
     }
 
-    fn let_(&mut self) -> P<Stmt> {
+    pub fn let_(&mut self) -> P<Stmt> {
         let start = self.bump().span;
         let mut mutable = self.eat("mut");
         let pat = self.at_place(Place::default(), |p| p.pattern_with(&mut mutable))?;
@@ -643,7 +651,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn attr(&mut self) -> P<Attr> {
+    pub fn attr(&mut self) -> P<Attr> {
         let start = self.bump().span;
         let name = self.name("the name of an annotation")?;
         let mut args = vec![];
@@ -938,20 +946,8 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn function(&mut self, attrs: Vec<Attr>) -> P<()> {
-        let known = self.type_names.len();
-        let done = self.function_parts(attrs);
-        self.type_names.truncate(known);
-        done
-    }
-
-    fn function_parts(&mut self, attrs: Vec<Attr>) -> P<()> {
-        let start = self.bump().span;
-        let name = self.name("the name of the function")?;
-        let mut generics = self.type_params()?;
-        if !self.is("(") {
-            return Err(self.unexpected("`(`"));
-        }
+    /// `(a: Int, b: Int = 2)`, with the values of the last ones
+    pub fn params(&mut self) -> P<Params> {
         let mut defaults = vec![];
         let (params, _) = self.list(")", |p| {
             while p.is("&") || p.is("mut") {
@@ -974,6 +970,24 @@ impl<'a> Parser<'a> {
             }
             Ok((name, ty))
         })?;
+        Ok((params, defaults))
+    }
+
+    fn function(&mut self, attrs: Vec<Attr>) -> P<()> {
+        let known = self.type_names.len();
+        let done = self.function_parts(attrs);
+        self.type_names.truncate(known);
+        done
+    }
+
+    fn function_parts(&mut self, attrs: Vec<Attr>) -> P<()> {
+        let start = self.bump().span;
+        let name = self.name("the name of the function")?;
+        let mut generics = self.type_params()?;
+        if !self.is("(") {
+            return Err(self.unexpected("`(`"));
+        }
+        let (params, defaults) = self.params()?;
         if self.is(":") {
             let diag = Diag::new("P001", self.span(), "expected `->` before the type of the result").fix(self.span(), " ->");
             return Err(self.error(diag));

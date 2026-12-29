@@ -1,0 +1,101 @@
+// render PAGE DATA WARM SECONDS: renders in this process, as measure.cjs does it for the others, and prints the time of each batch in ms.
+// serve ADDRESS DATA: answers /shop and /table.
+needs read, listen
+import web;
+
+struct Link { text: Str, href: Str }
+struct Product { id: Int, name: Str, about: Str, price: Str, stock: Int, tags: [Str] }
+struct Data { title: Str, nav: [Link], products: [Product] }
+
+@component
+fn badge(stock: Int) -> HtmlNode {
+  let class = if stock == 0 { "badge out" } else if stock < 10 { "badge low" } else { "badge" };
+  el("span", {"class": class}, [text(if stock == 0 { "Sold out" } else { f"{stock} left" })])
+}
+
+@component
+fn link(product: Product) -> HtmlNode {
+  el("a", {"href": f"/products/{product.id}"}, [text(product.name)])
+}
+
+@component
+fn card(product: Product) -> HtmlNode {
+  let button = if product.stock == 0 { {"type": "button", "disabled": ""} } else { {"type": "button"} };
+  el("article", {"class": "card", "id": f"p{product.id}"}, [
+    el("h2", {:}, [link(product)]),
+    el("p", {"class": "about"}, [text(product.about)]),
+    el("p", {"class": "price"}, [el("strong", {:}, [text(product.price)]), badge(product.stock)]),
+    el("ul", {"class": "tags"}, product.tags.map(|tag| el("li", {:}, [text(tag)]))),
+    el("button", button, [text("Add to cart")]),
+  ])
+}
+
+@component
+fn row(product: Product) -> HtmlNode {
+  el("tr", {"id": f"p{product.id}"}, [
+    el("td", {:}, [text(f"{product.id}")]),
+    el("td", {:}, [link(product)]),
+    el("td", {:}, [text(product.price)]),
+    el("td", {:}, [badge(product.stock)]),
+  ])
+}
+
+@component
+fn top(title: Str, nav: [Link]) -> HtmlNode {
+  el("header", {"class": "top"}, [
+    el("h1", {:}, [text(title)]),
+    el("nav", {:}, nav.map(|link| el("a", {"href": link.href}, [text(link.text)]))),
+  ])
+}
+
+@component
+fn page(name: Str, data: Data) -> HtmlNode {
+  let middle = if name == "shop" {
+    el("section", {"class": "grid"}, data.products.map(card))
+  } else {
+    el("table", {:}, [
+      el("thead", {:}, [el("tr", {:}, ["Number", "Name", "Price", "Stock"].map(|name| el("th", {:}, [text(name)])))]),
+      el("tbody", {:}, data.products.map(row)),
+    ])
+  };
+  el("main", {"class": name}, [
+    top(data.title, data.nav),
+    middle,
+    el("footer", {:}, [el("p", {:}, [text(f"{data.products.len()} products")])]),
+  ])
+}
+
+fn answer(name: Str) -> HttpResponse {
+  let data = read(f"{name}.json").json::<Data>();
+  http_html(200, f"<!DOCTYPE html><html><head></head><body>{render_html(page(name, data))}</body></html>")
+}
+
+@get("/shop")
+fn shop() -> HttpResponse { answer("shop") }
+
+@get("/table")
+fn table() -> HttpResponse { answer("table") }
+
+/// Renders for so many seconds. Each batch takes about 20 ms, so that the clock does not matter.
+fn batches(name: Str, data: Data, size: Int, seconds: Float) -> [Float] {
+  let mut times = [];
+  let end = clock() + seconds;
+  while clock() < end {
+    let start = clock();
+    for _ in 0..size { render_html(page(name, data)); }
+    times.push((clock() - start) * 1000.0 / size.float());
+  }
+  times
+}
+
+let all = args();
+if all[0] == "serve" {
+  web_serve(all[1]);
+} else {
+  let data = read(f"{all[1]}.json").json::<Data>();
+  let warm = batches(all[1], data, 1, all[2].float());
+  let last = warm[max(0, warm.len() - 9)..warm.len()].sorted();
+  let size = max(1, (20.0 / last[last.len() / 2]).ceil());
+  let times = batches(all[1], data, size, all[3].float());
+  print(to_json({size, warm: warm.len(), times, html: render_html(page(all[1], data))}));
+}

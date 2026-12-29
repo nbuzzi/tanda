@@ -2,6 +2,7 @@
 title: Páginas desde el servidor (SSR)
 description: Cómo se renderiza una página en el servidor con Tanda, paso a paso, desde el pedido hasta el clic, y cómo armar una app entera, con backend y frontend en un solo archivo.
 ---
+import SsrBenchmark from "../../../components/SsrBenchmark.astro";
 import Features from "../../../components/Features.astro";
 
 Después de esta página sabés qué pasa entre un pedido y una página que reacciona, y podés escribir una app cuyo backend y frontend son un solo programa en Tanda.
@@ -18,7 +19,7 @@ El navegador pide `/`. `web_serve` busca la función con `@page("/")` y la llama
 
 ### 2. Los componentes hacen nodos
 
-Un componente es una función que da un `HtmlNode`. Llama a otros, y no hay un lenguaje de plantillas: una lista de filas es `tasks.map(task_row)`, y una condición es `if`.
+Un componente es una función que da un `HtmlNode`. Llama a otros: una lista de filas es `tasks.map(task_row)`, y una condición es `if`. Si preferís escribir HTML, lo podés hacer en [vistas](/es/views/), que también dan un `HtmlNode`.
 
 - `el(tag, attributes, children)` hace un elemento,
 - `text(value)` hace un texto,
@@ -351,7 +352,7 @@ La carpeta `out` tiene una página, el programa y el lenguaje como WebAssembly. 
 
 | Con Next.js, Nuxt o Angular | En Tanda hoy |
 |---|---|
-| JSX o plantillas | `el("p", {:}, [text("Hi")])`. Más largo, y verificado como el resto del programa |
+| JSX o plantillas | [Vistas](/es/views/), archivos de HTML con valores y lógica, o `el("p", {:}, [text("Hi")])`. Los dos se verifican como el resto del programa |
 | Props | Parámetros con tipos |
 | Server components, server actions | `@component`, `@action` |
 | Rutas a partir de carpetas | `@page("/orders/:id")` arriba de una función |
@@ -362,6 +363,22 @@ La carpeta `out` tiene una página, el programa y el lenguaje como WebAssembly. 
 | Un layout para varias páginas | Una función que recibe el contenido: `fn layout(content: HtmlNode) -> HtmlNode` |
 | Bundler, `node_modules` | No hay. Un comando y tus archivos |
 | Bibliotecas de componentes | No hay |
+
+## Cuánto tarda
+
+Las mismas dos páginas, hechas por Tanda y por otros siete, cada uno compilado para producción con su propio compilador. Antes de medir, un programa verifica que todos hagan la misma página.
+
+<SsrBenchmark lang="es" />
+
+Lo que hay que saber de estos números:
+
+- **Dejan afuera lo que los demás hacen en el navegador.** Ahí, React, Vue, Angular y los otros cambian una página sin preguntarle al servidor. Tanda pregunta cada vez. Estos números dicen cuánto trabaja el servidor, y no cómo se siente una app.
+- **Los demás corren de su forma más rápida,** sin las marcas para la hidratación cuando se puede. Un sitio que hidrata las necesita, y manda los datos por segunda vez.
+- **Tanda arranca rápido y usa poca memoria,** porque no tiene un compilador que calentar. En un servidor que corre semanas, de las dos cosas solo importa la memoria.
+- **"Node.js a mano"** no es un framework. Junta textos, y muestra qué queda cuando un framework no cuesta nada.
+- **Next.js, Nuxt y similares no están medidos.** Agregan rutas, cachés y streaming alrededor de los mismos renderers.
+
+Los programas, las reglas y los resultados sin procesar están en <Repo path="tree/main/bench/ssr">`bench/ssr`</Repo>. Una versión mejor de una página es bienvenida, también si deja peor parado a Tanda.
 
 ## Lo que conviene saber antes de usarlo
 

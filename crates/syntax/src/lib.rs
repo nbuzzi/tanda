@@ -3,9 +3,11 @@
 //!
 //! Codes: P001 something else was expected, P002 a bracket is not closed, P003 a text or comment is not closed, P004 a character or
 //! escape that does not exist, P005 a number that does not fit, P006 nested too deep, P007 something of another language that does not
-//! exist here, P008 a place that cannot be assigned, P009 a declaration or statement out of place, P010 a file of `use` that cannot be used.
+//! exist here, P008 a place that cannot be assigned, P009 a declaration or statement out of place, P010 a file of `use` that cannot be used,
+//! P011 the markup of a view is wrong, or a value stands where it is not safe.
 mod expr;
 mod habits;
+mod html;
 mod lexer;
 mod load;
 mod parser;

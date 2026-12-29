@@ -219,7 +219,9 @@ impl Cx<'_> {
     /// The type with this method, when there is only one.
     fn only_type(&mut self, name: &str, args: usize) -> Option<Type> {
         let mut found = builtins::ALL.iter().enumerate().filter(|(id, b)| {
-            b.name.split_once('.').is_some_and(|(_, n)| n == name) && crate::signature(*id as u16).params.len() == args + 1
+            b.name.split_once('.').is_some_and(|(_, n)| n == name)
+                && !builtins::is_inner(b.name)
+                && crate::signature(*id as u16).params.len() == args + 1
         });
         let (id, _) = found.next()?;
         if found.next().is_some() || self.funcs.contains_key(name) {
