@@ -147,6 +147,13 @@ pub trait Host: Send + Sync {
     fn watched(&self) -> Option<&Watched> {
         None
     }
+    /// A server begins to answer others (true), or it is done (false). After `true`, whoever stops the program asks it with `closing` first,
+    /// and gives it a moment to answer what it has. After `false` that moment is over.
+    fn serves(&self, _on: bool) {}
+    /// Is a server asked to take nothing new, to answer what it has and to end?
+    fn closing(&self) -> bool {
+        false
+    }
     /// Starts platform service control integration (such as Windows SCM) when launched by a service manager.
     /// Sets `stop` to true when shutdown is requested. Dropping the returned guard reports the service as stopped.
     fn service_begin(&self, _name: &str, _stop: Arc<std::sync::atomic::AtomicBool>) -> Result<Option<Box<dyn Send>>, Error> {

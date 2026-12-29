@@ -23,4 +23,4 @@ fn remove_order(id: Int) { ... }
 
 **Since [035](035-the-way-of-a-request.md)** `@guard` goes with `@ws` too, and on a `struct` with `@controller` for all handlers below its path.
 
-**Not decided.** How a handler gets what the guard found out, without asking for it a second time, is for the services of the backend.
+**Since [036](036-services-and-state.md)** a handler gets what the guard found out as a parameter: a `@scoped` service is made once for each request.

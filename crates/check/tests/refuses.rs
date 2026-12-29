@@ -798,3 +798,109 @@ fn parameters_of_sql() {
     ok("let db = sqlite(\":memory:\"); let m = {\"a\": 1}; db.query(\"select @a\", m)");
     ok("let db = sqlite(\":memory:\"); let r: [(Int, Str)] = db.query(\"select 1, 'a'\"); r");
 }
+
+/// The services that the tests below ask for
+const SERVICES: &str = "\
+struct Settings { name: Str }
+struct Hits { all: Shared<{Str: Int}> }
+struct User { name: Str }
+@singleton
+fn hits(s: Settings) -> Hits { Hits { all: shared({:}) } }
+@singleton
+fn settings() -> Result<Settings, Str> { Ok(Settings { name: \"a\" }) }
+@scoped
+fn user(req: HttpRequest, hits: Hits) -> Result<User, HttpError> { Ok(User { name: req.path }) }
+";
+
+#[test]
+fn services_are_asked_for_by_their_type() {
+    use tanda_core::hir::{Asks, RouteFrom};
+    let program = common::ok(&format!(
+        "{SERVICES}@post(\"/a/:id\")\n@guard(\"check\")\nfn f(user: User, id: Int, body: [Int], hits: Hits, page: Int = 1) -> Int {{ 1 }}\n\
+         fn check(req: HttpRequest, user: User) -> Option<HttpResponse> {{ None }}\n\
+         @ws(\"/live\")\nfn live(ws: WebSocket, user: User) {{ }}\n1"
+    ));
+    // Each one is after those that it is made from.
+    let services: Vec<_> = program.services.iter().map(|s| (s.gives.to_string(), s.scoped, s.can_fail, s.params.clone())).collect();
+    assert_eq!(
+        services,
+        [
+            ("Settings".into(), false, false, vec![]),
+            ("Hits".into(), false, false, vec![Asks::Service(0)]),
+            ("User".into(), true, true, vec![Asks::Request, Asks::Service(1)]),
+        ]
+    );
+    let from: Vec<_> = program.routes[0].params.iter().map(|p| p.from).collect();
+    assert_eq!(from, [RouteFrom::Service(2), RouteFrom::Path, RouteFrom::Body, RouteFrom::Service(1), RouteFrom::Query]);
+    assert_eq!(program.routes[0].around.guards[0].services, [2]);
+    assert_eq!(program.routes[1].params[0].from, RouteFrom::Service(2));
+}
+
+#[test]
+fn a_service_that_cannot_be_made_is_refused() {
+    let refused = |code: &str, words: &[&str]| has(&format!("{SERVICES}{code}\n1"), words);
+    refused(
+        "struct B { b: Int }\n@singleton\nfn b(user: User) -> B { B { b: 1 } }",
+        &["C023", "it is made once, and user for each request"],
+    );
+    refused("struct B { b: Int }\n@singleton\nfn b(req: HttpRequest) -> B { B { b: 1 } }", &["C023", "made before the first request"]);
+    refused("struct B { b: Int }\n@singleton\nfn b(b: B) -> B { b }", &["C023", "it asks for itself"]);
+    let circle =
+        "struct B { b: Int }\nstruct C { c: Int }\n@scoped\nfn b(c: C) -> B { B { b: 1 } }\n@scoped\nfn c(b: B) -> C { C { c: 1 } }";
+    refused(circle, &["C023", "it is made from what b gives, which is made from this one"]);
+    refused("struct B { b: Int }\nstruct C { c: Int }\n@scoped\nfn b(c: C) -> B { B { b: 1 } }", &["C023", "gives the C of c"]);
+    refused("struct B { b: Int }\n@singleton\nfn b(n: Int = 1) -> B { B { b: 1 } }", &["C023", "no parameters with a value"]);
+    refused("@singleton\nfn other() -> User { User { name: \"b\" } }", &["C011", "user makes a User already"]);
+    for ty in ["Int", "Option<Str>", "[User]", "{a: Int}", "HttpRequest", "HttpResponse", "Json", "WebSocket"] {
+        refused(&format!("@scoped\nfn b() -> {ty} {{ fail(\"\") }}"), &["C023", "whoever asks for a service only says its type"]);
+    }
+    refused("struct B { b: Int }\n@scoped\nfn b() -> Result<B, Str> { Err(\"\") }", &["C023", "only an HttpError or an HttpResponse"]);
+    refused("@singleton\nstruct B { b: Int }", &["C023", "@singleton goes on a `fn` that makes the value"]);
+    refused("struct B { b: Int }\n@singleton(\"b\")\nfn b() -> B { B { b: 1 } }", &["C022", "takes no arguments"]);
+    refused("struct B { b: Int }\n@singleton\n@scoped\nfn b() -> B { B { b: 1 } }", &["C011", "b has @singleton already"]);
+    refused("struct B { b: Int }\n@get(\"/b\")\n@scoped\nfn b() -> B { B { b: 1 } }", &["C023", "cannot be a route too"]);
+
+    // Who asks for one that is not there
+    refused("struct B { b: Int }\n@get(\"/a\")\nfn f(b: B) -> Int { 1 }", &["C023", "or what a function with @singleton or @scoped gives"]);
+    refused("@get(\"/a\")\nfn f(user: User = User { name: \"\" }) -> Int { 1 }", &["C023"]);
+    refused("struct B { b: Int }\n@ws(\"/a\")\nfn f(ws: WebSocket, b: B) { }", &["C023", "and services after it"]);
+    let guard = "@get(\"/a\")\n@guard(\"g\")\nfn f() -> Int { 1 }\n";
+    refused(
+        &format!("{guard}struct B {{ b: Int }}\nfn g(req: HttpRequest, b: B) -> Option<HttpResponse> {{ None }}"),
+        &["C023", "the guard g takes a B, and no function"],
+    );
+    refused(
+        &format!("{guard}fn g(user: User) -> Option<HttpResponse> {{ None }}"),
+        &["C023", "must be a fn(HttpRequest)", "Services can follow"],
+    );
+    // A filter is there for what went wrong.
+    let filter = "@get(\"/a\")\n@filter(\"p\")\nfn f() -> Int { 1 }\n";
+    refused(
+        &format!("{filter}fn p(e: HttpError, req: HttpRequest, user: User) -> HttpResponse {{ http_text(e.status, \"\") }}"),
+        &["C023", "p is asked when something went wrong, so it cannot take the User"],
+    );
+    common::ok(&format!(
+        "{SERVICES}{filter}fn p(e: HttpError, req: HttpRequest, s: Settings) -> HttpResponse {{ http_text(e.status, \"\") }}\n1"
+    ));
+    // What they touch is asked for, also when no route takes them.
+    has(
+        "needs listen(\"0\")\nstruct B { b: Str }\n@singleton\nfn b() -> B { B { b: env(\"B\").or(\"\") } }\nweb_serve(\"0\")",
+        &["C060", "env(\"B\")"],
+    );
+}
+
+#[test]
+fn only_data_is_shared() {
+    has("let s = shared(|x: Int| x + 1);", &["C023", "cannot be shared, because there is a function in it"]);
+    has("let s = shared([shared(1)]);", &["C023", "cannot be shared, because there is another Shared in it"]);
+    has("struct S { s: Shared<fn(Int) -> Int> }", &["C023", "cannot be shared"]);
+    has("let s: Shared = shared(1);", &["C022", "Shared takes 1 type"]);
+    has("struct Shared { a: Int }", &["C011", "is a type of the language"]);
+    has("shared(1).to_json()", &["C023", "does not fit in JSON"]);
+    has("let s = shared(1); s.push(2);", &["C023", "expected Shared<[_]>, found Shared<Int>"]);
+    has("let s = shared(1); s.modify(|n| n + 1);", &["C021", "it has get, set, update"]);
+    has("fn f(s: Shared<Int>) requires s.get() > 0 { }", &["C061"]);
+    has("@post(\"/a\")\nfn f(s: Shared<Int>) -> Int { 1 }", &["C023", "cannot be read from JSON"]);
+    let program = common::ok("let s = shared([]); s.push(2); s");
+    assert_eq!(program.main.body.ty.to_string(), "Shared<[Int]>");
+}
