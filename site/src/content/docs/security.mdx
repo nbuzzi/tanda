@@ -136,7 +136,7 @@ With pages in place of JSON it is the same: <Repo path="blob/main/examples/web_l
 
 ## Keys for programs
 
-A program that calls your API has no browser and no session. Give it a key, and keep only its hash:
+For an app on a phone, or tokens of another service, see [Tokens and permissions](/tokens/). A program that calls your API has no browser and no session. Give it a key, and keep only its hash:
 
 ```tanda title="keys.tanda"
 let key = random_token();
@@ -211,9 +211,8 @@ who are you?
 | What | How it is today |
 |---|---|
 | Encryption of the connection | Missing. A proxy does it |
-| Tokens (JWT), OAuth and OpenID Connect | Being made |
+| Signing in with Google and others (OpenID Connect) | Being made. [Tokens and permissions](/tokens/) are there |
 | A second factor, passkeys | Not there |
-| Roles | By hand, in a guard |
 | Sessions after a restart, or for several servers | They are in memory. For more, keep the hash of a `random_token()` in your database |
 | Limits for each computer | `rate_limit` counts names or keys. A handler does not see the address of the visitor |
 | A slow handler | One handler runs at a time, so it holds up the others |

@@ -787,7 +787,10 @@ impl Cx<'_> {
         }
         self.constraints(b.name, &letter, span);
         if builtins::may_lack_last(b.name) {
-            self.sql(b.name, &args);
+            // The second argument of `db.call` is a name.
+            if b.name != "db.call" {
+                self.sql(b.name, &args);
+            }
             let want = if b.name == "db.run" { Want::ManyParams } else { Want::Params };
             self.want(want, &letter('P'), span);
         }
@@ -871,8 +874,9 @@ impl Cx<'_> {
             "list.group_by" | "list.to_map" => (Want::Key, 'K'),
             "list.contains" | "list.index_of" | "list.unique" => (Want::Same, 'T'),
             "print" | "str" => (Want::Show, 'T'),
-            "to_json" | "to_json_pretty" | "to_yaml" => (Want::Data, 'T'),
+            "to_json" | "to_json_pretty" | "to_yaml" | "jwt_sign" => (Want::Data, 'T'),
             "tcp.write" | "udp.send_to" | "udp.reply" => (Want::Sent, 'T'),
+            "form" => (Want::Fields, 'T'),
             "html.value" => (Want::Content, 'T'),
             "html.part" | "html.url" | "html.url_part" | "html.css" => (Want::Inline, 'T'),
             "html.attr" | "html.attr_url" | "html.attr_css" => (Want::Attribute, 'T'),
@@ -895,7 +899,7 @@ fn of_rows(name: &str) -> bool {
 
 /// The builtins that write any value as data.
 fn wants_json(name: &str) -> bool {
-    matches!(name, "to_json" | "to_json_pretty" | "to_yaml")
+    matches!(name, "to_json" | "to_json_pretty" | "to_yaml" | "jwt_sign")
 }
 
 fn path_prefix(name: &str) -> Option<&'static str> {

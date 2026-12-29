@@ -24,6 +24,8 @@ pub enum Want {
     Row,
     /// A row to read from CSV
     ReadRow,
+    /// Its fields fit into a form
+    Fields,
     /// The parameters of a statement of SQL
     Params,
     /// The same, or a list of them
@@ -88,6 +90,9 @@ impl Cx<'_> {
                     ("C023", format!("{ty} cannot be sent, only Str and Bytes can{hint}"))
                 }
                 Want::Row => ("C023", format!("a row of CSV is a record with simple fields or a map from Str, found {ty}")),
+                Want::Fields => {
+                    ("C023", format!("a form has a text for each field, so it is made from a record with simple fields, not from {ty}"))
+                }
                 Want::Params | Want::ManyParams => (
                     "C023",
                     format!(
@@ -166,6 +171,7 @@ pub(crate) fn holds(want: Want, ty: &Type) -> bool {
         Want::Same | Want::Show => no_function(ty),
         Want::Data => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Ptr | Type::Open(_))),
         Want::Read => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Range | Type::Ptr | Type::Open(_)) || is_node(t)),
+        Want::Fields => matches!(ty, Type::Record(s) if s.fields.iter().all(|(_, t)| cell(t))),
         Want::Content => match ty {
             Type::Option(t) => !matches!(**t, Type::Option(_)) && holds(want, t),
             Type::List(t) => is_node(t),

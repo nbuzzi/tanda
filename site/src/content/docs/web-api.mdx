@@ -278,7 +278,7 @@ fn order(idd: Int) -> Int {
 
 ### Guards
 
-`@guard("signed_in")` asks a function before the handler, and before the body is read. The function takes the request. None lets it go on, and an answer ends it. Several guards are asked in the order in which they are written.
+`@guard("signed_in")` asks a function before the handler, and before the body is read. The function takes the request. None lets it go on, and an answer ends it. Several guards are asked in the order in which they are written. `@guard("may", "orders:write")` gives the function a text more, so one function can guard many handlers: see [Tokens and permissions](/tokens/).
 
 ## When a handler fails
 

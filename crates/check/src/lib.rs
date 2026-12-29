@@ -363,6 +363,7 @@ impl<'a> Cx<'a> {
                             "HttpRequest",
                             "HttpResponse",
                             "HtmlNode",
+                            "Form",
                         ];
                         let open = tanda_core::open::KINDS.iter().map(|k| k.name);
                         let names: Vec<&str> = own.into_iter().chain(known).chain(open).collect();
@@ -642,7 +643,10 @@ impl<'a> Cx<'a> {
                 "guard" | "middleware" | "interceptor" | "filter" | "limit" if target == "enum" => {
                     cx.error("C023", attr.span, format!("@{name} only goes on `fn` or on a `struct` with @controller"))
                 }
-                "guard" | "middleware" | "interceptor" | "filter" if attr.args.len() != 1 => {
+                "guard" if attr.args.is_empty() => {
+                    cx.error("C022", attr.span, "@guard takes the name of a function, and then what to tell it")
+                }
+                "middleware" | "interceptor" | "filter" if attr.args.len() != 1 => {
                     cx.error("C022", attr.span, format!("@{name} takes the name of 1 function"))
                 }
                 "limit" if attr.args.len() != 2 => {

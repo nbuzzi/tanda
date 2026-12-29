@@ -278,7 +278,7 @@ fn order(idd: Int) -> Int {
 
 ### Guards
 
-`@guard("signed_in")` le pregunta a una función antes del handler, y antes de leer el cuerpo. La función recibe el pedido. Con None sigue, y con una respuesta termina ahí. Varios guards se consultan en el orden en que están escritos.
+`@guard("signed_in")` le pregunta a una función antes del handler, y antes de leer el cuerpo. La función recibe el pedido. Con None sigue, y con una respuesta termina ahí. Varios guards se consultan en el orden en que están escritos. `@guard("may", "orders:write")` le pasa un texto más a la función, así que una sola cuida muchos handlers: mirá [Tokens y permisos](/es/tokens/).
 
 ## Cuando un handler falla
 

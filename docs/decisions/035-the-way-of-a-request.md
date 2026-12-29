@@ -25,7 +25,7 @@ answer <──┘
 | Part | Written as | It is a |
 |---|---|---|
 | Middleware | `@middleware("log")` | `fn(HttpRequest, fn(HttpRequest) -> HttpResponse) -> HttpResponse` |
-| Guard | `@guard("signed_in")` | `fn(HttpRequest) -> Option<HttpResponse>` |
+| Guard | `@guard("signed_in")` | `fn(HttpRequest) -> Option<HttpResponse>`, and a `Str` for each text behind its name ([057](057-permissions.md)) |
 | Interceptor of data | `@interceptor("envelope")` | `fn(HttpRequest, fn() -> Json) -> Json` |
 | Interceptor of answers | `@interceptor("cached")` | `fn(HttpRequest, fn() -> HttpResponse) -> HttpResponse` |
 | Filter for what went wrong | `@filter("problem")` | `fn(HttpError, HttpRequest) -> HttpResponse` |

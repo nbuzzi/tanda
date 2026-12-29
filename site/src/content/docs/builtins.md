@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 309 builtin functions and methods, with their types and what they touch.
+description: All 319 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 309. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 319. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -34,16 +34,19 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-copy"><b>copy</b>(Str, Str)</code> | `write` | Copies one file. A file at the new path is replaced, and folders that are missing are created. A folder cannot be copied at once: go through `files(...)`. |
 | <code id="fn-save"><b>save</b>()</code> | `read` | Writes all changes to files so far, together, for a program that goes on for a long time. When it fails, nothing was written. A later error takes back only what came after it, also inside of `try`, and `tanda undo` takes back one `save()` at a time. In a plan and in a test it writes nothing. Inside of `par_map` it is error R011. |
 | <code id="fn-clock"><b>clock</b>() <i>-&#62;</i> Float</code> | `read` | Seconds on a clock that never goes back, to measure: `let start = clock();`, and later `clock() - start`. One value alone says nothing, because where the clock begins is not fixed. For the date there is `now()`. |
+| <code id="fn-http_file"><b>http_file</b>(Str, Str) <i>-&#62;</i> HttpResponse</code> | `read` | An answer with a file of a folder, for styles, pictures and scripts: `http_file("public", path)`. `path` may come from a visitor: what leads out of the folder, names with a dot in front and files that are not there are 404. The type of the file goes by its ending, and a browser that has it already gets 304. |
 
 ## Databases: Db and Cursor
 
 | Form | Touches | What it does |
 |---|---|---|
 | <code id="fn-sqlite"><b>sqlite</b>(Str) <i>-&#62;</i> Db</code> | `write` | Opens a database of SQLite in a file, and makes it when it is not there. The program needs `write` for the file. `sqlite(":memory:")` has no file and needs nothing. Opening the same file again gives the same `Db`. With `--plan` and in tests it works on a copy in memory. Error R010 when the folder is not there. See [Databases](/databases/). |
+| <code id="fn-postgres"><b>postgres</b>(Str) <i>-&#62;</i> Db</code> | `net` | Connects to a PostgreSQL: `postgres(env("DATABASE_URL").expect("no DATABASE_URL"))` with `postgres://user:password@host:5432/database`. For another computer it is encrypted and the certificate is checked; `?sslmode=require` or `disable` ask for less, and `sslrootcert=FILE` trusts others. The same address gives the same `Db` again, with up to 16 connections behind it. |
 | <code id="fn-db-query">Db.<b>query</b>(Str, P) <i>-&#62;</i> [T]</code> | `read` | Every row of a statement, as the type that is asked for: `db.query::<User>("select * from users where age > @min", {min: 18})`. A struct takes the columns with the names of its fields, a tuple takes them in their order, and any other type takes the only column. Without a type, rows are Json. The parameters are a record, a map, or one value when the SQL has one `@name`. Error R015 when the database refuses the SQL, R003 for a field without a column, and R004 for a value that does not fit, such as null without an `Option`. |
 | <code id="fn-db-one">Db.<b>one</b>(Str, P) <i>-&#62;</i> Option&#60;T&#62;</code> | `read` | The only row, or None: `db.one::<User>("select * from users where id = @id", id)`. More than one row is error R015. Types and parameters are as in `query`. |
 | <code id="fn-db-run">Db.<b>run</b>(Str, P) <i>-&#62;</i> Int</code> | `read` | Runs SQL that changes something, and says how many rows were inserted, updated or deleted. Given a list of records, it runs the statement once for each, all of them or none. Without parameters the text may have several statements, such as those that make the tables. |
 | <code id="fn-db-many">Db.<b>many</b>(Str, P) <i>-&#62;</i> T</code> | `read` | Several statements in one turn, with a tuple for their results: a list takes every row, and an `Option` the only one. `db.many::<([User], Option<Int>)>("select * from users; select count(*) from users")`. Statements that give no rows are run and have no place in the tuple. |
+| <code id="fn-db-call">Db.<b>call</b>(Str, P) <i>-&#62;</i> [T]</code> | `read` | Calls a stored procedure or a function of PostgreSQL by its name, with its arguments by their names, and gives its rows: `db.call::<Move>("bank.transfer", {source: 1, target: 2})`. SQLite has none, and says so with error R015. |
 | <code id="fn-db-cursor">Db.<b>cursor</b>(Str, P) <i>-&#62;</i> Cursor</code> | `read` | The rows of a statement one by one, for more of them than should be in memory: `let rows = db.cursor("select * from log"); while let Some(r) = rows.next::<Entry>() { }`. It keeps a connection for itself until its last row, or until `close()`. |
 | <code id="fn-db-transaction">Db.<b>transaction</b>(fn(Db) <i>-&#62;</i> T) <i>-&#62;</i> T</code> | `undefined` | All or nothing. The function gets the transaction, which is a `Db` too, and everything that it does with it is written when it ends. An error, or an `Err` as its value, takes all of it back. The value of the function is the value of the call. One inside of another can be taken back alone. Using `db` itself inside of its own transaction is error R015. |
 | <code id="fn-db-limit">Db.<b>limit</b>(Float)</code> | `read` | The most seconds that one statement of this database may take from now on. After that it is stopped, with error R015. Without it only the end of the run stops a statement. |
@@ -94,6 +97,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-text"><b>text</b>(Str) <i>-&#62;</i> HtmlNode</code> | A text of a page. `<`, `>`, `&` and quotes are escaped, so it never becomes a tag. |
 | <code id="fn-fragment"><b>fragment</b>([HtmlNode]) <i>-&#62;</i> HtmlNode</code> | Several nodes as one, without an element around them. |
 | <code id="fn-render_html"><b>render_html</b>(HtmlNode) <i>-&#62;</i> Str</code> | The HTML of a node. `render_html(el("b", {:}, [text("1 < 2")]))` gives `<b>1 &lt; 2</b>`. |
+| <code id="fn-form"><b>form</b>(T) <i>-&#62;</i> Form</code> | A `Form` from a struct: each field as text in `values`, and no `errors`. A page shows a [form](/forms/) with it, and rules add what is wrong: `form.errors["seats"] = "From 1 to 8"`. |
 | <code id="fn-http_cors"><b>http_cors</b>(HttpResponse, Str) <i>-&#62;</i> HttpResponse</code> | The same answer, with the headers that let the pages of another site read it: `http_json(200, 1).http_cors("https://shop.example")`. `"*"` is for all sites. It only adds headers to this answer: to let another site send something too, use `web_allow_origin`. |
 | <code id="fn-mime_type"><b>mime_type</b>(Str) <i>-&#62;</i> Str</code> | The `Content-Type` for the name of a file, by its ending. `mime_type("a.css")` gives `text/css; charset=utf-8`, and an ending that it does not know `application/octet-stream`. |
 | <code id="fn-service_run"><b>service_run</b>(Str, fn() <i>-&#62;</i> Bool)</code> | Calls the function again and again until it gives false or somebody stops the program. When Windows started the program as a service with this name, it talks to the service manager; otherwise it runs in the terminal. |
@@ -103,6 +107,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | Form | What it does |
 |---|---|
 | <code id="fn-http_cookies"><b>http_cookies</b>(HttpRequest) <i>-&#62;</i> &#123;Str: Str&#125;</code> | The cookies that the browser sent, as a map. Of two with the same name, the first one. A visitor can send any cookie with any value, so it proves nothing: who is signed in is said by `session`. |
+| <code id="fn-http_bearer"><b>http_bearer</b>(HttpRequest) <i>-&#62;</i> Option&#60;Str&#62;</code> | The token of the header `Authorization: Bearer ...`, or None when there is none or the header has another form. |
 | <code id="fn-http_set_cookie"><b>http_set_cookie</b>(HttpResponse, Str, Str, Int) <i>-&#62;</i> HttpResponse</code> | The same answer, which also sets a cookie: `http_text(200, "ok").http_set_cookie("theme", "dark", 86400)`. The last number is how many seconds it stays, and `0` takes it away. No script can read it, it is sent only over a safe connection or to `localhost`, and not with a form of another site. Error R001 for a value with spaces, commas, semicolons or letters outside of ASCII. |
 | <code id="fn-web_allow_origin"><b>web_allow_origin</b>(Str)</code> | Lets the pages of another site use this server: read answers, send requests that change something, and open WebSockets. `web_allow_origin("https://app.example.com")` before `web_serve`. `"*"` is for all sites, and then a request with cookies does not count. Error R001 for an address with a path. |
 | <code id="fn-random_token"><b>random_token</b>() <i>-&#62;</i> Str</code> | A text of 43 letters, digits, `-` and `_` that nobody can guess, for API keys and links in mails. Keep only its `sha256()`, so that a copy of the data opens nothing. |
@@ -114,6 +119,12 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-session_start"><b>session_start</b>(HttpRequest, HttpResponse, &#123;Str: Str&#125;, Int) <i>-&#62;</i> HttpResponse</code> | Signs somebody in: `session_start(req, res, {"user": "7"}, 3600)` keeps the map on the server and gives the browser a cookie with a random number. The last number is how many seconds without use end it, and 30 days end it in any case. An older session of this browser ends. All of them end when the program does. Error R001 for more than 4096 bytes: keep an id, and not the data. |
 | <code id="fn-session"><b>session</b>(HttpRequest) <i>-&#62;</i> Option&#60;&#123;Str: Str&#125;&#62;</code> | What `session_start` kept for this visitor, or None when they are not signed in or it is over. Made for a guard: `if session(req).is_some() { None } else { Some(http_text(401, "sign in")) }`. |
 | <code id="fn-session_end"><b>session_end</b>(HttpRequest, HttpResponse) <i>-&#62;</i> HttpResponse</code> | Signs somebody out: the session ends on the server, and the answer takes the cookie away. |
+| <code id="fn-jwt_sign"><b>jwt_sign</b>(T, Str, Int) <i>-&#62;</i> Str</code> | A signed token (JWT, HS256): `jwt_sign({iss: "https://api.example.com", aud: "shop", sub: "7"}, key, 900)`. The claims are a map or a struct, and `iss` and `aud` have to be there. The last number is how many seconds it counts, 30 days at most. Everybody can read a token, so put no secrets in it. Error R001 for a key of less than 32 characters: `random_token()` gives one. |
+| <code id="fn-jwt_check"><b>jwt_check</b>(Str, [Str], Str, Str) <i>-&#62;</i> Result&#60;Json, Str&#62;</code> | The claims of a token of `jwt_sign`, or `Err` with why it does not count: `jwt_check(token, [key], "https://api.example.com", "shop")`. It always looks at the signature, the issuer, the audience and the time. With `[new_key, old_key]` tokens of both count. Error R001 when a key is too short or there is none. |
+| <code id="fn-jwt_from"><b>jwt_from</b>(Str, Str, Str, Str) <i>-&#62;</i> Result&#60;Json, Str&#62;</code> | The same for a token that another service signed: `jwt_from(token, "https://login.example.com/.well-known/jwks.json", issuer, audience)` with the address of its public keys. They are kept for 10 minutes, and asked for again when a new one comes. Needs `net`. Error R001 for an address without https, and R013 when the keys cannot be had. |
+| <code id="fn-refresh_start"><b>refresh_start</b>(&#123;Str: Str&#125;, Int) <i>-&#62;</i> Str</code> | A random token that gets a new one: `refresh_start({"user": "7"}, 1209600)` keeps the map on the server, and the token counts for so many seconds. Error R001 for more than 4096 bytes or 30 days. |
+| <code id="fn-refresh_next"><b>refresh_next</b>(Str) <i>-&#62;</i> Option&#60;(Str, &#123;Str: Str&#125;)&#62;</code> | The next token and the map that was kept, or None. Each token works once. When one comes back later, somebody has a copy, so its whole sign-in ends. All of them end when the program does. |
+| <code id="fn-refresh_end"><b>refresh_end</b>(Str) <i>-&#62;</i> Bool</code> | Ends the sign-in of this token, also with an old one. It says whether there was one. |
 | <code id="fn-rate_limit"><b>rate_limit</b>(Str, Int, Int) <i>-&#62;</i> Bool</code> | Whether something may be done once more. `rate_limit(f"signin {name}", 5, 300)` is true five times at once, and then once a minute. The key says what is counted. It counts in the memory of this program. |
 
 ## Text: Str
@@ -441,6 +452,7 @@ These are ordinary records with a name.
 | <span id="record-httpresponse">`HttpResponse`</span> | `status: Int, body: Str, headers: {Str: Str}` |
 | <span id="record-httperror">`HttpError`</span> | `status: Int, code: Str, message: Str` |
 | <span id="record-htmlnode">`HtmlNode`</span> | `node: Json` |
+| <span id="record-form">`Form`</span> | `values: {Str: Str}, errors: {Str: Str}` |
 
 ## Names from other languages
 

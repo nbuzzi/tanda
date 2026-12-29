@@ -362,6 +362,7 @@ The folder `out` has a page, the program and the language as WebAssembly. A clic
 | Routes from folders | `@page("/orders/:id")` over a function |
 | State in the browser, hooks, signals | Missing on pages from the server. With `tanda wasm`, one value for each mounted part |
 | Hydration | Missing. A page has its small script, or a part that runs in the browser by itself |
+| Mistakes of a form beside its fields | `Result<New, Form>` as a parameter: [Forms](/forms/) |
 | Streaming, `Suspense` | Missing. A page is sent when all of it is ready |
 | Navigation without loading a page | Missing. A link loads the next page |
 | A layout for several pages | A function that takes the content: `fn layout(content: HtmlNode) -> HtmlNode` |
@@ -387,6 +388,6 @@ The programs, the rules and the raw results are in <Repo path="tree/main/bench/s
 ## What to know before you use it
 
 - **Without JavaScript only forms work.** A button with `on:click` does nothing then. For what has to work always, use a form with `on:submit`.
-- **An action does not know who asks.** There are no sessions. A form on another site that sends to yours is refused with 403, and everything else that matters needs a [guard](/web-api/#guards) of your own.
-- **Texts inside of `<style>` and `<script>` are escaped too**, which breaks them. Give them an address of their own, like `/style.css` above.
+- **An action does not know by itself who asks.** Take the request as a parameter, and [`session(req)`](/security/) says it. A form on another site that sends to yours is refused with 403, and everything else that matters needs a [guard](/web-api/#guards) of your own.
+- **Texts inside of `<style>` and `<script>` are escaped too**, which breaks them. Give them an address of their own, like `/style.css` above, or a whole folder with [`http_file`](/forms/#files-of-the-site).
 - It runs one handler at a time, as [every server in Tanda](/web-api/#what-to-know-before-you-use-it).

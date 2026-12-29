@@ -17,6 +17,7 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tanda_core::net::{file_mark, FILE_HEADER};
 use tanda_core::open::Kind;
 use tanda_core::value::{Key, Map, Record};
 use tanda_core::{clock, Value};
@@ -1027,6 +1028,10 @@ pub(crate) fn extract_http_response(value: &Value) -> Result<Response, String> {
     let mut resp = Response::new(status);
     for (k, v) in headers.iter() {
         if let (Value::Str(name), Value::Str(val)) = (&k.0, v) {
+            // `Vm::sent` takes it out again. One that somebody else wrote never goes on.
+            if name.eq_ignore_ascii_case(FILE_HEADER) && !val.starts_with(file_mark()) {
+                continue;
+            }
             // One line for each cookie: the name in the map also has the name of the cookie, because a map has each name once.
             let cookie = name.get(..SET_COOKIE.len()).is_some_and(|start| start.eq_ignore_ascii_case(SET_COOKIE));
             resp = resp.with(if cookie { "Set-Cookie" } else { name }, val).map_err(|e| e.to_string())?;
@@ -1034,6 +1039,26 @@ pub(crate) fn extract_http_response(value: &Value) -> Result<Response, String> {
     }
     resp.body = body.as_bytes().to_vec();
     Ok(resp)
+}
+
+/// Puts the file into the answer, or says that the browser has it already.
+pub(crate) fn with_file(mut response: Response, request: &Request, path: &str, bytes: &[u8]) -> Result<Response, String> {
+    use std::hash::Hasher;
+    #[allow(deprecated)]
+    let mut hash = std::hash::SipHasher::new();
+    hash.write(bytes);
+    let tag = format!("\"{:x}-{:016x}\"", bytes.len(), hash.finish());
+    response = response.with("ETag", &tag).map_err(|e| e.to_string())?;
+    if response.header("content-type").is_none() {
+        response = response.with("Content-Type", tanda_std::web::mime_type(path)).map_err(|e| e.to_string())?;
+    }
+    let known = request.headers.get("if-none-match").is_some_and(|all| all.split(',').any(|t| t.trim().trim_start_matches("W/") == tag));
+    if known && response.status == 200 {
+        response.status = 304;
+    } else {
+        response.body = bytes.to_vec();
+    }
+    Ok(response)
 }
 
 fn clear_slice(regs: &mut [Value]) {

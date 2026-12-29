@@ -260,7 +260,8 @@ impl<'e> Compiler<'e> {
         let mut out = around.clone();
         let filters = out.filters.iter_mut().map(|f| &mut f.func);
         let inner = out.interceptors.iter_mut().map(|i| &mut i.func);
-        for func in out.middleware.iter_mut().chain(&mut out.guards).chain(inner).chain(filters) {
+        let guards = out.guards.iter_mut().map(|(func, _)| func);
+        for func in out.middleware.iter_mut().chain(guards).chain(inner).chain(filters) {
             *func = self.func(*func);
             self.out.protos[*func as usize].owns = true;
         }

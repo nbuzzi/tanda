@@ -22,6 +22,7 @@ answer  <─ middleware <─ filter, when something went wrong <─ interceptor 
 |---|---|---|
 | `@middleware("log")` | `fn(HttpRequest, fn(HttpRequest) -> HttpResponse) -> HttpResponse` | Every request, before and after: logs, headers, times |
 | `@guard("signed_in")` | `fn(HttpRequest) -> Option<HttpResponse>` | Who may go on |
+| `@guard("may", "orders:read")` | `fn(HttpRequest, Str) -> Option<HttpResponse>` | The same, with a text for each handler, as `@Roles` in NestJS. See [Tokens](/tokens/) |
 | `@interceptor("envelope")` | `fn(HttpRequest, fn() -> Json) -> Json` | Changes what the handler gave, before it is an answer |
 | `@interceptor("cached")` | `fn(HttpRequest, fn() -> HttpResponse) -> HttpResponse` | Around the handler, with its whole answer |
 | `@filter("problem")` | `fn(HttpError, HttpRequest) -> HttpResponse` | The answer when something went wrong |
@@ -275,6 +276,5 @@ What both have and Tanda does not have yet:
 
 - **Injection.** These functions take the request, and no services. That is the next step.
 - **Work at the same time.** One handler runs at a time, so a slow one holds up the others for as long as its limit allows.
-- **Marks of your own** on a handler that a guard can read, as `@Roles('admin')` in NestJS.
 
 There is no container that puts the parts together when the server starts. They are functions, and the checker looks at their names, their types and what they touch before it runs.

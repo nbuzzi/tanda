@@ -45,6 +45,14 @@ fn scalar(ty: &Type) -> bool {
     matches!(ty, Type::Str | Type::Int | Type::Float | Type::Bool)
 }
 
+/// `Result<New, Form>`: the handler looks at what is wrong itself.
+fn checked(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::Result(inner, form) if matches!(&**form, Type::Record(s) if s.name.as_deref() == Some("Form")) => Some(inner),
+        _ => None,
+    }
+}
+
 /// The names in `/users/:id/files/{rest...}`
 fn names(path: &str) -> Vec<&str> {
     let name = |part: &'_ str| -> Option<(usize, usize)> {
@@ -86,6 +94,8 @@ impl Cx<'_> {
                     ));
                 } else if let Some(first) = out.iter().find(|p| p.from == RouteFrom::Body) {
                     wrong = Some(format!("{} and {name} would both be the body: put them into one struct", first.name));
+                } else if let Some(inner) = checked(ty).filter(|t| !matches!(t, Type::Record(_))) {
+                    wrong = Some(format!("{name} is a form that may be wrong, so it has a struct for its fields and not {inner}"));
                 } else if !holds(Want::Read, ty) {
                     wrong = Some(format!("{name} would be the body, and {ty} cannot be read from JSON"));
                 }
@@ -246,13 +256,17 @@ impl Cx<'_> {
                         .map(|(func, ())| func),
                     );
                 }
-                ("guard", [name]) => {
-                    let found = self.hook(p, kind, name, "fn(HttpRequest) -> Option<HttpResponse>", |cx, params, result| {
-                        let takes = matches!(params, [req] if cx.types_match(req, &builtin("HttpRequest")));
+                ("guard", [name, texts @ ..]) => {
+                    let shape = format!("fn(HttpRequest{}) -> Option<HttpResponse>", ", Str".repeat(texts.len()));
+                    let found = self.hook(p, kind, name, &shape, |cx, params, result| {
+                        let [req, rest @ ..] = params else { return None };
+                        let takes = cx.types_match(req, &builtin("HttpRequest"))
+                            && rest.len() == texts.len()
+                            && rest.iter().all(|ty| cx.types_match(ty, &Type::Str));
                         let gives = matches!(result, Type::Option(ty) if cx.types_match(ty, &builtin("HttpResponse")));
                         (takes && gives).then_some(())
                     });
-                    out.guards.extend(found.map(|(func, ())| func));
+                    out.guards.extend(found.map(|(func, ())| (func, texts.iter().map(|(text, _)| text.clone()).collect())));
                 }
                 ("interceptor", [name]) => {
                     let shape = "fn(HttpRequest, fn() -> Json) -> Json, or the same with HttpResponse";

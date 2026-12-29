@@ -22,6 +22,7 @@ respuesta <─ middleware <─ filter, cuando algo salió mal <─ interceptor <
 |---|---|---|
 | `@middleware("log")` | `fn(HttpRequest, fn(HttpRequest) -> HttpResponse) -> HttpResponse` | Todos los pedidos, antes y después: registros, encabezados, tiempos |
 | `@guard("signed_in")` | `fn(HttpRequest) -> Option<HttpResponse>` | Quién puede seguir |
+| `@guard("may", "orders:read")` | `fn(HttpRequest, Str) -> Option<HttpResponse>` | Lo mismo, con un texto para cada handler, como `@Roles` en NestJS. Mirá [Tokens](/es/tokens/) |
 | `@interceptor("envelope")` | `fn(HttpRequest, fn() -> Json) -> Json` | Cambia lo que dio el handler, antes de que sea una respuesta |
 | `@interceptor("cached")` | `fn(HttpRequest, fn() -> HttpResponse) -> HttpResponse` | Alrededor del handler, con su respuesta entera |
 | `@filter("problem")` | `fn(HttpError, HttpRequest) -> HttpResponse` | La respuesta cuando algo salió mal |
@@ -275,6 +276,5 @@ Lo que los dos tienen y Tanda todavía no:
 
 - **Inyección.** Estas funciones reciben el pedido, y ningún service. Es el próximo paso.
 - **Trabajo al mismo tiempo.** Corre un handler por vez, así que uno lento frena a los demás por el tiempo que le permita su límite.
-- **Marcas propias** en un handler que un guard pueda leer, como `@Roles('admin')` en NestJS.
 
 No hay un contenedor que junte las piezas cuando arranca el servidor. Son funciones, y el verificador mira sus nombres, sus tipos y lo que tocan antes de que corra.

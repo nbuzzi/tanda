@@ -90,8 +90,8 @@ pub struct Interceptor {
 pub struct Around {
     /// Functions, from the outside to the inside
     pub middleware: Vec<u32>,
-    /// Functions of `@guard`, asked in this order before the handler
-    pub guards: Vec<u32>,
+    /// Functions of `@guard`, asked in this order before the handler, each with the texts that stand behind its name
+    pub guards: Vec<(u32, Vec<String>)>,
     pub interceptors: Vec<Interceptor>,
     pub filters: Vec<Filter>,
     /// `@limit("body", "5 MB")`, in bytes
@@ -104,7 +104,8 @@ impl Around {
     /// Every function that may be called
     pub fn funcs(&self) -> impl Iterator<Item = u32> + '_ {
         let interceptors = self.interceptors.iter().map(|i| i.func);
-        self.middleware.iter().chain(&self.guards).copied().chain(interceptors).chain(self.filters.iter().map(|f| f.func))
+        let guards = self.guards.iter().map(|(func, _)| *func);
+        self.middleware.iter().copied().chain(guards).chain(interceptors).chain(self.filters.iter().map(|f| f.func))
     }
 }
 

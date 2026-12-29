@@ -8,12 +8,13 @@ use crate::code::{Closure, Code, CompiledRoute};
 use crate::exec::Vm;
 use crate::shield;
 use crate::values::{error, fault, owns, Fault};
-use crate::web::{build_http_request, extract_http_response, route_pattern, ws_route_pattern};
+use crate::web::{build_http_request, extract_http_response, route_pattern, with_file, ws_route_pattern};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tanda_core::clock::{self, Instant};
-use tanda_core::hir::{RouteFails, RouteGives};
+use tanda_core::hir::{RouteFails, RouteFrom, RouteGives};
+use tanda_core::net::{file_mark, FILE_HEADER};
 use tanda_core::types::alike;
 use tanda_core::value::Record;
 use tanda_core::{Type, Value};
@@ -239,10 +240,30 @@ impl Vm<'_> {
             other => nowhere(other.response().unwrap_or_else(|| Response::text(404, "Not Found\n"))),
         };
         let served = Arc::new(Served::new(self.code, table, request, goes, params));
-        if served.middleware.is_empty() {
-            return self.route(stack, base, &served);
+        let answer = match served.middleware.is_empty() {
+            true => self.route(stack, base, &served)?,
+            false => self.timed(served.time, |vm| vm.through(stack, base, &served, 0))?,
+        };
+        Ok(self.sent(&served, answer))
+    }
+
+    /// Puts the file into an answer of `http_file`. On its way the answer only says which file it is, because the body that the program
+    /// sees is text. When something on the way gave it a body, that one is sent.
+    fn sent(&mut self, served: &Served, mut answer: Response) -> Response {
+        let Some(name) = answer.take(FILE_HEADER) else { return answer };
+        let path = name.strip_prefix(file_mark()).unwrap_or_default();
+        if !answer.body.is_empty() || path.is_empty() {
+            return answer;
         }
-        self.timed(served.time, |vm| vm.through(stack, base, &served, 0))
+        let made = match clock::paused(|| self.host.call("read_bytes", &[Value::str(path)], &[])) {
+            Ok(Value::Bytes(bytes)) => with_file(answer, &served.request, path, &bytes).map_err(|why| error("R004", why)),
+            Ok(_) => Err(fault("Bytes")),
+            Err(error) => Err(error.into()),
+        };
+        made.unwrap_or_else(|fault| {
+            self.log(served, 500, fault.code, &fault.msg);
+            internal()
+        })
     }
 
     /// Asks the guards of a WebSocket. `Err` is an answer in the place of the handshake, and `Ok` the time for each turn of its handler.
@@ -272,7 +293,7 @@ impl Vm<'_> {
                 })
             })
         })?;
-        Ok(if opens { Ok(served.time) } else { Err(answer) })
+        Ok(if opens { Ok(served.time) } else { Err(self.sent(&served, answer)) })
     }
 
     /// The middleware at this place in its list, and what is behind it.
@@ -313,8 +334,9 @@ impl Vm<'_> {
     fn guards(&mut self, stack: &mut Vec<Value>, base: usize, served: &Served, route: usize) -> Result<Option<Response>, Fault> {
         let code = self.code;
         let places = served.places.iter().flat_map(|i| &code.places[*i].around.guards);
-        for guard in places.chain(&code.routes[route].around.guards) {
-            if let Value::Some(answer) = self.invoke_func(stack, base, *guard, std::slice::from_ref(&served.whole))? {
+        for (guard, texts) in places.chain(&code.routes[route].around.guards) {
+            let args: Vec<Value> = std::iter::once(served.whole.clone()).chain(texts.iter().map(Value::str)).collect();
+            if let Value::Some(answer) = self.invoke_func(stack, base, *guard, &args)? {
                 return extract_http_response(&answer).map(Some).map_err(|why| error("R004", why));
             }
         }
@@ -333,7 +355,9 @@ impl Vm<'_> {
     ) -> Result<Response, Fault> {
         let Some(func) = served.answers.get(at) else {
             let value = self.data(stack, base, served, route, args, 0)?;
-            return bind::answer(route, &served.request, &value).map_err(|why| error("R004", why));
+            // The handler got a form with mistakes.
+            let refused = args.iter().zip(&route.params).any(|(arg, p)| p.from == RouteFrom::Body && matches!(arg, Value::Err(_)));
+            return bind::answer(route, &served.request, &value, refused).map_err(|why| error("R004", why));
         };
         let next = Link::Answers { served: served.clone(), args: args.clone(), at: at + 1 };
         let answer = self.linked(next, Nexts::Nothing, |vm, next| vm.invoke_func(stack, base, *func, &[served.whole.clone(), next]))?;

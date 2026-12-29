@@ -54,8 +54,8 @@ pub fn scopes(name: &str, args: &[Expr]) -> Vec<(Effect, Option<String>)> {
     match name {
         "rename" => vec![at(0, Effect::Write), at(1, Effect::Write)],
         "copy" => vec![at(0, Effect::Read), at(1, Effect::Write)],
-        // The first argument is the method, or what sends.
-        "request" | "udp.send_to" => vec![at(1, Effect::Net)],
+        // The first argument is the method, what sends, or a token.
+        "request" | "udp.send_to" | "jwt_from" => vec![at(1, Effect::Net)],
         // Its title says nothing about what it touches, and a handle is for any library.
         "window" => vec![(Effect::Window, None)],
         "window.handle" => vec![(Effect::Lib, None)],

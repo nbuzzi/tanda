@@ -1,0 +1,221 @@
+---
+title: Tokens and permissions
+description: Signed tokens (JWT) for apps and other services, tokens that get new ones, keys of another issuer, and who may do what, in an API made with Tanda.
+---
+import Features from "../../components/Features.astro";
+
+After this page you can give an app a token that says who it speaks for, take tokens that another service signed, and say what each role may do.
+
+<Features lang="en" only={["server", "tokens"]} />
+
+:::note[More than the download has]
+All of this page came after version 0.3.0. Until the next version, [build Tanda from its source](/install/) to try it. Nobody from outside has reviewed it yet.
+:::
+
+## Do you need tokens?
+
+For pages in a browser, take a [session](/security/). It is less work, and signing out ends it at once.
+
+A token is for who has no cookies: an app on a phone, another program, or several servers that share a sign-in. It is a text with claims, such as who it is for and until when, and a signature. Everybody can read it, so put no secrets in it. Nobody can change it without the key.
+
+## An API with tokens
+
+This server gives two tokens. The first one opens the API for 15 minutes. The second one only gets the next pair, and works once:
+
+```tanda title="tokens.tanda" listens
+needs listen, env("TOKEN_KEY")
+import web;
+
+const ISSUER: Str = "https://api.example.com";
+const APP: Str = "shop";
+
+struct Login { name: Str, password: Str }
+struct Again { refresh: Str }
+
+fn key() -> Str {
+  env("TOKEN_KEY").expect("set TOKEN_KEY to 32 random characters or more")
+}
+
+// A database has these. Name, role and the hash of "open sesame".
+fn user(name: Str) -> Option<(Str, Str)> {
+  let hash = "$argon2id$v=19$m=19456,t=2,p=1$iv3Dq3buGK1OHMbhP8U/fA$ET6N3FKPFnZSqfdShDYTBH+E4QdKarDbltcryc/fFTQ";
+  match name {
+    "ana" => Some(("seller", hash)),
+    "leo" => Some(("reader", hash)),
+    _ => None,
+  }
+}
+
+fn pair(name: Str, refresh: Str) -> HttpResponse {
+  let (role, _) = user(name).or(("", ""));
+  let access = jwt_sign({iss: ISSUER, aud: APP, sub: name, role: role}, key(), 900);
+  http_json(200, {access: access, refresh: refresh})
+}
+
+@post("/tokens")
+fn sign_in(who: Login) -> HttpResponse {
+  if !rate_limit(f"tokens {who.name}", 5, 300) { return http_json(429, {error: "wait a few minutes"}); }
+  let (_, kept) = user(who.name).or(("", ""));
+  if !password_check(who.password, kept) { return http_json(401, {error: "wrong name or password"}); }
+  pair(who.name, refresh_start({"user": who.name}, 14 * 86400))
+}
+
+@post("/tokens/next")
+fn next(sent: Again) -> HttpResponse {
+  match refresh_next(sent.refresh) {
+    Some((refresh, kept)) => pair(kept["user"], refresh),
+    None => http_json(401, {error: "sign in again"}),
+  }
+}
+
+@post("/tokens/end")
+fn sign_out(sent: Again) {
+  refresh_end(sent.refresh);
+}
+
+fn who(req: HttpRequest) -> Result<Json, Str> {
+  match req.http_bearer() {
+    Some(token) => jwt_check(token, [key()], ISSUER, APP),
+    None => Err("this needs a token"),
+  }
+}
+
+fn can(role: Str) -> [Str] {
+  match role {
+    "seller" => ["orders:read", "orders:write"],
+    "reader" => ["orders:read"],
+    _ => [],
+  }
+}
+
+fn may(req: HttpRequest, what: Str) -> Option<HttpResponse> {
+  match who(req) {
+    Err(why) => Some(http_json(401, {error: why})),
+    Ok(claims) => if can(claims.role.to::<Str>()).contains(what) { None } else { Some(http_json(403, {error: f"you may not {what}"})) },
+  }
+}
+
+@get("/orders")
+@guard("may", "orders:read")
+fn orders() -> [Str] { ["12 lamps", "3 chairs"] }
+
+@delete("/orders/:id")
+@guard("may", "orders:write")
+fn remove_order(id: Int) { print(f"order {id} is gone"); }
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```sh
+export TOKEN_KEY=$(openssl rand -hex 32)
+tanda tokens.tanda --allow-listen=8080 --allow-env=TOKEN_KEY --seconds 0
+```
+
+```http ask
+POST /tokens
+Content-Type: application/json
+
+{"name": "leo", "password": "open sesame"}
+```
+
+```http answer
+HTTP/1.1 200 OK
+
+{"access":"eyJ...
+```
+
+The app sends the first token with each request, as `Authorization: Bearer eyJ...`. Without one, or with one that somebody changed:
+
+```http ask
+GET /orders
+```
+
+```http answer
+HTTP/1.1 401 Unauthorized
+
+{"error":"this needs a token"}
+```
+
+```http ask
+GET /orders
+Authorization: Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJhbmEifQ.
+```
+
+```http answer
+HTTP/1.1 401 Unauthorized
+
+{"error":"this is not a signed token"}
+```
+
+That second token says that it needs no signature (`"alg": "none"`). There were libraries that believed it.
+
+- **`jwt_sign`** wants to know who makes the token (`iss`) and for whom (`aud`). It adds when it was made and when it is over.
+- **`jwt_check`** gives the claims, or why the token does not count. It looks at the signature, at `iss` and `aud`, and at the time, always. You cannot forget one of them.
+- **`refresh_next`** gives a new token and what you kept with the old one. If an old one comes back later, somebody has a copy, so that sign-in ends for both.
+
+A signed token counts until its time is over, also after signing out. That is why it is short.
+
+## Change the key
+
+`jwt_check` takes a list of keys. Put the new one into `TOKEN_KEY`, and the old one behind it for as long as the longest token lasts:
+
+```tanda title="keys.tanda"
+let (old, new) = (random_token(), random_token());
+let before = jwt_sign({iss: "me", aud: "shop", sub: "ana"}, old, 900);
+let after = jwt_sign({iss: "me", aud: "shop", sub: "ana"}, new, 900);
+[before, after].map(|token| (jwt_check(token, [new, old], "me", "shop").is_ok(), jwt_check(token, [new], "me", "shop").is_ok()))
+```
+
+```text output
+[[true,false],[true,true]]
+```
+
+## Who may do what
+
+`@guard("may", "orders:write")` asks the function `may`, and gives it that text. So one function guards every handler, and the line above each handler says what it needs. A misspelled name of the function is an error before the server starts.
+
+Keep the permissions on the server and only the role in the token. When a role changes, it counts within 15 minutes, with the next token.
+
+A guard knows the request and not your data. Whether order 7 belongs to who asks is for the handler to check:
+
+```tanda fragment
+@get("/orders/:id")
+@guard("may", "orders:read")
+fn order(req: HttpRequest, id: Int) -> Option<Order> {
+  let me = who(req).ok()?.sub.to::<Str>();
+  let order = find(id)?;
+  // None is 404, so nobody learns which orders exist.
+  if order.owner == me { Some(order) } else { None }
+}
+```
+
+## Tokens of another service
+
+Google, Microsoft, Auth0, Keycloak and many others sign tokens with a key that only they have, and give out the public half at an address. `jwt_from` takes that address in place of a key:
+
+```tanda check
+needs net("login.example.com")
+import web;
+
+fn who(req: HttpRequest) -> Result<Json, Str> {
+  match req.http_bearer() {
+    Some(token) => jwt_from(token, "https://login.example.com/.well-known/jwks.json", "https://login.example.com/", "my-api"),
+    None => Err("this needs a token"),
+  }
+}
+```
+
+The keys are asked for once and kept for 10 minutes. When a token comes with a new key, they are asked for again, at most once a minute. If the service is away, its last keys count for a day. RSA, ECDSA and Ed25519 are known, and a public key is never taken as a shared one.
+
+## What this does not do
+
+| What | How it is today |
+|---|---|
+| Signing in with Google and others, in a browser (OpenID Connect) | Being made. `jwt_from` checks a token that the app brings |
+| Taking back a signed token before its time | Not possible. Make it short |
+| Refresh tokens after a restart, or for several servers | They are in memory. After a restart everybody signs in again |
+| A token for a `@ws` from a browser | A browser sends no `Authorization` there. Use a session with `@guard`, or check the token in the first message |
+| Encrypted tokens (JWE) | Not there. Put nothing secret in a token |
+| Your own tokens with a public key | Not there. `jwt_sign` has a shared key, so whoever can check a token can also make one |
+
+<Repo path="blob/main/docs/decisions/056-tokens.md">Decision 056</Repo> says which attacks on tokens are known, and what stops each one here. <Repo path="blob/main/examples/web_tokens.tanda">web_tokens.tanda</Repo> is the whole API in one file.

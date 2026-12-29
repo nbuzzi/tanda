@@ -1,55 +1,16 @@
 //! SQLite as programs see it, without a program around it.
+mod shared;
+
+use shared::*;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tanda_core::open::Thing;
-use tanda_core::types::{EnumType, Shape};
-use tanda_core::value::Record;
+use tanda_core::types::EnumType;
 use tanda_core::{Error, Type, Value};
 use tanda_db::Database;
 
-fn sql(text: &str) -> Arc<str> {
-    Arc::from(text)
-}
-
-fn record(fields: &[(&str, Value)]) -> Value {
-    let names = fields.iter().map(|(n, _)| Arc::from(*n)).collect();
-    Value::Record(Arc::new(Record { name: None, names, fields: fields.iter().map(|(_, v)| v.clone()).collect() }))
-}
-
-fn shape(fields: &[(&str, Type)]) -> Type {
-    Type::Record(Arc::new(Shape { name: None, fields: fields.iter().map(|(n, t)| (Arc::from(*n), t.clone())).collect() }))
-}
-
-fn option(ty: Type) -> Type {
-    Type::Option(Box::new(ty))
-}
-
-fn go() -> Result<(), Error> {
-    Ok(())
-}
-
-trait Short {
-    fn q(&self, text: &str, given: Value, ty: Type) -> Result<String, Error>;
-    fn r(&self, text: &str, given: Value) -> Result<i64, Error>;
-}
-
-impl Short for Database {
-    fn q(&self, text: &str, given: Value, ty: Type) -> Result<String, Error> {
-        self.query(&sql(text), &given, &ty, &go).map(|v| tanda_std::text(&v))
-    }
-    fn r(&self, text: &str, given: Value) -> Result<i64, Error> {
-        self.run(&sql(text), &given, &go)
-    }
-}
-
 fn memory() -> Database {
     Database::sqlite_copy(None).unwrap()
-}
-
-#[track_caller]
-fn fails<T: std::fmt::Debug>(result: Result<T, Error>, code: &str, part: &str) {
-    let e = result.unwrap_err();
-    assert!(e.code == code && e.msg.contains(part), "{e}");
 }
 
 #[test]
