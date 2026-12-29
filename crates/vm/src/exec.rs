@@ -1112,6 +1112,15 @@ impl<'a> Vm<'a> {
                 }
                 r!(d) = value;
             }
+            Op::Html { d, start, call } => {
+                let call = &code.calls[call as usize];
+                let Some(write) = call.write else { return Err(fault("a builtin of a view")) };
+                // Out of its register, so that the arguments can be read where they are.
+                let mut page = take_value(&mut r!(d));
+                let result = self.write_view(&mut page, write, &regs[start as usize..start as usize + call.args]);
+                r!(d) = page;
+                result?;
+            }
             Op::Host { d, start, call } => {
                 let call = &code.calls[call as usize];
                 let args = &regs[start as usize..start as usize + call.args];
@@ -1457,6 +1466,31 @@ impl<'a> Vm<'a> {
         }
         self.pay(cost)?;
         Ok(yes)
+    }
+
+    /// The same as a builtin whose result is then added to `page`, with the same limits and steps, but without that text in between.
+    fn write_view(&mut self, page: &mut Value, write: tanda_std::ViewFn, args: &[Value]) -> Result<(), Fault> {
+        let price = args.iter().map(weight).sum::<usize>();
+        self.hurry(price);
+        let text = buffer(page)?;
+        let before = text.len();
+        let written = write(args, text);
+        let (more, total) = (text.len() - before, text.len());
+        if written.is_err() || total > self.limits.bytes {
+            text.truncate(before);
+        }
+        written?;
+        if more > self.limits.bytes {
+            return Err(too_long(self.limits.bytes));
+        }
+        self.pay(price + more / 1024)?;
+        self.hurry(before / 1024);
+        // What was added counts also when together it is too much.
+        self.pay(more / 1024)?;
+        if total > self.limits.bytes {
+            return Err(too_long(self.limits.bytes));
+        }
+        Ok(())
     }
 
     /// Adds at the end of a text that belongs to one variable.

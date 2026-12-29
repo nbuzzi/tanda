@@ -34,6 +34,7 @@ pub use csv::{read_records, Cell, Records};
 pub use format::{check_format, format};
 pub use show::{float as write_float, text, to_data, to_json};
 pub use strings::{parse_float, parse_int};
+pub use view::{writer as view_writer, ViewFn};
 
 pub type PureFn = fn(&[Value], &[Type]) -> Result<Value, Error>;
 /// Gets the present value of the changed place, and the other arguments.

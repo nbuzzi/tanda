@@ -9,7 +9,7 @@ pub const TABLE: Table = &[
     ("el", Lib::Pure(|a, _| build_el(string(a, 0)?, map(a, 1)?, list(a, 2)?))),
     ("text", Lib::Pure(|a, _| Ok(build_text(string(a, 0)?)))),
     ("fragment", Lib::Pure(|a, _| build_fragment(list(a, 0)?))),
-    ("render_html", Lib::Pure(|a, _| html(arg(a, 0)?).map(Value::str))),
+    ("render_html", Lib::Pure(|a, _| render(arg(a, 0)?))),
     ("http_page", Lib::Pure(|a, _| http_page(string(a, 0)?, arg(a, 1)?))),
 ];
 
@@ -117,6 +117,15 @@ pub(crate) fn html(value: &Value) -> Result<&str, Error> {
             [Value::Str(html)] => Ok(html),
             _ => Err(Error::new("R004", "invalid HtmlNode: only el, text and fragment make one")),
         },
+        other => Err(wrong("HtmlNode", Some(other))),
+    }
+}
+
+/// The HTML of a node is a text already, which the two share.
+fn render(node: &Value) -> Result<Value, Error> {
+    html(node)?;
+    match node {
+        Value::Record(rec) => Ok(rec.fields[0].clone()),
         other => Err(wrong("HtmlNode", Some(other))),
     }
 }

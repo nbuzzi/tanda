@@ -519,6 +519,18 @@ pub fn append(value: &mut Value, more: &str, limit: usize) -> Result<(), Fault> 
     Ok(())
 }
 
+/// The text of a variable that grows, to write at its end. A plain text becomes a buffer for it.
+pub fn buffer(value: &mut Value) -> Result<&mut String, Fault> {
+    if let Value::Str(text) = value {
+        let mut buffer = String::with_capacity((text.len() * 2).max(256));
+        buffer.push_str(text);
+        *value = Value::Func(Arc::new(Buffer(buffer)));
+    }
+    let Value::Func(any) = value else { return Err(fault("a text")) };
+    let buffer = Arc::get_mut(any).and_then(|any| any.downcast_mut::<Buffer>()).ok_or_else(|| fault("a text"))?;
+    Ok(&mut buffer.0)
+}
+
 /// The text of a buffer. The register has it as a plain text after this, so reading it twice makes one copy.
 pub fn settle(value: &mut Value) -> Value {
     if let Value::Func(any) = value {
