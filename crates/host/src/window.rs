@@ -3,13 +3,13 @@
 //! A window belongs to one loop: the machine does not let `par_map` use it. A lock is held while `show` waits, for one frame at most, so
 //! somebody else who closes the window waits no longer than that.
 use crate::grants::{not_allowed_at_all, refused, Scope};
-use crate::{lock, text, wrong, LocalHost};
+use crate::{lock, record, text, wrong, LocalHost};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use tanda_core::open::Thing;
 use tanda_core::window::Word;
 use tanda_core::{Effect, Error, Value};
-use tanda_window::{Button, Color, Image, Key, Options, Rect, Window, MAX_CORNERS, MAX_SIDE};
+use tanda_window::{Button, Color, Image, Key, Options, Rect, Window, MAX_CORNERS, MAX_SIDE, PADS};
 
 /// So many windows may be open at once in one run.
 pub const MAX_WINDOWS: usize = 16;
@@ -90,7 +90,11 @@ fn keys(args: &[Value]) -> Result<&'static [Key], Error> {
     Key::named(name).ok_or_else(|| Word::Key.error(name))
 }
 
-fn button(args: &[Value]) -> Result<Button, Error> {
+pub(crate) fn pair((x, y): (f64, f64)) -> Value {
+    Value::Tuple(Arc::new(vec![Value::Float(x), Value::Float(y)]))
+}
+
+pub(crate) fn button(args: &[Value]) -> Result<Button, Error> {
     match text(args, 1)? {
         "left" => Ok(Button::Left),
         "middle" => Ok(Button::Middle),
@@ -189,6 +193,30 @@ impl LocalHost {
         self.keep("Window", window)
     }
 
+    /// Who may open a window may hear a gamepad: it is the same person who plays.
+    pub(crate) fn gamepad(&self, args: &[Value]) -> Result<Value, Error> {
+        let Some(Value::Int(n)) = args.first() else { return Err(wrong()) };
+        let index = usize::try_from(*n).ok().filter(|n| *n < PADS);
+        let index = index.ok_or_else(|| Error::new("R001", format!("gamepads have the numbers 0 to {}, and not {n}", PADS - 1)))?;
+        let declared = self.declared().window;
+        if !self.allowed.window {
+            return Err(self.note(declared, not_allowed_at_all("cannot use a gamepad: the user has not allowed windows", Effect::Window)));
+        }
+        if !declared {
+            return Err(refused("a gamepad is not declared: the program has to begin with needs window".into()));
+        }
+        if self.options.plan {
+            return Err(refused("cannot use a gamepad: this is only a plan, and what its user does cannot be known without it".into()));
+        }
+        // A test is the same on every computer, whatever is plugged in.
+        let pad = if self.options.hold { None } else { lock(&self.pads).read(index) };
+        let Some(pad) = pad else { return Ok(Value::None) };
+        let two = |(x, y): (f32, f32)| pair((x.into(), y.into()));
+        let names = |names: &mut dyn Iterator<Item = &'static str>| Value::list(names.map(Value::str).collect());
+        let fields = vec![two(pad.left), two(pad.right), two(pad.triggers), names(&mut pad.held()), names(&mut pad.pressed())];
+        Ok(Value::Some(Arc::new(record("Gamepad", fields))))
+    }
+
     pub(crate) fn image(&self, args: &[Value]) -> Result<Value, Error> {
         let (width, height) = sides(args, 0)?;
         let Some(Value::Bytes(bytes)) = args.get(2) else { return Err(wrong()) };
@@ -241,10 +269,7 @@ impl LocalHost {
             "window.held" => return Ok(Value::Bool(keys(args)?.iter().any(|key| input.held(*key)))),
             "window.pressed" => return Ok(Value::Bool(keys(args)?.iter().any(|key| input.pressed(*key)))),
             "window.typed" => return Ok(Value::str(input.text())),
-            "window.mouse" => {
-                let (x, y) = input.mouse();
-                return Ok(Value::Tuple(Arc::new(vec![Value::Float(x), Value::Float(y)])));
-            }
+            "window.mouse" => return Ok(pair(input.mouse())),
             "window.view" => {
                 let (left, top, scale) = window.view();
                 return Ok(Value::Tuple(Arc::new(vec![Value::Float(left), Value::Float(top), Value::Float(scale)])));

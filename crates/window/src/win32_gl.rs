@@ -5,6 +5,8 @@
 //! renders with OpenGL 1.1 depth-buffered triangles, swaps buffers, and reports `glGetError()`.
 #![allow(non_snake_case)]
 use crate::gl::{Frame, Mat4};
+use crate::input::Button;
+use crate::pointer::{middle, Pointer};
 use crate::{Error, Key};
 use std::ffi::{c_void, CStr};
 use std::mem::{size_of, zeroed};
@@ -14,7 +16,7 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use windows_sys::core::PCWSTR;
-use windows_sys::Win32::Foundation::{GetLastError, BOOL, HANDLE, HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{GetLastError, BOOL, HANDLE, HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::HDC;
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleHandleExW, GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
@@ -128,6 +130,8 @@ gl_fns!(GlApi {
 
 gl_fns!(UserApi {
     AdjustWindowRectEx(*mut RECT, u32, BOOL, u32) -> BOOL;
+    ClientToScreen(HWND, *mut POINT) -> BOOL;
+    ClipCursor(*const RECT) -> BOOL;
     CreateWindowExW(u32, PCWSTR, PCWSTR, u32, i32, i32, i32, i32, HWND, HMENU, HINSTANCE, *const c_void) -> HWND;
     DefWindowProcW(HWND, u32, WPARAM, LPARAM) -> LRESULT;
     DestroyWindow(HWND) -> BOOL;
@@ -142,9 +146,13 @@ gl_fns!(UserApi {
     PeekMessageW(*mut MSG, HWND, u32, u32, u32) -> BOOL;
     PostMessageW(HWND, u32, WPARAM, LPARAM) -> BOOL;
     RegisterClassW(*const WNDCLASSW) -> u16;
+    ReleaseCapture() -> BOOL;
     ReleaseDC(HWND, HDC) -> i32;
+    SetCapture(HWND) -> HWND;
+    SetCursorPos(i32, i32) -> BOOL;
     SetForegroundWindow(HWND) -> BOOL;
     SetWindowLongPtrW(HWND, i32, isize) -> isize;
+    ShowCursor(BOOL) -> i32;
     ShowWindow(HWND, i32) -> BOOL;
     TranslateMessage(*const MSG) -> BOOL;
     UnregisterClassW(PCWSTR, HINSTANCE) -> BOOL;
@@ -214,6 +222,24 @@ struct Shared {
     keys: Mutex<u128>,
     /// What went down since the last frame, also when it is up again
     pressed: Mutex<u128>,
+    pointer: Mutex<Pointer>,
+    /// The program wants the mouse held in the window.
+    look: AtomicBool,
+    /// The window has the keyboard.
+    focused: AtomicBool,
+    /// The mouse is held now, and has to go back to the middle.
+    held: AtomicBool,
+    far: AtomicBool,
+}
+
+impl Shared {
+    fn pointer(&self) -> std::sync::MutexGuard<'_, Pointer> {
+        self.pointer.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn middle(&self) -> (f32, f32) {
+        middle(self.width.load(Relaxed), self.height.load(Relaxed))
+    }
 }
 
 enum Command {
@@ -240,6 +266,11 @@ impl GlBackend {
             height: AtomicU32::new(height),
             keys: Mutex::new(0),
             pressed: Mutex::new(0),
+            pointer: Mutex::new(Pointer::default()),
+            look: AtomicBool::new(false),
+            focused: AtomicBool::new(true),
+            held: AtomicBool::new(false),
+            far: AtomicBool::new(false),
         });
         let (tx, rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
@@ -270,6 +301,16 @@ impl GlBackend {
     /// The keys that went down since this was asked the last time
     pub fn take_pressed(&self) -> u128 {
         std::mem::take(&mut *self.shared.pressed.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// What the mouse did since this was asked the last time
+    pub fn take_pointer(&self) -> Pointer {
+        self.shared.pointer().take()
+    }
+
+    /// Holds the mouse in the window, where nobody sees it, or lets it go
+    pub fn look(&self, on: bool) {
+        self.shared.look.store(on, Relaxed);
     }
 
     pub fn present(&mut self, frame: Frame) -> Result<u32, Error> {
@@ -327,7 +368,39 @@ unsafe extern "system" fn gl_wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
                 shared.height.store(height.max(1), Relaxed);
                 return 0;
             }
+            WM_SETFOCUS => {
+                shared.focused.store(true, Relaxed);
+                return 0;
+            }
+            WM_MOUSEMOVE => {
+                let part = |at: isize| f32::from((l >> at) as u16 as i16);
+                let middle = shared.held.load(Relaxed).then(|| shared.middle());
+                let far = shared.pointer().go(part(0), part(16), middle);
+                shared.far.store(far, Relaxed);
+                return 0;
+            }
+            WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN | WM_LBUTTONUP | WM_MBUTTONUP | WM_RBUTTONUP => {
+                let button = match msg {
+                    WM_LBUTTONDOWN | WM_LBUTTONUP => Button::Left,
+                    WM_MBUTTONDOWN | WM_MBUTTONUP => Button::Middle,
+                    _ => Button::Right,
+                };
+                let any = {
+                    let mut pointer = shared.pointer();
+                    pointer.button(button, matches!(msg, WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN));
+                    pointer.is_any_down()
+                };
+                // While a button is down, the window hears of the mouse outside of it too.
+                if any {
+                    (api.user.SetCapture)(hwnd);
+                } else {
+                    (api.user.ReleaseCapture)();
+                }
+                return 0;
+            }
             WM_KILLFOCUS => {
+                shared.focused.store(false, Relaxed);
+                shared.pointer().let_go();
                 *shared.keys.lock().unwrap_or_else(PoisonError::into_inner) = 0;
                 return 0;
             }
@@ -360,6 +433,32 @@ unsafe extern "system" fn gl_wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
         }
     }
     (api.user.DefWindowProcW)(hwnd, msg, w, l)
+}
+
+/// Holds the mouse in the window while the program wants it and the window has the keyboard. SAFETY: called only on the thread of `hwnd`.
+unsafe fn follow(api: &Apis, hwnd: HWND, shared: &Shared, wanted: bool) {
+    let held = shared.held.load(Relaxed);
+    if wanted != held {
+        shared.held.store(wanted, Relaxed);
+        (api.user.ShowCursor)(i32::from(!wanted));
+        if wanted {
+            // From here to the middle is no movement.
+            let middle = shared.middle();
+            shared.pointer().at = middle;
+        } else {
+            (api.user.ClipCursor)(null());
+        }
+    }
+    if wanted && (!held || shared.far.swap(false, Relaxed)) {
+        let mut inside: RECT = zeroed();
+        (api.user.GetClientRect)(hwnd, &mut inside);
+        let mut corner = POINT { x: 0, y: 0 };
+        (api.user.ClientToScreen)(hwnd, &mut corner);
+        let edges = RECT { left: corner.x, top: corner.y, right: corner.x + inside.right, bottom: corner.y + inside.bottom };
+        (api.user.ClipCursor)(&edges);
+        let middle = shared.middle();
+        (api.user.SetCursorPos)(corner.x + middle.0 as i32, corner.y + middle.1 as i32);
+    }
 }
 
 fn gl_thread(
@@ -395,6 +494,7 @@ fn gl_thread(
             if !shared.open.load(Relaxed) {
                 break;
             }
+            follow(api, hwnd, &shared, shared.look.load(Relaxed) && shared.focused.load(Relaxed));
             match rx.recv_timeout(Duration::from_millis(4)) {
                 Ok(Command::Present(frame, ack)) => {
                     let (w, h) = (shared.width.load(Relaxed).max(1), shared.height.load(Relaxed).max(1));
@@ -440,6 +540,7 @@ fn gl_thread(
                 }
             }
         }
+        follow(api, hwnd, &shared, false);
         (api.gl.wglMakeCurrent)(null_mut(), null_mut());
         (api.gl.wglDeleteContext)(hglrc);
         (api.user.ReleaseDC)(hwnd, hdc);

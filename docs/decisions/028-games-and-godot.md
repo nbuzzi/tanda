@@ -1,6 +1,6 @@
 # Decision 028: Games, and what to take from Godot
 
-Status: **proposed**. Nothing here is built. Four choices are open, and each has a recommendation. What Godot has was read in its documentation for version 4.8 in December 2026: the list of features, the key concepts, and the page about idle and physics processing. The page `site/src/content/docs/godot.mdx` compares the two part by part.
+Status: **proposed**. Of the order at the end, the first step is built. Four choices are open, and each has a recommendation. What Godot has was read in its documentation for version 4.8 in December 2026: the list of features, the key concepts, and the page about idle and physics processing. The page `site/src/content/docs/godot.mdx` compares the two part by part.
 
 ## Where Tanda stands
 
@@ -54,7 +54,7 @@ In Godot a game is a tree of nodes that call each other with signals. Here it is
 
 ## The order, whatever is chosen
 
-1. Gamepad (XInput on Windows, `/dev/input` on Linux), and the mouse in 3D, also held inside of the window.
+1. Gamepad, and the mouse in 3D: done, decision 024.
 2. The library of A: chance, `mix`, camera, fixed steps, boxes and circles, soft movements, animation of a sheet, tiles, particles.
 3. Ogg Vorbis, read by our own code as PNG is.
 4. B, with textures first.

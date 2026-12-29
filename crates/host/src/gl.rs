@@ -1,7 +1,7 @@
 //! Native OpenGL 3D windows for programs. `tanda-window` owns the math, validation, and Win32 WGL backend;
 //! here we enforce grants, limits, and map values and errors into the language runtime.
 use crate::grants::{not_allowed_at_all, refused};
-use crate::window::{float, Room};
+use crate::window::{button, float, pair, Room};
 use crate::{lock, text, wrong, LocalHost};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Mutex;
@@ -222,6 +222,15 @@ impl LocalHost {
                 let key_name = text(args, 1)?;
                 let keys = Key::named(key_name).ok_or_else(|| Word::Key.error(key_name))?;
                 Ok(Value::Bool(keys.iter().any(|k| state.window.key_pressed(*k))))
+            }
+            "gl_mouse" => Ok(pair(state.window.mouse())),
+            "gl_look" => match args.get(1) {
+                Some(Value::Bool(on)) => Ok(pair(state.window.look(*on))),
+                _ => Err(wrong()),
+            },
+            "gl_clicked" | "gl_dragging" => {
+                let button = button(args)?;
+                Ok(Value::Bool(if name == "gl_clicked" { state.window.clicked(button) } else { state.window.dragging(button) }))
             }
             _ => Err(wrong()),
         }
