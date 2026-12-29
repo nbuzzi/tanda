@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 312 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 319 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 312. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 319. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -106,6 +106,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | Forma | Qué hace |
 |---|---|
 | <code id="fn-http_cookies"><b>http_cookies</b>(HttpRequest) <i>-&#62;</i> &#123;Str: Str&#125;</code> | Las cookies que mandó el navegador, en un mapa. De dos con el mismo nombre, la primera. Un visitante puede mandar cualquier cookie con cualquier valor, así que no prueba nada: quién inició sesión lo dice `session`. |
+| <code id="fn-http_bearer"><b>http_bearer</b>(HttpRequest) <i>-&#62;</i> Option&#60;Str&#62;</code> | El token del encabezado `Authorization: Bearer ...`, o None si no hay o si el encabezado tiene otra forma. |
 | <code id="fn-http_set_cookie"><b>http_set_cookie</b>(HttpResponse, Str, Str, Int) <i>-&#62;</i> HttpResponse</code> | La misma respuesta, que además guarda una cookie: `http_text(200, "ok").http_set_cookie("theme", "dark", 86400)`. El último número son los segundos que dura, y `0` la borra. Ningún script puede leerla, viaja solo por una conexión segura o a `localhost`, y no va con un formulario de otro sitio. Error R001 si el valor tiene espacios, comas, punto y coma o letras fuera de ASCII. |
 | <code id="fn-web_allow_origin"><b>web_allow_origin</b>(Str)</code> | Deja que las páginas de otro sitio usen este servidor: leer respuestas, mandar pedidos que cambian algo y abrir WebSockets. `web_allow_origin("https://app.example.com")` antes de `web_serve`. `"*"` es para todos los sitios, y ahí un pedido con cookies no cuenta. Error R001 si la dirección tiene una ruta. |
 | <code id="fn-random_token"><b>random_token</b>() <i>-&#62;</i> Str</code> | Un texto de 43 letras, dígitos, `-` y `_` que nadie puede adivinar, para claves de API y enlaces en mails. Guardá solo su `sha256()`, así una copia de los datos no abre nada. |
@@ -117,6 +118,12 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-session_start"><b>session_start</b>(HttpRequest, HttpResponse, &#123;Str: Str&#125;, Int) <i>-&#62;</i> HttpResponse</code> | Inicia la sesión de alguien: `session_start(req, res, {"user": "7"}, 3600)` guarda el mapa en el servidor y le da al navegador una cookie con un número al azar. El último número son los segundos sin uso que la terminan, y 30 días la terminan siempre. Una sesión anterior de ese navegador se cierra. Todas terminan con el programa. Error R001 con más de 4096 bytes: guardá un id, y no los datos. |
 | <code id="fn-session"><b>session</b>(HttpRequest) <i>-&#62;</i> Option&#60;&#123;Str: Str&#125;&#62;</code> | Lo que `session_start` guardó para este visitante, o None si no inició sesión o ya terminó. Está pensado para un guard: `if session(req).is_some() { None } else { Some(http_text(401, "sign in")) }`. |
 | <code id="fn-session_end"><b>session_end</b>(HttpRequest, HttpResponse) <i>-&#62;</i> HttpResponse</code> | Cierra la sesión: termina en el servidor, y la respuesta borra la cookie. |
+| <code id="fn-jwt_sign"><b>jwt_sign</b>(T, Str, Int) <i>-&#62;</i> Str</code> | Un token firmado (JWT, HS256): `jwt_sign({iss: "https://api.example.com", aud: "shop", sub: "7"}, key, 900)`. Los claims son un mapa o un struct, y `iss` y `aud` tienen que estar. El último número son los segundos que vale, 30 días como mucho. Cualquiera puede leer un token, así que no pongas secretos ahí. Error R001 si la clave tiene menos de 32 caracteres: `random_token()` da una. |
+| <code id="fn-jwt_check"><b>jwt_check</b>(Str, [Str], Str, Str) <i>-&#62;</i> Result&#60;Json, Str&#62;</code> | Los claims de un token de `jwt_sign`, o `Err` con el motivo por el que no vale: `jwt_check(token, [key], "https://api.example.com", "shop")`. Siempre mira la firma, quién lo hizo, para quién es y la hora. Con `[new_key, old_key]` valen los tokens de las dos. Error R001 si una clave es corta o no hay ninguna. |
+| <code id="fn-jwt_from"><b>jwt_from</b>(Str, Str, Str, Str) <i>-&#62;</i> Result&#60;Json, Str&#62;</code> | Lo mismo para un token que firmó otro servicio: `jwt_from(token, "https://login.example.com/.well-known/jwks.json", issuer, audience)` con la dirección de sus claves públicas. Se guardan 10 minutos, y se piden de nuevo cuando llega una nueva. Necesita `net`. Error R001 si la dirección no es https, y R013 si no se pueden traer las claves. |
+| <code id="fn-refresh_start"><b>refresh_start</b>(&#123;Str: Str&#125;, Int) <i>-&#62;</i> Str</code> | Un token al azar que se renueva: `refresh_start({"user": "7"}, 1209600)` guarda el mapa en el servidor, y el token vale esos segundos. Error R001 si son más de 4096 bytes o 30 días. |
+| <code id="fn-refresh_next"><b>refresh_next</b>(Str) <i>-&#62;</i> Option&#60;(Str, &#123;Str: Str&#125;)&#62;</code> | El token siguiente y el mapa guardado, o None. Cada token sirve una vez. Si uno vuelve más tarde, alguien tiene una copia, así que termina todo ese inicio de sesión. Todos terminan cuando termina el programa. |
+| <code id="fn-refresh_end"><b>refresh_end</b>(Str) <i>-&#62;</i> Bool</code> | Termina el inicio de sesión de este token, también con uno viejo. Dice si había uno. |
 | <code id="fn-rate_limit"><b>rate_limit</b>(Str, Int, Int) <i>-&#62;</i> Bool</code> | Si algo se puede hacer una vez más. `rate_limit(f"signin {name}", 5, 300)` da true cinco veces seguidas, y después una por minuto. La clave dice qué se cuenta. Cuenta en la memoria de este programa. |
 
 ## Texto: Str

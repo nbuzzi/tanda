@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 
 /// Answers each request with what `answer` makes of its first line, headers and body.
-fn serve(answer: impl Fn(&str, &str, &str) -> String + Send + 'static) -> u16 {
+pub(super) fn serve(answer: impl Fn(&str, &str, &str) -> String + Send + 'static) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
@@ -36,7 +36,7 @@ fn serve(answer: impl Fn(&str, &str, &str) -> String + Send + 'static) -> u16 {
     port
 }
 
-fn reply(status: &str, headers: &str, body: &str) -> String {
+pub(super) fn reply(status: &str, headers: &str, body: &str) -> String {
     format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n{headers}\r\n{body}", body.len())
 }
 
