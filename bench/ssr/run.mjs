@@ -1,6 +1,6 @@
 // Measures how long the same pages take on the server: node run.mjs [--tanda PATH] [--check] ... The README says what is measured and how.
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { cpus, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
@@ -18,7 +18,7 @@ const tanda = resolve(value("--tanda", join(here, "../../target/release/tanda"))
 const out = value("--out", join(here, "results.json"));
 const [runs, serves] = [Number(value("--runs", 5)), Number(value("--serves", 3))];
 const [warm, seconds] = [Number(value("--warm", 1.5)), Number(value("--seconds", 2))];
-const ALL = ["tanda", "strings", "react", "preact", "vue", "svelte", "solid", "angular"];
+const ALL = ["tanda", "tanda-views", "strings", "react", "preact", "vue", "svelte", "solid", "angular"];
 const apps = value("--only", ALL.join(",")).split(",");
 if (args.length) {
   console.error("usage: node run.mjs [--tanda PATH] [--check] [--only a,b] [--runs N] [--serves N] [--warm S] [--seconds S] [--allow-busy] [--out FILE]");
@@ -27,13 +27,14 @@ if (args.length) {
 
 const work = mkdtempSync(join(tmpdir(), "tanda-ssr-"));
 for (const [page, { count }] of Object.entries(PAGES)) writeFileSync(join(work, `${page}.json`), JSON.stringify(data(count)));
-copyFileSync(join(here, "apps/tanda.tanda"), join(work, "tanda.tanda"));
+for (const file of ["tanda.tanda", "tanda-views.tanda"]) copyFileSync(join(here, "apps", file), join(work, file));
+cpSync(join(here, "apps/views"), join(work, "views"), { recursive: true });
 
 // Nothing of this shell goes to the programs, because some settings change how fast they are.
 const options = { cwd: work, env: { PATH: process.env.PATH, NODE_ENV: "production" } };
 const command = (app, mode, ...rest) =>
-  app === "tanda"
-    ? [tanda, ["tanda.tanda", "--allow-listen", "--seconds", "0", "--", mode, ...rest]]
+  app.startsWith("tanda")
+    ? [tanda, [`${app}.tanda`, "--allow-listen", "--seconds", "0", "--", mode, ...rest]]
     : [process.execPath, [join(here, "measure.cjs"), mode, app, ...rest]];
 
 const five = (numbers) => {
@@ -104,7 +105,7 @@ async function ask(port, path, connections, seconds) {
 
 async function serve(app, page, warm, seconds) {
   const started = performance.now();
-  const [program, list] = app === "tanda" ? command(app, "serve", "127.0.0.1:0") : command(app, "serve", "0");
+  const [program, list] = app.startsWith("tanda") ? command(app, "serve", "127.0.0.1:0") : command(app, "serve", "0");
   const child = spawn(program, list, { ...options, stdio: ["ignore", "pipe", "inherit"] });
   try {
     const port = await new Promise((done, fail) => {

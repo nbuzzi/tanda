@@ -25,6 +25,10 @@ use tanda_core::{Error, Sources, Span};
 
 const GUIDE: &str = include_str!("../../../GUIDE.md");
 
+#[cfg(windows)]
+#[global_allocator]
+static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// Something that kept `tanda` from doing what was asked: one line on stderr, and this exit code.
 struct Stop(i32, String);
 

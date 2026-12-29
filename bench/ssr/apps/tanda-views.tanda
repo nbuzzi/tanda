@@ -1,0 +1,43 @@
+// The same program as tanda.tanda, with the page written as a view, a file of HTML, instead of calls of el.
+// render PAGE DATA WARM SECONDS: renders in this process, as measure.cjs does it for the others, and prints the time of each batch in ms.
+// serve ADDRESS DATA: answers /shop and /table.
+needs read, listen
+import web;
+
+use "views/models.tanda";
+use "views/page.tanda.html";
+
+fn answer(name: Str) -> HttpResponse {
+  let data = read(f"{name}.json").json::<Data>();
+  http_html(200, f"<!DOCTYPE html><html><head></head><body>{render_html(page(name, data))}</body></html>")
+}
+
+@get("/shop")
+fn shop() -> HttpResponse { answer("shop") }
+
+@get("/table")
+fn table() -> HttpResponse { answer("table") }
+
+/// Renders for so many seconds. Each batch takes about 20 ms, so that the clock does not matter.
+fn batches(name: Str, data: Data, size: Int, seconds: Float) -> [Float] {
+  let mut times = [];
+  let end = clock() + seconds;
+  while clock() < end {
+    let start = clock();
+    for _ in 0..size { render_html(page(name, data)); }
+    times.push((clock() - start) * 1000.0 / size.float());
+  }
+  times
+}
+
+let all = args();
+if all[0] == "serve" {
+  web_serve(all[1]);
+} else {
+  let data = read(f"{all[1]}.json").json::<Data>();
+  let warm = batches(all[1], data, 1, all[2].float());
+  let last = warm[max(0, warm.len() - 9)..warm.len()].sorted();
+  let size = max(1, (20.0 / last[last.len() / 2]).ceil());
+  let times = batches(all[1], data, size, all[3].float());
+  print(to_json({size, warm: warm.len(), times, html: render_html(page(all[1], data))}));
+}

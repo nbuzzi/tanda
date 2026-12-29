@@ -1,0 +1,13 @@
+@use "models.tanda"
+
+@view badge(stock: Int)
+<span class={if stock == 0 { "badge out" } else if stock < 10 { "badge low" } else { "badge" }}>@if stock == 0 {Sold out} @else {{stock} left}</span>
+
+@view card(product: Product)
+<article class="card" id="p{product.id}"><h2><a href="/products/{product.id}">{product.name}</a></h2><p class="about">{product.about}</p><p class="price"><strong>{product.price}</strong><Badge stock={product.stock} /></p><ul class="tags">@for tag in product.tags {<li>{tag}</li>}</ul><button type="button" disabled={product.stock == 0}>Add to cart</button></article>
+
+@view row(product: Product)
+<tr id="p{product.id}"><td>{product.id}</td><td><a href="/products/{product.id}">{product.name}</a></td><td>{product.price}</td><td><Badge stock={product.stock} /></td></tr>
+
+@view page(name: Str, data: Data)
+<main class={name}><header class="top"><h1>{data.title}</h1><nav>@for link in data.nav {<a href={link.href}>{link.text}</a>}</nav></header>@if name == "shop" {<section class="grid">@for product in data.products {<Card product={product} />}</section>} @else {<table><thead><tr>@for head in ["Number", "Name", "Price", "Stock"] {<th>{head}</th>}</tr></thead><tbody>@for product in data.products {<Row product={product} />}</tbody></table>}<footer><p>{data.products.len()} products</p></footer></main>

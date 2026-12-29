@@ -486,6 +486,9 @@ pub fn take_all(regs: &mut [Value]) -> Vec<Value> {
 /// knows these registers and reads them with `Op::Text`.
 pub struct Buffer(pub String);
 
+/// Below this length a text that grows stays a plain text.
+const SHORT: usize = 32;
+
 /// `value += more`
 pub fn append(value: &mut Value, more: &str, limit: usize) -> Result<(), Fault> {
     match value {
@@ -494,11 +497,12 @@ pub fn append(value: &mut Value, more: &str, limit: usize) -> Result<(), Fault> 
             if length > limit {
                 return Err(too_long(limit));
             }
-            if length < 256 {
+            // Only a very short text is made anew. To do it for each piece of a longer one was a third of the time of a page.
+            if length < SHORT {
                 *text = joined(text, more);
                 return Ok(());
             }
-            let mut buffer = String::with_capacity(length * 2);
+            let mut buffer = String::with_capacity((length * 2).max(256));
             buffer.push_str(text);
             buffer.push_str(more);
             *value = Value::Func(Arc::new(Buffer(buffer)));
