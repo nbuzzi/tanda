@@ -289,7 +289,17 @@ pub struct Database {
 impl Database {
     fn new(kind: Kind, most: usize, open: Open) -> Database {
         let (limit, changed) = (AtomicU64::new(0), AtomicU64::new(0));
-        let pool = Pool { kind, open, most, state: Mutex::default(), news: Condvar::new(), limit, changed, calls: Mutex::default(), lent: Mutex::default() };
+        let pool = Pool {
+            kind,
+            open,
+            most,
+            state: Mutex::default(),
+            news: Condvar::new(),
+            limit,
+            changed,
+            calls: Mutex::default(),
+            lent: Mutex::default(),
+        };
         Database { pool: Arc::new(pool), transaction: None }
     }
 
