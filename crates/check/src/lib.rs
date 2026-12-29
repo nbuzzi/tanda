@@ -205,7 +205,7 @@ impl<'a> Cx<'a> {
             for route in &mut routes {
                 let number = |index: u32| numbers[index as usize].unwrap_or(0);
                 route.func = number(route.func);
-                route.guards.iter_mut().for_each(|g| *g = number(*g));
+                route.guards.iter_mut().for_each(|(g, _)| *g = number(*g));
             }
             let externs = self.foreign.into_iter().map(|f| f.what).collect();
             return Ok(hir::Program { needs, funcs, generics, externs, routes, main, tests });
