@@ -14,6 +14,7 @@ pub enum Raw<'a> {
     Text(&'a str),
     Blob(&'a [u8]),
     /// JSON as text, from a column that says so
+    #[allow(dead_code)] // SQLite keeps it as text
     Json(&'a str),
 }
 

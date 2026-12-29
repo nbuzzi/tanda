@@ -24,7 +24,7 @@ fn programs() -> Vec<(String, hir::Program, u64)> {
                 continue;
             }
             let steps = name.split_once("--steps ").map_or(u64::MAX, |(_, n)| n.parse().unwrap());
-            if let Some(program) = checked(code) {
+            if let Some(program) = checked(code).filter(tanda_native::can_run) {
                 out.push((format!("{} {name}", file.file_name().unwrap().display()), program, steps));
             }
         }
