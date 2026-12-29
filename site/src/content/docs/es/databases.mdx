@@ -117,6 +117,8 @@ R003 3:1 no column "nick" in {id, name}
 db.query::<User>("select 1 as id, 'Ana' as name")
 ```
 
+Un cursor que no se leyó hasta el final se queda con su conexión hasta que lo cierres con `close()`. Una base tiene 16; cuando tus propios cursores las tienen todas, la sentencia siguiente da R015 en vez de esperar sin fin. Una base con una sola conexión, una en memoria o una copia de `plan` y `test`, corre todo lo demás en la conexión del cursor.
+
 ## Todo o nada
 
 `db.transaction` llama a tu función con `tx`, que funciona como `db`. Lo que hace con `tx` se escribe cuando la función termina. Después de un error no queda nada:

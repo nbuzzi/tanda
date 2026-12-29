@@ -11,7 +11,7 @@ pub use pg::Address;
 use row::refused;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 use tanda_core::open::{Kind, Thing};
@@ -103,6 +103,8 @@ struct Pool {
     changed: AtomicU64,
     /// The SQL of the procedures that were called, by their names and those of their arguments
     calls: Mutex<HashMap<String, Arc<str>>>,
+    /// Where there is only one connection, the one that a cursor has: all else runs on it too, meanwhile
+    lent: Mutex<Weak<Held>>,
 }
 
 #[derive(Default)]
@@ -113,6 +115,8 @@ struct State {
     closed: bool,
     /// The threads that have a transaction, which keeps its connection
     within: Vec<ThreadId>,
+    /// For each connection that cursors keep, the thread that opened them
+    reading: Vec<ThreadId>,
 }
 
 impl Pool {
@@ -139,9 +143,35 @@ impl Pool {
                 drop(state);
                 return (self.open)(going).inspect_err(|_| self.lost());
             }
+            // Nobody else can end them, so it would wait forever.
+            let me = std::thread::current().id();
+            if state.reading.iter().filter(|t| **t == me).count() >= self.most {
+                let msg = "cursors that are not read to their end keep all connections of db: read each to its end, or close it";
+                return Err(refused(msg.into()));
+            }
             state = self.news.wait_timeout(state, PIECE).unwrap_or_else(|e| e.into_inner()).0;
             going()?;
         }
+    }
+
+    /// The only connection, when a cursor has it
+    fn lent(&self) -> Option<Arc<Held>> {
+        lock(&self.lent).upgrade()
+    }
+
+    /// A connection that a cursor keeps for itself. The only one of a database stays at hand for others.
+    fn read_with(self: &Arc<Self>, going: Going) -> Result<Arc<Held>, Error> {
+        if let Some(held) = self.lent() {
+            return Ok(held);
+        }
+        let conn = Mutex::new(Some(self.take(going)?));
+        let reader = std::thread::current().id();
+        lock(&self.state).reading.push(reader);
+        let held = Arc::new(Held { pool: self.clone(), conn, reader: Some(reader) });
+        if self.most == 1 {
+            *lock(&self.lent) = Arc::downgrade(&held);
+        }
+        Ok(held)
     }
 
     /// The transaction of this thread is over.
@@ -194,6 +224,8 @@ fn closed() -> Error {
 struct Held {
     pool: Arc<Pool>,
     conn: Mutex<Option<Box<dyn Connection>>>,
+    /// The thread of the cursor that began to keep it. None for a transaction.
+    reader: Option<ThreadId>,
 }
 
 impl Held {
@@ -207,6 +239,12 @@ impl Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
+        if let Some(reader) = self.reader {
+            let mut state = lock(&self.pool.state);
+            if let Some(i) = state.reading.iter().position(|t| *t == reader) {
+                state.reading.swap_remove(i);
+            }
+        }
         if let Some(mut conn) = lock(&self.conn).take() {
             if !conn.is_good() {
                 let _ = conn.rollback(0);
@@ -240,7 +278,7 @@ pub struct Database {
 impl Database {
     fn new(most: usize, open: Open) -> Database {
         let (limit, changed) = (AtomicU64::new(0), AtomicU64::new(0));
-        let pool = Pool { open, most, state: Mutex::default(), news: Condvar::new(), limit, changed, calls: Mutex::default() };
+        let pool = Pool { open, most, state: Mutex::default(), news: Condvar::new(), limit, changed, calls: Mutex::default(), lent: Mutex::default() };
         Database { pool: Arc::new(pool), transaction: None }
     }
 
@@ -310,6 +348,13 @@ impl Database {
             Some(tx) if tx.over.load(SeqCst) => Err(closed()),
             Some(tx) => tx.held.with(|conn| work(conn, going)),
             None => {
+                if let Some(held) = self.pool.lent() {
+                    return held.with(|conn| {
+                        let done = work(conn, going);
+                        self.pool.changed.fetch_add(conn.changed(), SeqCst);
+                        done
+                    });
+                }
                 let mut conn = self.pool.take(going)?;
                 let done = work(&mut *conn, going);
                 self.pool.changed.fetch_add(conn.changed(), SeqCst);
@@ -387,7 +432,7 @@ impl Database {
                     return Err(e);
                 }
                 lock(&self.pool.state).within.push(thread);
-                (Arc::new(Held { pool: self.pool.clone(), conn: Mutex::new(Some(conn)) }), 0)
+                (Arc::new(Held { pool: self.pool.clone(), conn: Mutex::new(Some(conn)), reader: None }), 0)
             }
         };
         let tx = Transaction { held, depth, thread, over: AtomicBool::new(false) };
@@ -435,7 +480,7 @@ impl Database {
         let held = match &self.transaction {
             Some(tx) if tx.over.load(SeqCst) => return Err(closed()),
             Some(tx) => tx.held.clone(),
-            None => Arc::new(Held { pool: self.pool.clone(), conn: Mutex::new(Some(self.pool.take(going)?)) }),
+            None => self.pool.read_with(going)?,
         };
         let id = tanda_core::open::number();
         self.pool.limited(going, |going| held.with(|conn| conn.open(&Ask { sql, given, going }, id)))?;
