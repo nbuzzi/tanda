@@ -175,7 +175,7 @@ La acción de arriba no dice nada de JavaScript, y anda de las dos maneras:
 
 El script encuentra el formulario por el `id`, o por `data-tanda-island`. Una acción también puede dar solo la parte, como en [Páginas desde el servidor](/es/ssr/): se manda menos, y entonces un navegador sin JavaScript vuelve a la página y no ve los errores.
 
-Un `Location` en otro sitio es lo único que el script no puede seguir. Para eso, escribí un `<form method="post" action="...">` común.
+Un `Location` en otro sitio no funciona: el script no puede seguirlo, y sin el script algunos navegadores también lo rechazan, porque la política de la página manda sus formularios solo a su propio sitio. En ese caso, devolvé una página con un enlace.
 
 ### Qué hacen los tipos con un campo
 
@@ -194,7 +194,7 @@ El navegador puede mirar el formulario antes, con `required` o `type="email"`. E
 
 ## Pedidos de otros sitios
 
-Una página de otro sitio puede tener un formulario que va al tuyo, y el navegador del visitante manda con él las cookies del visitante. Contra eso, otros frameworks ponen un secreto en cada formulario. Tanda le pregunta al navegador de dónde viene el pedido, y una `@action` lo acepta solo de tu propio sitio:
+Una página de otro sitio puede tener un formulario que va al tuyo, y el navegador del visitante puede mandar con él las cookies del visitante. Contra eso, Razor y otros ponen un secreto en cada formulario. Tanda se guía por lo que dice el navegador sobre el origen del pedido, que una página no puede cambiar:
 
 ```http ask
 POST /signup
@@ -206,13 +206,12 @@ name=Eve&email=eve%40example.com&seats=2
 
 ```http answer
 HTTP/1.1 403 Forbidden
-...
+Content-Type: application/json
+
+{"error":"this comes from another site"}
 ```
 
-- No hay nada que agregar al formulario ni nada que olvidarse.
-- Otro nombre del mismo sitio, como `blog.example.com` para `example.com`, acá es otro sitio.
-- Un proxy delante de Tanda tiene que pasar el `Host` del visitante. Con eso se comparan los navegadores anteriores a 2023.
-- `@post`, `@put` y `@delete` son para otros programas y aceptan pedidos de cualquier lado. Si un navegador los usa con una cookie, mirá el pedido en un `@guard`.
+No hay nada que agregar al formulario ni nada que olvidarse. Un proxy delante de Tanda tiene que pasar el `Host` del visitante, porque con eso se comparan los navegadores más viejos. Cómo dejar entrar a otro sitio tuyo está en [Proteger una app](/es/security/).
 
 ## Archivos del sitio
 
@@ -241,6 +240,7 @@ Una página que cambia tiene un estado: qué hay en la lista, qué filtro está 
 |---|---|---|
 | Lo que vale para todos: pedidos, tickets | Servidor | Un archivo o una base de datos, que se lee cuando se arma la página |
 | Lo que muestra esta página: un filtro, la página 2, una búsqueda | La dirección | `@page("/") fn home(page: Int = 1, q: Str = "")`, y enlaces como `href="/?q={q}&page={page + 1}"` |
+| Quién inició sesión | Servidor | [`session(req)`](/es/security/). El navegador tiene solo un número al azar en una cookie |
 | De qué cosa trata un formulario | El formulario | `<input type="hidden" name="id" value={ticket.id}>`, o una parte de la dirección de la acción |
 | Lo que se escribió y no se mandó, un menú abierto | Navegador | Los campos mismos, `<details>`, un script tuyo |
 | Datos que necesita un script | Navegador, y los da el servidor | `<script type="application/json">@{data}</script>`, como en las [vistas](/es/views/#lo-que-escriben-los-visitantes-sigue-siendo-un-dato) |
@@ -250,7 +250,7 @@ Tres reglas los mantienen juntos:
 
 1. **El servidor decide, y la página lo muestra.** Una acción cambia los datos y da de nuevo la parte de la página, hecha con los datos como están ahora. A ningún código del navegador hay que contarle qué cambió, así que los dos no pueden decir cosas distintas.
 2. **Lo que se puede compartir va en la dirección.** Un filtro en la dirección se le puede mandar a un amigo, sigue ahí al recargar, y el botón de volver anda.
-3. **Lo que vuelve del navegador hay que comprobarlo.** Cualquiera puede cambiar un campo oculto. Tomá de ahí el número del ticket, y buscá en el servidor cuánto cuesta y de quién es.
+3. **Lo que vuelve del navegador hay que comprobarlo.** Cualquiera puede cambiar un campo oculto. Tomá de ahí el número del ticket, y buscá en el servidor cuánto cuesta y de quién es. Quién pregunta sale de la sesión, nunca de un campo.
 
 Cuando una acción cambia dos lugares de una página, poné los dos adentro de un elemento con `id` o `data-tanda-island`, y que esa sea la parte que vuelve.
 
@@ -266,7 +266,6 @@ Cuando una acción cambia dos lugares de una página, poné los dos adentro de u
 
 ## Qué saber antes de usarlo
 
-- Todavía no hay sesiones ni inicio de sesión, así que una app no puede saber quién manda un formulario. No pongas en un campo oculto nada para lo que harían falta.
 - No se pueden mandar archivos con un formulario (`multipart/form-data` se contesta con 415).
 - No hay reglas para un campo como el `[Range]` de Razor. Son líneas en una función.
 - Si dos personas cambian lo mismo a la vez, gana la última. Si importa, mandá una versión en un campo oculto y comparala antes de guardar.

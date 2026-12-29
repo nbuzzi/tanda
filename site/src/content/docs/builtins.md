@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 288 builtin functions and methods, with their types and what they touch.
+description: All 301 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 288. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 301. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -74,16 +74,34 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-http_json"><b>http_json</b>(Int, T) <i>-&#62;</i> HttpResponse</code> | An answer with a value as JSON, and its `Content-Type`. `http_json(404, {error: "no such order"})`. The status is a number from 100 to 599. |
 | <code id="fn-http_text"><b>http_text</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | An answer with plain text in UTF-8. |
 | <code id="fn-http_html"><b>http_html</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | An answer with a text that is HTML already. What comes from a visitor has to be escaped before: `text` and `render_html` do that. |
-| <code id="fn-http_page"><b>http_page</b>(Str, HtmlNode) <i>-&#62;</i> HttpResponse</code> | A whole page from a title and a tree of `el` and `text`, with a small style and the script that makes `on:click` and `on:submit` work. [Pages from the server](/ssr/) goes through it. |
+| <code id="fn-http_page"><b>http_page</b>(Str, HtmlNode) <i>-&#62;</i> HttpResponse</code> | A whole page from a title and a tree of `el` and `text`, with a small style and the script that makes `on:click` and `on:submit` work. Only the scripts that you put into it with `el("script", ...)` run. [Pages from the server](/ssr/) goes through it. |
 | <code id="fn-http_response"><b>http_response</b>(Int, Str, &#123;Str: Str&#125;) <i>-&#62;</i> HttpResponse</code> | An answer with everything by hand. To send somebody elsewhere: `http_response(303, "", {"Location": "/"})`. |
 | <code id="fn-el"><b>el</b>(Str, &#123;Str: Str&#125;, [HtmlNode]) <i>-&#62;</i> HtmlNode</code> | An element of a page: its tag, its attributes and what is in it. Error R001 for a tag that is not a plain name. `"on:click": "/path"` as an attribute sends a click to the function with `@action("/path")`. |
 | <code id="fn-text"><b>text</b>(Str) <i>-&#62;</i> HtmlNode</code> | A text of a page. `<`, `>`, `&` and quotes are escaped, so it never becomes a tag. |
 | <code id="fn-fragment"><b>fragment</b>([HtmlNode]) <i>-&#62;</i> HtmlNode</code> | Several nodes as one, without an element around them. |
 | <code id="fn-render_html"><b>render_html</b>(HtmlNode) <i>-&#62;</i> Str</code> | The HTML of a node. `render_html(el("b", {:}, [text("1 < 2")]))` gives `<b>1 &lt; 2</b>`. |
 | <code id="fn-form"><b>form</b>(T) <i>-&#62;</i> Form</code> | A `Form` from a struct: each field as text in `values`, and no `errors`. A page shows a [form](/forms/) with it, and rules add what is wrong: `form.errors["seats"] = "From 1 to 8"`. |
-| <code id="fn-http_cors"><b>http_cors</b>(HttpResponse, Str) <i>-&#62;</i> HttpResponse</code> | The same answer, with the headers that let the pages of another site read it: `http_json(200, 1).http_cors("https://shop.example")`. `"*"` is for all sites. |
+| <code id="fn-http_cors"><b>http_cors</b>(HttpResponse, Str) <i>-&#62;</i> HttpResponse</code> | The same answer, with the headers that let the pages of another site read it: `http_json(200, 1).http_cors("https://shop.example")`. `"*"` is for all sites. It only adds headers to this answer: to let another site send something too, use `web_allow_origin`. |
 | <code id="fn-mime_type"><b>mime_type</b>(Str) <i>-&#62;</i> Str</code> | The `Content-Type` for the name of a file, by its ending. `mime_type("a.css")` gives `text/css; charset=utf-8`, and an ending that it does not know `application/octet-stream`. |
 | <code id="fn-service_run"><b>service_run</b>(Str, fn() <i>-&#62;</i> Bool)</code> | Calls the function again and again until it gives false or somebody stops the program. When Windows started the program as a service with this name, it talks to the service manager; otherwise it runs in the terminal. |
+
+## Servers and their visitors
+
+| Form | What it does |
+|---|---|
+| <code id="fn-http_cookies"><b>http_cookies</b>(HttpRequest) <i>-&#62;</i> &#123;Str: Str&#125;</code> | The cookies that the browser sent, as a map. Of two with the same name, the first one. A visitor can send any cookie with any value, so it proves nothing: who is signed in is said by `session`. |
+| <code id="fn-http_set_cookie"><b>http_set_cookie</b>(HttpResponse, Str, Str, Int) <i>-&#62;</i> HttpResponse</code> | The same answer, which also sets a cookie: `http_text(200, "ok").http_set_cookie("theme", "dark", 86400)`. The last number is how many seconds it stays, and `0` takes it away. No script can read it, it is sent only over a safe connection or to `localhost`, and not with a form of another site. Error R001 for a value with spaces, commas, semicolons or letters outside of ASCII. |
+| <code id="fn-web_allow_origin"><b>web_allow_origin</b>(Str)</code> | Lets the pages of another site use this server: read answers, send requests that change something, and open WebSockets. `web_allow_origin("https://app.example.com")` before `web_serve`. `"*"` is for all sites, and then a request with cookies does not count. Error R001 for an address with a path. |
+| <code id="fn-random_token"><b>random_token</b>() <i>-&#62;</i> Str</code> | A text of 43 letters, digits, `-` and `_` that nobody can guess, for API keys and links in mails. Keep only its `sha256()`, so that a copy of the data opens nothing. |
+| <code id="fn-random_bytes"><b>random_bytes</b>(Int) <i>-&#62;</i> Bytes</code> | So many random bytes, up to 1048576. `random_bytes(32).hex()` is a key of 64 characters. |
+| <code id="fn-password_hash"><b>password_hash</b>(Str) <i>-&#62;</i> Str</code> | What to keep in place of a password, made with Argon2id. It is another text each time, and nobody can turn it back. It takes some hundredths of a second on purpose. Error R001 for an empty password or one of more than 1024 bytes. |
+| <code id="fn-password_check"><b>password_check</b>(Str, Str) <i>-&#62;</i> Bool</code> | Whether the password is the one from which `password_hash` made this text. For a name that nobody has, give `""`: it works as long and says no, so the time does not tell which names exist. Error R001 when the text is no hash. |
+| <code id="fn-hmac_sha256"><b>hmac_sha256</b>(Str, Str) <i>-&#62;</i> Str</code> | A code in hex that only somebody with the key can make for this text (HMAC with SHA-256). Services sign their webhooks with it: compare with `same_secret`. Error R001 for an empty key. |
+| <code id="fn-same_secret"><b>same_secret</b>(Str, Str) <i>-&#62;</i> Bool</code> | Whether two secrets are the same. `==` stops at the first letter that differs, and its time tells a visitor how much was right. |
+| <code id="fn-session_start"><b>session_start</b>(HttpRequest, HttpResponse, &#123;Str: Str&#125;, Int) <i>-&#62;</i> HttpResponse</code> | Signs somebody in: `session_start(req, res, {"user": "7"}, 3600)` keeps the map on the server and gives the browser a cookie with a random number. The last number is how many seconds without use end it, and 30 days end it in any case. An older session of this browser ends. All of them end when the program does. Error R001 for more than 4096 bytes: keep an id, and not the data. |
+| <code id="fn-session"><b>session</b>(HttpRequest) <i>-&#62;</i> Option&#60;&#123;Str: Str&#125;&#62;</code> | What `session_start` kept for this visitor, or None when they are not signed in or it is over. Made for a guard: `if session(req).is_some() { None } else { Some(http_text(401, "sign in")) }`. |
+| <code id="fn-session_end"><b>session_end</b>(HttpRequest, HttpResponse) <i>-&#62;</i> HttpResponse</code> | Signs somebody out: the session ends on the server, and the answer takes the cookie away. |
+| <code id="fn-rate_limit"><b>rate_limit</b>(Str, Int, Int) <i>-&#62;</i> Bool</code> | Whether something may be done once more. `rate_limit(f"signin {name}", 5, 300)` is true five times at once, and then once a minute. The key says what is counted. It counts in the memory of this program. |
 
 ## Text: Str
 

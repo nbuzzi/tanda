@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 288 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 301 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 288. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 301. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -74,16 +74,34 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-http_json"><b>http_json</b>(Int, T) <i>-&#62;</i> HttpResponse</code> | Una respuesta con un valor como JSON, y su `Content-Type`. `http_json(404, {error: "no such order"})`. El estado es un número de 100 a 599. |
 | <code id="fn-http_text"><b>http_text</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | Una respuesta con texto simple en UTF-8. |
 | <code id="fn-http_html"><b>http_html</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | Una respuesta con un texto que ya es HTML. Lo que viene de un visitante se tiene que escapar antes: eso hacen `text` y `render_html`. |
-| <code id="fn-http_page"><b>http_page</b>(Str, HtmlNode) <i>-&#62;</i> HttpResponse</code> | Una página entera a partir de un título y un árbol de `el` y `text`, con un estilo chico y el script que hace funcionar `on:click` y `on:submit`. [Páginas desde el servidor](/es/ssr/) lo recorre. |
+| <code id="fn-http_page"><b>http_page</b>(Str, HtmlNode) <i>-&#62;</i> HttpResponse</code> | Una página entera a partir de un título y un árbol de `el` y `text`, con un estilo chico y el script que hace funcionar `on:click` y `on:submit`. Solo corren los scripts que vos pusiste con `el("script", ...)`. [Páginas desde el servidor](/es/ssr/) lo recorre. |
 | <code id="fn-http_response"><b>http_response</b>(Int, Str, &#123;Str: Str&#125;) <i>-&#62;</i> HttpResponse</code> | Una respuesta con todo a mano. Para mandar a alguien a otro lado: `http_response(303, "", {"Location": "/"})`. |
 | <code id="fn-el"><b>el</b>(Str, &#123;Str: Str&#125;, [HtmlNode]) <i>-&#62;</i> HtmlNode</code> | Un elemento de una página: su etiqueta, sus atributos y lo que tiene adentro. Error R001 si la etiqueta no es un nombre simple. `"on:click": "/path"` como atributo manda un clic a la función con `@action("/path")`. |
 | <code id="fn-text"><b>text</b>(Str) <i>-&#62;</i> HtmlNode</code> | Un texto de una página. `<`, `>`, `&` y las comillas se escapan, así que nunca pasa a ser una etiqueta. |
 | <code id="fn-fragment"><b>fragment</b>([HtmlNode]) <i>-&#62;</i> HtmlNode</code> | Varios nodos como uno, sin un elemento alrededor. |
 | <code id="fn-render_html"><b>render_html</b>(HtmlNode) <i>-&#62;</i> Str</code> | El HTML de un nodo. `render_html(el("b", {:}, [text("1 < 2")]))` da `<b>1 &lt; 2</b>`. |
 | <code id="fn-form"><b>form</b>(T) <i>-&#62;</i> Form</code> | Un `Form` a partir de un struct: cada campo como texto en `values`, y ningún error en `errors`. Con eso una página muestra un [formulario](/es/forms/), y las reglas agregan lo que está mal: `form.errors["seats"] = "From 1 to 8"`. |
-| <code id="fn-http_cors"><b>http_cors</b>(HttpResponse, Str) <i>-&#62;</i> HttpResponse</code> | La misma respuesta, con los encabezados que dejan que las páginas de otro sitio la lean: `http_json(200, 1).http_cors("https://shop.example")`. `"*"` es para todos los sitios. |
+| <code id="fn-http_cors"><b>http_cors</b>(HttpResponse, Str) <i>-&#62;</i> HttpResponse</code> | La misma respuesta, con los encabezados que dejan que las páginas de otro sitio la lean: `http_json(200, 1).http_cors("https://shop.example")`. `"*"` es para todos los sitios. Solo agrega encabezados a esta respuesta: para que otro sitio también pueda mandar algo, usá `web_allow_origin`. |
 | <code id="fn-mime_type"><b>mime_type</b>(Str) <i>-&#62;</i> Str</code> | El `Content-Type` para el nombre de un archivo, según su final. `mime_type("a.css")` da `text/css; charset=utf-8`, y un final que no conoce, `application/octet-stream`. |
 | <code id="fn-service_run"><b>service_run</b>(Str, fn() <i>-&#62;</i> Bool)</code> | Llama a la función una y otra vez hasta que da false o alguien detiene el programa. Si Windows inició el programa como un servicio con este nombre, habla con el administrador de servicios; si no, corre en la terminal. |
+
+## Servidores y sus visitantes
+
+| Forma | Qué hace |
+|---|---|
+| <code id="fn-http_cookies"><b>http_cookies</b>(HttpRequest) <i>-&#62;</i> &#123;Str: Str&#125;</code> | Las cookies que mandó el navegador, en un mapa. De dos con el mismo nombre, la primera. Un visitante puede mandar cualquier cookie con cualquier valor, así que no prueba nada: quién inició sesión lo dice `session`. |
+| <code id="fn-http_set_cookie"><b>http_set_cookie</b>(HttpResponse, Str, Str, Int) <i>-&#62;</i> HttpResponse</code> | La misma respuesta, que además guarda una cookie: `http_text(200, "ok").http_set_cookie("theme", "dark", 86400)`. El último número son los segundos que dura, y `0` la borra. Ningún script puede leerla, viaja solo por una conexión segura o a `localhost`, y no va con un formulario de otro sitio. Error R001 si el valor tiene espacios, comas, punto y coma o letras fuera de ASCII. |
+| <code id="fn-web_allow_origin"><b>web_allow_origin</b>(Str)</code> | Deja que las páginas de otro sitio usen este servidor: leer respuestas, mandar pedidos que cambian algo y abrir WebSockets. `web_allow_origin("https://app.example.com")` antes de `web_serve`. `"*"` es para todos los sitios, y ahí un pedido con cookies no cuenta. Error R001 si la dirección tiene una ruta. |
+| <code id="fn-random_token"><b>random_token</b>() <i>-&#62;</i> Str</code> | Un texto de 43 letras, dígitos, `-` y `_` que nadie puede adivinar, para claves de API y enlaces en mails. Guardá solo su `sha256()`, así una copia de los datos no abre nada. |
+| <code id="fn-random_bytes"><b>random_bytes</b>(Int) <i>-&#62;</i> Bytes</code> | Esa cantidad de bytes al azar, hasta 1048576. `random_bytes(32).hex()` es una clave de 64 caracteres. |
+| <code id="fn-password_hash"><b>password_hash</b>(Str) <i>-&#62;</i> Str</code> | Lo que se guarda en lugar de una contraseña, hecho con Argon2id. Cada vez es otro texto, y nadie puede volver atrás. Tarda unas centésimas de segundo a propósito. Error R001 con una contraseña vacía o de más de 1024 bytes. |
+| <code id="fn-password_check"><b>password_check</b>(Str, Str) <i>-&#62;</i> Bool</code> | Si la contraseña es la que usó `password_hash` para hacer este texto. Para un nombre que no existe, pasale `""`: trabaja lo mismo y dice que no, así el tiempo no delata qué nombres existen. Error R001 si el texto no es un hash. |
+| <code id="fn-hmac_sha256"><b>hmac_sha256</b>(Str, Str) <i>-&#62;</i> Str</code> | Un código en hexadecimal que solo puede hacer para este texto quien tiene la clave (HMAC con SHA-256). Los servicios firman así sus webhooks: comparalo con `same_secret`. Error R001 con una clave vacía. |
+| <code id="fn-same_secret"><b>same_secret</b>(Str, Str) <i>-&#62;</i> Bool</code> | Si dos secretos son iguales. `==` se detiene en la primera letra distinta, y ese tiempo le dice a un visitante cuánto acertó. |
+| <code id="fn-session_start"><b>session_start</b>(HttpRequest, HttpResponse, &#123;Str: Str&#125;, Int) <i>-&#62;</i> HttpResponse</code> | Inicia la sesión de alguien: `session_start(req, res, {"user": "7"}, 3600)` guarda el mapa en el servidor y le da al navegador una cookie con un número al azar. El último número son los segundos sin uso que la terminan, y 30 días la terminan siempre. Una sesión anterior de ese navegador se cierra. Todas terminan con el programa. Error R001 con más de 4096 bytes: guardá un id, y no los datos. |
+| <code id="fn-session"><b>session</b>(HttpRequest) <i>-&#62;</i> Option&#60;&#123;Str: Str&#125;&#62;</code> | Lo que `session_start` guardó para este visitante, o None si no inició sesión o ya terminó. Está pensado para un guard: `if session(req).is_some() { None } else { Some(http_text(401, "sign in")) }`. |
+| <code id="fn-session_end"><b>session_end</b>(HttpRequest, HttpResponse) <i>-&#62;</i> HttpResponse</code> | Cierra la sesión: termina en el servidor, y la respuesta borra la cookie. |
+| <code id="fn-rate_limit"><b>rate_limit</b>(Str, Int, Int) <i>-&#62;</i> Bool</code> | Si algo se puede hacer una vez más. `rate_limit(f"signin {name}", 5, 300)` da true cinco veces seguidas, y después una por minuto. La clave dice qué se cuenta. Cuenta en la memoria de este programa. |
 
 ## Texto: Str
 

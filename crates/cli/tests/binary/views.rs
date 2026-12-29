@@ -344,3 +344,21 @@ web_serve(\"127.0.0.1:0\")";
     let (status, _, body) = server.ask("GET", "/forged", "", "");
     assert_eq!((status, body.as_str()), (200, "x"));
 }
+
+/// The policy of a page names each script by its hash. A script of a view may have end tags of others in it, and `>` in its attributes.
+#[test]
+fn scripts_of_a_view_may_run() {
+    let page = "@view a(names: [Str])\n<!doctype html>\n<html><body>\n<script type=\"application/json\" id=\"d\">@{names}</script>\n\
+                <script data-a=\"1 > 0\">x(\"</b>\")</script>\n<script src=\"https://cdn.example.com/x.js\"></script>\n</body></html>\n";
+    let program = "import web;\nuse \"a.tanda.html\";\nlet policy = http_page(\"\", a([\"<b>\"])).headers[\"Content-Security-Policy\"];\n\
+                   let scripts = policy.split(\";\")[0].split(\" \").filter(|s| s.starts_with(\"'sha256\") || s.starts_with(\"http\"));\n\
+                   print(scripts.len());\nprint(scripts[1..])";
+    // The second hash is that of `x("</b>")`.
+    let dir = project();
+    put(dir.path(), "a.tanda.html", page);
+    let out = tanda(dir.path(), &["-e", program]);
+    assert_eq!(
+        (out.err.as_str(), out.out.as_str()),
+        ("", "3\n[\"'sha256-eLdK1M65tM8Vo12svYmtfO+f5udWNoMXXIBo0E1ydgo='\",\"https://cdn.example.com\"]\n")
+    );
+}

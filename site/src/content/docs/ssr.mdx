@@ -11,6 +11,10 @@ SSR is short for server-side rendering: the server sends HTML that can be read a
 
 <Features lang="en" only={["ssr", "server", "wasm"]} />
 
+:::note[More than the download has]
+Actions with typed parameters, a title in `@page`, documents of your own and forms without JavaScript came after version 0.3.0. Until the next version, [build Tanda from its source](/install/) to try them.
+:::
+
 ## A render, step by step
 
 ### 1. A request finds its function
@@ -384,6 +388,6 @@ The programs, the rules and the raw results are in <Repo path="tree/main/bench/s
 ## What to know before you use it
 
 - **Without JavaScript only forms work.** A button with `on:click` does nothing then. For what has to work always, use a form with `on:submit`.
-- **An action does not know who asks.** There are no sessions. A form on another site that sends to yours is refused with 403, and everything else that matters needs a [guard](/web-api/#guards) of your own.
+- **An action does not know by itself who asks.** Take the request as a parameter, and [`session(req)`](/security/) says it. A form on another site that sends to yours is refused with 403, and everything else that matters needs a [guard](/web-api/#guards) of your own.
 - **Texts inside of `<style>` and `<script>` are escaped too**, which breaks them. Give them an address of their own, like `/style.css` above, or a whole folder with [`http_file`](/forms/#files-of-the-site).
 - It runs one handler at a time, as [every server in Tanda](/web-api/#what-to-know-before-you-use-it).

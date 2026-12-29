@@ -6,6 +6,7 @@ mod ecosystem;
 mod files;
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
 mod libraries;
+mod security;
 mod tests;
 mod views;
 

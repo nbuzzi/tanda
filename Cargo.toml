@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/ir", "crates/x64", "crates/layout", "crates/lower", "crates/rt", "crates/native", "crates/core", "crates/syntax", "crates/check", "crates/vm", "crates/std", "crates/ffi", "crates/host", "crates/embed", "crates/cli", "crates/lsp", "crates/ide", "crates/window", "crates/ui", "crates/web", "crates/wasm", "crates/playground", "crates/image", "crates/sound"]
+members = ["crates/ir", "crates/x64", "crates/layout", "crates/lower", "crates/rt", "crates/native", "crates/core", "crates/syntax", "crates/check", "crates/vm", "crates/std", "crates/ffi", "crates/host", "crates/embed", "crates/cli", "crates/lsp", "crates/ide", "crates/window", "crates/ui", "crates/web", "crates/wasm", "crates/playground", "crates/image", "crates/sound", "crates/secure"]
 
 [workspace.package]
 version = "0.3.0"
@@ -30,6 +30,7 @@ tanda-ide = { path = "crates/ide" }
 tanda-web = { path = "crates/web" }
 tanda-wasm = { path = "crates/wasm" }
 tanda-image = { path = "crates/image" }
+tanda-secure = { path = "crates/secure" }
 indexmap = "2"
 serde_json = { version = "1", features = ["preserve_order"] }
 

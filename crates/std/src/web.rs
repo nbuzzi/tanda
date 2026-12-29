@@ -1,4 +1,4 @@
-//! Pure HTTP helpers: `http_json`, `http_text`, `http_html`, `http_response`, `http_cors`, `mime_type`.
+//! Pure HTTP helpers: `http_json`, `http_text`, `http_html`, `http_response`, `http_cors`, `http_cookies`, `http_set_cookie`, `mime_type`.
 use crate::{arg, string, wrong, Lib, Table};
 use std::sync::{Arc, OnceLock};
 use tanda_core::value::{Key, Map, Record};
@@ -10,6 +10,8 @@ pub const TABLE: Table = &[
     ("http_html", Lib::Pure(|a, _| http_html(int_status(arg(a, 0)?)?, string(a, 1)?))),
     ("http_response", Lib::Pure(|a, _| http_response(int_status(arg(a, 0)?)?, string(a, 1)?, map(arg(a, 2)?)?))),
     ("http_cors", Lib::Pure(|a, _| http_cors(arg(a, 0)?, string(a, 1)?))),
+    ("http_cookies", Lib::Pure(|a, _| http_cookies(arg(a, 0)?))),
+    ("http_set_cookie", Lib::Pure(|a, _| http_set_cookie(arg(a, 0)?, string(a, 1)?, string(a, 2)?, arg(a, 3)?))),
     ("mime_type", Lib::Pure(|a, _| Ok(Value::str(mime_type(string(a, 0)?))))),
 ];
 
@@ -86,6 +88,42 @@ fn http_cors(res: &Value, origin: &str) -> Result<Value, Error> {
     headers.insert(Key(Value::str("Access-Control-Allow-Origin")), Value::str(origin));
     headers.insert(Key(Value::str("Access-Control-Allow-Methods")), Value::str("GET, POST, PUT, PATCH, DELETE, OPTIONS"));
     headers.insert(Key(Value::str("Access-Control-Allow-Headers")), Value::str("Content-Type, Authorization"));
+    Ok(response_record(*status, body.to_string(), Arc::new(headers)))
+}
+
+fn http_cookies(req: &Value) -> Result<Value, Error> {
+    let headers = match req {
+        Value::Record(rec) => rec.names.iter().position(|name| &**name == "headers").and_then(|at| rec.fields.get(at)),
+        _ => None,
+    };
+    let Some(Value::Map(headers)) = headers else { return Err(wrong("HttpRequest", Some(req))) };
+    let mut all = Map::default();
+    if let Some(Value::Str(sent)) = headers.get(&Key(Value::str("cookie"))) {
+        for (name, value) in tanda_web::cookie::parse_cookies(sent) {
+            // The browser sends the closest path first (RFC 6265, 5.4).
+            let key = Key(Value::str(name));
+            if !all.contains_key(&key) {
+                all.insert(key, Value::str(value));
+            }
+        }
+    }
+    Ok(Value::Map(Arc::new(all)))
+}
+
+fn http_set_cookie(res: &Value, name: &str, value: &str, seconds: &Value) -> Result<Value, Error> {
+    let Value::Int(seconds) = *seconds else { return Err(wrong("Int", Some(seconds))) };
+    if seconds < 0 {
+        return Err(Error::new("R001", format!("a cookie cannot last {seconds} seconds: 0 takes it away")));
+    }
+    let line = tanda_web::cookie::guarded(name, value, seconds).to_header().map_err(|e| Error::new("R001", e.to_string()))?;
+    let Value::Record(rec) = res else { return Err(wrong("HttpResponse", Some(res))) };
+    let (Some(Value::Int(status)), Some(Value::Str(body)), Some(Value::Map(headers))) =
+        (rec.fields.first(), rec.fields.get(1), rec.fields.get(2))
+    else {
+        return Err(wrong("HttpResponse", Some(res)));
+    };
+    let mut headers = (**headers).clone();
+    headers.insert(Key(Value::str(format!("{}{name}", tanda_web::cookie::SET_COOKIE))), Value::str(line));
     Ok(response_record(*status, body.to_string(), Arc::new(headers)))
 }
 

@@ -31,23 +31,23 @@ fn list_messages(req: HttpRequest) -> HttpResponse {
   let tag = req.query.get("tag").or("all");
   let all = ["welcome", "typed", "atomic", "fast", "websocket", "extra"];
   let items = if limit <= 0 { [] } else { all.take(limit) };
-  http_json(200, {limit, tag, messages: items}).http_cors("*")
+  http_json(200, {limit, tag, messages: items})
 }
 
 @post("/api/messages")
 fn post_message(req: HttpRequest) -> HttpResponse {
   let parsed = match try { req.body.json() } {
     Ok(v) => v,
-    Err(e) => return http_json(400, {error: f"invalid JSON: {e}"}).http_cors("*"),
+    Err(e) => return http_json(400, {error: f"invalid JSON: {e}"}),
   };
   let text = match parsed.get("text") {
     Some(t) => match try { t.str() } {
       Ok(s) if !s.trim().is_empty() => s,
-      _ => return http_json(400, {error: "text must be a non-empty string"}).http_cors("*"),
+      _ => return http_json(400, {error: "text must be a non-empty string"}),
     },
-    None => return http_json(400, {error: "missing text field"}).http_cors("*"),
+    None => return http_json(400, {error: "missing text field"}),
   };
-  http_json(201, {created: true, text}).http_cors("*")
+  http_json(201, {created: true, text})
 }
 
 @ws("/ws")
@@ -59,4 +59,6 @@ fn chat(ws: WebSocket) {
 }
 
 let addr = if args().is_empty() { "127.0.0.1:0" } else { args()[0] };
+// Pages of any other site may call this API. Cookies do not come along then.
+web_allow_origin("*");
 web_serve(addr)

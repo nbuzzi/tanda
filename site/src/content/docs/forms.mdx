@@ -175,7 +175,7 @@ The action above says nothing about JavaScript, and works both ways:
 
 The script finds the form by the `id`, or by `data-tanda-island`. An action may also give only the part, as in [Pages from the server](/ssr/): that is less to send, and then a browser without JavaScript goes back to the page and does not see the mistakes.
 
-A `Location` on another site is the one thing that the script cannot follow. For that, write a plain `<form method="post" action="...">`.
+A `Location` on another site does not work: the script cannot follow it, and without the script some browsers refuse it too, because the policy of the page sends its forms only to its own site. Give a page with a link instead.
 
 ### What the types do with a field
 
@@ -194,7 +194,7 @@ The browser can look at a form first, with `required` or `type="email"`. That is
 
 ## Requests from other sites
 
-A page of another site can have a form that goes to yours, and the browser of a visitor sends the visitor's cookies with it. Other frameworks put a secret into each form against that. Tanda asks the browser where the request comes from, and an `@action` takes it only from your own site:
+A page of another site can have a form that goes to yours, and the browser of a visitor may send the visitor's cookies with it. Razor and others put a secret into each form against that. Tanda goes by what the browser says about where the request comes from, which a page cannot change:
 
 ```http ask
 POST /signup
@@ -206,13 +206,12 @@ name=Eve&email=eve%40example.com&seats=2
 
 ```http answer
 HTTP/1.1 403 Forbidden
-...
+Content-Type: application/json
+
+{"error":"this comes from another site"}
 ```
 
-- There is nothing to add to the form and nothing to forget.
-- Another name of the same site, such as `blog.example.com` for `example.com`, is another site here.
-- A proxy in front of Tanda has to pass on the `Host` of the visitor. Browsers from before 2023 are compared by it.
-- `@post`, `@put` and `@delete` are for other programs and take requests from everywhere. If a browser uses them with a cookie, look at the request in a `@guard`.
+There is nothing to add to the form and nothing to forget. A proxy in front of Tanda has to pass on the `Host` of the visitor, because older browsers are compared by it. How to let in another site of yours is in [Protect an app](/security/).
 
 ## Files of the site
 
@@ -241,6 +240,7 @@ A page that changes has a state: what is in the list, which filter is on, what i
 |---|---|---|
 | What is true for everybody: orders, tickets | Server | A file or a database, read when the page is made |
 | What this page shows: filter, page 2, a search | The address | `@page("/") fn home(page: Int = 1, q: Str = "")`, and links such as `href="/?q={q}&page={page + 1}"` |
+| Who is signed in | Server | [`session(req)`](/security/). The browser only has a random number in a cookie |
 | Which thing a form is about | The form | `<input type="hidden" name="id" value={ticket.id}>`, or a part of the address of the action |
 | What is typed and not sent, an open menu | Browser | The fields themselves, `<details>`, a script of yours |
 | Data that a script needs | Browser, given by the server | `<script type="application/json">@{data}</script>`, as in [views](/views/#what-visitors-write-stays-data) |
@@ -250,7 +250,7 @@ Three rules keep them together:
 
 1. **The server decides, and the page shows it.** An action changes the data and gives the part of the page again, made from the data as it is now. No code in the browser has to be told what changed, so the two cannot say different things.
 2. **What can be shared goes into the address.** A filter in the address can be sent to a friend, stays after loading again, and the button "back" works.
-3. **What comes back from the browser is a claim.** Anyone can change a hidden field. Take the number of the ticket from it, and look up on the server what it costs and whose it is.
+3. **What comes back from the browser is a claim.** Anyone can change a hidden field. Take the number of the ticket from it, and look up on the server what it costs and whose it is. Who asks comes from the session, never from a field.
 
 When one action changes two places of a page, put both into one element with an `id` or `data-tanda-island`, and make that the part that comes back.
 
@@ -266,7 +266,6 @@ When one action changes two places of a page, put both into one element with an 
 
 ## What to know before you use it
 
-- There are no sessions and no login yet, so an app cannot know who sends a form. Do not put anything into a hidden field that you would need them for.
 - Files cannot be sent with a form (`multipart/form-data` is answered with 415).
 - Rules for a field, such as `[Range]` of Razor, are not there. They are lines in a function.
 - Two people who change the same thing at the same time: the last one wins. If that matters, send a version in a hidden field and compare it before you save.
