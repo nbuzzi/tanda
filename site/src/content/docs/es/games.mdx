@@ -1,6 +1,6 @@
 ---
 title: Juegos
-description: Hacé un juego en Tanda hoy, con ventana, teclado, sonido y 3D. Cuatro juegos enteros para jugar y leer, qué anda en cada sistema y qué falta todavía.
+description: Hacé un juego en Tanda hoy, con ventana, teclado, sonido y 3D. Cinco juegos enteros para jugar y leer, qué anda en cada sistema y qué falta todavía.
 ---
 import { Image } from "astro:assets";
 import Features from "../../../components/Features.astro";
@@ -9,13 +9,14 @@ import meteors from "../../../assets/games/meteors.png";
 import lanterns from "../../../assets/games/lanterns.png";
 import road from "../../../assets/games/snow-road.png";
 import flight from "../../../assets/games/island-flight.png";
+import garden from "../../../assets/games/moon-garden.png";
 import scene from "../../../assets/apps/scene.png";
 
 Al terminar esta página tenés una ventana con algo adentro que se mueve, sabés qué anda en tu sistema y por dónde seguir: [juegos en 2D](/es/games-2d/), [juegos en 3D](/es/games-3d/) o [qué tiene Godot que Tanda no](/es/godot/).
 
 <Features lang="es" only={["windows", "sound", "three", "sprites", "scene3d", "build"]} />
 
-## Cuatro juegos
+## Cinco juegos
 
 Cada uno es un solo archivo, sin nada para instalar ni para cargar. Las imágenes son de los programas corriendo.
 
@@ -37,6 +38,11 @@ Cada uno es un solo archivo, sin nada para instalar ni para cargar. Las imágene
 <figure class="shot">
   <Image src={flight} alt="Un avión rojo chico se inclina en una curva sobre una isla verde con árboles y montañas nevadas, delante de un aro dorado. Alrededor el mar, que se pierde en el cielo." />
   <figcaption>**Island flight**, en 3D con luz, niebla y texto. [Cómo está hecho](/es/games-3d/#luz-niebla-y-texto)</figcaption>
+</figure>
+
+<figure class="shot">
+  <Image src={garden} alt="Un camino de piedras grises entre setos verde oscuro, de noche. Al fondo flota un cristal celeste, bajo estrellas chicas." />
+  <figcaption>**Moon garden**, en 3D y en primera persona: mouse, gamepad y un laberinto que es un texto. [Cómo está hecho](/es/games-3d/#mouse-y-gamepad)</figcaption>
 </figure>
 
 ## La primera ventana
@@ -72,13 +78,14 @@ tanda --seconds 0 --allow-window square.tanda
 | | Windows | Linux | macOS |
 |---|---|---|---|
 | Ventana, dibujo en 2D, teclado, mouse | sí | sí, con X11 o Xwayland | no |
+| Gamepad | sí, los del tipo Xbox | sí | no |
 | Sonido | sí | sí, con PulseAudio o PipeWire | no |
 | 3D con `gl_open` | sí | sí, con X11 o Xwayland | no |
 
-- **Más nuevo que la descarga 0.3.0:** el 3D en Linux, las imágenes desde archivos PNG, y la luz, la niebla y el texto en 3D. Están en la rama principal, así que [compilá Tanda](/es/install/) o esperá la próxima versión.
-- **Todavía no hay gamepad**, y el sonido es solo WAV. [Tanda y Godot](/es/godot/) tiene la lista entera y el orden.
+- **Más nuevo que la descarga 0.3.0:** el 3D en Linux, las imágenes desde archivos PNG, la luz, la niebla y el texto en 3D, los gamepads y el mouse en 3D. Están en la rama principal, así que [compilá Tanda](/es/install/) o esperá la próxima versión.
+- **El sonido es solo WAV**, y el 3D todavía no tiene texturas. [Tanda y Godot](/es/godot/) tiene la lista entera y el orden.
 - **Un programa es un archivo `.tanda`** que necesita `tanda` al lado, o [un solo archivo para repartir](/es/desktop-apps/), que hace `tanda build`.
-- Los juegos se jugaron acá en Linux, en una pantalla sin placa de video. Si algo anda mal en la tuya, [avisanos](/es/faq/).
+- Los juegos se jugaron acá en Linux, en una pantalla sin placa de video y sin un gamepad real. Si algo anda mal en la tuya, [avisanos](/es/faq/).
 
 ## Reglas con tests
 
@@ -130,7 +137,7 @@ test "the wall and its own body end the game" {
 3 passed, 0 failed
 ```
 
-Los cuatro juegos de arriba hacen lo mismo: sus reglas son funciones, y `tanda test` corre sus tests. Una ventana que se abre en un test no tiene pantalla, así que eso anda también en un servidor.
+Los cinco juegos de arriba hacen lo mismo: sus reglas son funciones, y `tanda test` corre sus tests. Una ventana que se abre en un test no tiene pantalla, así que eso anda también en un servidor.
 
 ## Niveles y rivales
 

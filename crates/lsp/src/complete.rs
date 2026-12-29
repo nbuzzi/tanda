@@ -511,7 +511,8 @@ impl List<'_> {
             let kind = if let Kind::Struct(_) = def.kind { 22 } else { 13 };
             self.add(&def.name, kind, &show::def_text(p, def, None), "", "1", def.name.clone());
         }
-        let names = ["Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Ptr", "Option", "Result", "File", "Hit", "Out", "Resp"];
+        let names =
+            ["Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Ptr", "Option", "Result", "File", "Hit", "Out", "Resp", "Gamepad"];
         for name in names.into_iter().chain(tanda_core::open::KINDS.iter().map(|k| k.name)) {
             let new = match name {
                 "Option" if self.snippets => "Option<$1>$0".into(),

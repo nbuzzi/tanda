@@ -226,6 +226,7 @@ pub struct LocalHost {
     windows: Table,
     /// Was there a window in this run?
     has_window: AtomicBool,
+    pads: Mutex<tanda_window::Pads>,
     /// Pixels of what is open
     pixels: Arc<AtomicU64>,
     sounds: sound::Sounds,
@@ -257,6 +258,7 @@ impl LocalHost {
             names: Mutex::default(),
             windows: Table::new(window::MAX_WINDOWS),
             has_window: AtomicBool::new(false),
+            pads: Mutex::default(),
             pixels: Arc::default(),
             sounds: sound::Sounds::default(),
         })
@@ -877,6 +879,7 @@ impl LocalHost {
             _ if name.starts_with("listener.") => self.listener(name, args),
             _ if name.starts_with("udp.") => self.packets(name, args),
             "window" => self.window(args),
+            "gamepad" => self.gamepad(args),
             "image" => self.image(args),
             "picture" => self.picture(args),
             "image.size" => self.image_size(args),
@@ -946,6 +949,10 @@ impl Host for LocalHost {
 
     fn print(&self, line: &str) {
         lock(&self.printed).add(line, &self.options);
+    }
+
+    fn wait_any(&self, open: &[Value], longest: Duration) {
+        self.any(open, longest);
     }
 
     fn going(&self) -> Result<(), Error> {

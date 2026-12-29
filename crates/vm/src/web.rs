@@ -29,7 +29,8 @@ use tanda_web::route::{Found, Routes};
 const READ_CHUNK: i64 = 64 * 1024;
 const WAIT_SLICE: f64 = 0.05;
 const REQ_WAIT: Duration = Duration::from_secs(5);
-const POLL_SLEEP: Duration = Duration::from_millis(2);
+/// So long nobody looks whether the program has to stop, or whether a connection was silent for too long.
+const IDLE: Duration = Duration::from_millis(50);
 
 pub(crate) struct WsState {
     tcp: Value,
@@ -248,7 +249,10 @@ impl Vm<'_> {
                 }
 
                 if !progressed && (!pending_http.is_empty() || !fibers.is_empty()) {
-                    std::thread::sleep(POLL_SLEEP);
+                    let mut open = vec![listener.clone()];
+                    open.extend(pending_http.iter().map(|conn| conn.tcp.clone()));
+                    open.extend(fibers.iter().filter_map(|fiber| self.websockets.get(&fiber.id)).map(|ws| ws.tcp.clone()));
+                    clock::paused(|| self.host.wait_any(&open, IDLE));
                 }
             }
         })();

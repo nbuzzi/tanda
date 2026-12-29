@@ -430,6 +430,7 @@ impl<'a> Cx<'a> {
                             "Hit",
                             "Out",
                             "Resp",
+                            "Gamepad",
                             "HttpRequest",
                             "HttpResponse",
                             "HtmlNode",
