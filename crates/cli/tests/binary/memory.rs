@@ -49,7 +49,10 @@ fn a_server_outlives_a_request_that_holds_too_much() {
     let port = line.strip_prefix("listening http://127.0.0.1:").expect(&line).parse().unwrap();
     for _ in 0..2 {
         let answer = ask(port, "/hoard");
-        assert!(answer.starts_with("HTTP/1.1 500 ") && answer.contains("more than 64 MB of memory"), "{answer}");
+        // The visitor only learns that something went wrong, and the output of the server says what.
+        assert!(answer.starts_with("HTTP/1.1 500 ") && !answer.contains("memory"), "{answer}");
+        let said = lines.next().unwrap().unwrap();
+        assert!(said.contains("more than 64 MB of memory"), "{said}");
         assert!(ask(port, "/ok").starts_with("HTTP/1.1 200 "));
     }
     let _ = child.kill();
