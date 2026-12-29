@@ -1,5 +1,15 @@
 //! Where a program waits for others, as `listen` and `needs listen(...)` take it, and whom it reaches, as `connect` and `needs net(...)` do.
 //! The checker and the host read it in the same way.
+/// The header with which `http_file` tells the server which file to send. It begins with `file_mark` and never goes out.
+pub const FILE_HEADER: &str = "tanda-file";
+
+/// Another one in each process, so that a header that somebody else wrote never names a file.
+pub fn file_mark() -> &'static str {
+    use std::hash::{BuildHasher, RandomState};
+    static MARK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    MARK.get_or_init(|| format!("{:016x}{:016x} ", RandomState::new().hash_one(1), RandomState::new().hash_one(2)))
+}
+
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 pub use url::Host;

@@ -47,7 +47,12 @@ pub(crate) fn arguments(
                     (sent, _) => field(sent.as_slice(), &param.ty).map_err(bad)?,
                 }
             }
-            RouteFrom::Body => body(route, request, &param.ty)?,
+            RouteFrom::Body => match &param.ty {
+                Type::Result(inner, form) if matches!(&**form, Type::Record(s) if s.name.as_deref() == Some("Form")) => {
+                    checked(route, request, inner)?
+                }
+                ty => body(route, request, ty)?,
+            },
         });
     }
     Ok(out)
@@ -77,6 +82,47 @@ fn body(route: &CompiledRoute, request: &Request, ty: &Type) -> Result<Value, Re
         }
     }
     call("str.json", &[Value::str(text)], std::slice::from_ref(ty)).map_err(|e| (400, e.msg))
+}
+
+/// The body for a handler that looks at mistakes itself: the value, or the form with what was typed and what is wrong with each field.
+fn checked(route: &CompiledRoute, request: &Request, ty: &Type) -> Result<Value, Refused> {
+    let Type::Record(shape) = ty else { return Err((500, "a form needs a struct".into())) };
+    let is_form = kind(request) == "application/x-www-form-urlencoded";
+    let pairs: Vec<(String, Value)> = if is_form {
+        parse_form(&request.body).map_err(|e| (400, e.to_string()))?.into_iter().map(|(name, text)| (name, Value::str(text))).collect()
+    } else {
+        // Another kind of body is refused there, and JSON that is none too.
+        match body(route, request, &Type::Json)? {
+            Value::Map(map) => map.iter().map(|(name, value)| (tanda_std::text(&name.0), value.clone())).collect(),
+            _ => return Err((400, "the body has to be an object with the fields".into())),
+        }
+    };
+    let texts = is_form || route.wrap == RouteWrap::Action;
+    let (mut fields, mut errors) = (vec![], Map::default());
+    for (name, ty) in &shape.fields {
+        let sent: Vec<Value> = pairs.iter().filter(|(n, _)| **n == **name).map(|(_, value)| value.clone()).collect();
+        let found = match (texts, sent.last()) {
+            (false, Some(value)) => call("json.to", std::slice::from_ref(value), std::slice::from_ref(ty)).map_err(|e| e.msg),
+            // A form leaves out an empty list and a box without a tick; JSON says them.
+            (false, None) if !matches!(ty, Type::Option(_)) => Err("it is missing".into()),
+            _ => field(&sent, ty),
+        };
+        match found {
+            Ok(value) => fields.push(value),
+            Err(why) => drop(errors.insert(Key(Value::Str(name.clone())), Value::str(why))),
+        }
+    }
+    if errors.is_empty() {
+        let names: Arc<[Arc<str>]> = shape.fields.iter().map(|(name, _)| name.clone()).collect();
+        return Ok(Value::Ok(Arc::new(Value::Record(Arc::new(Record { name: shape.name.clone(), names, fields })))));
+    }
+    let mut values = Map::default();
+    for (name, value) in &pairs {
+        if !matches!(value, Value::Null) && shape.fields.iter().any(|(n, _)| **n == **name) {
+            values.insert(Key(Value::str(name)), Value::str(tanda_std::text(value)));
+        }
+    }
+    Ok(Value::Err(Arc::new(tanda_std::view::form_record(values, errors))))
 }
 
 /// The `Content-Type` without what follows it, in small letters
@@ -140,8 +186,9 @@ fn fields(pairs: &[(String, Value)], ty: &Type) -> Result<Value, String> {
 }
 
 /// What the handler gave, as an answer.
-pub(crate) fn answer(route: &CompiledRoute, request: &Request, value: &Value) -> Result<Response, String> {
-    let status = |usual| route.status.unwrap_or(usual);
+/// `refused` says that the handler got a form with mistakes.
+pub(crate) fn answer(route: &CompiledRoute, request: &Request, value: &Value, refused: bool) -> Result<Response, String> {
+    let status = |usual| if refused { 422 } else { route.status.unwrap_or(usual) };
     match route.gives {
         RouteGives::Response => extract_http_response(value),
         RouteGives::Nothing => Ok(Response::new(status(204))),
@@ -155,14 +202,16 @@ pub(crate) fn answer(route: &CompiledRoute, request: &Request, value: &Value) ->
             }
         },
         RouteGives::Html => {
-            let html = if route.wrap == RouteWrap::Page {
+            let plain_form = !from_script(request) && kind(request) == "application/x-www-form-urlencoded";
+            // A form without JavaScript that is wrong is shown again, as a page of its own.
+            let html = if route.wrap == RouteWrap::Page || tanda_std::ssr::is_page(value) || plain_form && refused {
                 let title = match (&route.title, route.path.trim_matches('/')) {
                     (Some(title), _) => title,
                     (None, "") => "Tanda App",
                     (None, path) => path,
                 };
                 tanda_std::ssr::render_page_html(title, value)
-            } else if from_script(request) || kind(request) != "application/x-www-form-urlencoded" {
+            } else if !plain_form {
                 tanda_std::ssr::render_node(value)
             } else {
                 // A form without JavaScript: the browser loads the page again, which shows what has changed.

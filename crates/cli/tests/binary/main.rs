@@ -8,6 +8,7 @@ mod files;
 mod libraries;
 mod security;
 mod tests;
+mod tokens;
 mod views;
 
 use serde_json::{json, Value as Json};

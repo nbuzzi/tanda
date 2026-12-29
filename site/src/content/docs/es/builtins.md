@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 308 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 317 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 308. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 317. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -34,6 +34,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-copy"><b>copy</b>(Str, Str)</code> | `write` | Copia un archivo. Si en la ruta nueva ya hay uno, lo reemplaza, y crea las carpetas que falten. No copia carpetas enteras: recorré `files(...)`. |
 | <code id="fn-save"><b>save</b>()</code> | `read` | Escribe todos los cambios de archivos hechos hasta ahí, juntos, para un programa que sigue mucho tiempo. Si falla, no se escribió nada. Un error posterior deshace solo lo que vino después, también dentro de `try`, y `tanda undo` deshace un `save()` por vez. En un plan y en un test no escribe nada. Dentro de `par_map` es error R011. |
 | <code id="fn-clock"><b>clock</b>() <i>-&#62;</i> Float</code> | `read` | Segundos en un reloj que nunca retrocede, para medir: `let start = clock();`, y después `clock() - start`. Un solo valor no dice nada, porque no está fijado desde dónde cuenta el reloj. Para la fecha está `now()`. |
+| <code id="fn-http_file"><b>http_file</b>(Str, Str) <i>-&#62;</i> HttpResponse</code> | `read` | Una respuesta con un archivo de una carpeta, para estilos, imágenes y scripts: `http_file("public", path)`. `path` puede venir de un visitante: lo que sale de la carpeta, los nombres con un punto adelante y los archivos que no están dan 404. El tipo sale de la terminación del nombre, y un navegador que ya lo tiene recibe 304. |
 
 ## Bases de datos: Db y Cursor
 
@@ -93,6 +94,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-text"><b>text</b>(Str) <i>-&#62;</i> HtmlNode</code> | Un texto de una página. `<`, `>`, `&` y las comillas se escapan, así que nunca pasa a ser una etiqueta. |
 | <code id="fn-fragment"><b>fragment</b>([HtmlNode]) <i>-&#62;</i> HtmlNode</code> | Varios nodos como uno, sin un elemento alrededor. |
 | <code id="fn-render_html"><b>render_html</b>(HtmlNode) <i>-&#62;</i> Str</code> | El HTML de un nodo. `render_html(el("b", {:}, [text("1 < 2")]))` da `<b>1 &lt; 2</b>`. |
+| <code id="fn-form"><b>form</b>(T) <i>-&#62;</i> Form</code> | Un `Form` a partir de un struct: cada campo como texto en `values`, y ningún error en `errors`. Con eso una página muestra un [formulario](/es/forms/), y las reglas agregan lo que está mal: `form.errors["seats"] = "From 1 to 8"`. |
 | <code id="fn-http_cors"><b>http_cors</b>(HttpResponse, Str) <i>-&#62;</i> HttpResponse</code> | La misma respuesta, con los encabezados que dejan que las páginas de otro sitio la lean: `http_json(200, 1).http_cors("https://shop.example")`. `"*"` es para todos los sitios. Solo agrega encabezados a esta respuesta: para que otro sitio también pueda mandar algo, usá `web_allow_origin`. |
 | <code id="fn-mime_type"><b>mime_type</b>(Str) <i>-&#62;</i> Str</code> | El `Content-Type` para el nombre de un archivo, según su final. `mime_type("a.css")` da `text/css; charset=utf-8`, y un final que no conoce, `application/octet-stream`. |
 | <code id="fn-service_run"><b>service_run</b>(Str, fn() <i>-&#62;</i> Bool)</code> | Llama a la función una y otra vez hasta que da false o alguien detiene el programa. Si Windows inició el programa como un servicio con este nombre, habla con el administrador de servicios; si no, corre en la terminal. |
@@ -102,6 +104,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | Forma | Qué hace |
 |---|---|
 | <code id="fn-http_cookies"><b>http_cookies</b>(HttpRequest) <i>-&#62;</i> &#123;Str: Str&#125;</code> | Las cookies que mandó el navegador, en un mapa. De dos con el mismo nombre, la primera. Un visitante puede mandar cualquier cookie con cualquier valor, así que no prueba nada: quién inició sesión lo dice `session`. |
+| <code id="fn-http_bearer"><b>http_bearer</b>(HttpRequest) <i>-&#62;</i> Option&#60;Str&#62;</code> | El token del encabezado `Authorization: Bearer ...`, o None si no hay o si el encabezado tiene otra forma. |
 | <code id="fn-http_set_cookie"><b>http_set_cookie</b>(HttpResponse, Str, Str, Int) <i>-&#62;</i> HttpResponse</code> | La misma respuesta, que además guarda una cookie: `http_text(200, "ok").http_set_cookie("theme", "dark", 86400)`. El último número son los segundos que dura, y `0` la borra. Ningún script puede leerla, viaja solo por una conexión segura o a `localhost`, y no va con un formulario de otro sitio. Error R001 si el valor tiene espacios, comas, punto y coma o letras fuera de ASCII. |
 | <code id="fn-web_allow_origin"><b>web_allow_origin</b>(Str)</code> | Deja que las páginas de otro sitio usen este servidor: leer respuestas, mandar pedidos que cambian algo y abrir WebSockets. `web_allow_origin("https://app.example.com")` antes de `web_serve`. `"*"` es para todos los sitios, y ahí un pedido con cookies no cuenta. Error R001 si la dirección tiene una ruta. |
 | <code id="fn-random_token"><b>random_token</b>() <i>-&#62;</i> Str</code> | Un texto de 43 letras, dígitos, `-` y `_` que nadie puede adivinar, para claves de API y enlaces en mails. Guardá solo su `sha256()`, así una copia de los datos no abre nada. |
@@ -113,6 +116,12 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-session_start"><b>session_start</b>(HttpRequest, HttpResponse, &#123;Str: Str&#125;, Int) <i>-&#62;</i> HttpResponse</code> | Inicia la sesión de alguien: `session_start(req, res, {"user": "7"}, 3600)` guarda el mapa en el servidor y le da al navegador una cookie con un número al azar. El último número son los segundos sin uso que la terminan, y 30 días la terminan siempre. Una sesión anterior de ese navegador se cierra. Todas terminan con el programa. Error R001 con más de 4096 bytes: guardá un id, y no los datos. |
 | <code id="fn-session"><b>session</b>(HttpRequest) <i>-&#62;</i> Option&#60;&#123;Str: Str&#125;&#62;</code> | Lo que `session_start` guardó para este visitante, o None si no inició sesión o ya terminó. Está pensado para un guard: `if session(req).is_some() { None } else { Some(http_text(401, "sign in")) }`. |
 | <code id="fn-session_end"><b>session_end</b>(HttpRequest, HttpResponse) <i>-&#62;</i> HttpResponse</code> | Cierra la sesión: termina en el servidor, y la respuesta borra la cookie. |
+| <code id="fn-jwt_sign"><b>jwt_sign</b>(T, Str, Int) <i>-&#62;</i> Str</code> | Un token firmado (JWT, HS256): `jwt_sign({iss: "https://api.example.com", aud: "shop", sub: "7"}, key, 900)`. Los claims son un mapa o un struct, y `iss` y `aud` tienen que estar. El último número son los segundos que vale, 30 días como mucho. Cualquiera puede leer un token, así que no pongas secretos ahí. Error R001 si la clave tiene menos de 32 caracteres: `random_token()` da una. |
+| <code id="fn-jwt_check"><b>jwt_check</b>(Str, [Str], Str, Str) <i>-&#62;</i> Result&#60;Json, Str&#62;</code> | Los claims de un token de `jwt_sign`, o `Err` con el motivo por el que no vale: `jwt_check(token, [key], "https://api.example.com", "shop")`. Siempre mira la firma, quién lo hizo, para quién es y la hora. Con `[new_key, old_key]` valen los tokens de las dos. Error R001 si una clave es corta o no hay ninguna. |
+| <code id="fn-jwt_from"><b>jwt_from</b>(Str, Str, Str, Str) <i>-&#62;</i> Result&#60;Json, Str&#62;</code> | Lo mismo para un token que firmó otro servicio: `jwt_from(token, "https://login.example.com/.well-known/jwks.json", issuer, audience)` con la dirección de sus claves públicas. Se guardan 10 minutos, y se piden de nuevo cuando llega una nueva. Necesita `net`. Error R001 si la dirección no es https, y R013 si no se pueden traer las claves. |
+| <code id="fn-refresh_start"><b>refresh_start</b>(&#123;Str: Str&#125;, Int) <i>-&#62;</i> Str</code> | Un token al azar que se renueva: `refresh_start({"user": "7"}, 1209600)` guarda el mapa en el servidor, y el token vale esos segundos. Error R001 si son más de 4096 bytes o 30 días. |
+| <code id="fn-refresh_next"><b>refresh_next</b>(Str) <i>-&#62;</i> Option&#60;(Str, &#123;Str: Str&#125;)&#62;</code> | El token siguiente y el mapa guardado, o None. Cada token sirve una vez. Si uno vuelve más tarde, alguien tiene una copia, así que termina todo ese inicio de sesión. Todos terminan cuando termina el programa. |
+| <code id="fn-refresh_end"><b>refresh_end</b>(Str) <i>-&#62;</i> Bool</code> | Termina el inicio de sesión de este token, también con uno viejo. Dice si había uno. |
 | <code id="fn-rate_limit"><b>rate_limit</b>(Str, Int, Int) <i>-&#62;</i> Bool</code> | Si algo se puede hacer una vez más. `rate_limit(f"signin {name}", 5, 300)` da true cinco veces seguidas, y después una por minuto. La clave dice qué se cuenta. Cuenta en la memoria de este programa. |
 
 ## Texto: Str
@@ -439,6 +448,7 @@ Son registros comunes, con nombre.
 | <span id="record-httprequest">`HttpRequest`</span> | `method: Str, path: Str, body: Str, query: {Str: Str}, headers: {Str: Str}, params: {Str: Str}` |
 | <span id="record-httpresponse">`HttpResponse`</span> | `status: Int, body: Str, headers: {Str: Str}` |
 | <span id="record-htmlnode">`HtmlNode`</span> | `node: Json` |
+| <span id="record-form">`Form`</span> | `values: {Str: Str}, errors: {Str: Str}` |
 
 ## Nombres de otros lenguajes
 

@@ -279,7 +279,7 @@ Content-Type: text/html; charset=utf-8
 <html lang="en"><body><h1>Hello Ana</h1><script>...
 ```
 
-A view that begins with `<!doctype html>` is the whole document. Any other gets the small style of [`@page`](/ssr/). The folder <Repo path="tree/main/examples/tickets">`examples/tickets`</Repo> has an app with a list, a detail page, a layout and tests.
+A view that begins with `<!doctype html>` is the whole document. Any other gets the small style of [`@page`](/ssr/). The folder <Repo path="tree/main/examples/tickets">`examples/tickets`</Repo> has an app with a list, a detail page, a layout, forms and tests. How a form comes back with its mistakes is in [Forms and the state of a page](/forms/).
 
 ## Beside Razor
 
@@ -298,6 +298,5 @@ A view that begins with `<!doctype html>` is the whole document. Any other gets 
 ## What to know before you use it
 
 - A change in a view needs a new start of the server. Reloading while you edit is not there yet.
-- Forms work with [`on:submit` and `@action`](/ssr/). Showing the mistakes of a form next to its fields is still done by hand.
 - A page is sent when all of it is ready.
 - The editor shows the files as HTML. It has no help for the values inside of them yet.
