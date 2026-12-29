@@ -466,9 +466,9 @@
    "es": "Métodos y tipos genéricos propios",
    "cells": {
     "tanda": {
-     "mark": "no",
-     "until": "types", "en": "Records and enums only. The rest is just begun.",
-     "es": "Solo registros y enums. El resto recién empieza."
+     "mark": "part",
+     "until": "interfaces", "en": "Functions, records and enums with type parameters. No methods yet.",
+     "es": "Funciones, registros y enums con parámetros de tipo. Todavía sin métodos."
     },
     "python": {
      "mark": "yes",

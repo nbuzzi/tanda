@@ -377,7 +377,8 @@ mod tests {
             assert_eq!((of.name(), of.word()), (kind.name, kind.word));
             assert_eq!(crate::types::parse(kind.name), crate::Type::Open(of));
             assert!(crate::types::record(kind.name).is_none() && kind.word != SHARED);
-            assert_eq!((of.is_data(), is_word(kind.word)), (kind.name == "Sound", kind.name != "Sound"));
+            let data = matches!(kind.name, "Sound" | "Shared");
+            assert_eq!((of.is_data(), is_word(kind.word)), (data, !data));
             assert!(KINDS[..i].iter().all(|k| k.name != kind.name && k.word != kind.word));
         }
         assert_eq!(Kind::of("tcp"), None);
