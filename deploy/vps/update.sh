@@ -24,7 +24,7 @@ until "$tanda" "$release/health.tanda" --read-only "--allow-net=127.0.0.1:$new" 
   tries=$((tries + 1))
   if [ "$tries" = 10 ]; then
     systemctl stop "notes@$new"
-    echo "the new version does not answer, and the old one goes on. See: journalctl -u notes@$new" >&2
+    echo "the new version does not answer, so nothing was changed. See: journalctl -u notes@$new" >&2
     exit 1
   fi
   sleep 1
