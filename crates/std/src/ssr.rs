@@ -147,6 +147,13 @@ pub fn escape_html(input: &str) -> String {
     out
 }
 
+/// As between tags and in an attribute
+pub fn escaped(text: &str) -> String {
+    let mut out = String::new();
+    push_escaped(&mut out, text);
+    out
+}
+
 fn push_escaped(out: &mut String, input: &str) {
     let mut from = 0;
     for (at, byte) in input.bytes().enumerate() {

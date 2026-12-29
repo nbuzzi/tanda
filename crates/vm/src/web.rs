@@ -12,6 +12,7 @@ use crate::bind;
 use crate::code::{Closure, CompiledRoute};
 use crate::exec::{too_deep, RunOutcome, Suspended, Vm};
 use crate::shield;
+use crate::watch;
 use crate::values::{error, fault, owns, Fault};
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -349,6 +350,7 @@ impl Vm<'_> {
                         }
                     }
                     let (response, stop) = self.dispatch_request(stack, base, &request, http_routes, ws_routes);
+                    let response = if self.host.watched().is_some() { watch::with_script(response, &request) } else { response };
                     let response = shield::finish(response, &request, &self.origins);
                     if stop {
                         conn.closed = true;
@@ -868,6 +870,9 @@ impl Vm<'_> {
         http_routes: &Routes<usize>,
         ws_routes: &Routes<usize>,
     ) -> (Response, bool) {
+        if let Some(watched) = self.host.watched().filter(|_| request.path.starts_with(watch::HERE)) {
+            return (watch::news(watched, request, self.host), false);
+        }
         match http_routes.find(request.method, &request.path) {
             Found::Match { value: &idx, params } => {
                 // The routes live as long as the program, and the machine changes while a handler runs.
@@ -892,6 +897,9 @@ impl Vm<'_> {
                             let Some(path) = file_to_send(&value) else { return Ok(bind::answer(route, request, &value, refused)) };
                             let bytes = clock::paused(|| self.host.call("read_bytes", &[Value::str(path)], &[]))?;
                             let Value::Bytes(bytes) = bytes else { return Err(fault("Bytes")) };
+                            if let Some(watched) = self.host.watched() {
+                                watch::sent(watched, &request.path, path);
+                            }
                             Ok(extract_http_response(&value).and_then(|r| with_file(r, request, path, &bytes)))
                         }
                         Err((status, why)) => Ok(Ok(bind::refusal(status, &why))),
@@ -901,14 +909,14 @@ impl Vm<'_> {
                     Ok(Ok(response)) => (response, false),
                     Ok(Err(msg)) => {
                         let _ = clock::paused(|| self.host.rollback(save));
-                        (self.failed(&msg), false)
+                        (self.failed(&msg, request), false)
                     }
                     Err(fault) => {
                         let _ = clock::paused(|| self.host.rollback(save));
                         if self.host.going().is_err() {
                             return (bind::refusal(500, "server stopping"), true);
                         }
-                        (self.failed(&fault.msg), false)
+                        (self.failed(&fault.msg, request), false)
                     }
                 }
             }
@@ -931,8 +939,11 @@ impl Vm<'_> {
     }
 
     /// What went wrong is for who runs the server. A visitor only learns that something did.
-    fn failed(&self, msg: &str) -> Response {
+    fn failed(&self, msg: &str, request: &Request) -> Response {
         clock::paused(|| self.host.print(&format!("500 {}", shield::one_line(msg))));
+        if self.host.watched().is_some() {
+            return watch::mistake(msg, request);
+        }
         bind::refusal(500, "internal error")
     }
 
@@ -1118,13 +1129,18 @@ fn file_to_send(value: &Value) -> Option<&str> {
     }
 }
 
-/// Puts the file into the answer, or says that the browser has it already.
-fn with_file(mut response: Response, request: &Request, path: &str, bytes: &[u8]) -> Result<Response, String> {
+/// The name of this version of a file, in quotes
+pub(crate) fn tag_of(bytes: &[u8]) -> String {
     use std::hash::Hasher;
     #[allow(deprecated)]
     let mut hash = std::hash::SipHasher::new();
     hash.write(bytes);
-    let tag = format!("\"{:x}-{:016x}\"", bytes.len(), hash.finish());
+    format!("\"{:x}-{:016x}\"", bytes.len(), hash.finish())
+}
+
+/// Puts the file into the answer, or says that the browser has it already.
+fn with_file(mut response: Response, request: &Request, path: &str, bytes: &[u8]) -> Result<Response, String> {
+    let tag = tag_of(bytes);
     response = response.with("ETag", &tag).map_err(|e| e.to_string())?;
     if response.header("content-type").is_none() {
         response = response.with("Content-Type", tanda_std::web::mime_type(path)).map_err(|e| e.to_string())?;

@@ -7,6 +7,7 @@ mod exec;
 mod info;
 mod parallel;
 mod shield;
+mod watch;
 mod values;
 mod web;
 

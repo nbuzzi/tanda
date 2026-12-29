@@ -13,6 +13,7 @@ mod report;
 mod run;
 mod tools;
 mod wasm;
+mod watch;
 
 use args::{Command, Settings, Source};
 use output::Cut;
@@ -80,6 +81,7 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
         Command::Version => drop(show(concat!("tanda ", env!("CARGO_PKG_VERSION")))),
         Command::Guide => drop(show(GUIDE)),
         Command::Builtins(word) => drop(show(&tools::builtins(word.as_deref()).map_err(|msg| Stop(1, msg))?)),
+        Command::Run(Source::File(path)) if set.watch => watch::watch(&path, &set)?,
         Command::Run(from) => return run(&source(&from)?, &set, from != Source::Stdin),
         Command::Check(from) => return check(&from, &set),
         Command::Test(from) => return test(&from, &set),

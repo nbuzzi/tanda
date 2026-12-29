@@ -105,6 +105,16 @@ pub struct Change {
 
 /// Everything outside of the program. Changes to files are kept apart until `commit`, and the program sees them as if they were done.
 /// Before a program is started they are written down, with what is needed to take them back.
+/// What the pages of a program that is being written have to know
+pub struct Watched {
+    /// Another one for each start
+    pub run: String,
+    /// Why the program that was saved last does not run, or nothing. The one from before goes on then.
+    pub wrong: std::sync::Mutex<String>,
+    /// The files that `http_file` sent, by their address, in this run and in those before: an open page does not ask for them again
+    pub sent: Arc<std::sync::Mutex<std::collections::BTreeMap<String, String>>>,
+}
+
 pub trait Host: Send + Sync {
     /// Runs the builtin of this name, one whose effect is not None. `types` are its type arguments.
     fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error>;
@@ -132,6 +142,10 @@ pub trait Host: Send + Sync {
     /// caller looks at each of them. A host that cannot wait for many together lets a little time pass.
     fn wait_any(&self, _open: &[Value], longest: std::time::Duration) {
         std::thread::sleep(longest.min(std::time::Duration::from_millis(2)));
+    }
+    /// Is somebody working on this program, with `tanda --watch`? Then its pages follow what is saved.
+    fn watched(&self) -> Option<&Watched> {
+        None
     }
     /// Starts platform service control integration (such as Windows SCM) when launched by a service manager.
     /// Sets `stop` to true when shutdown is requested. Dropping the returned guard reports the service as stopped.
