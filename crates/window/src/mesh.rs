@@ -69,20 +69,32 @@ pub(crate) struct Look {
 impl Look {
     /// Adds the triangles of a mesh, turned by `turn` (without a size or a place), `size` times as big, at `at`.
     pub fn add(&self, mesh: &Mesh, at: Vec3, turn: &Mat4, size: f32, points: &mut Vec<[f32; 3]>, colors: &mut Vec<[f32; 3]>) {
-        points.reserve(mesh.points.len());
-        colors.reserve(mesh.colors.len());
-        for ((corners, own), normal) in mesh.points.as_chunks::<3>().0.iter().zip(mesh.colors.as_chunks::<3>().0.iter()).zip(&mesh.normals)
-        {
-            let shine =
-                self.light.map_or(1.0, |sun| sun.rest + (1.0 - sun.rest) * turn.transform_point(*normal).dot(sun.to).clamp(0.0, 1.0));
-            for (p, c) in corners.iter().zip(own) {
-                let p = turn.transform_point(Vec3::new(p[0] * size, p[1] * size, p[2] * size)).add(at);
-                let haze = self.fog.map_or(0.0, |fog| ((p.sub(self.eye).length() - fog.from) / (fog.to - fog.from)).clamp(0.0, 1.0));
-                points.push([p.x, p.y, p.z]);
-                colors.push(std::array::from_fn(|i| {
-                    let lit = c[i] * shine;
-                    (lit + (self.sky[i] - lit) * haze).clamp(0.0, 1.0)
-                }));
+        // A turn has no place and no perspective: nine products are all of it.
+        let m = &turn.0;
+        let turned = |[x, y, z]: [f32; 3]| {
+            Vec3::new(m[0] * x + m[4] * y + m[8] * z, m[1] * x + m[5] * y + m[9] * z, m[2] * x + m[6] * y + m[10] * z)
+        };
+        let first = points.len();
+        points.resize(first + mesh.points.len(), [0.0; 3]);
+        colors.resize(first + mesh.points.len(), [0.0; 3]);
+        let to = points[first..].as_chunks_mut::<3>().0.iter_mut().zip(colors[first..].as_chunks_mut::<3>().0);
+        let from = mesh.points.as_chunks::<3>().0.iter().zip(mesh.colors.as_chunks::<3>().0).zip(&mesh.normals);
+        for ((to_points, to_colors), ((corners, own), normal)) in to.zip(from) {
+            let shine = self
+                .light
+                .map_or(1.0, |sun| sun.rest + (1.0 - sun.rest) * turned([normal.x, normal.y, normal.z]).dot(sun.to).clamp(0.0, 1.0));
+            for i in 0..3 {
+                let p = corners[i];
+                let p = turned([p[0] * size, p[1] * size, p[2] * size]).add(at);
+                to_points[i] = [p.x, p.y, p.z];
+                let lit = own[i].map(|c| c * shine);
+                to_colors[i] = match self.fog {
+                    None => lit.map(|c| c.clamp(0.0, 1.0)),
+                    Some(fog) => {
+                        let haze = ((p.sub(self.eye).length() - fog.from) / (fog.to - fog.from)).clamp(0.0, 1.0);
+                        std::array::from_fn(|k| (lit[k] + (self.sky[k] - lit[k]) * haze).clamp(0.0, 1.0))
+                    }
+                };
             }
         }
     }
