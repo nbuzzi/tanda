@@ -25,6 +25,7 @@ mod strings;
 #[cfg(test)]
 mod tests;
 mod toml;
+mod view;
 mod web;
 mod yaml;
 
@@ -71,6 +72,7 @@ fn tables() -> impl Iterator<Item = &'static (&'static str, Lib)> {
         maps::TABLE,
         web::TABLE,
         ssr::TABLE,
+        view::TABLE,
     ]
     .into_iter()
     .flatten()

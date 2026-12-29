@@ -60,6 +60,11 @@ fn prefix(ty: &Type) -> &'static str {
     }
 }
 
+/// A builtin that is called by its name alone. In a view there are some with a dot.
+fn is_plain(name: &str) -> bool {
+    !name.contains('.') || builtins::is_inner(name)
+}
+
 /// The builtin `prefix.name`, or the one that everything that stays open has.
 fn dotted(prefix: &str, name: &str) -> Option<u16> {
     let shared = || open::is_word(prefix).then(|| builtin(&format!("{}.{name}", open::SHARED))).flatten();
@@ -133,7 +138,7 @@ impl Cx<'_> {
                 let local = self.peek(name).map(|l| l.ty.clone()).map(|t| self.known(&t));
                 let known = self.funcs.contains_key(name.as_str())
                     || self.externs.contains_key(name.as_str())
-                    || builtin(name).is_some_and(|_| !name.contains('.'));
+                    || builtin(name).is_some_and(|_| is_plain(name));
                 // `let files = files("*")` hides the function only for what is not a call.
                 if local.as_ref().is_some_and(|t| matches!(t, Type::Fn(..) | Type::Var(_) | Type::Never) || !known) {
                     return self.call_value(func, given, span);
@@ -153,7 +158,7 @@ impl Cx<'_> {
                 if let "Some" | "Ok" | "Err" = name.as_str() {
                     return self.wrap(name, given, hint, span);
                 }
-                if let Some(id) = builtin(name).filter(|_| !name.contains('.')) {
+                if let Some(id) = builtin(name).filter(|_| is_plain(name)) {
                     let types = types.iter().map(|t| self.type_of(t, true)).collect();
                     return self.call_builtin(id, None, given, types, hint, span);
                 }
@@ -814,7 +819,9 @@ impl Cx<'_> {
             return;
         }
         // In Rust, `sum::<i64>()` and `collect::<Vec<_>>()` name the whole result.
-        if let ([ty], false) = (types, matches!(name, "str.json" | "str.jsonl" | "str.yaml" | "str.toml" | "str.csv" | "json.to") || of_rows(name)) {
+        if let ([ty], false) =
+            (types, matches!(name, "str.json" | "str.jsonl" | "str.yaml" | "str.toml" | "str.csv" | "json.to") || of_rows(name))
+        {
             if !self.try_unify(ty, result) {
                 let (ty, result) = (self.full(ty), self.full(result));
                 self.error("C023", span, format!("this gives {result}, not {ty}"));
@@ -866,6 +873,10 @@ impl Cx<'_> {
             "print" | "str" => (Want::Show, 'T'),
             "to_json" | "to_json_pretty" | "to_yaml" => (Want::Data, 'T'),
             "tcp.write" | "udp.send_to" | "udp.reply" => (Want::Sent, 'T'),
+            "html.value" => (Want::Content, 'T'),
+            "html.part" | "html.url" | "html.url_part" | "html.css" => (Want::Inline, 'T'),
+            "html.attr" | "html.attr_url" | "html.attr_css" => (Want::Attribute, 'T'),
+            "html.data" => (Want::Data, 'T'),
             "list.csv" => (Want::Row, 'T'),
             "str.csv" => (Want::ReadRow, 'T'),
             "str.json" | "str.jsonl" | "str.yaml" | "str.toml" | "json.to" => (Want::Read, 'T'),

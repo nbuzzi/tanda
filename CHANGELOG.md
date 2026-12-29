@@ -8,6 +8,9 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Databases with SQL: `sqlite("shop.db")` opens one in a file, and `db.query::<User>("select * from users where age > @min", {min: 18})` gives the rows as structs. `db.one`, `db.run`, `db.many`, `db.cursor` for many rows, and `db.transaction(|tx| ...)`, which takes everything back after an error. The checker compares each `@name` in the SQL with the fields that are given. A plan and a test work on a copy. [Decision 040](docs/decisions/040-databases.md)
 - New error code R015: a database refused a statement.
 - **Breaking:** `Db` and `Cursor` are types now, so a `struct` or `enum` needs another name.
+- Views: files of HTML with values and logic, `use "views/shop.tanda.html";`. `@view shop(items: [Item])` makes a function that gives an `HtmlNode`, with `{values}`, `@if`, `@for`, `@match`, components as `<Card title="...">`, layouts and sections. The checker knows every type in them and says the line in the HTML. Values are
+  escaped by their place: text, attributes, addresses, styles and JSON. New code P011. The example is `examples/tickets/`.
+- **Breaking:** an `HtmlNode` can no longer be read from JSON or a form (C023), because its markup is sent as it stands. Read a Str, and show it with `text(...)`.
 - Gamepads and the mouse in 3D: `gamepad(0)` gives sticks, triggers and buttons. `gl_look(w, true)` holds the mouse in the window and gives how far it went, to look around; `gl_mouse`, `gl_clicked` and `gl_dragging` are for menus. The example is `examples/games/moon_garden.tanda`. **Breaking:** `Gamepad` is a type now, so a `struct` or
   `enum` needs another name.
 - 3D scenes: `gl_mesh(points, colors)` makes a shape once, and `gl_draw` puts it into a frame as often as wanted, with the light of `gl_light` and the haze of `gl_fog`. `gl_text` writes in front of the scene, and `gl_key_pressed` says whether a key went down since the last frame. The example is

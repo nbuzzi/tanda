@@ -191,13 +191,32 @@ pub const ALL: &[Builtin] = &[
     host("gl_dragging", "(GlWindow, Str) -> Bool", Read, "is this button of the mouse down"),
     host("gl_close", "(GlWindow)", Read, "closes the 3D window"),
     // Databases. A parameter is `@name` in the SQL, and its value the field with this name. The last argument may be left out.
-    host("sqlite", "(Str) -> Db", Write, "opens a database in a file, and makes it when it is not there; \":memory:\" is one without a file"),
+    host(
+        "sqlite",
+        "(Str) -> Db",
+        Write,
+        "opens a database in a file, and makes it when it is not there; \":memory:\" is one without a file",
+    ),
     host("db.query", "(Db, Str, P) -> [T]", Read, "every row: db.query::<User>(\"select * from users where age > @min\", {min: 18})"),
     host("db.one", "(Db, Str, P) -> Option<T>", Read, "the only row, or None; more than one is an error"),
-    host("db.run", "(Db, Str, P) -> Int", Read, "changes data and says how many rows; a list of records runs it once for each, all or none"),
-    host("db.many", "(Db, Str, P) -> T", Read, "several statements at once: db.many::<([User], Option<Order>)>(\"select ...; select ...\")"),
+    host(
+        "db.run",
+        "(Db, Str, P) -> Int",
+        Read,
+        "changes data and says how many rows; a list of records runs it once for each, all or none",
+    ),
+    host(
+        "db.many",
+        "(Db, Str, P) -> T",
+        Read,
+        "several statements at once: db.many::<([User], Option<Order>)>(\"select ...; select ...\")",
+    ),
     host("db.cursor", "(Db, Str, P) -> Cursor", Read, "rows one by one with next(), for more than fit in memory"),
-    machine("db.transaction", "(Db, fn(Db) -> T) -> T", "all or nothing: db.transaction(|tx| { tx.run(...); }); an error or Err rolls back"),
+    machine(
+        "db.transaction",
+        "(Db, fn(Db) -> T) -> T",
+        "all or nothing: db.transaction(|tx| { tx.run(...); }); an error or Err rolls back",
+    ),
     host("db.limit", "(Db, Float)", Read, "the most seconds that one statement may take"),
     host("cursor.next", "(Cursor) -> Option<T>", Read, "the next row: while let Some(u) = rows.next::<User>() { }"),
     // Sound. Only starting one takes a declaration. After its end everything with a `Playing` does nothing.
@@ -401,6 +420,17 @@ pub const ALL: &[Builtin] = &[
     pure("render_html", "(HtmlNode) -> Str", "renders HTML node to string"),
     pure("http_cors", "(HttpResponse, Str) -> HttpResponse", "adds CORS headers for origin"),
     pure("mime_type", "(Str) -> Str", "MIME content type for a file path"),
+    // What a view does with its values, by the place where they stand. No program can write these names: see `is_inner`.
+    pure("html.value", "(T) -> Str", "between tags"),
+    pure("html.part", "(T) -> Str", "in the quotes of an attribute, beside other text"),
+    pure("html.attr", "(Str, T) -> Str", "a whole attribute, or nothing for None and false"),
+    pure("html.attr_url", "(Str, T) -> Str", "a whole attribute that leads somewhere"),
+    pure("html.attr_css", "(Str, T) -> Str", "a whole style"),
+    pure("html.url", "(T) -> Str", "the beginning of an address"),
+    pure("html.url_part", "(T) -> Str", "one part of an address"),
+    pure("html.css", "(T) -> Str", "one value of a style"),
+    pure("html.data", "(T) -> Str", "JSON between script tags"),
+    pure("html.node", "(Str) -> HtmlNode", "the text that a view has made"),
     machine("service_run", "(Str, fn() -> Bool)", "runs service loop until false or stop"),
 ];
 
@@ -533,6 +563,11 @@ pub fn may_lack_last(name: &str) -> bool {
 /// Methods of Rust that do nothing here, because values are copied when needed: `xs.iter().map(f).collect()` is `xs.map(f)`.
 pub const NOTHING: &[&str] =
     &["iter", "into_iter", "iter_mut", "collect", "clone", "cloned", "copied", "to_vec", "to_owned", "as_str", "to_string_lossy"];
+
+/// Builtins that only the compiler calls, for the files of views. They are in no list for people.
+pub fn is_inner(name: &str) -> bool {
+    name.starts_with("html.")
+}
 
 pub fn find(name: &str) -> Option<(u16, &'static Builtin)> {
     ALL.iter().position(|b| b.name == name).map(|i| (i as u16, &ALL[i]))

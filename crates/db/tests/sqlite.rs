@@ -88,7 +88,15 @@ fn values_go_in_and_come_out_the_same() {
     assert_eq!(db.q("select @k", guest, Type::Enum(kind.clone())).unwrap(), "[\"Guest\"]");
     fails(db.q("select 'Gast'", Value::Unit, Type::Enum(kind)), "R004", "expected Kind (Admin, Guest), found \"Gast\"");
     // Empty is not missing.
-    assert_eq!(db.q("select @a is null, @b is null", record(&[("a", Value::str("")), ("b", Value::Bytes(Arc::default()))]), Type::Tuple(vec![Type::Int, Type::Int])).unwrap(), "[[0,0]]");
+    assert_eq!(
+        db.q(
+            "select @a is null, @b is null",
+            record(&[("a", Value::str("")), ("b", Value::Bytes(Arc::default()))]),
+            Type::Tuple(vec![Type::Int, Type::Int])
+        )
+        .unwrap(),
+        "[[0,0]]"
+    );
     // A whole number fits a Float, and nothing else is converted.
     assert_eq!(db.q("select 3", Value::Unit, Type::Float).unwrap(), "[3.0]");
     fails(db.q("select '3'", Value::Unit, Type::Int), "R004", "row 1, '3': expected Int, found \"3\"");
@@ -103,7 +111,10 @@ fn values_go_in_and_come_out_the_same() {
 #[test]
 fn json_when_no_type_is_given() {
     let db = memory();
-    assert_eq!(db.q("select 1 as a, 'x' as b, null as c, 1.5 as d", Value::Unit, Type::Json).unwrap(), r#"[{"a":1,"b":"x","c":null,"d":1.5}]"#);
+    assert_eq!(
+        db.q("select 1 as a, 'x' as b, null as c, 1.5 as d", Value::Unit, Type::Json).unwrap(),
+        r#"[{"a":1,"b":"x","c":null,"d":1.5}]"#
+    );
     fails(db.q("select 1 as a, 2 as a", Value::Unit, Type::Json), "R015", "two columns have the name \"a\"");
     fails(db.q("select x'00' as a", Value::Unit, Type::Json), "R004", "no bytes");
     assert_eq!(db.q("select 1 where 0", Value::Unit, Type::Json).unwrap(), "[]");
@@ -188,7 +199,11 @@ fn counts_what_changed() {
     assert_eq!(db.changed(), 6);
     assert_eq!(db.changed(), 0);
     // A trigger has statements and semicolons of its own.
-    db.r("create trigger x after insert on t begin delete from t where a = 7; delete from t where a = 8; end; insert into t values (9)", Value::Unit).unwrap();
+    db.r(
+        "create trigger x after insert on t begin delete from t where a = 7; delete from t where a = 8; end; insert into t values (9)",
+        Value::Unit,
+    )
+    .unwrap();
     assert_eq!(db.q("select a from t", Value::Unit, Type::Int).unwrap(), "[9]");
 }
 

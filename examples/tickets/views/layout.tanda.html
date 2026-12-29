@@ -1,0 +1,28 @@
+@* The page around every other one *@
+@view layout(title: Str, children: HtmlNode, active: Str = "", aside: Option<HtmlNode> = None)
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{title} | Tickets</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <nav>
+    <a href="/" aria-current={active == "all"}>All</a>
+    <a href="/?only_open=true" aria-current={active == "open"}>Open</a>
+  </nav>
+  <main>{children}</main>
+  @if let Some(more) = aside {
+    <aside>{more}</aside>
+  }
+</body>
+</html>
+
+@view badge(state: State)
+@match state {
+  State::Open => { <span class="badge open">open</span> }
+  State::Waiting(who) => { <span class="badge waiting">waiting for {who}</span> }
+  State::Done => { <span class="badge done">done</span> }
+}

@@ -189,6 +189,27 @@ use "lib/size.tanda";
 La ruta empieza en el archivo que tiene el `use`. El mensaje dice los otros motivos: la ruta es absoluta, tiene `\\` o sale del proyecto, también por un enlace; el archivo es una carpeta, pasa los 100 MB o no es UTF-8; los archivos se usan en
 círculo; o el programa mismo está fuera del proyecto, que se cambia con `--root`. Poné en un tercer archivo lo que comparten dos de un círculo.
 
+### P011
+
+El HTML de una [vista](/es/views/) está mal, o un valor está donde sería código.
+
+```html title="views/open.tanda.html"
+@view open(name: Str)
+<div><p>Hello {name}</div>
+```
+
+```tanda error=P011
+use "views/open.tanda.html";
+1
+```
+
+```text output
+views/open.tanda.html: P011 2:21 expected </p>, found </div>: the <p> is from line 2
+<div><p>Hello {name}</div>
+```
+
+Cerrá cada etiqueta dentro del elemento o bloque donde se abrió. Un valor para un script va en `<script type="application/json">` o en un atributo `data-`, y no en `onclick`.
+
 ## Verificador
 
 ### C010
