@@ -659,14 +659,27 @@ impl<'a> Parser<'a> {
             args = self
                 .list(")", |p| match p.tok() {
                     Tok::Str(text) => Ok((p.text(text), p.bump().span)),
-                    // `@status(201)`
-                    Tok::Int(number) if name.text == "status" => Ok((number.to_string(), p.bump().span)),
+                    // `@status(201)`, `@min(-1.5)`
+                    Tok::Int(_) | Tok::Float(_) | Tok::Word("-") if matches!(name.text.as_str(), "status" | "min" | "max") => p.signed(),
                     _ => Err(p.unexpected("a text in quotes")),
                 })?
                 .0;
         }
         let span = self.since(start);
         Ok(Attr { name, args, span })
+    }
+
+    /// A number as an argument of an annotation, as text
+    fn signed(&mut self) -> P<(String, Span)> {
+        let start = self.span();
+        let minus = if self.eat("-") { "-" } else { "" };
+        let text = match self.tok() {
+            Tok::Int(number) => format!("{minus}{number}"),
+            Tok::Float(number) => format!("{minus}{number:?}"),
+            _ => return Err(self.unexpected("a number")),
+        };
+        self.bump();
+        Ok((text, self.since(start)))
     }
 
     /// `extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }`
@@ -874,13 +887,22 @@ impl<'a> Parser<'a> {
     }
 
     /// `name: Type` with commas or `;` between them, from the `{` on
-    pub fn typed_fields(&mut self) -> P<Vec<(Name, TypeExpr)>> {
+    /// Before the fields of a struct there may be rules: `@min(1) seats: Int`.
+    pub fn typed_fields(&mut self, mut rules: Option<&mut Vec<(usize, Attr)>>) -> P<Vec<(Name, TypeExpr)>> {
         let open = self.at;
         self.expect("{")?;
         let mut fields = vec![];
         while !self.is("}") {
             if self.is_name("pub") && !self.is_ahead(1, ":") {
                 self.at += if self.is_ahead(1, "(") { 4 } else { 1 };
+            }
+            while self.tok() == Tok::At {
+                let Some(rules) = &mut rules else {
+                    let msg = "rules stand before the fields of a `struct` with a name";
+                    return Err(self.error(Diag::new("P009", self.span(), msg)));
+                };
+                let rule = self.attr()?;
+                rules.push((fields.len(), rule));
             }
             let name = self.field_name()?;
             if !self.is(":") {
@@ -912,8 +934,9 @@ impl<'a> Parser<'a> {
             let diag = Diag::new("P007", self.span(), "the fields of a struct need names: `struct A { x: Int }`");
             return Err(self.error(diag));
         }
-        let fields = if self.is(";") { vec![] } else { self.typed_fields()? };
-        self.program.structs.push(StructDecl { attrs, name, generics, fields });
+        let mut rules = vec![];
+        let fields = if self.is(";") { vec![] } else { self.typed_fields(Some(&mut rules))? };
+        self.program.structs.push(StructDecl { attrs, name, generics, fields, rules });
         Ok(())
     }
 

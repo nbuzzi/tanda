@@ -65,6 +65,8 @@ pub struct StructDecl {
     pub name: Name,
     pub generics: Vec<TypeParam>,
     pub fields: Vec<(Name, TypeExpr)>,
+    /// `@min(1)` and others before a field, with its position
+    pub rules: Vec<(usize, Attr)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

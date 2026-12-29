@@ -3,7 +3,7 @@ use crate::effects;
 use crate::expr::{count, is_place, Spot};
 use crate::generics::is_number;
 use crate::settle::Job;
-use crate::typing::{bad, cst, ex, is_postfix, list, option};
+use crate::typing::{bad, cst, ex, is_postfix, list, option, Kind};
 use crate::wants::Want;
 use crate::{builtin, signature, Cx};
 use tanda_core::ast::{self, ExprKind as A, Name, TypeExpr};
@@ -841,7 +841,11 @@ impl Cx<'_> {
                 }
             }
         }
-        if b.effect != Effect::None || matches!(b.name, "web_serve" | "web_ask") || b.name.starts_with("shared") {
+        if let ("web_use", Some(value)) = (b.name, args.first()) {
+            let in_test = self.f.frames.first().is_some_and(|frame| frame.kind == Kind::Test);
+            self.f.replaced.push((value.ty.clone(), span, in_test));
+        }
+        if b.effect != Effect::None || matches!(b.name, "web_serve" | "web_ask" | "mistakes") || b.name.starts_with("shared") {
             for scope in effects::scopes(b.name, &args) {
                 self.use_effect(effects::Use { effect: scope.0, scope: scope.1, span, lent: false });
             }

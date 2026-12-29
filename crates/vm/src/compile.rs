@@ -13,6 +13,7 @@ use std::sync::Arc;
 use tanda_core::ast::{BinOp, UnOp};
 use tanda_core::builtins::{self, Run};
 use tanda_core::hir::{self, Expr, ExprKind, Func, Lambda, Part, Pat, Place, Step};
+use tanda_core::rules::Rules;
 use tanda_core::types::Shape as Fields;
 use tanda_core::value::{EnumValue, Key};
 use tanda_core::{Effect, Error, Span, Type, Value};
@@ -242,6 +243,13 @@ impl<'e> Compiler<'e> {
             self.out.protos[func as usize].owns = true;
             self.out.protos[func as usize].name = self.hir.funcs[service.func as usize].name.clone();
             self.out.services.push(hir::Service { func, ..service.clone() });
+        }
+        for rules in &self.hir.rules {
+            let checks = rules.checks.iter().map(|func| self.func(*func)).collect::<Vec<_>>();
+            for func in &checks {
+                self.out.protos[*func as usize].owns = true;
+            }
+            self.out.rules.push(Rules { checks, ..rules.clone() });
         }
         if !self.hir.routes.is_empty() || !self.hir.places.is_empty() {
             let next = self.small(1, 2, |d| Op::WebNext { d, req: 0, id: 1 });
@@ -2115,6 +2123,28 @@ impl<'e> Compiler<'e> {
                 for (i, arg) in args.iter().enumerate() {
                     self.done(Operand { reg: start + i as R, temp: true }, &arg.ty);
                 }
+            }
+            ("web_use", [value]) => {
+                let at = self.hir.services.iter().position(|service| service.gives == value.ty);
+                let Some(at) = at else { return self.broken("web_use without its service") };
+                let a = self.operand(value, &[]);
+                self.does.host = true;
+                self.emit(Op::WebUse { d, a: a.reg, at: at as u32 });
+                self.done(a, &value.ty);
+            }
+            ("openapi", args @ [title, version]) => {
+                let k = self.add_const(Value::Map(crate::openapi::describe(self.hir)));
+                let regs = self.operands(&args.iter().collect::<Vec<_>>());
+                self.emit(Op::OpenApi { d, title: regs[0].reg, version: regs[1].reg, k });
+                self.done(regs[0], &title.ty);
+                self.done(regs[1], &version.ty);
+            }
+            ("mistakes", [value]) => {
+                let a = self.operand(value, &[]);
+                // The functions of `@check` are called there.
+                (self.does.host, self.does.unknown, self.does.tries, self.does.light) = (true, true, true, false);
+                self.emit(Op::Mistakes { d, a: a.reg });
+                self.done(a, &value.ty);
             }
             ("web_allow_origin", [origin]) => {
                 let o = self.operand(origin, &[]);

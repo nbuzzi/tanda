@@ -31,6 +31,13 @@ pub const TABLE: Table = &[
 
 const KEPT: usize = 128;
 
+/// Does the whole text have this form?
+pub fn fits(pattern: &str, text: &str) -> Result<bool, Error> {
+    // By itself first, so that a message is about what was written.
+    compiled(pattern)?;
+    Ok(compiled(&format!(r"\A(?:{pattern})\z"))?.is_match(text))
+}
+
 fn compiled(pattern: &str) -> Result<Arc<Regex>, Error> {
     static CACHE: OnceLock<RwLock<HashMap<Box<str>, Arc<Regex>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(RwLock::default);

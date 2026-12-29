@@ -95,6 +95,17 @@ impl Cx<'_> {
         all.iter().position(|service| self.types_match(&service.gives, ty)).map(|i| i as u32)
     }
 
+    /// `web_use(value)`: is there a service that it can stand for?
+    pub(crate) fn uses_of_services(&mut self, services: &[Service]) {
+        for (ty, span, in_test) in std::mem::take(&mut self.replaced) {
+            if !in_test {
+                self.error("C023", span, "web_use puts a value in the place of a service for one test, so it stands in a `test`");
+            } else if !matches!(ty, Type::Never) && self.service(services, &ty).is_none() {
+                self.error("C023", span, format!("no function with @singleton or @scoped gives a {ty}, so nothing asks for it"));
+            }
+        }
+    }
+
     /// Every function with `@singleton` or `@scoped`, after those that it is made from.
     pub(crate) fn services(&mut self, p: &ast::Program) -> Vec<Service> {
         let mut found: Vec<(usize, bool)> = vec![];
@@ -488,7 +499,7 @@ impl Cx<'_> {
 
     /// The function that an annotation names, and what `fits` finds out about its type.
     /// Its first `own` parameters are those that every function of this kind has, and what follows are services.
-    fn hook<T>(
+    pub(crate) fn hook<T>(
         &mut self,
         p: &ast::Program,
         (kind, own, services): (&str, usize, &[Service]),
@@ -508,14 +519,18 @@ impl Cx<'_> {
         let found = if sig.defaults.is_empty() && sig.generics.is_empty() { fits(self, first, &sig.result) } else { None };
         if found.is_some() {
             if let Some(lost) = more.iter().find(|ty| self.service(services, ty).is_none()) {
-                let msg = format!("the {kind} {name} takes a {lost}, and no function with @singleton or @scoped gives one");
+                let msg = match kind {
+                    "check" => format!("the check {name} takes a {lost} too, and it only gets the value"),
+                    _ => format!("the {kind} {name} takes a {lost}, and no function with @singleton or @scoped gives one"),
+                };
                 self.error("C023", *span, msg);
                 return None;
             }
         }
         let services = more.iter().filter_map(|ty| self.service(services, ty)).collect();
         if found.is_none() {
-            self.error("C023", *span, format!("the {kind} {name} must be a {shape}. Services can follow its arguments"));
+            let more = if kind == "check" { "" } else { ". Services can follow its arguments" };
+            self.error("C023", *span, format!("the {kind} {name} must be a {shape}{more}"));
         }
         found.map(|found| (Hook { func: at as u32, texts: vec![], services }, found))
     }

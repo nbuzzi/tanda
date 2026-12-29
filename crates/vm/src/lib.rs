@@ -5,6 +5,7 @@ mod code;
 mod compile;
 mod exec;
 mod info;
+mod openapi;
 mod parallel;
 mod parts;
 mod shared;
