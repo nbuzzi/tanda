@@ -76,7 +76,7 @@ fn the_same_file_is_open_once() {
     for name in ["a.db", "./a.db", "a.db"].repeat(500) {
         assert!(p.ok("sqlite", &[name]) == db);
     }
-    p.host.call("open.close", &[db.clone()], &[]).unwrap();
+    p.host.call("open.close", std::slice::from_ref(&db), &[]).unwrap();
     let new = p.ok("sqlite", &["a.db"]);
     assert!(new != db);
     exec(&p, &new, "select 1").unwrap();

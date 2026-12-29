@@ -196,7 +196,7 @@ pub fn statements(sql: &str) -> Vec<&str> {
 }
 
 /// Each `@name` replaced. `sign` gets its position among the different names, and whether it stands after `in`.
-pub fn rewrite<'a>(sql: &'a str, sign: impl Fn(usize, In) -> String) -> (String, Vec<&'a str>) {
+pub fn rewrite(sql: &str, sign: impl Fn(usize, In) -> String) -> (String, Vec<&str>) {
     let (mut out, mut names, mut from) = (String::with_capacity(sql.len() + 16), vec![], 0);
     for p in params(sql) {
         let i = names.iter().position(|n| *n == p.name).unwrap_or_else(|| {

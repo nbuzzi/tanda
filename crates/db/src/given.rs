@@ -6,11 +6,14 @@ use tanda_core::sql::In;
 use tanda_core::value::Record;
 use tanda_core::{Error, Value};
 
+/// The fields of a kind of record, and where the parameters are in them
+type Known = (Arc<[Arc<str>]>, Vec<usize>);
+
 /// The parameters of a statement, and where the fields of the record that was given last have them
 #[derive(Debug, Default)]
 pub struct Names {
     all: Vec<(Box<str>, After)>,
-    known: Option<(Arc<[Arc<str>]>, Vec<usize>)>,
+    known: Option<Known>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

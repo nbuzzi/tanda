@@ -300,11 +300,6 @@ impl Stmt {
         unsafe { ffi::sqlite3_stmt_status(self.stmt, ffi::SQLITE_STMTSTATUS_REPREPARE, 0) }
     }
 
-    pub fn reads_only(&self) -> bool {
-        // SAFETY: as above
-        unsafe { ffi::sqlite3_stmt_readonly(self.stmt) != 0 }
-    }
-
     /// A column of the row where it stands. It lives until the next `step` or `reset`, which the caller has to keep to.
     ///
     /// # Safety

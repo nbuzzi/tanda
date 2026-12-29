@@ -1,5 +1,6 @@
 //! Runs a checked program as code of the processor: `lower` makes the IR, `x64` the code, and `rt` is what the code calls. The answer is the
 //! one of `tanda_vm::run`: the same value or error, and the same number of steps.
+mod able;
 mod improve;
 #[cfg(target_arch = "x86_64")]
 mod machine;
@@ -9,6 +10,7 @@ mod stack;
 #[cfg(test)]
 mod tests;
 
+pub use able::can_run;
 pub use improve::improve;
 use machine::Machine;
 use tanda_core::{hir, Error, Host, Type, Value};
