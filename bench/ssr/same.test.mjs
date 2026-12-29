@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { differences, shape } from "./same.mjs";
 
@@ -15,4 +16,8 @@ test("everything that a visitor sees does", () => {
   assert.match(same('<a href="/1"></a>', '<a href="/2"></a>'), /href/);
   assert.notEqual(same("<b>1</b>", "<i>1</i>"), "");
   assert.notEqual(same("<p>a &lt;b&gt;</p>", "<p>a <b></b></p>"), "");
+});
+test("the website shows the last measurement", () => {
+  const text = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+  assert.equal(text("../../site/src/data/ssr.json"), text("results.json"), "node report.mjs --site");
 });
