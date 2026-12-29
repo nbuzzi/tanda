@@ -19,6 +19,7 @@ mod project;
 mod proxy;
 mod secure;
 mod service;
+mod signin;
 mod socket;
 mod sound;
 mod store;
@@ -797,13 +798,13 @@ impl LocalHost {
 
     fn post(&self, args: &[Value]) -> Result<Value, Error> {
         let (address, body, headers) = (text(args, 0)?, text(args, 1)?, texts(args, 2)?);
-        self.http(address, net::Ask { method: net::Method::POST, body: Some(body), headers: &headers, any_status: false })
+        self.http(address, net::Ask { method: net::Method::POST, body: Some(body), headers: &headers, any_status: false, only_here: false })
     }
 
     fn request(&self, args: &[Value]) -> Result<Value, Error> {
         let (method, address, body, headers) = (text(args, 0)?, text(args, 1)?, text(args, 2)?, texts(args, 3)?);
         let body = Some(body).filter(|b| !b.is_empty());
-        self.http(address, net::Ask { method: net::method(method)?, body, headers: &headers, any_status: true })
+        self.http(address, net::Ask { method: net::method(method)?, body, headers: &headers, any_status: true, only_here: false })
     }
 
     fn stdin(&self) -> Result<Value, Error> {
@@ -917,7 +918,8 @@ impl LocalHost {
             "exec" => self.exec(args, None, true),
             "try_exec" => self.exec(args, None, false),
             "exec_in" => self.exec(args, Some(text(args, 2)?), true),
-            "get" => self.http(text(args, 0)?, net::Ask { method: net::Method::GET, body: None, headers: &[], any_status: false }),
+            "get" => self
+                .http(text(args, 0)?, net::Ask { method: net::Method::GET, body: None, headers: &[], any_status: false, only_here: false }),
             "post" => self.post(args),
             "request" => self.request(args),
             "connect" => self.connect(text(args, 0)?),
@@ -947,6 +949,7 @@ impl LocalHost {
             "random_token" | "random_bytes" | "password_hash" | "password_check" | "hmac_sha256" | "same_secret" | "session_start"
             | "session" | "session_end" | "rate_limit" => self.secure(name, args),
             "jwt_sign" | "jwt_check" | "jwt_from" | "refresh_start" | "refresh_next" | "refresh_end" => self.tokens(name, args),
+            "oidc_start" | "oidc_finish" => self.sign_in(name, args),
             "clock" => Ok(Value::Float(self.start.elapsed().as_secs_f64())),
             "open.close" => match args.first() {
                 Some(Value::Open(kind, _)) if kind.word() == "playing" => self.playing("playing.stop", args),

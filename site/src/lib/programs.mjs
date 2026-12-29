@@ -36,7 +36,7 @@ export const fileOf = ({ lang, meta }) => (lang === "tanda" || ["sh", "bash", "c
 export const branchOf = ({ meta }) => value(meta, "branch");
 
 /** What the server keeps for its visitors, and a page in a browser refuses. */
-const OF_SERVERS = /\b(jwt_sign|jwt_check|jwt_from|refresh_start|refresh_next|refresh_end|random_token|random_bytes|password_hash|password_check|hmac_sha256|same_secret|session|session_start|session_end|rate_limit)\(/;
+const OF_SERVERS = /\b(oidc_start|oidc_finish|jwt_sign|jwt_check|jwt_from|refresh_start|refresh_next|refresh_end|random_token|random_bytes|password_hash|password_check|hmac_sha256|same_secret|session|session_start|session_end|rate_limit)\(/;
 
 /** Can this block run in a browser, as it is? */
 export const runs = ({ lang, meta, text }) => lang === "tanda" && !flag(meta, "fragment") && !flag(meta, "check") && !branchOf({ meta }) && outside(text).length === 0 && !OF_SERVERS.test(text);

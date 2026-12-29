@@ -45,6 +45,16 @@ pub fn token() -> Result<String, Trouble> {
     random(TOKEN).map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
 }
 
+/// What the service that signs people in gets to see of a secret, and later compares with the secret itself (PKCE with S256, RFC 7636).
+pub fn challenge(secret: &str) -> String {
+    URL_SAFE_NO_PAD.encode(hash(secret.as_bytes()))
+}
+
+/// For the header `Authorization: Basic`
+pub fn base64(data: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(data)
+}
+
 /// HMAC with SHA-256 (RFC 2104).
 pub fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
     hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, key), data).as_ref().to_vec()
