@@ -45,7 +45,7 @@ const pages = Object.entries(all.pages).map(([page, { apps }]) => {
             <tbody>
               {rows.map((r) => (
                 <tr class:list={{ own: r.id === "tanda", floor: r.id === "strings" }}>
-                  <th scope="row">{names[r.id as keyof typeof names]} {r.id !== "strings" && <small>{versions[r.id as keyof typeof versions]}</small>}</th>
+                  <th scope="row">{names[r.id as keyof typeof names]} {r.id !== "strings" && <small>{r.id === "tanda" ? (es ? "versión principal" : "main version") : versions[r.id as keyof typeof versions]}</small>}</th>
                   <td>
                     <span>{show(r.render_ms.median)}</span>
                     <span class="bar" style={`--bar-width:${Math.min(100, (r.render_ms.median / most) * 100)}%`} aria-hidden="true" />
@@ -65,7 +65,7 @@ const pages = Object.entries(all.pages).map(([page, { apps }]) => {
   }
   <p class="environment">
     {system.os} · {system.processor}, {system.cores} {es ? "núcleos" : "cores"}{system.virtual_machine && (es ? " de una máquina virtual" : " of a virtual machine")}, {system.memory_gb} GB · Node.js {versions.node} ·
-    Tanda {versions.tanda}, commit {versions.commit} · <time datetime={all.date}>{all.date}</time>
+    Tanda {es ? "después de" : "after"} {versions.tanda}, commit {versions.commit} · <time datetime={all.date}>{all.date}</time>
   </p>
   <p>
     {es
@@ -76,11 +76,11 @@ const pages = Object.entries(all.pages).map(([page, { apps }]) => {
 
 <style>
   .table-wrap { overflow-x: auto; }
-  table { display: table; width: 100%; min-width: 44rem; font-variant-numeric: tabular-nums; }
+  table { display: table; width: 100%; min-width: 39rem; font-variant-numeric: tabular-nums; }
   th[scope="row"] { color: var(--sl-color-white); }
   small { display: block; color: var(--sl-color-gray-3); font-weight: 400; }
-  td, th { padding: 0.6rem 0.7rem; vertical-align: middle; }
-  td:nth-child(2) { min-width: 9rem; }
+  td, th { padding: 0.6rem 0.5rem; vertical-align: middle; }
+  td:nth-child(2) { min-width: 7rem; }
   .bar { display: block; height: 0.25rem; width: var(--bar-width); min-width: 1px; margin-top: 0.3rem; border-radius: 1rem; background: var(--sl-color-gray-3); }
   .own .bar { background: var(--sl-color-text-accent); }
   .floor th, .floor td { font-style: italic; }
