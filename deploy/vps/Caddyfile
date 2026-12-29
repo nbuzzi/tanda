@@ -2,8 +2,10 @@
 api.example.com {
 	encode gzip
 	log
-	reverse_proxy 127.0.0.1:8080 {
-		# While the server starts again, a request waits instead of failing.
+	reverse_proxy {
+		# One line, "to 127.0.0.1:8080". update.sh writes it.
+		import /etc/caddy/notes.upstream
+		# When the server has to start again, a request waits instead of failing.
 		lb_try_duration 10s
 		transport http {
 			# Shorter than the 5 s after which web_serve closes a quiet connection.

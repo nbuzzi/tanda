@@ -14,7 +14,8 @@ use tanda_vm::Limits;
 
 enum Open {
     Listener(TcpListener, Option<TcpStream>),
-    Tcp(TcpStream),
+    /// And what was read before the program asked for it: WASI cannot look without taking (`peek`).
+    Tcp(TcpStream, Vec<u8>),
 }
 
 #[derive(Default)]
@@ -80,7 +81,7 @@ impl Host for Small {
             open.1.remove(id);
             return Ok(Value::Unit);
         }
-        let stream = match (open.1.get_mut(id), name) {
+        let (stream, came) = match (open.1.get_mut(id), name) {
             (Some(Open::Listener(listener, _)), "listener.port") => {
                 return Ok(Value::Int(listener.local_addr().map_err(network)?.port().into()));
             }
@@ -98,14 +99,21 @@ impl Host for Small {
                 stream.set_nonblocking(true).map_err(network)?;
                 let _ = stream.set_nodelay(true);
                 drop(open);
-                return Ok(self.keep("Tcp", Open::Tcp(stream)));
+                return Ok(self.keep("Tcp", Open::Tcp(stream, vec![])));
             }
-            (Some(Open::Tcp(stream)), _) => stream,
+            (Some(Open::Tcp(stream, came)), _) => (stream, came),
             _ => return Err(Error::new("R010", "this is closed")),
         };
         match (name, args.get(1)) {
-            // Looks and takes nothing, as the real host does.
-            ("tcp.wait", _) => Ok(Value::Bool(until(seconds, || stream.peek(&mut [0]))?.is_some())),
+            ("tcp.wait", _) if !came.is_empty() => Ok(Value::Bool(true)),
+            // The end of the connection is something too: the next read finds it again.
+            ("tcp.wait", _) => {
+                let mut buffer = [0; 4096];
+                let n = until(seconds, || stream.read(&mut buffer))?;
+                came.extend_from_slice(&buffer[..n.unwrap_or(0)]);
+                Ok(Value::Bool(n.is_some()))
+            }
+            ("tcp.read", _) if !came.is_empty() => Ok(Value::Bytes(std::mem::take(came).into())),
             ("tcp.read", Some(Value::Int(max))) => {
                 let mut buffer = vec![0; (*max).clamp(1, 64 << 10) as usize];
                 let n = until(30.0, || stream.read(&mut buffer))?.unwrap_or(0);

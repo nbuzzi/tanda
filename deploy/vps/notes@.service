@@ -1,8 +1,10 @@
-# /etc/systemd/system/notes.service
+# /etc/systemd/system/notes@.service. notes@8080 and notes@8081 are the same server on two ports: update.sh changes from one to the other.
 [Unit]
-Description=Notes, an API in Tanda
+Description=Notes, an API in Tanda, on port %i
 After=network-online.target
 Wants=network-online.target
+# Never give up starting it again.
+StartLimitIntervalSec=0
 
 [Service]
 User=notes
@@ -11,7 +13,7 @@ Group=notes
 StateDirectory=notes
 WorkingDirectory=/var/lib/notes
 EnvironmentFile=/etc/notes.env
-ExecStart=/usr/local/bin/tanda /srv/notes/current/api.tanda --allow-listen=8080 --allow-env=API_TOKEN --seconds 0
+ExecStart=/usr/local/bin/tanda /srv/notes/%i/api.tanda --allow-listen=%i --allow-env=API_TOKEN --seconds 0 -- %i
 Restart=always
 RestartSec=1
 # tanda ends with 130 when it is asked to stop.
