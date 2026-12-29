@@ -7,8 +7,8 @@ mod exec;
 mod info;
 mod parallel;
 mod shield;
-mod watch;
 mod values;
+mod watch;
 mod web;
 
 use std::mem::take;

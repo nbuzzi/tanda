@@ -148,9 +148,8 @@ pub fn watch(path: &Path, set: &Settings) -> Result<(), Stop> {
 fn wait(texts: &mut Texts, root: &Path) -> String {
     loop {
         std::thread::sleep(LOOK);
-        let touched = |(path, (time, _)): &(&PathBuf, &(Option<SystemTime>, _))| {
-            *time != std::fs::metadata(path).and_then(|m| m.modified()).ok()
-        };
+        let touched =
+            |(path, (time, _)): &(&PathBuf, &(Option<SystemTime>, _))| *time != std::fs::metadata(path).and_then(|m| m.modified()).ok();
         if !texts.iter().any(|entry| touched(&entry)) {
             continue;
         }

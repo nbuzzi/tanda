@@ -281,6 +281,22 @@ Content-Type: text/html; charset=utf-8
 
 Una vista que empieza con `<!doctype html>` es el documento entero. Las demás reciben el estilo chico de [`@page`](/es/ssr/). La carpeta <Repo path="tree/main/examples/tickets">`examples/tickets`</Repo> tiene una app con una lista, una página de detalle, un layout, formularios y tests. Cómo vuelve un formulario con sus errores está en [Formularios y el estado de una página](/es/forms/).
 
+## Editá con la página abierta
+
+```sh
+tanda --watch app.tanda --allow-listen=8080
+```
+
+Con `--watch`, Tanda arranca el programa de nuevo cuando guardás uno de sus archivos, también una vista, y la página de tu navegador lo sigue. Lo que habías escrito en un formulario sigue ahí, porque se cambia solo lo distinto.
+
+- Un estilo de [`http_file`](/es/forms/#archivos-del-sitio) cambia sin arrancar de nuevo.
+- Si el verificador encuentra un error, el mensaje aparece sobre la página, y el programa de antes sigue hasta que lo arregles.
+- Un error en un handler muestra su mensaje en la página. Sin `--watch`, un visitante lee solo `internal error`.
+- Lo que el programa guarda en memoria, como las [sesiones](/es/security/), se pierde al arrancar de nuevo.
+- Dale al servidor un puerto fijo. Con el puerto 0 es otro cada vez, y la página no lo puede seguir.
+
+`tanda check views/invoice.tanda.html` verifica una vista sola.
+
 ## Al lado de Razor
 
 | En Razor | En Tanda |
@@ -297,6 +313,5 @@ Una vista que empieza con `<!doctype html>` es el documento entero. Las demás r
 
 ## Qué saber antes de usarlo
 
-- Después de cambiar una vista hay que arrancar el servidor de nuevo. Todavía no se recarga mientras editás.
 - Una página se manda cuando está toda lista.
 - El editor muestra los archivos como HTML. Todavía no ayuda con los valores que tienen adentro.

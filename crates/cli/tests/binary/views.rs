@@ -362,3 +362,50 @@ fn scripts_of_a_view_may_run() {
         ("", "3\n[\"'sha256-eLdK1M65tM8Vo12svYmtfO+f5udWNoMXXIBo0E1ydgo='\",\"https://cdn.example.com\"]\n")
     );
 }
+
+#[test]
+fn a_view_is_checked_by_itself() {
+    let dir = project();
+    std::fs::create_dir(dir.path().join("views")).unwrap();
+    put(dir.path(), "views/a.tanda.html", "@use \"b.tanda.html\"\n@view a(n: Int)\n<b>{n}</b><C/>\n");
+    put(dir.path(), "views/b.tanda.html", "@view c()\n<i>c</i>\n");
+    let out = tanda(dir.path(), &["check", "views/a.tanda.html"]);
+    assert_eq!((out.code, out.out.trim(), out.err.as_str()), (0, "ok", ""));
+    put(dir.path(), "views/a.tanda.html", "@view a(n: Int)\n<b>{m}</b>\n");
+    let out = tanda(dir.path(), &["check", "views/a.tanda.html"]);
+    assert!(out.code == 2 && out.err.starts_with("views/a.tanda.html: C010 2:5"), "{}", out.err);
+    let out = tanda(dir.path(), &["views/a.tanda.html"]);
+    assert_eq!(
+        (out.code, out.err.trim()),
+        (2, "tanda: views/a.tanda.html is a view, and a program uses it. `tanda check views/a.tanda.html` checks it")
+    );
+}
+
+/// Starts again when a file is saved, and only when it is right.
+#[test]
+fn a_program_is_started_again_when_it_is_saved() {
+    let dir = project();
+    put(dir.path(), "a.tanda.html", "@view a(n: Int)\n<b>{n}</b>\n");
+    put(dir.path(), "app.tanda", "use \"a.tanda.html\";\nprint(render_html(a(1)));\nloop { }");
+    let mut child = command(dir.path(), &["--watch", "app.tanda"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap()).lines().map(Result::unwrap);
+    let mut err = BufReader::new(child.stderr.take().unwrap()).lines().map(Result::unwrap);
+    // When something is not said, the wait for it ends too.
+    let child = std::sync::Arc::new(std::sync::Mutex::new(child));
+    let late = child.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(40));
+        let _ = late.lock().unwrap().kill();
+    });
+    assert_eq!(out.next().unwrap(), "<b>1</b>");
+    put(dir.path(), "a.tanda.html", "@view a(n: Int)\n<b>{m}</b>\n");
+    assert!(err.next().unwrap().starts_with("a.tanda.html: C010 2:5"));
+    assert_eq!(err.by_ref().nth(1).unwrap(), "the program from before goes on");
+    put(dir.path(), "a.tanda.html", "@view a(n: Int)\n<i>{n}</i>\n");
+    assert_eq!(err.next().unwrap(), "a.tanda.html: started again");
+    assert_eq!(out.next().unwrap(), "<i>1</i>");
+    child.lock().unwrap().kill().unwrap();
+    child.lock().unwrap().wait().unwrap();
+    let wrong = tanda(dir.path(), &["--watch", "-e", "1"]);
+    assert_eq!((wrong.code, wrong.err.trim()), (2, "tanda: --watch goes with running a FILE, and not with --plan or --json"));
+}
