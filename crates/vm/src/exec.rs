@@ -48,6 +48,10 @@ pub struct Vm<'a> {
     pub(crate) websockets: std::collections::HashMap<u64, crate::web::WsState>,
     pub(crate) ws_rooms: std::collections::HashMap<Arc<str>, std::collections::HashSet<u64>>,
     pub(crate) next_ws: u64,
+    /// The sites whose pages may use this server, from `web_allow_origin`
+    pub(crate) origins: Vec<String>,
+    /// The output said how to let another site in.
+    pub(crate) told_origin: bool,
 }
 
 /// What the debugger tells the VM to do after pausing at a stop point.
@@ -171,6 +175,8 @@ impl<'a> Vm<'a> {
             last_stop: None,
             websockets: std::collections::HashMap::new(),
             ws_rooms: std::collections::HashMap::new(),
+            origins: Vec::new(),
+            told_origin: false,
             next_ws: 1,
         }
     }
@@ -857,6 +863,10 @@ impl<'a> Vm<'a> {
                             size = stack.len();
                             regs = &mut stack[base..base + proto.regs];
                             r!(d) = ok!(result);
+                        }
+                        Op::WebAllowOrigin { d, origin } => {
+                            let origin = at!(origin).clone();
+                            r!(d) = ok!(self.web_allow_origin(origin));
                         }
                         Op::WebServe { d, addr } => {
                             let addr = at!(addr).clone();

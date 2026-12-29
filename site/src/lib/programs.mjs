@@ -35,8 +35,11 @@ export const fileOf = ({ lang, meta }) => (lang === "tanda" || ["sh", "bash", "c
 /** The branch that a program needs, when it uses something that is not in the main version yet. */
 export const branchOf = ({ meta }) => value(meta, "branch");
 
+/** What the server keeps for its visitors, and a page in a browser refuses. */
+const OF_SERVERS = /\b(random_token|random_bytes|password_hash|password_check|hmac_sha256|same_secret|session|session_start|session_end|rate_limit)\(/;
+
 /** Can this block run in a browser, as it is? */
-export const runs = ({ lang, meta, text }) => lang === "tanda" && !flag(meta, "fragment") && !flag(meta, "check") && !branchOf({ meta }) && outside(text).length === 0;
+export const runs = ({ lang, meta, text }) => lang === "tanda" && !flag(meta, "fragment") && !flag(meta, "check") && !branchOf({ meta }) && outside(text).length === 0 && !OF_SERVERS.test(text);
 
 /** A short name for a program that stays when the page around it changes. */
 export function idOf(text) {

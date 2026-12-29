@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-fn repo_root() -> &'static Path {
+pub fn repo_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap()
 }
 
@@ -134,7 +134,7 @@ web_serve(\"127.0.0.1:0\")
 
     let (status, body) = http_request(port, "GET", "/boom", "");
     assert_eq!(status, 500);
-    assert_eq!(serde_json::from_str::<Json>(&body).unwrap(), json!({"error": "kaboom"}));
+    assert_eq!(serde_json::from_str::<Json>(&body).unwrap(), json!({"error": "internal error"}));
     assert!(!dir.path().join("should_not_exist.txt").exists(), "failed request must roll back pending writes");
 
     let (status, body) = http_request(port, "GET", "/ok", "");
@@ -193,7 +193,7 @@ pub(super) fn http_request_full(
     (status, headers, body.to_string())
 }
 
-fn header_val<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+pub fn header_val<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
     headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
 }
 
@@ -261,7 +261,8 @@ fn live_web_fullstack_http_cors_query_and_websocket() {
     assert!(body.contains("/api/messages") && body.contains("/ws"), "{body}");
 
     // GET /api/messages?limit=3&tag=hello%20world -> JSON + decoded query + CORS
-    let (status, headers, body) = http_request_full(port, "GET", "/api/messages?limit=3&tag=hello%20world", "", "");
+    let (status, headers, body) =
+        http_request_full(port, "GET", "/api/messages?limit=3&tag=hello%20world", "", "Origin: https://example.com\r\n");
     assert_eq!(status, 200);
     assert_eq!(header_val(&headers, "access-control-allow-origin"), Some("*"));
     assert_eq!(
@@ -278,7 +279,7 @@ fn live_web_fullstack_http_cors_query_and_websocket() {
     assert!(header_val(&headers, "allow").unwrap().contains("OPTIONS"));
 
     // POST /api/messages valid + invalid
-    let (status, headers, body) = http_request_full(port, "POST", "/api/messages", r#"{"text":"hi"}"#, "");
+    let (status, headers, body) = http_request_full(port, "POST", "/api/messages", r#"{"text":"hi"}"#, "Origin: https://example.com\r\n");
     assert_eq!(status, 201);
     assert_eq!(header_val(&headers, "access-control-allow-origin"), Some("*"));
     assert_eq!(serde_json::from_str::<Json>(&body).unwrap(), json!({"created": true, "text": "hi"}));

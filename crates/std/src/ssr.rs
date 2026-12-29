@@ -149,8 +149,11 @@ fn build_el(tag: &str, attrs: &Map, children: &[Value]) -> Result<Value, Error> 
             out.push_str("\" data-tanda-event=\"");
             push_escaped(&mut out, event);
         } else {
+            if !is_valid_attr(name) {
+                return Err(Error::new("R001", format!("invalid HTML attribute name: {name:?}")));
+            }
             out.push(' ');
-            push_escaped(&mut out, name);
+            out.push_str(name);
             out.push_str("=\"");
             push_escaped(&mut out, value);
         }
@@ -214,6 +217,11 @@ fn is_valid_tag(tag: &str) -> bool {
     let mut bytes = tag.bytes();
     let Some(first) = bytes.next() else { return false };
     first.is_ascii_alphabetic() && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// A space, a slash or a quote would end the name, and what follows would be an attribute of its own, such as `onclick`.
+fn is_valid_attr(name: &str) -> bool {
+    !name.is_empty() && !name.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'<>/=&`".contains(c))
 }
 
 fn is_void_tag(tag: &str) -> bool {
@@ -281,8 +289,72 @@ pub fn render_page_html(title: &str, body: &Value) -> Result<String, Error> {
 }
 
 fn http_page(title: &str, body: &Value) -> Result<Value, Error> {
-    let html = render_page_html(title, body)?;
-    Ok(response_record(200, html, content_type("text/html; charset=utf-8")))
+    let page = render_page_html(title, body)?;
+    let mut headers = (*content_type("text/html; charset=utf-8")).clone();
+    headers.insert(Key(Value::str(POLICY)), Value::str(page_policy(body)?));
+    Ok(response_record(200, page, Arc::new(headers)))
+}
+
+/// The header that tells a browser what a page may do
+pub const POLICY: &str = "Content-Security-Policy";
+/// A proxy drops an answer whose headers are too long.
+const MOST_POLICY: usize = 6000;
+
+/// The policy of a page: the scripts that the program itself put into its nodes run, and those of its own server.
+///
+/// Text and attributes are escaped, so a visitor cannot make a tag, and each `<script` in the HTML of a node is one of the program. It is
+/// allowed by its hash, or by its origin when it has a `src`. So a script that got in on another way, such as an attribute `onclick` or an
+/// address `javascript:`, does not run.
+pub fn page_policy(body: &Value) -> Result<String, Error> {
+    static OURS: OnceLock<String> = OnceLock::new();
+    let page = html(body)?;
+    let mut scripts = format!("'self' 'wasm-unsafe-eval' {}", OURS.get_or_init(|| script_hash(PROGRESSIVE_JS)));
+    let mut frames = "'self'".to_string();
+    for (at, _) in page.match_indices('<') {
+        let rest = &page[at + 1..];
+        let is = |tag: &str| {
+            rest.get(..tag.len()).is_some_and(|start| start.eq_ignore_ascii_case(tag))
+                && matches!(rest.as_bytes().get(tag.len()), Some(b' ' | b'>'))
+        };
+        let (list, tag) = match () {
+            _ if is("script") => (&mut scripts, "script"),
+            _ if is("iframe") => (&mut frames, "iframe"),
+            _ => continue,
+        };
+        // Values are escaped, so the first `>` ends the tag.
+        let Some((attrs, inside)) = rest[tag.len()..].split_once('>') else { continue };
+        let from = attrs.to_ascii_lowercase().find(" src=\"").map(|at| attrs[at + 6..].split('"').next().unwrap_or(""));
+        let more = match from {
+            Some(address) => origin(address),
+            None if tag == "script" => Some(script_hash(inside.split("</").next().unwrap_or(""))),
+            None => None,
+        };
+        if let Some(more) = more.filter(|more| !list.split(' ').any(|before| before == more)) {
+            list.push(' ');
+            list.push_str(&more);
+        }
+    }
+    let policy =
+        format!("script-src {scripts}; frame-src {frames}; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'");
+    if policy.len() > MOST_POLICY {
+        return Err(Error::new("R009", "the page has too many scripts of its own for one policy: put them into a file, and give its src"));
+    }
+    Ok(policy)
+}
+
+fn script_hash(code: &str) -> String {
+    use base64::Engine;
+    use sha2::Digest;
+    format!("'sha256-{}'", base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(code.as_bytes())))
+}
+
+/// `https://cdn.example.com` of an address there. None for one of this server, and for what could say something else in a policy.
+fn origin(address: &str) -> Option<String> {
+    let (scheme, rest) = address.trim().split_once("://")?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    let scheme = scheme.to_ascii_lowercase();
+    let fits = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']');
+    (matches!(scheme.as_str(), "http" | "https") && !host.is_empty() && host.bytes().all(fits)).then(|| format!("{scheme}://{host}"))
 }
 
 #[cfg(test)]
@@ -310,9 +382,55 @@ mod tests {
     }
 
     #[test]
-    fn escapes_attribute_names_and_values() {
-        let node = build_el("div", &attrs(&[("title", "a\"b'c<d>&e"), ("data\"bad", "ok")]), &[]).unwrap();
-        assert_eq!(render_node(&node).unwrap(), "<div title=\"a&quot;b&#39;c&lt;d&gt;&amp;e\" data&quot;bad=\"ok\"></div>");
+    fn escapes_values_of_attributes() {
+        let node = build_el("div", &attrs(&[("title", "a\"b'c<d>&e")]), &[]).unwrap();
+        assert_eq!(render_node(&node).unwrap(), "<div title=\"a&quot;b&#39;c&lt;d&gt;&amp;e\"></div>");
+    }
+
+    #[test]
+    fn a_name_of_an_attribute_cannot_bring_another_one() {
+        for bad in ["", "x onclick", "x/onclick", "x\tonclick", "x\nonclick", "data\"bad", "a'b", "a=b", "a>b", "<a", "a&b", "x\0y"] {
+            assert_eq!(build_el("p", &attrs(&[(bad, "alert(1)")]), &[]).unwrap_err().code, "R001", "{bad:?}");
+        }
+        for good in ["aria-label", "xlink:href", "@click", "v-on.once", "ñ"] {
+            let node = build_el("p", &attrs(&[(good, "1")]), &[]).unwrap();
+            assert_eq!(render_node(&node).unwrap(), format!("<p {good}=\"1\"></p>"));
+        }
+    }
+
+    #[test]
+    fn a_page_runs_only_the_scripts_of_its_program() {
+        let page = |children: &[Value]| page_policy(&build_el("main", &attrs(&[]), children).unwrap()).unwrap();
+        let ours = script_hash(PROGRESSIVE_JS);
+        let empty = page(&[]);
+        let rest = "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'";
+        assert_eq!(empty, format!("script-src 'self' 'wasm-unsafe-eval' {ours}; frame-src 'self'; {rest}"));
+        // Text that looks like a script, and an address in another tag, change nothing.
+        let from = |tag, src| build_el(tag, &attrs(&[("defer", ""), ("src", src)]), &[]).unwrap();
+        assert_eq!(page(&[build_text("<script>alert(1)</script>"), from("img", "https://x.example/a.png")]), empty);
+        let quoted = build_el("p", &attrs(&[("title", "<script src=\"https://x.example\">")]), &[]).unwrap();
+        assert_eq!(page(&[quoted, build_el("script-like", &attrs(&[]), &[]).unwrap()]), empty);
+        // The known hash of `alert(1)`
+        let own = build_el("script", &attrs(&[]), &[build_text("alert(1)")]).unwrap();
+        let known = "'sha256-bhHHL3z2vDgxUt0W3dWQOrprscmda2Y5pLsLg4GF+pI='";
+        assert!(page(&[own.clone(), own]).contains(&format!("{ours} {known}; frame-src")));
+        let policy = page(&[
+            from("script", "https://CDN.example.com/a.js?b"),
+            from("script", "/own.js"),
+            from("iframe", "https://v.example:8443/1"),
+        ]);
+        assert!(policy.contains(&format!("{ours} https://cdn.example.com; frame-src 'self' https://v.example:8443;")), "{policy}");
+        // Nothing gets into the policy from an address.
+        for src in [
+            "https://a.example; script-src *",
+            "https://*/x.js",
+            "https://a b/",
+            "data:text/javascript,alert(1)",
+            "//x.example/a.js",
+            "https:///x",
+        ] {
+            assert_eq!(page(&[from("script", src)]), empty, "{src}");
+        }
     }
 
     #[test]
