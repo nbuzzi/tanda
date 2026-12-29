@@ -360,3 +360,10 @@ fn a_copy_changes_nothing() {
     assert_eq!(again.q("select count(*) from t", Value::Unit, Type::Int).unwrap(), "[0]");
     assert_eq!(db.q("select count(*) from t", Value::Unit, Type::Int).unwrap(), "[1]");
 }
+
+#[test]
+fn more_of_a_file_stays_in_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::sqlite(dir.path().join("a.db").to_str().unwrap()).unwrap();
+    assert_eq!(db.q("pragma cache_size", Value::Unit, Type::Int).unwrap(), "[-16000]");
+}

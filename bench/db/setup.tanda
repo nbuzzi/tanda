@@ -1,0 +1,24 @@
+// Fills the database for bench/db: 10,000 posts, three comments for each, always the same. Argument: sqlite or postgres.
+needs write("bench.db"), net("localhost", "127.0.0.1"), env("BENCH_POSTGRES")
+
+struct Post { id: Int, title: Str, body: Str, author: Str, views: Int, score: Float, published: Bool, created: Str, parent: Option<Int> }
+struct Comment { id: Int, post: Int, text: Str }
+
+const WORDS: [Str] = ["river", "stone", "quiet", "engine", "ñandú", "paper", "window", "salt", "orbit", "copper", "garden", "signal"];
+
+fn words(seed: Int, count: Int) -> Str {
+  (0..count).map(|i| WORDS[(seed * 31 + i * i * 7 + i) % WORDS.len()]).join(" ")
+}
+
+let db = if args()[0] == "sqlite" { sqlite("bench.db") } else { postgres(env("BENCH_POSTGRES").expect("BENCH_POSTGRES")) };
+db.run(read("data.sql"));
+let posts = (1..10001).map(|id| Post {
+  id, title: words(id, 5), body: words(id * 3, 32), author: words(id % 97, 2), views: id * 7919 % 100003, score: (id % 1000).float() / 8.0,
+  published: id % 3 != 0, created: f"2026-{id % 12 + 1:02}-{id % 28 + 1:02}T{id % 24:02}:30:00Z", parent: if id % 4 == 0 { Some(id / 4) } else { None },
+});
+db.run("insert into posts values (@id, @title, @body, @author, @views, @score, @published, @created, @parent)", posts);
+let comments = (0..30000).map(|i| Comment { id: i + 1, post: i % 10000 + 1, text: words(i, 8) });
+db.run("insert into comments values (@id, @post, @text)", comments);
+db.run("create index comments_of on comments (post)");
+db.run("analyze");
+db.one::<Int>("select count(*) from posts")
