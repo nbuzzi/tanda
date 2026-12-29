@@ -8,13 +8,14 @@ use crate::canvas::{MAX_PIXELS, MAX_SIDE};
 use crate::input::{Button, Input};
 use crate::mesh::{letters, Fog, Light, Look, Mesh};
 use crate::pointer::Pointer;
+use crate::window::Pace;
 use crate::{Color, Error, Key};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// Maximum number of triangles drawn in a single frame.
 pub const MAX_TRIANGLES: usize = 100_000;
-/// Target frame time for `show()`.
-const FRAME_TIME: Duration = Duration::from_nanos(16_666_667);
+/// Frames in a second that `show` keeps to
+const RATE: u32 = 60;
 
 /// A 3D vector with single-precision components (matches OpenGL).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -274,7 +275,9 @@ pub struct GlWindow {
     pressed: u128,
     /// What the mouse did before the last `show`
     pointer: Pointer,
-    last_frame: Instant,
+    pace: Pace,
+    /// When the last frame was shown, once there was one
+    shown: Option<Instant>,
     last_gl_error: u32,
 }
 
@@ -308,7 +311,8 @@ impl GlWindow {
             fog: None,
             pressed: 0,
             pointer: Pointer::default(),
-            last_frame: Instant::now(),
+            pace: Pace::new(RATE),
+            shown: None,
             last_gl_error: 0,
         })
     }
@@ -334,7 +338,8 @@ impl GlWindow {
             fog: None,
             pressed: 0,
             pointer: Pointer::default(),
-            last_frame: Instant::now(),
+            pace: Pace::new(RATE),
+            shown: None,
             last_gl_error: 0,
         })
     }
@@ -495,34 +500,32 @@ impl GlWindow {
         Ok(())
     }
 
-    /// Renders and swaps the current frame, returning elapsed seconds since the previous frame.
+    /// Renders and swaps the current frame, returning elapsed seconds since the previous frame, 0 at the first one.
     pub fn show(&mut self) -> Result<f64, Error> {
+        // The next frame has about as much as this one: its place is made at once.
+        let (corners, size) = (self.verts.len(), self.size());
         let frame = Frame {
             clear_color: self.clear_color,
             projection: self.projection,
             view: self.view,
-            verts: std::mem::take(&mut self.verts),
-            colors: std::mem::take(&mut self.colors),
-            flat: self.glass(self.size()),
+            verts: std::mem::replace(&mut self.verts, Vec::with_capacity(corners)),
+            colors: std::mem::replace(&mut self.colors, Vec::with_capacity(corners)),
+            flat: self.glass(size),
         };
         match &mut self.backend {
             #[cfg(any(windows, target_os = "linux"))]
             Backend::Native(native) => {
                 self.last_gl_error = native.present(frame)?;
-                let elapsed = self.last_frame.elapsed();
-                if elapsed < FRAME_TIME {
-                    std::thread::sleep(FRAME_TIME - elapsed);
-                }
-                let dt = self.last_frame.elapsed().as_secs_f64();
-                self.last_frame = Instant::now();
+                std::thread::sleep(self.pace.wait(Instant::now()));
                 self.pressed = native.take_pressed();
                 self.pointer = native.take_pointer();
-                Ok(dt)
+                let now = Instant::now();
+                Ok(self.shown.replace(now).map_or(0.0, |last| now.duration_since(last).as_secs_f64()))
             }
             Backend::Headless { .. } => {
                 let _ = frame;
                 self.last_gl_error = 0;
-                Ok(1.0 / 60.0)
+                Ok(self.shown.replace(Instant::now()).map_or(0.0, |_| 1.0 / f64::from(RATE)))
             }
         }
     }
@@ -668,9 +671,10 @@ mod tests {
         w.camera(0.0, 1.5, 4.0, 0.0, 0.0, 0.0, 60.0).unwrap();
         w.cube(0.0, 0.0, 0.0, 0.3, 0.6, 0.0, 1.0, 0.9, 0.4, 0.2).unwrap();
         assert_eq!(w.pending_triangles(), 12);
-        let dt = w.show().unwrap();
-        assert!(dt > 0.0);
+        // As a window in 2D: nothing has passed before the first frame, however long the program took to get there.
+        assert_eq!(w.show().unwrap(), 0.0);
         assert_eq!(w.pending_triangles(), 0);
+        assert!(w.show().unwrap() > 0.0);
         assert_eq!(w.last_error(), 0);
         assert!(!w.key_held(Key::Left));
         assert!(!w.key_pressed(Key::Left));

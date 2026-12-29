@@ -22,6 +22,9 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - 3D with OpenGL on Linux too, with X11 or Xwayland.
 - Pages from the server are made several times faster: a node holds its finished HTML and no tree. A wrong tag is an error at its `el` now, and not at `render_html`.
 - **Breaking:** an `@action` answers 403 when a browser sends the request from another site. For an address that others may use, write `@post`.
+- A 3D window on Linux: a key that is held is pressed once, and not again each time the system repeats it. A window that somebody destroys, or whose connection to the screen is cut, closes, and no longer ends the whole run.
+- The first `gl_show` gives 0, as the first `w.show()` does, and not the time that the program took until then.
+- Drawing takes less work: scenes of many triangles, and sprites in their own size.
 
 ## 0.3.0
 
