@@ -8,6 +8,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Databases with SQL: `sqlite("shop.db")` opens one in a file, and `db.query::<User>("select * from users where age > @min", {min: 18})` gives the rows as structs. `db.one`, `db.run`, `db.many`, `db.cursor` for many rows, and `db.transaction(|tx| ...)`, which takes everything back after an error. The checker compares each `@name` in the SQL with the fields that are given. A plan and a test work on a copy. [Decision 040](docs/decisions/040-databases.md)
 - New error code R015: a database refused a statement.
 - **Breaking:** `Db` and `Cursor` are types now, so a `struct` or `enum` needs another name.
+- Gamepads and the mouse in 3D: `gamepad(0)` gives sticks, triggers and buttons. `gl_look(w, true)` holds the mouse in the window and gives how far it went, to look around; `gl_mouse`, `gl_clicked` and `gl_dragging` are for menus. The example is `examples/games/moon_garden.tanda`. **Breaking:** `Gamepad` is a type now, so a `struct` or
+  `enum` needs another name.
 - 3D scenes: `gl_mesh(points, colors)` makes a shape once, and `gl_draw` puts it into a frame as often as wanted, with the light of `gl_light` and the haze of `gl_fog`. `gl_text` writes in front of the scene, and `gl_key_pressed` says whether a key went down since the last frame. The example is
   `examples/games/island_flight.tanda`. **Breaking:** `Mesh` is a type now, so a `struct` or `enum` needs another name.
 - Pictures from PNG files: `picture(read_bytes("hero.png"))` makes an Image, and `img.size()` is its width and height. `w.sprite(image, part, place, flip)` draws a part of it in any size, so one file can hold all pictures of a game.
@@ -18,6 +20,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - A form with `on:submit` works without JavaScript, and a submit button with a name is sent with its form.
 - A server keeps many connections open at once, so an idle one no longer holds up the others. WebSockets have rooms: `ws.join(room)`, `ws.leave(room)` and `ws.broadcast(room, text)`.
 - 3D with OpenGL on Linux too, with X11 or Xwayland.
+- Pages from the server are made several times faster: a node holds its finished HTML and no tree. A wrong tag is an error at its `el` now, and not at `render_html`.
 - **Breaking:** an `@action` answers 403 when a browser sends the request from another site. For an address that others may use, write `@post`.
 
 ## 0.3.0

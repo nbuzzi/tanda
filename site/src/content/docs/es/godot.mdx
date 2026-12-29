@@ -83,7 +83,7 @@ test "a slow frame gives more steps, and a very slow one stops at five" {
 | Animación | pistas para cualquier propiedad, curvas, esqueletos | elegir una imagen, o una fórmula del tiempo |
 | Buscar un camino | A\* y mallas de navegación | [20 líneas](/es/games/#niveles-y-rivales) |
 | Sonido | WAV, Ogg Vorbis, MP3, efectos, lugares en 3D | WAV y tonos, volumen y lado |
-| Entrada | teclado, mouse, hasta 8 gamepads, táctil, acciones a las que se les cambia la tecla | teclado, y el mouse en 2D |
+| Entrada | teclado, mouse, hasta 8 gamepads, táctil, acciones a las que se les cambia la tecla | teclado, mouse, hasta 4 gamepads. Para cambiar la tecla de una acción, un mapa propio |
 | Red | TCP, UDP, WebSocket, WebRTC, juegos para varios | TCP, UDP y WebSocket. Todavía no adentro del bucle de una ventana, porque esperan |
 | Repartirlo | Windows, macOS, Linux, Android, iOS, web | un archivo para Windows o Linux |
 | Editor | escenas, scripts, animaciones, depurador, profiler | el [IDE](/es/ide/) para texto, sin escenas |
@@ -92,15 +92,14 @@ test "a slow frame gives more steps, and a very slow one stops at five" {
 
 El orden es por lo que un juego chico gana con el trabajo, y cada línea sirve sin la siguiente.
 
-**Ya está, después de la 0.3.0**, en la rama principal y en la próxima descarga: sprites desde archivos PNG, mallas con luz, niebla y texto en 3D, 3D en Linux, y `tanda build`, que hace un solo archivo para repartir.
+**Ya está, después de la 0.3.0**, en la rama principal y en la próxima descarga: sprites desde archivos PNG, mallas con luz, niebla y texto en 3D, 3D en Linux, gamepads, el mouse en 3D, y `tanda build`, que hace un solo archivo para repartir.
 
 **Lo que sigue:**
 
-1. **Gamepad, y el mouse en 3D.** Sin mouse nadie puede mirar alrededor.
-2. **Una biblioteca para juegos, escrita en Tanda:** una cámara, un reloj de pasos fijos, choques de cajas y círculos, movimientos con principio y final suaves, animaciones y bloques. Un juego la toma con `use`, y la lee como código propio.
-3. **Música desde archivos Ogg.** Una canción en WAV pesa diez veces más.
-4. **Texturas y bordes suaves en 3D**, que necesitan un OpenGL más nuevo que el que se usa ahora.
-5. **Modelos desde archivos glTF**, primero los que están quietos.
+1. **Una biblioteca para juegos, escrita en Tanda:** una cámara, un reloj de pasos fijos, choques de cajas y círculos, movimientos con principio y final suaves, animaciones y bloques. Un juego la toma con `use`, y la lee como código propio.
+2. **Música desde archivos Ogg.** Una canción en WAV pesa diez veces más.
+3. **Texturas y bordes suaves en 3D**, que necesitan un OpenGL más nuevo que el que se usa ahora.
+4. **Modelos desde archivos glTF**, primero los que están quietos.
 
 **No pronto, y quizás nunca:** un editor de escenas, un motor de física con cuerpos que se empujan, luz que rebota, celulares y consolas. Cada uno es el trabajo de años de mucha gente, y Godot ya lo hizo. Una copia chica sería peor que el original.
 

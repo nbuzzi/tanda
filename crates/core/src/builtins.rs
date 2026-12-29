@@ -77,6 +77,12 @@ pub const ALL: &[Builtin] = &[
         Window,
         "opens a window: window(title, width, height). while w.is_open() { draw; w.show(); }",
     ),
+    host(
+        "gamepad",
+        "(Int) -> Option<Gamepad>",
+        Window,
+        "the gamepad 0 to 3, once in each frame: Gamepad {left right triggers held pressed}; None when it is not there",
+    ),
     host("image", "(Int, Int, Bytes) -> Image", Read, "image(width, height, rgba): 4 bytes for each pixel, from the top"),
     host("picture", "(Bytes) -> Image", Read, "a picture from a PNG file: picture(read_bytes(\"hero.png\"))"),
     host("sound", "(Bytes) -> Sound", Read, "a sound from a WAV file: sound(read_bytes(\"shot.wav\"))"),
@@ -174,6 +180,15 @@ pub const ALL: &[Builtin] = &[
     host("gl_show", "(GlWindow) -> Float", Read, "renders and swaps the 3D frame, and gives seconds since the last one"),
     host("gl_key_held", "(GlWindow, Str) -> Bool", Read, "is this key down: \"left\", \"a\", \"space\""),
     host("gl_key_pressed", "(GlWindow, Str) -> Bool", Read, "did this key go down since the last frame"),
+    host("gl_mouse", "(GlWindow) -> (Float, Float)", Read, "where the mouse is, in the places of gl_text"),
+    host(
+        "gl_look",
+        "(GlWindow, Bool) -> (Float, Float)",
+        Read,
+        "in each frame: true holds the mouse in the window, unseen, and gives how far it went since the last one, to look around",
+    ),
+    host("gl_clicked", "(GlWindow, Str) -> Bool", Read, "did this button go down since the last frame: \"left\", \"right\", \"middle\""),
+    host("gl_dragging", "(GlWindow, Str) -> Bool", Read, "is this button of the mouse down"),
     host("gl_close", "(GlWindow)", Read, "closes the 3D window"),
     // Databases. A parameter is `@name` in the SQL, and its value the field with this name. The last argument may be left out.
     host("sqlite", "(Str) -> Db", Write, "opens a database in a file, and makes it when it is not there; \":memory:\" is one without a file"),

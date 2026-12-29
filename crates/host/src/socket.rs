@@ -416,26 +416,34 @@ enum For {
 }
 
 /// Waits until there is something to do, or this long, and says if there is. Too early is no harm: the caller tries again.
+fn pause(socket: &impl Raw, what: For, time: Duration) -> bool {
+    pause_any(&mut [look_for(socket, what)], time)
+}
 #[cfg(unix)]
-fn pause(socket: &impl std::os::fd::AsRawFd, what: For, time: Duration) -> bool {
-    let events = if what == For::Input { libc::POLLIN } else { libc::POLLOUT };
-    let mut look = libc::pollfd { fd: socket.as_raw_fd(), events, revents: 0 };
+fn look_for(socket: &impl Raw, what: For) -> libc::pollfd {
+    libc::pollfd { fd: socket.as_raw_fd(), events: if what == For::Input { libc::POLLIN } else { libc::POLLOUT }, revents: 0 }
+}
+#[cfg(windows)]
+fn look_for(socket: &impl Raw, what: For) -> windows_sys::Win32::Networking::WinSock::WSAPOLLFD {
+    use windows_sys::Win32::Networking::WinSock::{POLLRDNORM, POLLWRNORM, WSAPOLLFD};
+    WSAPOLLFD { fd: socket.as_raw_socket() as _, events: if what == For::Input { POLLRDNORM } else { POLLWRNORM }, revents: 0 }
+}
+/// The same for many sockets, which the caller keeps open: until one of them has something to do.
+#[cfg(unix)]
+fn pause_any(all: &mut [libc::pollfd], time: Duration) -> bool {
     let millis = time.as_micros().div_ceil(1000) as libc::c_int;
-    // SAFETY: the socket is borrowed and so open, and only this one struct is written. An error only makes the pause shorter.
-    let found = unsafe { libc::poll(&mut look, 1, millis) };
+    // SAFETY: the sockets are borrowed and so open, and only these structs are written. An error only makes the pause shorter.
+    let found = unsafe { libc::poll(all.as_mut_ptr(), all.len() as _, millis) };
     if found < 0 {
         std::thread::sleep(Duration::from_millis(1));
     }
     found > 0
 }
 #[cfg(windows)]
-fn pause(socket: &impl std::os::windows::io::AsRawSocket, what: For, time: Duration) -> bool {
-    use windows_sys::Win32::Networking::WinSock::{WSAPoll, POLLRDNORM, POLLWRNORM, WSAPOLLFD};
-    let events = if what == For::Input { POLLRDNORM } else { POLLWRNORM };
-    let mut look = WSAPOLLFD { fd: socket.as_raw_socket() as _, events, revents: 0 };
+fn pause_any(all: &mut [windows_sys::Win32::Networking::WinSock::WSAPOLLFD], time: Duration) -> bool {
     let millis = time.as_micros().div_ceil(1000) as i32;
-    // SAFETY: the socket is borrowed and so open, and only this one struct is written. An error only makes the pause shorter.
-    let found = unsafe { WSAPoll(&mut look, 1, millis) };
+    // SAFETY: the sockets are borrowed and so open, and only these structs are written. An error only makes the pause shorter.
+    let found = unsafe { windows_sys::Win32::Networking::WinSock::WSAPoll(all.as_mut_ptr(), all.len() as _, millis) };
     if found < 0 {
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -667,6 +675,18 @@ impl LocalHost {
         let socket = bind_tcp((place.ip, place.port).into()).and_then(|s| s.set_nonblocking(true).map(|()| s));
         let socket = socket.map_err(|e| cannot_listen(place, e))?;
         self.keep("Listener", Listener { socket, closed: AtomicBool::new(false), next: Mutex::default() })
+    }
+
+    /// See `Host::wait_any`. What is closed or no connection is left out.
+    pub fn any(&self, open: &[Value], longest: Duration) {
+        let connections: Vec<Arc<Tcp>> = open.iter().filter_map(|value| self.open.get(value)?.ok()).collect();
+        let listeners: Vec<Arc<Listener>> = open.iter().filter_map(|value| self.open.get(value)?.ok()).collect();
+        let mut all: Vec<_> = connections.iter().map(|tcp| look_for(&*tcp.stream, For::Input)).collect();
+        all.extend(listeners.iter().map(|listener| look_for(&listener.socket, For::Input)));
+        match all.is_empty() {
+            true => std::thread::sleep(longest.min(Duration::from_millis(1))),
+            false => drop(pause_any(&mut all, longest)),
+        }
     }
 
     pub fn tcp(&self, name: &str, args: &[Value]) -> Result<Value, Error> {
