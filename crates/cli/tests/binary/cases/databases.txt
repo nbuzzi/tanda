@@ -140,6 +140,6 @@ let db = sqlite(":memory:");
 db.run("create table users (id integer, name text)");
 db.run("insert into users values (@id, @name)", User { id: 1, name: "Ana" });
 let users: [User] = all(db, "select * from users");
-(users[0].name, all::<(Int, Str)>(db, "select id, name from users"))
+(users[0].name, all::<{name: Str}>(db, "select name from users"))
 --- 0
-("Ana", [(1, "Ana")])
+["Ana",[{"name":"Ana"}]]
