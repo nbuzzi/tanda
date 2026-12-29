@@ -1,0 +1,412 @@
+//! Databases for programs: SQL goes in with its parameters, and rows come out as values of the types that the program asked for.
+//!
+//! What a program may open is not decided here but in the host, and what `@name` means is in `tanda_core::sql`. Each kind of database is a
+//! `Connection`; the rest, such as transactions and several connections at once, is the same for all of them.
+mod given;
+mod row;
+mod sqlite;
+
+use row::refused;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::ThreadId;
+use std::time::{Duration, Instant};
+use tanda_core::open::{Kind, Thing};
+use tanda_core::{Error, Type, Value};
+
+/// Asked every now and then while something takes time. An error ends it.
+pub type Going<'a> = &'a dyn Fn() -> Result<(), Error>;
+
+/// So many rows fit into one list. More is a mistake of the program, and a cursor has no end.
+const MAX_ROWS: usize = 10_000_000;
+/// So many connections one `Db` has at most. More threads than that never run at the same time.
+const MOST: usize = 16;
+/// Whoever waits for a connection looks at the clock after this time.
+const PIECE: Duration = Duration::from_millis(20);
+
+/// A statement with what belongs to it
+struct Ask<'a> {
+    sql: &'a Arc<str>,
+    given: &'a Value,
+    going: Going<'a>,
+}
+
+/// One connection to one database. After an error it can be used again, unless `is_good` says no.
+trait Connection: Send {
+    /// All rows, as a list
+    fn query(&mut self, ask: &Ask, ty: &Type) -> Result<Value, Error>;
+    /// The only row, as an Option
+    fn one(&mut self, ask: &Ask, ty: &Type) -> Result<Value, Error>;
+    /// How many rows it changed
+    fn run(&mut self, ask: &Ask) -> Result<i64, Error>;
+    /// Runs it once for each of these. Whoever calls this has begun a transaction.
+    fn batch(&mut self, ask: &Ask, items: &[Value]) -> Result<i64, Error>;
+    /// The result of each statement that has one. `types` are lists and Options.
+    fn many(&mut self, ask: &Ask, types: &[Type]) -> Result<Vec<Value>, Error>;
+    /// Transactions inside of each other have the depth 0, 1, 2 ...
+    fn begin(&mut self, depth: usize, going: Going) -> Result<(), Error>;
+    fn commit(&mut self, depth: usize, going: Going) -> Result<(), Error>;
+    fn rollback(&mut self, depth: usize) -> Result<(), Error>;
+    /// Begins to give the rows of a statement one by one, under this number.
+    fn open(&mut self, ask: &Ask, id: u64) -> Result<(), Error>;
+    fn next(&mut self, id: u64, ty: &Type, going: Going) -> Result<Option<Value>, Error>;
+    fn shut(&mut self, id: u64);
+    /// Rows that were changed since this was asked last
+    fn changed(&mut self) -> u64;
+    /// Can somebody else use it now? Not in a transaction, and not when the other side is gone.
+    fn is_good(&self) -> bool;
+}
+
+#[cold]
+fn more_than_one() -> Error {
+    refused("the SQL gives more than one row, and one takes the only one: add \"limit 1\", or use db.query".into())
+}
+#[cold]
+fn too_many_rows() -> Error {
+    Error::new("R009", format!("a list of more than {MAX_ROWS} values: db.cursor gives the rows one by one"))
+}
+#[cold]
+fn other_count(wanted: usize, found: usize) -> Error {
+    let found = if found > wanted { "more".to_string() } else { found.to_string() };
+    refused(format!("the type has a place for {wanted} results, and the SQL gives {found}"))
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+type Open = Box<dyn Fn(Going) -> Result<Box<dyn Connection>, Error> + Send + Sync>;
+
+/// The connections of one database. They are opened when they are needed.
+struct Pool {
+    open: Open,
+    most: usize,
+    state: Mutex<State>,
+    news: Condvar,
+    /// The most milliseconds of one statement. 0 is no limit.
+    limit: AtomicU64,
+    /// Rows that were changed, and stay so
+    changed: AtomicU64,
+}
+
+#[derive(Default)]
+struct State {
+    idle: Vec<Box<dyn Connection>>,
+    /// Those that are idle and those that somebody has
+    count: usize,
+    closed: bool,
+    /// The threads that have a transaction, which keeps its connection
+    within: Vec<ThreadId>,
+}
+
+impl Pool {
+    fn take(&self, going: Going) -> Result<Box<dyn Connection>, Error> {
+        let mut state = lock(&self.state);
+        loop {
+            if state.closed {
+                return Err(closed());
+            }
+            // It would wait for a connection or a lock that this thread itself has.
+            if state.within.contains(&std::thread::current().id()) {
+                let msg = "db is used inside of its own transaction: use what the function gets, as in db.transaction(|tx| tx.run(...))";
+                return Err(refused(msg.into()));
+            }
+            if let Some(conn) = state.idle.pop() {
+                return Ok(conn);
+            }
+            if state.count < self.most {
+                state.count += 1;
+                drop(state);
+                return (self.open)(going).inspect_err(|_| self.lost());
+            }
+            state = self.news.wait_timeout(state, PIECE).unwrap_or_else(|e| e.into_inner()).0;
+            going()?;
+        }
+    }
+
+    /// A connection is gone, so there is room for another one.
+    fn lost(&self) {
+        lock(&self.state).count -= 1;
+        self.news.notify_one();
+    }
+
+    fn give(&self, conn: Box<dyn Connection>) {
+        let mut state = lock(&self.state);
+        if state.closed || !conn.is_good() {
+            state.count -= 1;
+        } else {
+            state.idle.push(conn);
+        }
+        drop(state);
+        self.news.notify_one();
+    }
+
+    /// A limit for the whole statement, together with what the run has left
+    fn limited<T>(&self, going: Going, work: impl FnOnce(Going) -> Result<T, Error>) -> Result<T, Error> {
+        let limit = self.limit.load(SeqCst);
+        if limit == 0 {
+            return work(going);
+        }
+        let end = Instant::now() + Duration::from_millis(limit);
+        work(&|| {
+            going()?;
+            match Instant::now() < end {
+                true => Ok(()),
+                false => Err(refused(format!("the statement took more than {} s, the limit of this database", limit as f64 / 1000.0))),
+            }
+        })
+    }
+}
+
+fn closed() -> Error {
+    Kind::of("Db").map_or_else(|| Error::new("R010", "closed"), Kind::closed)
+}
+
+/// A connection that a transaction or a cursor has for itself. It goes back when the last one lets go of it.
+struct Held {
+    pool: Arc<Pool>,
+    conn: Mutex<Option<Box<dyn Connection>>>,
+}
+
+impl Held {
+    fn with<T>(&self, work: impl FnOnce(&mut dyn Connection) -> Result<T, Error>) -> Result<T, Error> {
+        match &mut *lock(&self.conn) {
+            Some(conn) => work(&mut **conn),
+            None => Err(closed()),
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if let Some(mut conn) = lock(&self.conn).take() {
+            if !conn.is_good() {
+                let _ = conn.rollback(0);
+            }
+            self.pool.give(conn);
+        }
+    }
+}
+
+struct Transaction {
+    held: Arc<Held>,
+    depth: usize,
+    thread: ThreadId,
+    over: AtomicBool,
+}
+
+/// A database, or a transaction of one. A program sees both as `Db`.
+pub struct Database {
+    pool: Arc<Pool>,
+    transaction: Option<Transaction>,
+}
+
+impl Database {
+    fn new(most: usize, open: Open) -> Database {
+        let (limit, changed) = (AtomicU64::new(0), AtomicU64::new(0));
+        let pool = Pool { open, most, state: Mutex::default(), news: Condvar::new(), limit, changed };
+        Database { pool: Arc::new(pool), transaction: None }
+    }
+
+    /// The database in this file, which is made when it is not there. It is opened at once, so that a file that is none is an error here.
+    pub fn sqlite(path: &str) -> Result<Database, Error> {
+        let path = path.to_string();
+        Database::new(MOST, Box::new(move |_| Ok(Box::new(sqlite::Lite::open(&path)?)))).tried()
+    }
+
+    /// A copy in memory of the database in this file, or an empty one
+    pub fn sqlite_copy(path: Option<&str>) -> Result<Database, Error> {
+        let path = path.map(String::from);
+        Database::new(1, Box::new(move |_| Ok(Box::new(sqlite::Lite::copy(path.as_deref())?)))).tried()
+    }
+
+    fn tried(self) -> Result<Database, Error> {
+        self.pool.give(self.pool.take(&|| Ok(()))?);
+        Ok(self)
+    }
+
+    /// Another `Db` with the same connections
+    pub fn again(&self) -> Database {
+        Database { pool: self.pool.clone(), transaction: None }
+    }
+
+    /// The most seconds of one statement
+    pub fn limit(&self, seconds: f64) -> Result<(), Error> {
+        if !(seconds > 0.0 && seconds < 1e9) {
+            return Err(Error::new("R001", format!("limit takes seconds above 0, and not {seconds:?}")));
+        }
+        self.pool.limit.store(((seconds * 1000.0) as u64).max(1), SeqCst);
+        Ok(())
+    }
+
+    /// Rows that were changed since this was asked last, without those of transactions that are not over
+    pub fn changed(&self) -> u64 {
+        self.pool.changed.swap(0, SeqCst)
+    }
+
+    fn with<T>(&self, going: Going, work: impl FnOnce(&mut dyn Connection, Going) -> Result<T, Error>) -> Result<T, Error> {
+        self.pool.limited(going, |going| match &self.transaction {
+            Some(tx) if tx.over.load(SeqCst) => Err(closed()),
+            Some(tx) => tx.held.with(|conn| work(conn, going)),
+            None => {
+                let mut conn = self.pool.take(going)?;
+                let done = work(&mut *conn, going);
+                self.pool.changed.fetch_add(conn.changed(), SeqCst);
+                self.pool.give(conn);
+                done
+            }
+        })
+    }
+
+    pub fn query(&self, sql: &Arc<str>, given: &Value, ty: &Type, going: Going) -> Result<Value, Error> {
+        self.with(going, |conn, going| conn.query(&Ask { sql, given, going }, ty))
+    }
+
+    pub fn one(&self, sql: &Arc<str>, given: &Value, ty: &Type, going: Going) -> Result<Value, Error> {
+        self.with(going, |conn, going| conn.one(&Ask { sql, given, going }, ty))
+    }
+
+    pub fn run(&self, sql: &Arc<str>, given: &Value, going: Going) -> Result<i64, Error> {
+        self.with(going, |conn, going| {
+            let ask = Ask { sql, given, going };
+            let Value::List(items) = given else { return conn.run(&ask) };
+            // Simple items are one list, for `in @ids`.
+            if !matches!(items.first(), None | Some(Value::Record(_) | Value::Map(_))) {
+                return conn.run(&ask);
+            }
+            if items.is_empty() {
+                return Ok(0);
+            }
+            // In a transaction this is a part of it, which fails as a whole.
+            let depth = self.transaction.as_ref().map_or(0, |tx| tx.depth + 1);
+            conn.begin(depth, going)?;
+            let done = conn.batch(&ask, items).and_then(|rows| conn.commit(depth, going).map(|()| rows));
+            done.inspect_err(|_| drop(conn.rollback(depth)))
+        })
+    }
+
+    pub fn many(&self, sql: &Arc<str>, given: &Value, ty: &Type, going: Going) -> Result<Value, Error> {
+        let Type::Tuple(types) = ty else { return Err(other_count(0, 1)) };
+        self.with(going, |conn, going| conn.many(&Ask { sql, given, going }, types)).map(|all| Value::Tuple(Arc::new(all)))
+    }
+
+    /// Begins a transaction, or a part of this one that can be taken back alone.
+    pub fn begin(&self, going: Going) -> Result<Database, Error> {
+        let thread = std::thread::current().id();
+        let (held, depth) = match &self.transaction {
+            Some(tx) => {
+                self.with(going, |conn, going| conn.begin(tx.depth + 1, going))?;
+                (tx.held.clone(), tx.depth + 1)
+            }
+            None => {
+                let mut conn = self.pool.take(going)?;
+                if let Err(e) = conn.begin(0, going) {
+                    self.pool.give(conn);
+                    return Err(e);
+                }
+                lock(&self.pool.state).within.push(thread);
+                (Arc::new(Held { pool: self.pool.clone(), conn: Mutex::new(Some(conn)) }), 0)
+            }
+        };
+        let tx = Transaction { held, depth, thread, over: AtomicBool::new(false) };
+        Ok(Database { pool: self.pool.clone(), transaction: Some(tx) })
+    }
+
+    /// Ends the transaction. When it cannot be written, nothing of it is.
+    pub fn commit(&self, going: Going) -> Result<(), Error> {
+        self.end(|tx, conn| {
+            conn.commit(tx.depth, going).inspect_err(|_| drop(conn.rollback(tx.depth)))?;
+            if tx.depth == 0 {
+                self.pool.changed.fetch_add(conn.changed(), SeqCst);
+            }
+            Ok(())
+        })
+    }
+
+    pub fn rollback(&self) -> Result<(), Error> {
+        self.end(|tx, conn| {
+            let done = conn.rollback(tx.depth);
+            if tx.depth == 0 {
+                conn.changed();
+            }
+            done
+        })
+    }
+
+    fn end(&self, work: impl FnOnce(&Transaction, &mut dyn Connection) -> Result<(), Error>) -> Result<(), Error> {
+        let Some(tx) = &self.transaction else { return Ok(()) };
+        if tx.over.swap(true, SeqCst) {
+            return Ok(());
+        }
+        let done = tx.held.with(|conn| work(tx, conn));
+        if tx.depth == 0 {
+            let conn = lock(&tx.held.conn).take();
+            let mut state = lock(&self.pool.state);
+            if let Some(i) = state.within.iter().position(|t| *t == tx.thread) {
+                state.within.swap_remove(i);
+            }
+            drop(state);
+            if let Some(conn) = conn {
+                self.pool.give(conn);
+            }
+        }
+        done
+    }
+
+    pub fn cursor(&self, sql: &Arc<str>, given: &Value, going: Going) -> Result<Cursor, Error> {
+        let held = match &self.transaction {
+            Some(tx) if tx.over.load(SeqCst) => return Err(closed()),
+            Some(tx) => tx.held.clone(),
+            None => Arc::new(Held { pool: self.pool.clone(), conn: Mutex::new(Some(self.pool.take(going)?)) }),
+        };
+        let id = tanda_core::open::number();
+        self.pool.limited(going, |going| held.with(|conn| conn.open(&Ask { sql, given, going }, id)))?;
+        Ok(Cursor { held: Mutex::new(Some(held)), id })
+    }
+}
+
+impl Thing for Database {
+    fn close(&self) {
+        if self.transaction.is_some() {
+            drop(self.rollback());
+            return;
+        }
+        let mut state = lock(&self.pool.state);
+        state.closed = true;
+        state.count -= state.idle.len();
+        let idle = std::mem::take(&mut state.idle);
+        drop(state);
+        self.pool.news.notify_all();
+        drop(idle);
+    }
+}
+
+/// Rows that come one by one
+pub struct Cursor {
+    /// None after the last row
+    held: Mutex<Option<Arc<Held>>>,
+    id: u64,
+}
+
+impl Cursor {
+    pub fn next(&self, ty: &Type, going: Going) -> Result<Value, Error> {
+        let Some(held) = lock(&self.held).clone() else { return Ok(Value::None) };
+        let row = held.pool.limited(going, |going| held.with(|conn| conn.next(self.id, ty, going)));
+        if !matches!(row, Ok(Some(_))) {
+            // The connection is free for others now.
+            lock(&self.held).take();
+        }
+        Ok(Value::option(row?))
+    }
+}
+
+impl Thing for Cursor {
+    fn close(&self) {
+        if let Some(held) = lock(&self.held).take() {
+            let _ = held.with(|conn| {
+                conn.shut(self.id);
+                Ok(())
+            });
+        }
+    }
+}

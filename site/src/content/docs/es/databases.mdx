@@ -1,0 +1,291 @@
+---
+title: Bases de datos
+description: Usá SQL desde Tanda al estilo de Dapper. Las filas se vuelven structs, los parámetros se revisan antes de que corra el programa, y una transacción es una función. SQLite ya funciona.
+---
+import Features from "../../../components/Features.astro";
+
+Después de esta página podés guardar datos en una base, leerlos como structs, y cambiar varias cosas juntas de modo que pase todo o nada.
+
+<Features lang="es" only={["databases"]} />
+
+Vos escribís el SQL y Tanda hace el resto: pone los parámetros de forma segura y convierte las filas en tus tipos. Quien conoce [Dapper](https://github.com/DapperLib/Dapper) de .NET conoce la idea.
+
+:::note
+Esto está en la versión principal de Tanda y todavía no en la 0.3.0, que es la que se descarga. Para probarlo hoy, [compilala desde el código](/es/install/).
+:::
+
+## La primera
+
+SQLite guarda una base entera en un archivo, y no hay nada que instalar. `sqlite` la abre, y la crea si no está:
+
+```tanda title="shop.tanda"
+needs write("shop.db")
+
+struct User { id: Int, name: Str, email: Option<Str> }
+
+let db = sqlite("shop.db");
+db.run("create table if not exists users (id integer primary key, name text not null, email text)");
+db.run("delete from users");
+
+db.run("insert into users (name, email) values (@name, @email)", {name: "Ana", email: "ana@example.com"});
+db.run("insert into users (name) values (@name)", {name: "Leo"});
+
+db.query::<User>("select id, name, email from users where name <> @not order by name", {not: "Eva"})
+```
+
+```text output
+id	name	email
+1	Ana	ana@example.com
+2	Leo	
+```
+
+- **`needs write("shop.db")`** es lo que declara el programa, como para cualquier otro archivo.
+- **`@name`** es un parámetro. Su valor es el campo con ese nombre.
+- **`query::<User>`** da una lista de `User`. Un campo que puede ser null en la base es un `Option`.
+
+## Qué podés pedir
+
+| Llamada | Da |
+|---|---|
+| `db.query::<User>(sql, params)` | Todas las filas, como `[User]` |
+| `db.one::<User>(sql, params)` | La única fila, como `Option<User>`. Más de una es un error |
+| `db.run(sql, params)` | Cuántas filas cambió |
+| `db.many::<([User], Option<Int>)>(sql, params)` | Los resultados de varias sentencias de una vez |
+| `db.cursor(sql, params)` | Las filas de a una, para cuando no entran en memoria |
+| `db.transaction(\|tx\| ...)` | Todo lo que hay adentro, o nada |
+
+El tipo no tiene que ser un struct. Una tupla toma las columnas en orden, y un tipo simple toma la única columna:
+
+```tanda
+let db = sqlite(":memory:");
+db.run("create table sales (day text, cents integer); insert into sales values ('mon', 1250), ('mon', 300), ('tue', 990)");
+
+let total = db.one::<Int>("select sum(cents) from sales");
+let days = db.query::<(Str, Int)>("select day, sum(cents) from sales group by day");
+print(total);
+print(days);
+db.query("select day, cents from sales where cents > @min", 500)
+```
+
+```text output
+2540
+[["mon",1550],["tue",990]]
+[{"day":"mon","cents":1250},{"day":"tue","cents":990}]
+```
+
+- `":memory:"` es una base sin archivo, para tests y para una cuenta rápida. No necesita ningún `needs`.
+- Si el SQL tiene un solo parámetro, su valor puede ir solo, como el `500` de acá.
+- Sin un tipo, las filas son [Json](/es/data/).
+
+## Un descuido se encuentra antes de correr
+
+El SQL es un texto, y en la mayoría de los lenguajes nadie lo mira antes que la base. Tanda compara los parámetros con lo que le das:
+
+```tanda error=C020
+let db = sqlite(":memory:");
+db.run("update users set name = @nmae where id = @id", {id: 7, name: "Ana"});
+```
+
+```text output
+C020 2:8 the SQL has @nmae, and no field "nmae" is in {id, name}, did you mean "@name"? fix: @name
+db.run("update users set name = @nmae where id = @id", {id: 7, name: "Ana"});
+```
+
+También avisa cuando das un campo que el SQL no usa. Y no se puede meter un valor en el texto del SQL por error, que es como entran a la mayoría de las bases:
+
+```tanda error=C023
+let db = sqlite(":memory:");
+let name = "Ana";
+db.query(f"select * from users where name = '{name}'")
+```
+
+```text output
+C023 3:10 a value inside of SQL can change what it does: write @id in the SQL and give {id: id} after it. For the name of a column or table, put the text together in a let before
+db.query(f"select * from users where name = '{name}'")
+```
+
+Cómo son las tablas solo lo sabe la base, así que una columna equivocada se encuentra cuando corre la sentencia. El error dice qué nombres hay:
+
+```tanda error=R003
+struct User { id: Int, nick: Option<Str> }
+let db = sqlite(":memory:");
+db.query::<User>("select 1 as id, 'Ana' as name")
+```
+
+```text output
+R003 3:1 no column "nick" in {id, name}
+db.query::<User>("select 1 as id, 'Ana' as name")
+```
+
+## Todo o nada
+
+`db.transaction` llama a tu función con `tx`, que funciona como `db`. Lo que hace con `tx` se escribe cuando la función termina. Después de un error no queda nada:
+
+```tanda
+let db = sqlite(":memory:");
+db.run("create table accounts (id integer primary key, cents integer not null check (cents >= 0));
+        insert into accounts values (1, 1000), (2, 0)");
+
+fn pay(db: Db, from: Int, to: Int, cents: Int) {
+  db.transaction(|tx| {
+    tx.run("update accounts set cents = cents + @cents where id = @to", {to, cents});
+    tx.run("update accounts set cents = cents - @cents where id = @from", {from, cents});
+  });
+}
+
+pay(db, 1, 2, 300);
+print(try { pay(db, 1, 2, 5000) });
+db.query::<{id: Int, cents: Int}>("select * from accounts")
+```
+
+```text output
+{"Err":"CHECK constraint failed: cents >= 0"}
+id	cents
+1	700
+2	300
+```
+
+Un `Err(...)` como valor de la función también deshace todo, para un no que no es un accidente. Una transacción adentro de otra se puede deshacer sola.
+
+## Muchos de una vez
+
+Una lista de registros corre la misma sentencia para cada uno, en una sola transacción. Una lista después de `in` no lleva paréntesis:
+
+```tanda
+struct Item { sku: Str, stock: Int, tags: [Str] }
+
+let db = sqlite(":memory:");
+db.run("create table items (sku text primary key, stock integer, tags text)");
+let new = [
+  Item { sku: "A1", stock: 4, tags: ["new", "blue"] },
+  Item { sku: "B2", stock: 0, tags: [] },
+  Item { sku: "C3", stock: 9, tags: ["blue"] },
+];
+print(db.run("insert into items values (@sku, @stock, @tags)", new));
+db.query::<Item>("select * from items where sku in @skus", ["A1", "C3"])
+```
+
+```text output
+3
+sku	stock	tags
+A1	4	["new","blue"]
+C3	9	["blue"]
+```
+
+Un campo con varios valores, como `tags`, se guarda como JSON en su columna y se lee de ahí.
+
+Si son más filas de las que querés en memoria, tomalas de a una:
+
+```tanda
+let db = sqlite(":memory:");
+let rows = db.cursor("with recursive n(x) as (select 1 union all select x + 1 from n where x < @last) select x from n", 100000);
+let mut sum = 0;
+while let Some(x) = rows.next::<Int>() { sum += x; }
+sum
+```
+
+```text output
+5000050000
+```
+
+## Un plan y los tests no cambian nada
+
+`tanda plan shop.tanda` y `tanda test` trabajan sobre una copia de la base en memoria. El programa llega hasta el final y ve sus propios cambios, y el archivo queda como estaba:
+
+```tanda plan
+needs write("log.db")
+let db = sqlite("log.db");
+db.run("create table if not exists log (line text)");
+db.run("insert into log values (@line)", [{line: "start"}, {line: "end"}]);
+db.one::<Int>("select count(*) from log")
+```
+
+```text output
+log.db: 2 rows would change
+2
+```
+
+**En una ejecución de verdad es distinto que con los archivos.** Los archivos cambian juntos al final, y un error los deja como estaban. Una base se escribe después de cada sentencia o transacción, y un error posterior no lo deshace: puede que otros ya lo hayan visto. La salida lo avisa. Poné lo que va junto en una sola transacción.
+
+## En un servidor
+
+Abrí la base en la función que la necesita. El mismo archivo se abre una sola vez, así que no cuesta nada en cada pedido:
+
+```tanda title="notes.tanda" listens
+needs listen, write("notes.db")
+import web;
+
+struct Note { id: Int, text: Str }
+struct NewNote { text: Str }
+
+fn db() -> Db {
+  let db = sqlite("notes.db");
+  db.run("create table if not exists notes (id integer primary key, text text not null)");
+  db
+}
+
+@get("/notes/:id")
+fn one_note(id: Int) -> Option<Note> {
+  db().one("select id, text from notes where id = @id", id)
+}
+
+@post("/notes")
+@status(201)
+fn add(new: NewNote) -> Option<Note> {
+  db().one("insert into notes (text) values (@text) returning id, text", new)
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```http ask
+POST /notes
+Content-Type: application/json
+
+{"text": "buy milk"}
+```
+
+```http answer
+HTTP/1.1 201 Created
+Content-Type: application/json
+
+{"id":1,"text":"buy milk"}
+```
+
+```http ask
+GET /notes/1
+```
+
+```http answer
+HTTP/1.1 200 OK
+
+{"id":1,"text":"buy milk"}
+```
+
+## Qué valor entra en qué tipo
+
+| En la base | Tipos que lo toman |
+|---|---|
+| `integer` | `Int`, `Float`, y `Bool` para 0 y 1 |
+| `real` | `Float` |
+| `text` | `Str`, un `enum` sin valores por su nombre, y listas, structs y `Json` cuando el texto es JSON |
+| `blob` | `Bytes` |
+| `null` | `Option`, como `None` |
+
+Todo lo demás es un error con la fila y la columna, y nunca un valor adivinado: `row 3, age: expected Int, found "12"`.
+
+## Si venís de Dapper
+
+| Dapper | Tanda |
+|---|---|
+| `connection.Query<User>(sql, new { id })` | `db.query::<User>(sql, {id: id})` |
+| `QuerySingleOrDefault<User>` | `db.one::<User>`, que da un `Option` y nunca null |
+| `Execute(sql, user)` | `db.run(sql, user)` |
+| `Execute(sql, users)` | `db.run(sql, users)`, que acá es una transacción |
+| `QueryMultiple` | `db.many::<([User], [Order])>` |
+| `Query(..., buffered: false)` | `db.cursor` |
+| `where id in @ids` | lo mismo |
+| `BeginTransaction`, `Commit`, `Rollback` | `db.transaction(\|tx\| ...)` |
+| `commandTimeout` | `db.limit(segundos)` |
+
+Lo que todavía no está: PostgreSQL y otros servidores, stored procedures, migraciones, y joins que llenen un struct adentro de otro. La [hoja de ruta](/es/roadmap/) dice qué sigue.
