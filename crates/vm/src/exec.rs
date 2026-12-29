@@ -47,6 +47,8 @@ pub struct Vm<'a> {
     last_stop: Option<u32>,
     pub(crate) websockets: std::collections::HashMap<u64, crate::web::WsState>,
     pub(crate) ws_rooms: std::collections::HashMap<Arc<str>, std::collections::HashSet<u64>>,
+    /// Connections that are over, with what is still to be sent to them
+    pub(crate) ws_leaving: Vec<(Value, crate::web::Outbox)>,
     pub(crate) next_ws: u64,
 }
 
@@ -171,6 +173,7 @@ impl<'a> Vm<'a> {
             last_stop: None,
             websockets: std::collections::HashMap::new(),
             ws_rooms: std::collections::HashMap::new(),
+            ws_leaving: Vec::new(),
             next_ws: 1,
         }
     }

@@ -197,7 +197,7 @@ fn header_val<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str
     headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
 }
 
-fn ws_write_client_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8], mask: [u8; 4]) {
+pub(super) fn ws_write_client_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8], mask: [u8; 4]) {
     let mut frame = Vec::with_capacity(payload.len() + 14);
     frame.push(0x80 | opcode);
     match payload.len() {
@@ -218,7 +218,7 @@ fn ws_write_client_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8], mas
     stream.write_all(&frame).unwrap();
 }
 
-fn ws_read_server_frame(stream: &mut TcpStream) -> (u8, Vec<u8>) {
+pub(super) fn ws_read_server_frame(stream: &mut TcpStream) -> (u8, Vec<u8>) {
     let mut head = [0u8; 2];
     stream.read_exact(&mut head).unwrap();
     assert_eq!(head[1] & 0x80, 0, "server frame must not be masked");
@@ -402,7 +402,7 @@ fn wasm_bundle_command_checks_and_emits_files() {
     assert!(!dir.path().join("bad-dist").exists());
 }
 
-fn ws_connect(port: u16, path: &str, key: &str) -> TcpStream {
+pub(super) fn ws_connect(port: u16, path: &str, key: &str) -> TcpStream {
     let mut ws = TcpStream::connect(("127.0.0.1", port)).unwrap();
     ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let req = format!(
@@ -505,7 +505,7 @@ fn live_ws_chat_rooms_two_clients_concurrent_and_isolated() {
 }
 
 /// Starts a server from this text and gives its port.
-fn serve(dir: &Path, code: &str) -> (std::process::Child, u16) {
+pub(super) fn serve(dir: &Path, code: &str) -> (std::process::Child, u16) {
     put(dir, "srv.tanda", code);
     let mut child = command(dir, &["--allow-listen=127.0.0.1:0", "--seconds", "0", "srv.tanda"])
         .stdout(Stdio::piped())
