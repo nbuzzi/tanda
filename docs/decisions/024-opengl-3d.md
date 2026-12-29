@@ -45,4 +45,17 @@ In `crates/cli/src/tools.rs`, `gl_*` builtins are grouped under `is_of_windows`,
 - **`gl_text`** makes triangles from the strokes of the letters of decision 011. They are drawn after the scene, with their places on the screen and the nearest depth. So there is no second way to draw letters, and no texture.
 - **`gl_key_pressed`** is counted where the events of the system come in. A key that goes down and up between two frames is not lost, which a program that compares `gl_key_held` with the frame before cannot see.
 
-What was left out: the mouse in 3D, smooth light over several triangles, textures, transparency, shadows and shaders. Textures and shaders need a newer OpenGL and are a decision of their own.
+What was left out: smooth light over several triangles, textures, transparency, shadows and shaders. Textures and shaders need a newer OpenGL and are a decision of their own.
+
+## Mouse and gamepad
+
+- **`gl_look(w, true)`** is one builtin and not two, for holding the mouse and for asking how far it went, because neither is of use without the other. It is called in each frame, so a program that shows a menu says `false` and has the mouse back. The mouse is put into the middle of the window when it comes too far from it. That works with X11, Xwayland and Win32 without another
+  library. Raw movements, without the acceleration of the system, would need XInput2 and `WM_INPUT`.
+- **The window lets go by itself** when it loses the keyboard. A program that hangs would otherwise keep the mouse of its user.
+- **`gamepad(n)` gives a record**, and not one builtin for each button. It costs one line in the description that an agent reads. The price: a wrong name in `held.contains("A")` is not found by the checker.
+- **It needs `needs window`** and no permission of its own: who may open a window gets the keyboard already.
+- **Linux: `/dev/input/js*`** and not `/dev/input/event*`, because the files are open to who sits at the computer, and reading them needs no `ioctl`. Which number is which button comes from `/sys/class/input`, counted as the kernel does it. Buttons go by their place; the driver of the Xbox pads names the left and the upper one the other way around, so the maker decides.
+- **Windows: XInput**, loaded when a program asks. It knows four gamepads of the kind of the Xbox. Others need Steam or a driver that makes them look like one.
+- **Tried:** the mouse with X11 in Xvfb, by a program that moves it. Gamepads only with files in place of the devices, in tests. No real gamepad was there, and nothing ran on Windows.
+
+What was left out: vibration, the names on the buttons of each maker, and other keys for the same action, which a program does with a map.

@@ -5,8 +5,9 @@
 //! `libGL.so.1` (GLX). On other platforms, `GlWindow::open` returns `Error::NoScreen`.
 //! `GlWindow::without_screen` supports headless automated tests everywhere.
 use crate::canvas::{MAX_PIXELS, MAX_SIDE};
-use crate::input::Input;
+use crate::input::{Button, Input};
 use crate::mesh::{letters, Fog, Light, Look, Mesh};
+use crate::pointer::Pointer;
 use crate::{Color, Error, Key};
 use std::time::{Duration, Instant};
 
@@ -271,6 +272,8 @@ pub struct GlWindow {
     fog: Option<Fog>,
     /// The keys that went down before the last `show`
     pressed: u128,
+    /// What the mouse did before the last `show`
+    pointer: Pointer,
     last_frame: Instant,
     last_gl_error: u32,
 }
@@ -304,6 +307,7 @@ impl GlWindow {
             light: None,
             fog: None,
             pressed: 0,
+            pointer: Pointer::default(),
             last_frame: Instant::now(),
             last_gl_error: 0,
         })
@@ -329,6 +333,7 @@ impl GlWindow {
             light: None,
             fog: None,
             pressed: 0,
+            pointer: Pointer::default(),
             last_frame: Instant::now(),
             last_gl_error: 0,
         })
@@ -428,12 +433,18 @@ impl GlWindow {
         Ok(())
     }
 
-    /// The texts of this frame for a window of this size
-    fn glass(&mut self, size: (u32, u32)) -> Vec<([f32; 2], [f32; 3])> {
+    /// How big the size that the window was opened with is shown in a window of this size, and where its left upper corner is
+    fn fit(&self, size: (u32, u32)) -> (f64, f64, f64) {
         let (wide, high) = (f64::from(size.0.max(1)), f64::from(size.1.max(1)));
         let (own_wide, own_high) = (f64::from(self.width), f64::from(self.height));
         let scale = (wide / own_wide).min(high / own_high);
-        let (left, top) = ((wide - own_wide * scale) / 2.0, (high - own_high * scale) / 2.0);
+        (scale, (wide - own_wide * scale) / 2.0, (high - own_high * scale) / 2.0)
+    }
+
+    /// The texts of this frame for a window of this size
+    fn glass(&mut self, size: (u32, u32)) -> Vec<([f32; 2], [f32; 3])> {
+        let (wide, high) = (f64::from(size.0.max(1)), f64::from(size.1.max(1)));
+        let (scale, left, top) = self.fit(size);
         let place = |(x, y): (f64, f64)| [((left + x * scale) / wide * 2.0 - 1.0) as f32, (1.0 - (top + y * scale) / high * 2.0) as f32];
         self.flat.drain(..).map(|(at, color)| (place(at), color)).collect()
     }
@@ -505,6 +516,7 @@ impl GlWindow {
                 let dt = self.last_frame.elapsed().as_secs_f64();
                 self.last_frame = Instant::now();
                 self.pressed = native.take_pressed();
+                self.pointer = native.take_pointer();
                 Ok(dt)
             }
             Backend::Headless { .. } => {
@@ -527,6 +539,35 @@ impl GlWindow {
     /// Returns whether a key went down before the last `show` and after the one before it, also when it is up again.
     pub fn key_pressed(&self, key: Key) -> bool {
         self.pressed & key.bit() != 0
+    }
+
+    /// Where the mouse is, in pixels of the size that the window was opened with, as the places of `text`.
+    pub fn mouse(&self) -> (f64, f64) {
+        let (scale, left, top) = self.fit(self.size());
+        ((f64::from(self.pointer.at.0) - left) / scale, (f64::from(self.pointer.at.1) - top) / scale)
+    }
+
+    /// Holds the mouse in the window, where nobody sees it, or lets it go. Gives how far it went between the last two frames, in pixels of
+    /// the screen, to the right and down. A window that does not have the keyboard lets it go too, until it has it again.
+    pub fn look(&mut self, on: bool) -> (f64, f64) {
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Backend::Native(native) = &self.backend {
+            native.look(on);
+        }
+        if on {
+            (f64::from(self.pointer.moved.0), f64::from(self.pointer.moved.1))
+        } else {
+            (0.0, 0.0)
+        }
+    }
+
+    /// Whether a button of the mouse went down before the last `show` and after the one before it.
+    pub fn clicked(&self, button: Button) -> bool {
+        self.pointer.is_clicked(button)
+    }
+
+    pub fn dragging(&self, button: Button) -> bool {
+        self.pointer.is_down(button)
     }
 
     /// Returns the OpenGL error code recorded during the last `show()` (0 means no error).

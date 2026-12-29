@@ -1,6 +1,6 @@
 ---
 title: Games
-description: Make a game in Tanda today, with a window, keys, sound and 3D. Four whole games to play and read, what works on which system, and what is still missing.
+description: Make a game in Tanda today, with a window, keys, sound and 3D. Five whole games to play and read, what works on which system, and what is still missing.
 ---
 import { Image } from "astro:assets";
 import Features from "../../components/Features.astro";
@@ -9,13 +9,14 @@ import meteors from "../../assets/games/meteors.png";
 import lanterns from "../../assets/games/lanterns.png";
 import road from "../../assets/games/snow-road.png";
 import flight from "../../assets/games/island-flight.png";
+import garden from "../../assets/games/moon-garden.png";
 import scene from "../../assets/apps/scene.png";
 
 After this page you have a window with something in it that you move, you know what works on your system, and you know where to go on: [games in 2D](/games-2d/), [games in 3D](/games-3d/), or [what Godot has and Tanda has not](/godot/).
 
 <Features lang="en" only={["windows", "sound", "three", "sprites", "scene3d", "build"]} />
 
-## Four games
+## Five games
 
 Each one is a single file, with nothing to install and nothing to load. The pictures are of the running programs.
 
@@ -37,6 +38,11 @@ Each one is a single file, with nothing to install and nothing to load. The pict
 <figure class="shot">
   <Image src={flight} alt="A small red plane leans into a turn over a green island with trees and snowy mountains, in front of a golden ring. Around it the sea, which fades into the sky." />
   <figcaption>**Island flight**, in 3D with light, fog and text. [How it is made](/games-3d/#light-fog-and-text)</figcaption>
+</figure>
+
+<figure class="shot">
+  <Image src={garden} alt="A path of gray stones between dark green hedges at night. A light blue crystal floats at its end, under small stars." />
+  <figcaption>**Moon garden**, in 3D through the eyes of who plays: mouse, gamepad and a maze that is a text. [How it is made](/games-3d/#mouse-and-gamepad)</figcaption>
 </figure>
 
 ## The first window
@@ -72,13 +78,14 @@ tanda --seconds 0 --allow-window square.tanda
 | | Windows | Linux | macOS |
 |---|---|---|---|
 | Window, drawing in 2D, keyboard, mouse | yes | yes, with X11 or Xwayland | no |
+| Gamepad | yes, those of the kind of the Xbox | yes | no |
 | Sound | yes | yes, with PulseAudio or PipeWire | no |
 | 3D with `gl_open` | yes | yes, with X11 or Xwayland | no |
 
-- **Newer than the download 0.3.0:** 3D on Linux, pictures from PNG files, and light, fog and text in 3D. They are in the main branch, so [build Tanda yourself](/install/) or wait for the next version.
-- **There is no gamepad yet**, and only WAV for sound. [Tanda and Godot](/godot/) has the whole list and the order.
+- **Newer than the download 0.3.0:** 3D on Linux, pictures from PNG files, light, fog and text in 3D, gamepads, and the mouse in 3D. They are in the main branch, so [build Tanda yourself](/install/) or wait for the next version.
+- **Sound is only WAV**, and 3D has no textures yet. [Tanda and Godot](/godot/) has the whole list and the order.
 - **A program is a file `.tanda`** that needs `tanda` beside it, or [one file to give away](/desktop-apps/), made with `tanda build`.
-- The games were played here on Linux, on a screen without a graphics card. If something is wrong on yours, [tell us](/faq/).
+- The games were played here on Linux, on a screen without a graphics card and without a real gamepad. If something is wrong on yours, [tell us](/faq/).
 
 ## Rules with tests
 
@@ -130,7 +137,7 @@ test "the wall and its own body end the game" {
 3 passed, 0 failed
 ```
 
-The four games above do the same: their rules are functions, and `tanda test` runs their tests. A window that is opened in a test has no screen, so that works on a server too.
+The five games above do the same: their rules are functions, and `tanda test` runs their tests. A window that is opened in a test has no screen, so that works on a server too.
 
 ## Levels and opponents
 

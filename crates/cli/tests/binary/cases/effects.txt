@@ -412,6 +412,33 @@ needs window
 R011 2:19 a window cannot be used inside of par_map: what is drawn first would be different each time
 [1].par_map(|n| { window("a", 10, 10); n })
 
+=== a gamepad is for programs with a window
+gamepad(0)
+--- 2
+C060 1:1 the program uses window and does not say so: add needs window fix: needs window
+gamepad(0)
+
+=== a test has no gamepad and a mouse that rests | test --allow-window
+needs window
+fn way(pad: Option<Gamepad>) -> Float { pad.map(|p| if p.held.contains("a") { 9.0 } else { p.left.0 }).or(0.5) }
+test "rests" {
+  assert way(gamepad(0)) == 0.5;
+  assert way(Some(Gamepad { left: (1.0, 0.0), right: (0.0, 0.0), triggers: (0.0, 0.0), held: [], pressed: [] })) == 1.0;
+  let w = gl_open("a", 32, 32);
+  gl_show(w);
+  assert gl_look(w, true) == (0.0, 0.0) && gl_mouse(w) == (0.0, 0.0);
+  assert !gl_clicked(w, "left") && !gl_dragging(w, "right");
+}
+--- 0
+1 passed, 0 failed
+
+=== a gamepad with a number that none has | --allow-window
+needs window
+gamepad(4)
+--- 1
+R001 2:1 gamepads have the numbers 0 to 3, and not 4
+gamepad(4)
+
 === a test has a window without a screen | test --allow-window
 needs window
 fn step(w: Window, x: Float) -> Float {
