@@ -216,6 +216,11 @@ pub fn def_text(p: &Program, def: &Def, ty: Option<&Type>) -> String {
             let of = def.owner.as_ref().map_or(String::new(), |o| format!("{o}::"));
             format!("fn {of}{}", p.funcs.get(i).map_or(String::new(), func_text))
         }
+        Kind::Alias(i) => {
+            let a = p.aliases.get(i);
+            let name = with_params(&def.name, a.map_or(&[], |a| &a.generics));
+            format!("type {name} = {}", a.map_or("_".into(), |a| type_text(&a.ty)))
+        }
         Kind::Interface(i) => {
             let of = |f: &&FnDecl| f.owner.as_ref().is_some_and(|o| o.name.text == def.name);
             let heads = p.funcs.iter().filter(of).map(|f| format!("fn {}", func_text(f))).collect();
@@ -232,8 +237,11 @@ pub fn def_text(p: &Program, def: &Def, ty: Option<&Type>) -> String {
             format!("const {}{written}{value}", def.name)
         }
         Kind::Struct(i) => {
-            let fields =
-                p.structs.get(i).map_or(vec![], |s| s.fields.iter().map(|(n, t)| format!("{}: {}", n.text, type_text(t))).collect());
+            let fields = p.structs.get(i).map_or(vec![], |s| {
+                let value = |e: &Option<Expr>| e.as_ref().map_or(String::new(), |e| format!(" = {}", default_text(e)));
+                let fields = s.fields.iter().zip(&s.defaults);
+                fields.map(|((n, t), e)| format!("{}: {}{}", n.text, type_text(t), value(e))).collect()
+            });
             braces("struct", &with_params(&def.name, p.structs.get(i).map_or(&[], |s| &s.generics)), fields)
         }
         Kind::Enum(i) => {
@@ -295,6 +303,7 @@ pub fn word_help(word: &str) -> Option<&'static str> {
         "const" => "A value that never changes. Functions see it too.",
         "struct" => "A record with a name.",
         "enum" => "A value that is one of several cases.",
+        "type" => "Another name for a type: `type Point = (Float, Float);`.",
         "interface" => "The methods that a type says it has: `struct Memory: Store`. It is a bound, `<S: Store>`, and a type, `[Store]`.",
         "impl" => "Methods of a type, outside of it: `impl Store for Memory { }`. They can stand in the type as well.",
         "fn" => "A function. Its types are written, and its last parameters may have a value: `n: Int = 2`. It sees constants and other functions, and no variable of the top level.",

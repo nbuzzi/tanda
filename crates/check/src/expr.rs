@@ -9,7 +9,7 @@ use crate::Cx;
 use std::sync::Arc;
 use tanda_core::ast::{self, BinOp, Block, ExprKind as A, Name, PatKind, Stmt, UnOp};
 use tanda_core::hir::{Arm, Expr, ExprKind, Lambda, Part, Pat, Place, Step};
-use tanda_core::types::Shape;
+use tanda_core::types::{Defaults, Shape};
 use tanda_core::{closest, Diag, Fix, Span, Type, Value};
 
 /// Values that become one: the items of a list, the arms of a match.
@@ -226,6 +226,11 @@ impl Cx<'_> {
             }
             A::Call { func, types, args } => self.call(func, types, args, hint, span),
             A::Method { recv, name, types, args } => self.method(recv, name, types, args, hint, span),
+            // `State.Open`, as in C# and TypeScript
+            A::Field(e, name) if self.type_before(e).is_some() => {
+                let of = self.type_before(e).unwrap_or_else(|| name.clone());
+                self.path(&of, name, span, hint)
+            }
             A::Field(e, name) => {
                 let e = self.expr(e, None);
                 if let Type::Var(_) = self.known(&e.ty) {
@@ -254,6 +259,15 @@ impl Cx<'_> {
                     return self.later(Job::Index(e, index), ty, span);
                 }
                 self.index(e, Arg::Ast(index), span)
+            }
+            A::Else(e, other) => {
+                let e = self.expr(e, None);
+                self.or_else(e, other, hint, span)
+            }
+            A::Named(name, value) => {
+                let msg = format!("only functions of the program have names for their arguments: leave out {}:", name.text);
+                self.error("C022", name.span, msg);
+                self.expr(value, hint)
             }
             A::Propagate(e) => {
                 let e = self.expr(e, None);
@@ -779,6 +793,10 @@ impl Cx<'_> {
         if let Some(id) = crate::builtin(name).filter(|_| !name.contains('.')) {
             return self.wrapped(A::Name(name.into()), crate::signature(id).params.len(), hint, span);
         }
+        if let Some(of) = self.enum_of_case(name, hint) {
+            let at = |text: &str| Name { text: text.into(), span };
+            return self.path(&at(&of), &at(name), span, hint);
+        }
         self.no_name(name, span);
         bad(span)
     }
@@ -791,9 +809,10 @@ impl Cx<'_> {
         names.retain(|other| mistaken(name, other));
         names.sort();
         names.dedup();
-        if let Some(full) = self.variant_path(name) {
+        let cases = self.paths_of_case(name);
+        if !cases.is_empty() {
             if self.errors.iter().all(|d| d.span != span) {
-                let diag = Diag::new("C010", span, format!("no name \"{name}\": write {full}")).fix(span, full);
+                let diag = Diag::new("C010", span, format!("{name} is a case of several enums: write {}", cases.join(" or ")));
                 self.errors.push(diag);
             }
             return;
@@ -1055,6 +1074,65 @@ impl Cx<'_> {
         ex(ExprKind::Propagate { value: Box::new(e), leaves: may }, ty, span)
     }
 
+    /// `e ?? other`: what is in an Option or a Result, or the other value, which is only looked at when it is needed
+    fn or_else(&mut self, e: Expr, other: &ast::Expr, hint: Option<&Type>, span: Span) -> Expr {
+        let ty = self.known(&e.ty);
+        let (index, inner) = match &ty {
+            Type::Option(t) => (1, (**t).clone()),
+            Type::Result(t, _) => (0, (**t).clone()),
+            Type::Never => {
+                self.expr(other, None);
+                return e;
+            }
+            _ => {
+                let shown = self.full(&ty);
+                let msg = match ty {
+                    Type::Json => "?? takes an Option, and this is Json: write j.get(\"name\") ?? other".to_string(),
+                    _ => format!("{shown} always has a value, so ?? has nothing to do here. It reaches as far as ||: (x ?? 0) + 1"),
+                };
+                self.error("C023", e.span, msg);
+                self.expr(other, None);
+                return bad(span);
+            }
+        };
+        let wanted = self.shallow(&inner);
+        let other = self.expr(other, if let Type::Var(_) = wanted { hint } else { Some(&wanted) });
+        let slot = self.slot();
+        let value = ex(ExprKind::Local(slot), inner.clone(), e.span);
+        // `a ?? b` where `b` may be missing too
+        let still_open = matches!(self.shallow(&other.ty), Type::Option(_)) && !matches!(wanted, Type::Option(_) | Type::Var(_));
+        let (found, other, ty) = match still_open {
+            true => {
+                let whole = option(inner);
+                (ex(ExprKind::Variant(1, vec![value]), whole.clone(), e.span), self.coerce(other, &whole), whole)
+            }
+            false => (value, self.coerce(other, &inner), inner),
+        };
+        let found = Arm { pat: Pat::Variant(index, vec![Pat::Bind(slot)]), guard: None, body: found };
+        let arms = vec![found, Arm { pat: Pat::Any, guard: None, body: other }];
+        ex(ExprKind::Match { value: Box::new(e), arms }, ty, span)
+    }
+
+    /// The type that stands where a value is expected: `State` in `State.Open`
+    pub fn type_before(&self, e: &ast::Expr) -> Option<Name> {
+        let A::Name(name) = &e.kind else { return None };
+        let hidden = self.peek(name).is_some() || self.consts.contains_key(name.as_str()) || self.funcs.contains_key(name.as_str());
+        (!hidden && self.types.contains_key(name.as_str())).then(|| Name { text: name.clone(), span: e.span })
+    }
+
+    /// The enum whose case this name is: that of the type that is expected, or else the only one that has it.
+    pub fn enum_of_case(&self, name: &str, hint: Option<&Type>) -> Option<String> {
+        let has = |t: &Type| matches!(t, Type::Enum(e) if !e.interface && e.variants.iter().any(|(n, _)| &**n == name));
+        if let Some(Type::Enum(e)) = hint.filter(|t| has(t)) {
+            return Some(e.name.to_string());
+        }
+        let mut all = self.types.values().filter_map(|t| match t {
+            crate::Named::Done(ty @ Type::Enum(e)) if has(ty) => Some(e.name.to_string()),
+            _ => None,
+        });
+        all.next().filter(|first| all.all(|other| other == *first))
+    }
+
     /// What a `for` goes over, and the type of one item.
     pub fn each(&mut self, e: Expr) -> (Expr, Type) {
         let span = e.span;
@@ -1279,7 +1357,9 @@ impl Cx<'_> {
             },
             // Without a name, the expected record gives the types when it has the same fields.
             (None, None, Some(Type::Record(shape))) => {
-                let same = fields.len() == shape.fields.len() && fields.iter().all(|(n, _)| shape.index(&n.text).is_some());
+                let written = |i: usize| fields.iter().any(|(n, _)| shape.index(&n.text) == Some(i));
+                let same = fields.iter().all(|(n, _)| shape.index(&n.text).is_some())
+                    && (0..shape.fields.len()).all(|i| written(i) || shape.defaults.of(i).is_some());
                 same.then(|| shape.clone())
             }
             _ => None,
@@ -1305,7 +1385,7 @@ impl Cx<'_> {
                 types.push((Arc::from(&*name.text), value.ty.clone()));
                 values.push(value);
             }
-            let ty = Type::Record(Arc::new(Shape { name: None, args: vec![], fields: types }));
+            let ty = Type::Record(Arc::new(Shape { name: None, args: vec![], fields: types, defaults: Defaults::default() }));
             return ex(ExprKind::Record(values), ty, span);
         };
         let ty = Type::Record(shape.clone());
@@ -1326,6 +1406,13 @@ impl Cx<'_> {
         }
         if let Some(base) = base {
             return ex(ExprKind::Update { base: Box::new(base), fields: given }, ty, span);
+        }
+        // What is left out has the value that stands in the struct, at a place without text.
+        let nowhere = Span { start: span.end, end: span.end };
+        for (i, (_, ty)) in shape.fields.iter().enumerate() {
+            if let (Some(value), true) = (shape.defaults.of(i), given.iter().all(|(g, _)| *g as usize != i)) {
+                given.push((i as u32, cst(value.clone(), ty.clone(), nowhere)));
+            }
         }
         let missing: Vec<String> = (shape.fields.iter().enumerate())
             .filter(|(i, _)| !given.iter().any(|(g, _)| *g as usize == *i))
@@ -1639,11 +1726,15 @@ impl Cx<'_> {
     }
 
     /// `Shape::Circle` for `Circle`, when one enum of the program has it.
-    fn variant_path(&self, name: &str) -> Option<String> {
-        self.types.values().find_map(|t| match t {
+    fn paths_of_case(&self, name: &str) -> Vec<String> {
+        let path = |t: &crate::Named| match t {
             crate::Named::Done(Type::Enum(e)) if e.variants.iter().any(|(n, _)| &**n == name) => Some(format!("{}::{name}", e.name)),
             _ => None,
-        })
+        };
+        let mut all: Vec<String> = self.types.values().filter_map(path).collect();
+        all.sort();
+        all.dedup();
+        all
     }
 
     /// The text of an expression that a method can be called on.

@@ -86,6 +86,8 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::TupleField(e, n) => format!("{}.{n}", expr(e)),
         ExprKind::Index(e, i) => format!("{}[{}]", expr(e), expr(i)),
         ExprKind::Propagate(e) => format!("{}?", expr(e)),
+        ExprKind::Else(a, b) => format!("({} ?? {})", expr(a), expr(b)),
+        ExprKind::Named(name, e) => format!("{}: {}", name.text, expr(e)),
         ExprKind::Block(b) => block(b),
         ExprKind::If { cond, then, other: o } => format!("if {} {}{}", expr(cond), block(then), other(o)),
         ExprKind::IfLet { pat: p, value, then, other: o } => format!("if let {} = {} {}{}", pat(p), expr(value), block(then), other(o)),

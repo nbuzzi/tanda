@@ -123,6 +123,11 @@ fn methods() {
 }
 
 #[test]
+fn shorter() {
+    run("shorter.txt");
+}
+
+#[test]
 fn databases() {
     run("databases.txt");
 }
@@ -183,6 +188,11 @@ mod native {
     #[test]
     fn databases() {
         compare("databases.txt", true);
+    }
+
+    #[test]
+    fn shorter() {
+        compare("shorter.txt", true);
     }
 }
 

@@ -35,11 +35,11 @@ let x = 2 ** 3;
 P007 1:11 there is no `**`, use `x.pow(n)`
 let x = 2 ** 3;
 
-=== P007 while let with two conditions
-while let Some(x) = [1].first() && 1 < 2 { }
+=== P007 while let with or
+while let Some(x) = [1].first() || 1 < 2 { }
 --- 2
-P007 1:21 `while let` takes one value, put the other condition in an `if` inside of it
-while let Some(x) = [1].first() && 1 < 2 { }
+P007 1:33 `while let` goes on with `&&` only: put the others in parentheses, or in an `if` inside of it
+while let Some(x) = [1].first() || 1 < 2 { }
 
 === P007 comparisons in Python
 let x = 5; let y = 1 if x > 2 else 0;
@@ -468,12 +468,11 @@ hi()
 C022 2:1 hi takes 1 to 2 arguments (name: Str, times: Int = 2), found 0
 hi()
 
-=== C022 arguments have no names
-fn hi(name: Str, times: Int = 2) -> Str { name.repeat(times) }
-hi("a", times = 3)
+=== C022 only functions of the program have names for their arguments
+"a".repeat(times: 3)
 --- 2
-C022 2:9 arguments have no names: leave out times = and write them in the order of the parameters
-hi("a", times = 3)
+C022 1:12 only functions of the program have names for their arguments: leave out times:
+"a".repeat(times: 3)
 
 === C050 a value out of a for
 let found = for x in [1, 2] { if x > 1 { break x; } };

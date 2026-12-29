@@ -140,11 +140,15 @@ fn look(p: &mut Program) -> Option<Place> {
         found = found.or_else(|| matches!(&face.kind, TypeKind::Name(n, _) if marks(n)).then_some(Place::Interface));
     }
     found = found.or_else(|| p.interfaces.iter().find_map(|i| new(&i.name)));
+    for a in &mut p.aliases {
+        found = found.or_else(|| new(&a.name)).or_else(|| node(Node::Type(&mut a.ty)));
+    }
     for s in &mut p.structs {
         found = found.or_else(|| new(&s.name));
         for (name, ty) in &mut s.fields {
             found = found.or_else(|| new(name)).or_else(|| node(Node::Type(ty)));
         }
+        found = found.or_else(|| s.defaults.iter_mut().flatten().find_map(|e| node(Node::Expr(e))));
     }
     for e in &mut p.enums {
         found = found.or_else(|| new(&e.name));
@@ -531,8 +535,23 @@ impl List<'_> {
 
     fn words(&mut self, statement: bool) {
         let values = ["if", "match", "try", "true", "false", "return", "break", "continue", "loop"];
-        let more =
-            ["let", "for", "while", "assert", "fn", "struct", "enum", "interface", "impl", "const", "test", "needs", "extern", "use"];
+        let more = [
+            "let",
+            "for",
+            "while",
+            "assert",
+            "fn",
+            "struct",
+            "enum",
+            "interface",
+            "impl",
+            "type",
+            "const",
+            "test",
+            "needs",
+            "extern",
+            "use",
+        ];
         for word in values.iter().chain(if statement { &more[..] } else { &[] }) {
             self.add(word, 14, "", show::word_help(word).unwrap_or(""), "5", word.to_string());
         }
@@ -546,8 +565,11 @@ impl List<'_> {
                 self.add(&param.name.text, 25, &show::with_params("", std::slice::from_ref(param)), "", "1", param.name.text.clone());
             }
         }
-        for def in
-            doc.names().defs.iter().filter(|d| matches!(d.kind, Kind::Struct(_) | Kind::Enum(_) | Kind::Interface(_)) && !marks(&d.name))
+        for def in doc
+            .names()
+            .defs
+            .iter()
+            .filter(|d| matches!(d.kind, Kind::Struct(_) | Kind::Enum(_) | Kind::Interface(_) | Kind::Alias(_)) && !marks(&d.name))
         {
             let kind = match def.kind {
                 Kind::Struct(_) => 22,

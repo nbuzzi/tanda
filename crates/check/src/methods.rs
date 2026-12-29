@@ -460,6 +460,12 @@ impl Cx<'_> {
         let own = spot.ty.clone();
         let mut call = self.call_func(index, with_first(spot.read(), args), written, hint, span);
         let Type::Tuple(both) = call.ty.clone() else { return call };
+        if let ExprKind::Block { items: first, .. } = &mut call.kind {
+            // Arguments with names, in another order than the parameters
+            let last = first.pop();
+            items.append(first);
+            call = last.unwrap_or(call);
+        }
         // The arguments come first. Then the method gets the value itself and not a copy, because nobody reads the place meanwhile.
         if let ExprKind::Call(_, args) = &mut call.kind {
             for arg in args.iter_mut().skip(1).filter(|a| !matches!(a.kind, ExprKind::Const(_) | ExprKind::FuncRef(_))) {
