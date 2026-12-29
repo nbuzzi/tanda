@@ -272,9 +272,10 @@ test "it wants a please" {
 | `@limit("time", "2 s")` | No viene incluido | `AddRequestTimeouts` |
 | `web_ask` | `supertest` | `WebApplicationFactory` |
 
+Estas funciones también reciben [services](/es/services/), después de sus propios parámetros.
+
 Lo que los dos tienen y Tanda todavía no:
 
-- **Inyección.** Estas funciones reciben el pedido, y ningún service. Es el próximo paso.
 - **Trabajo al mismo tiempo.** Corre un handler por vez, así que uno lento frena a los demás por el tiempo que le permita su límite.
 
 No hay un contenedor que junte las piezas cuando arranca el servidor. Son funciones, y el verificador mira sus nombres, sus tipos y lo que tocan antes de que corra.

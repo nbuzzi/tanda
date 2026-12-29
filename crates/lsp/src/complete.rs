@@ -558,7 +558,7 @@ impl List<'_> {
 fn fits(want: &Type, have: &Type) -> bool {
     match (want, have) {
         (Type::Param(_), _) | (_, Type::Var(_)) => true,
-        (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => fits(a, b),
+        (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) | (Type::Shared(a), Type::Shared(b)) => fits(a, b),
         (Type::Map(a, b), Type::Map(c, d)) | (Type::Result(a, b), Type::Result(c, d)) => fits(a, c) && fits(b, d),
         (Type::Tuple(a), Type::Tuple(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| fits(a, b)),
         _ => want == have,

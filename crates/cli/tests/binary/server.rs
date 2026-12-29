@@ -158,3 +158,51 @@ fn nothing_that_is_sent_stops_the_server() {
     assert_eq!((status, body.as_str()), (200, "1"));
     assert_eq!(server.get("/ok").0, 200);
 }
+
+const SERVICES: &str = "\
+struct Hits { by: Shared<{Str: Int}> }
+struct User { name: Str }
+@singleton fn hits() -> Hits { Hits { by: shared({:}) } }
+@scoped fn user(req: HttpRequest, hits: Hits) -> Result<User, HttpError> {
+  let Some(name) = req.headers.get(\"authorization\") else { return Err(HttpError { status: 401, code: \"\", message: \"sign in\" }) };
+  hits.by.update_at(name, 0, |n| n + 1);
+  Ok(User { name })
+}
+@post(\"/me\") fn me(user: User, body: [Int]) -> Str { user.name }
+@get(\"/hits\") fn all(hits: Hits) -> {Str: Int} { hits.by.get() }
+@ws(\"/admin/live\") fn live(ws: WebSocket, user: User, hits: Hits) {
+  while let Some(m) = ws.recv() { hits.by.put(m, user.name.len()); ws.send(f\"{user.name} {m}\"); }
+}
+";
+
+#[test]
+fn services_live_as_long_as_the_server_or_the_request() {
+    let server = start(SERVICES);
+    // Who is not known does not learn what is wrong with the body.
+    let (status, _, body) = sent(server.1, "POST", "/me", "", "bad");
+    assert_eq!((status, body.as_str()), (401, r#"{"error":"sign in"}"#));
+    assert_eq!(sent(server.1, "POST", "/me", "Authorization: ana\r\n", "bad").0, 400);
+    assert_eq!(sent(server.1, "POST", "/me", "Authorization: ana\r\n", "[1]").2, r#""ana""#);
+
+    // The same for a WebSocket: refused before it opens, and its services stay with it.
+    let (_, head) = upgrade(&server, "");
+    assert!(head.starts_with("HTTP/1.1 401 "), "{head}");
+    let (mut ws, head) = upgrade(&server, "Authorization: bob\r\n");
+    assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+    for word in ["x", "y"] {
+        ws_write_client_frame(&mut ws, 1, word.as_bytes(), [1, 2, 3, 4]);
+        assert_eq!(ws_read_server_frame(&mut ws), (1, format!("bob {word}").into_bytes()));
+    }
+    assert_eq!(server.get("/hits").1, r#"{"ana":2,"bob":1,"x":3,"y":3}"#);
+}
+
+#[test]
+fn a_server_without_one_of_its_services_does_not_begin() {
+    let dir = project();
+    let code = "needs listen\nstruct A { a: Int }\n@singleton fn a() -> Result<A, Str> { Err(\"no database\") }\n\
+                @get(\"/b\") fn b() -> Int { 1 }\nweb_serve(\"127.0.0.1:0\")\n";
+    super::put(dir.path(), "a.tanda", code);
+    let out = super::tanda(dir.path(), &["--allow-listen=127.0.0.1:0", "--seconds", "5", "a.tanda"]);
+    let text = out.out + &out.err;
+    assert!(text.contains("R007") && text.contains("a gave Err(no database)") && !text.contains("listening"), "{text}");
+}

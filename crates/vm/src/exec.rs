@@ -1,5 +1,6 @@
 //! The machine: one loop that runs instructions. Calls of the program do not call this function again, only `par_map` does.
 use crate::code::*;
+use crate::shared::ARGS;
 use crate::values::*;
 use crate::Limits;
 use std::fmt::Write;
@@ -277,7 +278,7 @@ impl<'a> Vm<'a> {
     }
 
     /// Work that does not count, because it only comes from how this machine does it. The clock is looked at sooner.
-    fn hurry(&mut self, work: usize) {
+    pub fn hurry(&mut self, work: usize) {
         let work = self.left.min(work as u64);
         self.left -= work;
         self.rest += work;
@@ -957,6 +958,19 @@ impl<'a> Vm<'a> {
                             let outer = self.depth;
                             self.depth += frames.len() + 1;
                             let result = self.web_ask(stack, base + proto.regs, args);
+                            self.depth = outer;
+                            size = stack.len();
+                            regs = &mut stack[base..base + proto.regs];
+                            r!(d) = ok!(result);
+                        }
+                        Op::Shared { d, start, what } => {
+                            let args: [Value; ARGS] =
+                                std::array::from_fn(
+                                    |i| if i < what.args() { take_value(&mut r!(start as usize + i)) } else { Value::Unit },
+                                );
+                            let outer = self.depth;
+                            self.depth += frames.len() + 1;
+                            let result = self.shared(stack, base + proto.regs, what, args);
                             self.depth = outer;
                             size = stack.len();
                             regs = &mut stack[base..base + proto.regs];

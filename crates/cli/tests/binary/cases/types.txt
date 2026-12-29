@@ -227,3 +227,60 @@ print(back == shapes);
 ["Dot",{"Circle":1.5},{"Rect":[2,3]}]
 true
 [{"Ok":1},{"Err":"no"}][1,"a"]
+
+=== a Shared is one value for all who have it
+struct Shop { stock: Shared<{Str: Int}>, log: Shared<[Str]> }
+fn sell(shop: Shop, what: Str) -> Bool {
+  let was = shop.stock.change(|all| { let mut all = all; let n = all.get(what).or(0); if n > 0 { all[what] = n - 1; } (all, n) });
+  shop.log.push(f"{what} {was}");
+  was > 0
+}
+let shop = Shop { stock: shared({"a": 1}), log: shared([]) };
+let same = shop;
+print((sell(shop, "a"), sell(same, "a"), sell(shop, "b")));
+print((same.log.get(), same.stock.get(), shop.stock.get().len()));
+shop.stock.put("b", 5);
+print((same.stock.find("b"), same.stock.find("c"), same.stock.remove("a"), same.stock.remove("a")));
+print(shop.stock.update_at("c", 10, |n| n * 2));
+shop.stock.set({:});
+print((same.stock.get(), shop.log == same.log, shared(1) == shared(1), f"{shop.log}"));
+let before = shop.log.get(); shop.log.push("x");
+(before.len(), shop.log.get().len())
+--- 0
+[true,false,false]
+[["a 1","a 0","b 0"],{"a":0},1]
+[5,null,0,null]
+20
+[{},true,false,"<Shared>"]
+[3,4]
+
+=== nobody comes between while a Shared is updated
+let s = shared({"a": 1}); let other = shared(0);
+print(try { s.update(|all| { s.put("b", 2); all }) });
+print(try { s.update(|all| { s.set({:}); all }) });
+print(try { s.update_at("a", 0, |n| s.update_at("a", 0, |n| n + 1)) });
+print(try { s.update(|all| { fail("no"); all }) });
+print(s.update(|all| { other.update(|n| n + s.get().len()); all }));
+(s.get(), other.get())
+--- 0
+{"Err":"this Shared is being updated already: the function that makes its next value cannot change it too"}
+{"Err":"this Shared is being updated already: the function that makes its next value cannot change it too"}
+{"Err":"this Shared is being updated already: the function that makes its next value cannot change it too"}
+{"Err":"no"}
+{"a":1}
+[{"a":1},1]
+
+=== par_map with a Shared goes one after the other
+let s = shared([]); let n = shared(0);
+(0..5000).par_map(|i| s.push(n.update(|n| n + i)));
+(s.get().len(), s.get()[4999], s.get()[2])
+--- 0
+[5000,12497500,3]
+
+=== updates inside of updates end with an error and not with the stack
+fn deep(all: [Shared<Int>], i: Int) -> Int { if i == all.len() { i } else { all[i].update(|x| deep(all, i + 1)) } }
+let all = (0..2000).map(|i| shared(i));
+deep(all, 0)
+--- 1
+R009 1:95 more than 1000 calls inside of each other
+fn deep(all: [Shared<Int>], i: Int) -> Int { if i == all.len() { i } else { all[i].update(|x| deep(all, i + 1)) } }

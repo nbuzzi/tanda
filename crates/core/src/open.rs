@@ -40,6 +40,13 @@ pub const KINDS: &[About] = &[
     stays("Db", "db", "A database, from `sqlite`, or the transaction that `db.transaction` gives."),
     stays("Cursor", "cursor", "Rows that come one by one, from `db.cursor`."),
     stays("WebSocket", "ws", "A WebSocket connection, passed to `@ws` handlers."),
+    // Its type is `Type::Shared`, because it says what is inside.
+    About {
+        name: "Shared",
+        word: "shared",
+        about: "One value that all who have it read and change together, from `shared(value)`.",
+        data: true,
+    },
 ];
 
 /// The builtins that every kind has are called `open.close` and so on.

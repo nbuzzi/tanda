@@ -1,0 +1,214 @@
+---
+title: Services y estado
+description: Dales a tus handlers en Tanda la base de datos, la configuración y la persona que inició sesión, por el tipo de un parámetro. Una vez para el servidor o una vez por pedido, y valores que los pedidos cambian juntos.
+---
+import Features from "../../../components/Features.astro";
+import Repo from "../../../components/Repo.astro";
+
+Después de esta página tus handlers reciben lo que necesitan con solo pedirlo: la base de datos, la configuración, quién inició sesión. Y los pedidos pueden contar y recordar juntos. Conviene conocer los handlers de [Hacer una API web](/es/web-api/).
+
+<Features lang="es" only={["services", "pipeline"]} />
+
+**Más nuevo que la descarga 0.3.0:** todo lo de esta página está en la rama principal, así que [compilá Tanda](/es/install/) o esperá la próxima versión.
+
+## Un service es una función
+
+Una función con `@singleton` o `@scoped` crea un valor. Quien tiene un parámetro de ese tipo lo recibe:
+
+```tanda title="notes.tanda" listens
+needs listen, write("notes.db"), env("API_TOKEN")
+import web;
+
+struct Note { id: Int, author: Str, text: Str }
+struct NewNote { text: Str }
+struct User { name: Str }
+/// Cuántas veces se pidió cada dirección
+struct Visits { of: Shared<{Str: Int}> }
+
+@singleton
+fn open_db() -> Db {
+  let db = sqlite("notes.db");
+  db.run("create table if not exists notes (id integer primary key, author text not null, text text not null)");
+  db
+}
+
+@singleton
+fn visits() -> Visits {
+  Visits { of: shared({:}) }
+}
+
+@scoped
+fn who(req: HttpRequest) -> Result<User, HttpError> {
+  let token = env("API_TOKEN").expect("the server has no API_TOKEN");
+  if req.http_bearer() == Some(token) {
+    Ok(User { name: "ana" })
+  } else {
+    Err(HttpError { status: 401, code: "sign_in", message: "sign in first" })
+  }
+}
+
+@controller("/")
+@middleware("counted")
+struct App {}
+
+fn counted(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse, visits: Visits) -> HttpResponse {
+  visits.of.update_at(req.path, 0, |n| n + 1);
+  next(req)
+}
+
+@get("/notes")
+fn all(db: Db) -> [Note] {
+  db.query("select id, author, text from notes order by id")
+}
+
+@post("/notes")
+@status(201)
+fn add(new: NewNote, user: User, db: Db) -> Note {
+  let row = {author: user.name, text: new.text};
+  db.one::<Note>("insert into notes (author, text) values (@author, @text) returning id, author, text", row).expect("the new note")
+}
+
+@get("/visits")
+fn how_many(visits: Visits) -> {Str: Int} {
+  visits.of.get()
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+`add` tiene tres parámetros, y cada uno viene de otro lado. `new` es el cuerpo, y `user` y `db` son services. En un service el nombre no importa, solo el tipo.
+
+```http ask
+POST /notes
+Content-Type: application/json
+Authorization: Bearer demo
+
+{"text": "comprar yerba"}
+```
+
+```http answer
+HTTP/1.1 201 Created
+Content-Type: application/json
+
+{"id":1,"author":"ana","text":"comprar yerba"}
+```
+
+```http ask
+GET /visits
+```
+
+```http answer
+HTTP/1.1 200 OK
+
+{"/notes":1,"/visits":1}
+```
+
+## Nadie se olvida de quién puede entrar
+
+`who` da un `Result`. Si es un `Err`, esa es la respuesta, y `add` no corre nunca. Un handler con un `User` corre solo para alguien que inició sesión, así que no hay un control que olvidar:
+
+```http ask
+POST /notes
+Content-Type: application/json
+
+ni siquiera es JSON
+```
+
+```http answer
+HTTP/1.1 401 Unauthorized
+Content-Type: application/json
+
+{"error":"sign in first","code":"sign_in"}
+```
+
+La respuesta no dice nada del cuerpo roto, porque los services se crean antes de leer el cuerpo. [Seguridad](/es/security/) tiene sesiones para navegadores y [Tokens](/es/tokens/) tiene tokens para apps: las dos entran en una función como `who`.
+
+## Cuánto viven
+
+| | Se crea | Para |
+|---|---|---|
+| `@singleton` | Una vez, antes de que el servidor escuche | Base de datos, configuración, cachés, contadores |
+| `@scoped` | Una vez por cada pedido que lo necesita. El guard y el handler reciben el mismo | Quién inició sesión, un id para el registro |
+| sin annotation | Cada vez que llamás a la función | Todo lo demás |
+
+- Un service puede recibir otros services como parámetros, y uno `@scoped` también el `HttpRequest`.
+- Los handlers los reciben en cualquier lugar. Las funciones de `@middleware`, `@guard`, `@interceptor` y `@filter`, después de sus propios parámetros, y un handler de `@ws`, después de su `WebSocket`.
+- Un `@singleton` también puede dar un `Result`. Con un `Err` el servidor no arranca, y dice por qué.
+
+## Lo que encuentra el verificador
+
+Un service que vive tanto como el servidor no se puede crear a partir de uno que es de un visitante. Si no, el primer visitante quedaría con la sesión iniciada para todos:
+
+```tanda error=C023
+import web;
+struct User { name: Str }
+struct Cart { owner: Str }
+
+@scoped
+fn who(req: HttpRequest) -> User { User { name: req.query.get("name").or("") } }
+
+@singleton
+fn cart(user: User) -> Cart { Cart { owner: user.name } }
+```
+
+```text output
+C023 9:4 @singleton cart: it is made once, and who for each request: the first one would stay in it for everybody. Use @scoped
+fn cart(user: User) -> Cart { Cart { owner: user.name } }
+```
+
+Dos funciones que dan el mismo tipo, un círculo y un tipo que ninguna función da se encuentran igual, antes de que arranque el servidor.
+
+Un service necesita un tipo que diga qué es. Un `Int` o un `Str` podría ser cualquier cosa, así que ponelo en un struct: `struct Port { number: Int }`.
+
+:::caution
+Un parámetro cuyo tipo no da ningún service es el cuerpo del pedido. Si borrás `who`, un handler que recibe solo un `User` lo leería de lo que manda el visitante. Dejá el tipo y su service juntos en un archivo.
+:::
+
+## Estado que los pedidos cambian juntos
+
+En Tanda todo valor se copia. Por eso ninguna función te cambia los datos sin que te enteres, y por eso una variable común no puede contar visitas. `shared(value)` crea la única excepción, y su tipo lo dice:
+
+```tanda
+let stock = shared({"lamp": 2});
+let same = stock;
+
+let sell = |what: Str| stock.change(|all| {
+  let mut all = all;
+  let left = all.get(what).or(0);
+  if left > 0 { all[what] = left - 1; }
+  (all, left > 0)
+});
+
+print([sell("lamp"), sell("lamp"), sell("lamp")]);
+print(same.get());
+```
+
+```text output
+[true,true,false]
+{"lamp":0}
+```
+
+| | |
+|---|---|
+| `s.get()`, `s.set(x)` | Su valor de ahora, como copia. Otro valor |
+| `s.update(\|n\| n + 1)` | El valor nuevo a partir del viejo. Nadie se mete en el medio |
+| `s.change(\|x\| (nuevo, respuesta))` | Lo mismo, y además devuelve algo |
+| `list.push(x)` | Para un `Shared<[T]>` |
+| `map.put(k, v)`, `map.find(k)`, `map.remove(k)`, `map.update_at(k, first, f)` | Para un `Shared<{K: V}>`, sin copiar el mapa entero |
+
+- **Es la memoria de un servidor.** Al reiniciar queda vacía, y dos servidores tienen dos. Lo que tiene que quedar va en la [base de datos](/es/databases/).
+- **Un error no le deshace nada,** así que los intentos fallidos quedan contados. Lo que tiene que cerrar junto, como la plata, va en una [transacción](/es/databases/).
+- **Un mapa con una clave que eligen los visitantes crece con ellos.** Sacá lo viejo, o usá `rate_limit(key, times, seconds)`, que se olvida solo.
+
+## Al lado de otros
+
+| Tanda | NestJS | ASP.NET Core |
+|---|---|---|
+| `@singleton fn db() -> Db` | `@Injectable()` y `providers: [Db]` | `AddSingleton<Db>()` |
+| `@scoped` | `Scope.REQUEST` | `AddScoped<User>()` |
+| llamar a la función | `Scope.TRANSIENT` | `AddTransient<Id>()` |
+| un parámetro con el tipo | el constructor de una clase | el constructor, o un parámetro del endpoint |
+| lo encuentra el verificador | se encuentra cuando arranca el servidor | se encuentra al arrancar o en el primer pedido |
+| `shared(0)` | un campo de un provider | un campo de un singleton, con un lock tuyo |
+
+Lo que los dos tienen y Tanda todavía no: un service detrás de una interfaz, y poner otro en su lugar en un test. Las dos cosas están planeadas. <Repo path="blob/main/docs/decisions/036-services-and-state.md">La decisión 036</Repo> tiene los motivos.

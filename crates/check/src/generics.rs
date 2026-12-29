@@ -45,7 +45,7 @@ fn bound_for(want: Want) -> Option<Bound> {
         Want::Ordered => Bound::Ordered,
         Want::Number | Want::Adds => Bound::Number,
         Want::Key => Bound::Key,
-        Want::Data | Want::Read => Bound::Data,
+        Want::Data | Want::Read | Want::Kept => Bound::Data,
         Want::Row | Want::ReadRow | Want::DbRow | Want::Fields | Want::Params | Want::ManyParams => Bound::Row,
         Want::Same | Want::Show | Want::Sent | Want::Content | Want::Inline | Want::Attribute | Want::DbRows => return None,
     })
@@ -59,7 +59,8 @@ pub fn own_holds(want: Want, own: &Own) -> bool {
         Want::Number | Want::Adds | Want::Content | Want::Inline | Want::Attribute => has(&[Bound::Number]),
         Want::Ordered => has(&[Bound::Ordered, Bound::Number, Bound::Key]),
         Want::Key => has(&[Bound::Key]),
-        Want::Data | Want::Read => !own.bounds.is_empty(),
+        // Whatever has a bound is no function.
+        Want::Data | Want::Read | Want::Kept => !own.bounds.is_empty(),
         Want::Sent | Want::DbRows => false,
         Want::Row | Want::ReadRow | Want::DbRow | Want::Fields | Want::Params | Want::ManyParams => has(&[Bound::Row]),
     }
