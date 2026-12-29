@@ -171,6 +171,9 @@ impl Conn {
             // SQL of a file that somebody else made cannot do more than SQL of the program.
             ffi::sqlite3_db_config(db, ffi::SQLITE_DBCONFIG_DEFENSIVE, 1 as c_int, null_mut::<c_int>());
             ffi::sqlite3_db_config(db, ffi::SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0 as c_int, null_mut::<c_int>());
+            // Up to 16 MB of the file stay in memory, and not 2 as SQLite has it since the computers of 2004. It only takes what is read.
+            // When this fails, everything is as before, only slower.
+            ffi::sqlite3_exec(db, c"pragma cache_size = -16000".as_ptr(), None, null_mut(), null_mut());
         }
         Ok(Conn(Rc::new(handle)))
     }
@@ -303,6 +306,12 @@ impl Stmt {
     pub fn read_again(&self) -> i32 {
         // SAFETY: as above
         unsafe { ffi::sqlite3_stmt_status(self.stmt, ffi::SQLITE_STMTSTATUS_REPREPARE, 0) }
+    }
+
+    /// Does it change nothing? `begin` and `commit` are such statements too.
+    pub fn reads_only(&self) -> bool {
+        // SAFETY: as above
+        unsafe { ffi::sqlite3_stmt_readonly(self.stmt) != 0 }
     }
 
     /// A column of the row where it stands. It lives until the next `step` or `reset`, which the caller has to keep to.

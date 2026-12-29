@@ -2,7 +2,7 @@
 FROM tanda
 COPY api.tanda health.tanda /app/
 EXPOSE 8080
-# tanda ends on SIGTERM: it stops the program and closes the connections.
+# On SIGTERM tanda answers the requests that it has, for up to 8 s, and ends. Docker waits for 10 s.
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD ["/usr/local/bin/tanda", "/app/health.tanda", "--read-only", "--allow-net=127.0.0.1:8080"]

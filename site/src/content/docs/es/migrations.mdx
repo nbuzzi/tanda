@@ -1,0 +1,144 @@
+---
+title: Migraciones
+description: Cambiá las tablas de una base paso a paso con archivos de SQL. tanda db muestra lo que correría, lo corre una vez en cada base y lo deshace.
+---
+import Features from "../../../components/Features.astro";
+
+Después de esta página las tablas de tu base cambian junto con tu programa: en tu computadora, en las de tu equipo y en el servidor, en el mismo orden y una sola vez.
+
+<Features lang="es" only={["migrations"]} />
+
+:::note
+Esto está en la versión principal de Tanda y todavía no en la 0.3.0, la que se descarga. Para probarlo hoy, [compilala desde el código](/es/install/).
+:::
+
+## La primera
+
+Una migración es un archivo con SQL en la carpeta `migrations`. Esto crea uno vacío con el número que sigue:
+
+```sh
+tanda db new create_users
+```
+
+Escribí debajo de `-- up` lo que cambia, y debajo de `-- down` lo que lo deshace:
+
+```sql title="migrations/0001_create_users.sql"
+-- up
+create table users (id integer primary key, name text not null);
+
+-- down
+drop table users;
+```
+
+Mirá qué correría, y después corré `up`:
+
+```sh
+tanda db plan --url shop.db
+tanda db up --url shop.db
+```
+
+```text
+ran  0001_create_users
+shop.db: 1 migration ran
+```
+
+El próximo `up` dice `nothing to do`: la base guarda una lista de lo que ya tiene, en la tabla `tanda_migrations`.
+
+## Todos los comandos
+
+| Comando | Qué hace |
+|---|---|
+| `tanda db new NOMBRE` | Crea el próximo archivo |
+| `tanda db state` | Dice qué corrió y qué no. Con `--json` para otros programas |
+| `tanda db plan` | Muestra el SQL que correría `up`, y no cambia nada |
+| `tanda db up` | Corre todo lo que falta. `up 1`, solo la próxima |
+| `tanda db down` | Deshace la última. `down 3`, las últimas tres. Con `--plan` muestra el SQL |
+
+- **`--url`** dice qué base: la ruta de un archivo para SQLite, o `postgres://user:password@host/database`, como en la página de [PostgreSQL](/es/postgres/). Sin eso vale la variable `DATABASE_URL`. Para una contraseña es el mejor lugar, porque los comandos quedan en el historial de tu terminal.
+- **`--folder`** toma otra carpeta en vez de `migrations`.
+
+Con SQLite, `plan` además corre el SQL sobre una copia en memoria, así que un error aparece ahí. Con PostgreSQL no lo prueba, y lo dice: probarlo bloquearía tablas que otros están usando.
+
+## Cuando arranca el programa
+
+Un servicio chico puede poner su base al día solo. Digamos que tenés este segundo archivo:
+
+```sql title="migrations/0002_add_email.sql"
+-- up
+alter table users add column email text;
+
+-- down
+alter table users drop column email;
+```
+
+`db.migrate` corre lo que falta, y da los nombres de lo que corrió:
+
+```tanda
+struct User { id: Option<Int>, name: Str, email: Option<Str> }
+
+let db = sqlite(":memory:");
+print(db.migrate("migrations"));
+print(db.migrate("migrations"));
+
+db.insert("users", User { id: None, name: "Ana", email: Some("ana@example.com") });
+db.query::<User>("select * from users")
+```
+
+```text output
+["0001_create_users","0002_add_email"]
+[]
+id	name	email
+1	Ana	ana@example.com
+```
+
+Pueden arrancar varios servidores a la vez: uno corre las migraciones y los demás lo esperan. Un programa solo puede ir para adelante. Volver atrás puede borrar datos, así que eso lo hace una persona con `tanda db down`.
+
+En un test, esto le da a cada uno las tablas como son de verdad, en memoria:
+
+```tanda test
+fn db() -> Db {
+  let db = sqlite(":memory:");
+  db.migrate("migrations");
+  db
+}
+
+test "a name has to be there" {
+  assert (try { db().run("insert into users (email) values ('a@example.com')") }).is_err();
+}
+```
+
+## Qué te cuida de accidentes
+
+- **Cada migración es una transacción.** Si una falla no queda nada de ella, y las anteriores sí. Es así en SQLite y en PostgreSQL.
+- **Un archivo que ya corrió no se cambia.** Tu base ya tiene la versión vieja, así que editarlo es un error: `0001_create_users.sql was changed after it ran here`. Escribí una migración nueva, o deshacela primero.
+- **Dos archivos con el mismo número son un error,** antes de que corra nada. Pasa cuando dos personas crean la próxima al mismo tiempo.
+- **Un archivo con un número más bajo que llega después también corre.** Es lo que trae un merge.
+- **Sin `-- down` no hay vuelta atrás,** y `down` lo dice. Algunos cambios no la tienen: una columna borrada ya no está.
+
+Antes de un cambio que borra algo, hacé una copia de la base. `-- down` trae de vuelta la columna, y no lo que tenía adentro.
+
+## Lo que no puede ir en una transacción
+
+Unas pocas sentencias de PostgreSQL no la aceptan, como la que crea un índice mientras otros siguen escribiendo. Para esas hay otra primera línea:
+
+```sql
+-- up without transaction
+create index concurrently users_email on users (email);
+
+-- down
+drop index concurrently users_email;
+```
+
+Poné una sola sentencia en un archivo así. Si falla, lo que hizo queda, y lo limpiás a mano.
+
+## Si venís de otros
+
+| En otro lado | Tanda |
+|---|---|
+| `dotnet ef migrations add Name` | `tanda db new name`, y el SQL lo escribís vos |
+| `dotnet ef database update` | `tanda db up` |
+| `dotnet ef migrations script` | `tanda db plan` |
+| `drizzle-kit migrate`, `sqlx migrate run` | `tanda db up` |
+| `Database.Migrate()` | `db.migrate("migrations")` |
+
+Tanda no compara tus structs con las tablas ni escribe el SQL por vos. Una herramienta que lo hace toma un campo renombrado por uno que se fue y otro nuevo, y los datos se van con él.

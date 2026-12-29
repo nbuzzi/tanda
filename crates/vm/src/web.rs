@@ -36,6 +36,8 @@ const WAIT_SLICE: f64 = 0.05;
 const REQ_WAIT: Duration = Duration::from_secs(5);
 /// So long nobody looks whether the program has to stop, or whether a connection was silent for too long.
 const IDLE: Duration = Duration::from_millis(50);
+/// When the server has to end, a connection that is open gets this long to send one more request: a proxy may be sending it just now.
+const LINGER: Duration = Duration::from_millis(500);
 
 pub(crate) struct WsState {
     tcp: Value,
@@ -58,6 +60,8 @@ struct PendingHttp {
     pending: Vec<u8>,
     deadline: Instant,
     closed: bool,
+    /// A part of a request came, and not all of it.
+    partial: bool,
     /// The rest of a page whose parts come later. Until it is sent, no other request of this connection is answered.
     rest: Option<Rest>,
 }
@@ -123,8 +127,10 @@ impl Vm<'_> {
         let display_host = display_host(&addr_text);
         clock::paused(|| self.host.print(&format!("listening http://{display_host}:{port}")));
 
+        self.host.serves(true);
         let result = self.serve_loop(stack, base, &listener, &table);
         let _ = clock::paused(|| self.host.call("open.close", &[listener], &[]));
+        clock::paused(|| self.host.serves(false));
         result
     }
 
@@ -133,6 +139,8 @@ impl Vm<'_> {
         let body_limit = BodyLimit(Arc::new(move |method, path| bodies.body(method, path)));
         let mut pending_http: Vec<PendingHttp> = Vec::new();
         let mut fibers: Vec<WsFiber> = Vec::new();
+        // Since when it takes nobody new, because it has to end
+        let mut ending: Option<Instant> = None;
 
         let result = (|| -> Result<Value, Fault> {
             loop {
@@ -142,8 +150,9 @@ impl Vm<'_> {
                 let mut progressed = false;
 
                 // 1. Accept any waiting TCP connections (block briefly only when completely idle).
-                let wait_slice = if pending_http.is_empty() && fibers.is_empty() { WAIT_SLICE } else { 0.0 };
-                loop {
+                let last = ending.is_none() && self.host.closing();
+                let wait_slice = if pending_http.is_empty() && fibers.is_empty() && !last { WAIT_SLICE } else { 0.0 };
+                while ending.is_none() {
                     let ready = match clock::paused(|| self.host.call("listener.wait", &[listener.clone(), Value::Float(wait_slice)], &[]))
                     {
                         Ok(Value::Bool(ready)) => ready,
@@ -163,6 +172,7 @@ impl Vm<'_> {
                                 pending: Vec::new(),
                                 deadline: Instant::now() + REQ_WAIT,
                                 closed: false,
+                                partial: false,
                                 rest: None,
                             });
                         }
@@ -176,6 +186,12 @@ impl Vm<'_> {
                     if wait_slice > 0.0 {
                         break;
                     }
+                }
+
+                if last {
+                    // Who was waiting is in. Who comes from now on is refused at once, so that a proxy can ask another server.
+                    let _ = clock::paused(|| self.host.call("open.close", std::slice::from_ref(listener), &[]));
+                    ending = Some(Instant::now());
                 }
 
                 // 2. Poll pending HTTP / upgrade connections non-blockingly.
@@ -197,7 +213,8 @@ impl Vm<'_> {
                         // TCP handle ownership moved into `self.websockets` / `WsFiber`.
                         continue;
                     }
-                    if conn.closed {
+                    let over = ending.is_some_and(|since| !did_work && !conn.partial && since.elapsed() >= LINGER);
+                    if conn.closed || over {
                         let _ = clock::paused(|| self.host.call("open.close", &[conn.tcp], &[]));
                         continue;
                     }
@@ -256,8 +273,12 @@ impl Vm<'_> {
                     f += 1;
                 }
 
+                if ending.is_some() && pending_http.is_empty() {
+                    return Ok(Value::Unit);
+                }
+
                 if !progressed && (!pending_http.is_empty() || !fibers.is_empty()) {
-                    let mut open = vec![listener.clone()];
+                    let mut open = if ending.is_none() { vec![listener.clone()] } else { vec![] };
                     open.extend(pending_http.iter().map(|conn| conn.tcp.clone()));
                     open.extend(fibers.iter().filter_map(|fiber| self.websockets.get(&fiber.id)).map(|ws| ws.tcp.clone()));
                     clock::paused(|| self.host.wait_any(&open, IDLE));
@@ -324,9 +345,11 @@ impl Vm<'_> {
             match conn.parser.feed(&conn.pending[offset..]) {
                 Ok(Step::More) => {
                     offset = conn.pending.len();
+                    conn.partial = true;
                 }
                 Ok(Step::Expects) => {
                     offset = conn.pending.len();
+                    conn.partial = true;
                     progressed = true;
                     if !self.send_bytes(&conn.tcp, CONTINUE) {
                         conn.closed = true;
@@ -336,6 +359,7 @@ impl Vm<'_> {
                 Ok(Step::Done { request, used }) => {
                     progressed = true;
                     offset += used;
+                    conn.partial = false;
                     if handshake::is_upgrade(&request) {
                         if let Found::Match { value: &ws_idx, params } = table.ws.find(request.method, &request.path) {
                             let remaining = conn.pending[offset..].to_vec();
@@ -359,7 +383,6 @@ impl Vm<'_> {
                         }
                     }
                     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                    let ctx = Context::of(&request).at(now);
                     let watched = self.host.watched();
                     self.later.open(request.method == Method::Get);
                     let served = match watched.filter(|_| request.path.starts_with(watch::HERE)) {
@@ -381,6 +404,9 @@ impl Vm<'_> {
                     }
                     let response = if watched.is_some() { watch::with_script(response, &request) } else { response };
                     let response = shield::finish(response, &request, &self.origins);
+                    let mut ctx = Context::of(&request).at(now);
+                    // The other side learns with the answer that no other request can follow.
+                    ctx.keep_alive &= !self.host.closing();
                     if !waiting.is_empty() {
                         match self.begin(&conn.tcp, &request, response, &ctx, waiting) {
                             Some(rest) => conn.rest = Some(rest),

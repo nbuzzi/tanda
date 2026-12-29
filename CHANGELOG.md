@@ -5,6 +5,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- `web_serve` answers the requests that it has before it ends, after Ctrl+C or a signal such as the one of `docker stop` and systemd. It takes nobody new, and waits for up to 8 s (2 s on Windows). A second Ctrl+C ends it at once.
 - Fixed: SQL could open or write any file when the name was not a text in the SQL itself, as in `attach @path` or `vacuum into @path`, and `pragma temp_store_directory` chose a folder.
 - Fixed: a view wrote a refused address or style as it was when it had the same length as what replaces it, such as `javascript:alert(123)` in `href` or `</style` in a style.
 - `tanda --watch app.tanda` starts a program again when one of its files is saved, and the pages that are open in a browser follow. A mistake is shown over the page, and the program from before goes on.
@@ -25,6 +26,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
   - `Open` for `State::Open` wherever only one enum can be meant, `[..xs, 1]`, `print(a, b)`, `x => x + 1` beside `|x| x + 1`, and `fn double(x: Int) -> Int => x * 2;`.
 - Databases with SQL: `sqlite("shop.db")` opens one in a file, and `db.query::<User>("select * from users where age > @min", {min: 18})` gives the rows as structs. `db.one`, `db.run`, `db.many`, `db.cursor` for many rows, and `db.transaction(|tx| ...)`, which takes everything back after an error. The checker compares each `@name` in the SQL with the fields that are given. A plan and a test work on a copy. [Decision 040](docs/decisions/040-databases.md)
 - PostgreSQL: `postgres(env("DATABASE_URL").expect("..."))` with the same functions, and `db.call::<Move>("transfer", {source: 1, target: 2})` for stored procedures and functions. Up to 16 connections are shared, statements stay prepared, and a connection to another computer is encrypted and checked by itself. A plan only reads, and a test takes everything back.
+- Migrations: files with SQL in `migrations/`, with `-- up` and `-- down`. `tanda db new add_email` makes one, `state` says what has run, `plan` shows the SQL, `up` runs it and `down` takes it back. `db.migrate("migrations")` does it when a program starts.
+- `db.insert("users", user)` and `db.update("users", user, "id")` write a struct or a list of them without the SQL.
 - New error code R015: a database refused a statement.
 - **Breaking:** `Db` and `Cursor` are types now, so a `struct` or `enum` needs another name.
 - Views: files of HTML with values and logic, `use "views/shop.tanda.html";`. `@view shop(items: [Item])` makes a function that gives an `HtmlNode`, with `{values}`, `@if`, `@for`, `@match`, components as `<Card title="...">`, layouts and sections. The checker knows every type in them and says the line in the HTML. Values are

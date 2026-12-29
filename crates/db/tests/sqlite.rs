@@ -372,3 +372,23 @@ fn a_copy_changes_nothing() {
     assert_eq!(again.q("select count(*) from t", Value::Unit, Type::Int).unwrap(), "[0]");
     assert_eq!(db.q("select count(*) from t", Value::Unit, Type::Int).unwrap(), "[1]");
 }
+
+#[test]
+fn more_of_a_file_stays_in_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::sqlite(dir.path().join("a.db").to_str().unwrap()).unwrap();
+    assert_eq!(db.q("pragma cache_size", Value::Unit, Type::Int).unwrap(), "[-16000]");
+}
+
+#[test]
+fn migrations_run_once_and_in_order() {
+    migrations::migrations(&memory());
+    migrations::files_that_are_wrong();
+    let dir = tempfile::tempdir().unwrap();
+    migrations::several_at_once(&Database::sqlite(dir.path().join("a.db").to_str().unwrap()).unwrap());
+}
+
+#[test]
+fn structs_are_written_by_their_fields() {
+    migrations::insert_and_update(&memory(), "integer primary key");
+}

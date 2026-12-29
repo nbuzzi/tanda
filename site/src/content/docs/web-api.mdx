@@ -436,6 +436,7 @@ The annotations look like the decorators of NestJS, and there is much less behin
 ## What to know before you use it
 
 - **One handler at a time.** Many connections can be open together, WebSockets too, and none of them blocks the others while it waits. But there is one thread, so a slow handler holds up everybody.
+- **It ends in order.** After Ctrl+C or a signal it takes nobody new, answers the requests that it has and ends. After 8 seconds, or 2 on Windows, it cuts what is left. A second Ctrl+C ends it at once.
 - **Passwords and sessions** are on a page of their own: [Protect an app](/security/).
 - **No encryption.** Put a server such as Caddy or nginx in front of it for HTTPS.
 - **Only this computer can reach it** with `127.0.0.1:8080`. For all others it has to be `0.0.0.0:8080`, in the program and in what you allow.
