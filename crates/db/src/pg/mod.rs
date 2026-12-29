@@ -76,6 +76,8 @@ pub struct Pg {
     /// A cursor outside of a transaction has the connection open in the middle of a statement.
     open: bool,
     ready: HashMap<Arc<str>, Ready, foldhash::fast::RandomState>,
+    /// The names in `ready` of the statements of texts that have several
+    several: HashMap<Arc<str>, Arc<[Arc<str>]>, foldhash::fast::RandomState>,
     cursors: HashMap<u64, Reading>,
     turn: u64,
     changed: u64,
@@ -193,6 +195,7 @@ impl Pg {
             broken: false,
             open: false,
             ready: HashMap::default(),
+            several: HashMap::default(),
             cursors: HashMap::new(),
             turn: 0,
             changed: 0,
@@ -775,15 +778,27 @@ impl Connection for Pg {
     }
 
     fn many(&mut self, ask: &Ask, types: &[Type]) -> Result<Vec<Value>, Error> {
-        let (text, _) = sql::rewrite(ask.sql, sign);
-        let statements = sql::statements(&text);
+        // Each is kept by the whole text and its place in it.
+        let keys = match self.several.get(ask.sql) {
+            Some(keys) => keys.clone(),
+            None => {
+                let count = sql::statements(&sql::rewrite(ask.sql, sign).0).len();
+                let keys: Arc<[Arc<str>]> = (0..count).map(|i| Arc::from(format!("{i}\0{}", ask.sql))).collect();
+                if self.several.len() >= KEPT {
+                    self.several.clear();
+                }
+                self.several.insert(ask.sql.clone(), keys.clone());
+                keys
+            }
+        };
         let mut all = vec![];
-        for (i, statement) in statements.iter().enumerate() {
-            // Each is kept by the whole text and its place in it.
-            let by: Arc<str> = Arc::from(format!("{i}\0{}", ask.sql));
+        for (i, by) in keys.iter().cloned().enumerate() {
             let ready = match self.ready.remove(&by) {
                 Some(ready) => Ok(ready),
-                None => self.read(statement, Names::of(ask.sql), ask.going),
+                None => {
+                    let (text, _) = sql::rewrite(ask.sql, sign);
+                    self.read(sql::statements(&text)[i], Names::of(ask.sql), ask.going)
+                }
             };
             match ready {
                 Ok(ready) => all.push((by, ready)),

@@ -1,0 +1,483 @@
+{
+ "format": 1,
+ "date": "2026-12-29",
+ "quiet": true,
+ "busy": {
+  "before": 0.007,
+  "after": 0.002
+ },
+ "system": {
+  "processor": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "cores": 4,
+  "memory_gb": 16,
+  "os": "Ubuntu 24.04.5 LTS",
+  "virtual_machine": true
+ },
+ "versions": {
+  "tanda": "0.3.0",
+  "commit": "d4af6de",
+  "dotnet": "10.0.116",
+  "dapper": "2.1.100",
+  "npgsql": "10.0.4",
+  "sqlite_dotnet": "10.0.16",
+  "node": "22.24.0",
+  "drizzle": "0.45.4",
+  "pg": "8.23.1",
+  "better_sqlite3": "13.2.0",
+  "sqlx": "0.9.1",
+  "postgres": "16.16"
+ },
+ "settings": {
+  "runs": 3,
+  "starts": 10,
+  "warm": 2,
+  "seconds": 1
+ },
+ "cases": {
+  "one": "One row by its key, into a model with 9 fields",
+  "value": "One number",
+  "list": "100 rows into models",
+  "all": "10,000 rows into models",
+  "in": "20 rows by a list of keys",
+  "many": "A row and its 3 comments, two statements",
+  "insert": "1,000 new rows in a transaction"
+ },
+ "databases": {
+  "sqlite": {
+   "one": {
+    "tanda": {
+     "median": 4.652,
+     "min": 4.489,
+     "max": 6.205
+    },
+    "dapper": {
+     "median": 15.31,
+     "min": 14.95,
+     "max": 18.55
+    },
+    "adonet": {
+     "median": 12.6,
+     "min": 12.33,
+     "max": 18.64
+    },
+    "drizzle": {
+     "median": 5.945,
+     "min": 5.938,
+     "max": 9.562
+    },
+    "sqlx": {
+     "median": 47.12,
+     "min": 46.67,
+     "max": 48.51
+    }
+   },
+   "value": {
+    "tanda": {
+     "median": 4.992,
+     "min": 4.778,
+     "max": 6.005
+    },
+    "dapper": {
+     "median": 8.17,
+     "min": 8.032,
+     "max": 8.353
+    },
+    "adonet": {
+     "median": 11.29,
+     "min": 8.653,
+     "max": 11.75
+    },
+    "drizzle": {
+     "median": 4.481,
+     "min": 4.44,
+     "max": 6.144
+    },
+    "sqlx": {
+     "median": 42.69,
+     "min": 41.26,
+     "max": 48.43
+    }
+   },
+   "list": {
+    "tanda": {
+     "median": 101.8,
+     "min": 100.1,
+     "max": 110.9
+    },
+    "dapper": {
+     "median": 316.6,
+     "min": 240.1,
+     "max": 349.1
+    },
+    "adonet": {
+     "median": 170.4,
+     "min": 162.1,
+     "max": 253
+    },
+    "drizzle": {
+     "median": 239.9,
+     "min": 170.2,
+     "max": 241.6
+    },
+    "sqlx": {
+     "median": 1266,
+     "min": 1222,
+     "max": 1296
+    }
+   },
+   "all": {
+    "tanda": {
+     "median": 10450,
+     "min": 9558,
+     "max": 14820
+    },
+    "dapper": {
+     "median": 29620,
+     "min": 26040,
+     "max": 32720
+    },
+    "adonet": {
+     "median": 17810,
+     "min": 16970,
+     "max": 19120
+    },
+    "drizzle": {
+     "median": 16200,
+     "min": 15990,
+     "max": 17180
+    },
+    "sqlx": {
+     "median": 149700,
+     "min": 138500,
+     "max": 151600
+    }
+   },
+   "in": {
+    "tanda": {
+     "median": 55.54,
+     "min": 36.91,
+     "max": 74.64
+    },
+    "dapper": {
+     "median": 104.9,
+     "min": 104.1,
+     "max": 117.8
+    },
+    "adonet": {
+     "median": 86.18,
+     "min": 83.23,
+     "max": 109.7
+    },
+    "drizzle": {
+     "median": 167.9,
+     "min": 162.7,
+     "max": 178.3
+    },
+    "sqlx": {
+     "median": 366.4,
+     "min": 358.5,
+     "max": 375.2
+    }
+   },
+   "many": {
+    "tanda": {
+     "median": 13.45,
+     "min": 13.33,
+     "max": 14.93
+    },
+    "dapper": {
+     "median": 31.15,
+     "min": 30.86,
+     "max": 43.42
+    },
+    "adonet": {
+     "median": 32.42,
+     "min": 25.82,
+     "max": 35.65
+    },
+    "drizzle": {
+     "median": 18.15,
+     "min": 17.76,
+     "max": 18.36
+    },
+    "sqlx": {
+     "median": 112.5,
+     "min": 111.5,
+     "max": 123
+    }
+   },
+   "insert": {
+    "tanda": {
+     "median": 2103,
+     "min": 2087,
+     "max": 2490
+    },
+    "dapper": {
+     "median": 4168,
+     "min": 3892,
+     "max": 4366
+    },
+    "adonet": {
+     "median": 4124,
+     "min": 3071,
+     "max": 4319
+    },
+    "drizzle": {
+     "median": 9038,
+     "min": 8295,
+     "max": 9183
+    },
+    "sqlx": {
+     "median": 38180,
+     "min": 35020,
+     "max": 38930
+    }
+   },
+   "first": {
+    "tanda": {
+     "median": 7263,
+     "min": 5927,
+     "max": 8587
+    },
+    "dapper": {
+     "median": 202400,
+     "min": 180300,
+     "max": 234500
+    },
+    "adonet": {
+     "median": 127700,
+     "min": 116300,
+     "max": 145800
+    },
+    "drizzle": {
+     "median": 412300,
+     "min": 389200,
+     "max": 507500
+    },
+    "sqlx": {
+     "median": 4796,
+     "min": 4169,
+     "max": 5696
+    }
+   }
+  },
+  "postgres": {
+   "one": {
+    "tanda": {
+     "median": 56.94,
+     "min": 53.24,
+     "max": 61.41
+    },
+    "dapper": {
+     "median": 89.75,
+     "min": 87.77,
+     "max": 91.68
+    },
+    "adonet": {
+     "median": 87.74,
+     "min": 83.83,
+     "max": 122
+    },
+    "drizzle": {
+     "median": 85.97,
+     "min": 77.47,
+     "max": 94.95
+    },
+    "sqlx": {
+     "median": 55.77,
+     "min": 55.68,
+     "max": 57.91
+    }
+   },
+   "value": {
+    "tanda": {
+     "median": 51.23,
+     "min": 49.71,
+     "max": 58.35
+    },
+    "dapper": {
+     "median": 79.27,
+     "min": 74.8,
+     "max": 82.27
+    },
+    "adonet": {
+     "median": 84.11,
+     "min": 73.86,
+     "max": 87.1
+    },
+    "drizzle": {
+     "median": 79.14,
+     "min": 77.41,
+     "max": 79.15
+    },
+    "sqlx": {
+     "median": 50.28,
+     "min": 50.25,
+     "max": 55.14
+    }
+   },
+   "list": {
+    "tanda": {
+     "median": 165.6,
+     "min": 144.9,
+     "max": 214.3
+    },
+    "dapper": {
+     "median": 240.4,
+     "min": 227,
+     "max": 258
+    },
+    "adonet": {
+     "median": 184.8,
+     "min": 181.9,
+     "max": 264.7
+    },
+    "drizzle": {
+     "median": 566.5,
+     "min": 562,
+     "max": 587.3
+    },
+    "sqlx": {
+     "median": 190.7,
+     "min": 182,
+     "max": 192.6
+    }
+   },
+   "all": {
+    "tanda": {
+     "median": 11110,
+     "min": 11020,
+     "max": 12660
+    },
+    "dapper": {
+     "median": 14390,
+     "min": 12560,
+     "max": 14500
+    },
+    "adonet": {
+     "median": 11720,
+     "min": 10180,
+     "max": 14210
+    },
+    "drizzle": {
+     "median": 29020,
+     "min": 27740,
+     "max": 29890
+    },
+    "sqlx": {
+     "median": 12430,
+     "min": 11090,
+     "max": 12630
+    }
+   },
+   "in": {
+    "tanda": {
+     "median": 117.8,
+     "min": 109.6,
+     "max": 121.4
+    },
+    "dapper": {
+     "median": 171.6,
+     "min": 153.6,
+     "max": 185.6
+    },
+    "adonet": {
+     "median": 162,
+     "min": 160.6,
+     "max": 187
+    },
+    "drizzle": {
+     "median": 925.9,
+     "min": 925.1,
+     "max": 1110
+    },
+    "sqlx": {
+     "median": 129.8,
+     "min": 113,
+     "max": 133
+    }
+   },
+   "many": {
+    "tanda": {
+     "median": 70.18,
+     "min": 66.88,
+     "max": 78.48
+    },
+    "dapper": {
+     "median": 130.9,
+     "min": 116.3,
+     "max": 135.7
+    },
+    "adonet": {
+     "median": 131,
+     "min": 124.2,
+     "max": 144.2
+    },
+    "drizzle": {
+     "median": 167.2,
+     "min": 153.7,
+     "max": 182.9
+    },
+    "sqlx": {
+     "median": 112.7,
+     "min": 107.9,
+     "max": 124.1
+    }
+   },
+   "insert": {
+    "tanda": {
+     "median": 9212,
+     "min": 9123,
+     "max": 9222
+    },
+    "dapper": {
+     "median": 91420,
+     "min": 83200,
+     "max": 96770
+    },
+    "adonet": {
+     "median": 9433,
+     "min": 8770,
+     "max": 11450
+    },
+    "drizzle": {
+     "median": 21320,
+     "min": 20960,
+     "max": 24490
+    },
+    "sqlx": {
+     "median": 57390,
+     "min": 56280,
+     "max": 59170
+    }
+   },
+   "first": {
+    "tanda": {
+     "median": 12700,
+     "min": 11000,
+     "max": 25400
+    },
+    "dapper": {
+     "median": 402500,
+     "min": 381100,
+     "max": 456900
+    },
+    "adonet": {
+     "median": 348700,
+     "min": 335000,
+     "max": 423200
+    },
+    "drizzle": {
+     "median": 511700,
+     "min": 438400,
+     "max": 689800
+    },
+    "sqlx": {
+     "median": 10760,
+     "min": 9516,
+     "max": 13690
+    }
+   }
+  }
+ }
+}

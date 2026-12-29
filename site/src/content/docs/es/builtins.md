@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 335 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 338 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 335. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 338. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -47,6 +47,9 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-db-run">Db.<b>run</b>(Str, P) <i>-&#62;</i> Int</code> | `read` | Corre SQL que cambia algo, y dice cuántas filas se insertaron, cambiaron o borraron. Con una lista de registros corre la sentencia una vez para cada uno, todos o ninguno. Sin parámetros el texto puede tener varias sentencias, como las que crean las tablas. |
 | <code id="fn-db-many">Db.<b>many</b>(Str, P) <i>-&#62;</i> T</code> | `read` | Varias sentencias de una vez, con una tupla para sus resultados: una lista toma todas las filas, y un `Option` la única. `db.many::<([User], Option<Int>)>("select * from users; select count(*) from users")`. Las sentencias que no dan filas corren y no tienen lugar en la tupla. |
 | <code id="fn-db-call">Db.<b>call</b>(Str, P) <i>-&#62;</i> [T]</code> | `read` | Llama a un stored procedure o una función de PostgreSQL por su nombre, con sus argumentos por nombre, y da sus filas: `db.call::<Move>("bank.transfer", {source: 1, target: 2})`. SQLite no tiene, y lo dice con el error R015. |
+| <code id="fn-db-insert">Db.<b>insert</b>(Str, P) <i>-&#62;</i> Int</code> | `read` | Escribe un struct, un registro o un mapa como fila nueva, o una lista de ellos, y dice cuántos: `db.insert("users", User { id: None, name: "Ana" })`. Los nombres de los campos son las columnas. Un campo que es None en todos queda afuera, así la base pone un `id` o lo que dice la tabla. Una lista se escribe entera o nada. |
+| <code id="fn-db-update">Db.<b>update</b>(Str, P, Str) <i>-&#62;</i> Int</code> | `read` | Cambia la fila cuya clave tiene el valor de ese campo, y dice cuántas filas había: `db.update("users", {id: 7, name: "Ana"}, "id")`. Los otros campos son las columnas que cambian, y None escribe null. También toma una lista, todos o ninguno. |
+| <code id="fn-db-migrate">Db.<b>migrate</b>(Str) <i>-&#62;</i> [Str]</code> | `read` | Corre los archivos con SQL de una carpeta que esta base todavía no tiene, en orden, y da sus nombres: `db.migrate("migrations")`. Cada uno es una transacción. Una carpeta fuera del proyecto necesita `read`, igual que con `read(...)`. Error R015 si uno falla o cambió después de correr, y R010 si la carpeta no está. Mirá [Migraciones](/es/migrations/). |
 | <code id="fn-db-cursor">Db.<b>cursor</b>(Str, P) <i>-&#62;</i> Cursor</code> | `read` | Las filas de una consulta de a una, para cuando son más de las que conviene tener en memoria: `let rows = db.cursor("select * from log"); while let Some(r) = rows.next::<Entry>() { }`. Se queda con una conexión hasta la última fila, o hasta `close()`. |
 | <code id="fn-db-transaction">Db.<b>transaction</b>(fn(Db) <i>-&#62;</i> T) <i>-&#62;</i> T</code> | `undefined` | Todo o nada. La función recibe la transacción, que también es un `Db`, y lo que hace con ella se escribe cuando termina. Un error, o un `Err` como valor, deshace todo. El valor de la función es el valor de la llamada. Una adentro de otra se puede deshacer sola. Usar el propio `db` adentro de su transacción es el error R015. |
 | <code id="fn-db-limit">Db.<b>limit</b>(Float)</code> | `read` | Los segundos que puede tardar como mucho cada sentencia de esta base desde ahora. Después se corta, con el error R015. Sin esto, solo el fin de la ejecución corta una sentencia. |

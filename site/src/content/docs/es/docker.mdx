@@ -115,7 +115,7 @@ Ponelos en una carpeta con este `Dockerfile`:
 FROM tanda
 COPY api.tanda health.tanda /app/
 EXPOSE 8080
-# tanda ends on SIGTERM: it stops the program and closes the connections.
+# On SIGTERM tanda answers the requests that it has, for up to 8 s, and ends. Docker waits for 10 s.
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD ["/usr/local/bin/tanda", "/app/health.tanda", "--read-only", "--allow-net=127.0.0.1:8080"]
@@ -182,8 +182,9 @@ docker compose down                  # para y borra el contenedor. Las notas que
 docker compose down --volumes        # borra también las notas
 ```
 
-- `docker compose stop` termina en menos de un segundo. El contenedor muestra `Exited (130)`, que es como `tanda` dice que lo pararon.
-- Al parar, se corta el pedido que se esté atendiendo. Para cambiar de versión sin que nadie lo note, seguí [la guía del VPS](/es/vps/#actualizar-sin-corte).
+- `docker compose stop` tarda alrededor de un segundo. El contenedor muestra `Exited (130)`, que es como `tanda` dice que lo pararon.
+- Antes de cerrarse, `web_serve` responde los pedidos que ya tiene. A los 8 segundos corta lo que quede, porque Docker lo mata a los 10. Los WebSockets se cierran.
+- Hasta que el contenedor nuevo contesta, no contesta nadie. Para cambiar de versión sin que nadie lo note, seguí [la guía del VPS](/es/vps/#actualizar-sin-corte).
 - Tanda no escribe una línea por cada pedido. Ese registro lo lleva el servidor que está adelante.
 
 ## Con HTTPS

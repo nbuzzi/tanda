@@ -5,6 +5,7 @@ mod built;
 #[cfg(windows)]
 mod closing;
 mod dap;
+mod db;
 mod fix;
 mod mcp;
 mod output;
@@ -91,6 +92,7 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
         Command::Test(from) => return test(&from, &set),
         Command::Build(from) => return build(&source(&from)?, &set),
         Command::Undo => return undo(&set),
+        Command::Db(ask) => return db::main(&ask, &set),
         Command::Lsp => return tanda_lsp::serve(std::io::stdin(), std::io::stdout()).map_err(|e| Stop(1, e.to_string())),
         Command::Dap(file) => return dap::serve(std::io::stdin(), std::io::stdout(), file, &set).map(|()| 0).map_err(|e| Stop(1, e)),
         Command::Wasm { file, out, runtime } => {
@@ -197,6 +199,7 @@ fn job(name: &str, how: Cut) -> Arc<Job> {
     let job = Arc::new(Job::default());
     let ours = job.clone();
     on_stop(move || {
+        ours.finish();
         let back = ours.stop();
         // After the last step only the output is missing.
         if !ours.finished() {
