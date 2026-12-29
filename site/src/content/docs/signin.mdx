@@ -1,0 +1,101 @@
+---
+title: Sign in with another service
+description: The button "Sign in with Google", or Microsoft, Keycloak and others, for an app made with Tanda. OpenID Connect in two functions, with every check in them.
+---
+import Features from "../../components/Features.astro";
+
+After this page your app has a button that lets people sign in with an account that they have already, and you keep no passwords.
+
+<Features lang="en" only={["protect", "security"]} />
+
+:::note[More than the download has]
+All of this page came after version 0.3.0. Until the next version, [build Tanda from its source](/install/) to try it. Nobody from outside has reviewed it yet.
+:::
+
+## Two functions
+
+`oidc_start` sends the visitor to the service. `oidc_finish` is for when they come back, and says who they are:
+
+```tanda title="signin.tanda" check
+needs listen, env("GOOGLE_SECRET"), net("accounts.google.com", "oauth2.googleapis.com", "www.googleapis.com")
+import web;
+
+const GOOGLE: Str = "https://accounts.google.com";
+const APP: Str = "1234.apps.googleusercontent.com";
+
+@page("/", "Hello")
+fn home(req: HttpRequest) -> HtmlNode {
+  match session(req) {
+    Some(who) => el("h1", {:}, [text(f"Hello {who["mail"]}")]),
+    None => el("a", {"href": "/signin"}, [text("Sign in with Google")]),
+  }
+}
+
+@get("/signin")
+fn signin() -> HttpResponse {
+  oidc_start(GOOGLE, APP, "http://localhost:8080/back", "email")
+}
+
+@get("/back")
+fn back(req: HttpRequest) -> HttpResponse {
+  match oidc_finish(req, env("GOOGLE_SECRET").expect("set GOOGLE_SECRET")) {
+    Ok(who) => {
+      let home = http_response(303, "", {"Location": "/"});
+      session_start(req, home, {"id": who.sub.to::<Str>(), "mail": who.email.to::<Str>()}, 3600)
+    },
+    Err(why) => http_text(401, f"not signed in: {why}"),
+  }
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```sh
+tanda signin.tanda --allow-listen=8080 --allow-env=GOOGLE_SECRET --allow-net --seconds 0
+```
+
+Open `http://localhost:8080`, and not `127.0.0.1`: the address has to be the one that you told the service.
+
+## What the service wants to know
+
+Each one has a page where you register your app. It asks for the address to come back to, and gives you two texts:
+
+- **The client ID** says which app it is. Everybody may see it.
+- **The client secret** is a password of your app. Give it to the program as an environment variable, and never put it into the code.
+
+| Service | Issuer | Hosts for `needs net` |
+|---|---|---|
+| Google | `https://accounts.google.com` | `accounts.google.com`, `oauth2.googleapis.com`, `www.googleapis.com` |
+| Microsoft, one company | `https://login.microsoftonline.com/TENANT/v2.0` | `login.microsoftonline.com` |
+| Keycloak | `https://your.host/realms/REALM` | `your.host` |
+
+Any other one works when it speaks OpenID Connect. Its issuer is what stands as `issuer` at `ISSUER/.well-known/openid-configuration`, letter for letter, also with a `/` at the end. When a host is missing in `needs net`, the message in the terminal names it.
+
+## Who is it?
+
+`Ok(who)` has what the service says. Three things are worth knowing:
+
+- **`who.sub`** is the only one that stays the same. Keep it, together with the issuer, as the key of the user.
+- **A mail address can change hands.** Do not find an account of yours by it, unless `who.email_verified` is true and you trust the service with that address.
+- **Anybody with an account there gets this far.** Whether they may use your app is for you to say, for example with a list of `sub`, or with [permissions](/tokens/#who-may-do-what).
+
+## What is checked for you
+
+There is no switch for any of this:
+
+- The visitor who comes back is the one who left, in the same browser and within 10 minutes. A link that somebody sent them does not sign them in.
+- The code goes to the service together with a secret that never left your server and this browser (PKCE).
+- The token is signed by this service, for your app, for this one try, and is not over.
+- Your secret goes only to the address that the service gives, over `https`, and is not sent on.
+
+## What this does not do
+
+| What | How it is today |
+|---|---|
+| The other data of an account, such as a calendar | Not there. You learn who it is, and nothing more |
+| Signing out at the service too | Not there. `session_end` signs out of your app |
+| Microsoft accounts of any company at once | Not there. One company works |
+| Passkeys and a second factor of your own | A <Repo path="blob/main/docs/decisions/059-passkeys.md">proposal</Repo>. The service may ask for them |
+| Several servers behind one address | Who comes back has to reach the same one, because each has its own key for the cookie |
+
+It was tried with a certified service on our own computer, and not with a real account at Google or Microsoft yet. Why it is made like this, and which attacks were tried, is in <Repo path="blob/main/docs/decisions/058-sign-in-with-another-service.md">decision 058</Repo>. <Repo path="blob/main/examples/web_signin.tanda">web_signin.tanda</Repo> takes the service from the environment.

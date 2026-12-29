@@ -52,10 +52,18 @@ pub struct ConstDecl {
     pub value: Expr,
 }
 
+/// `T: Ordered + Data` in `fn f<T: Ordered + Data>(x: T)`
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeParam {
+    pub name: Name,
+    pub bounds: Vec<Name>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructDecl {
     pub attrs: Vec<Attr>,
     pub name: Name,
+    pub generics: Vec<TypeParam>,
     pub fields: Vec<(Name, TypeExpr)>,
 }
 
@@ -63,6 +71,7 @@ pub struct StructDecl {
 pub struct EnumDecl {
     pub attrs: Vec<Attr>,
     pub name: Name,
+    pub generics: Vec<TypeParam>,
     /// Variants carry values by position: `Circle(Float)`.
     pub variants: Vec<(Name, Vec<TypeExpr>)>,
 }
@@ -82,6 +91,7 @@ pub struct ExternDecl {
 pub struct FnDecl {
     pub attrs: Vec<Attr>,
     pub name: Name,
+    pub generics: Vec<TypeParam>,
     pub params: Vec<(Name, TypeExpr)>,
     /// The values of the last parameters, for calls that leave them out: `fn f(a: Int, b: Int = 2)`
     pub defaults: Vec<Expr>,

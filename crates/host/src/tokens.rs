@@ -14,13 +14,13 @@ use tanda_secure::LONGEST;
 type Json = serde_json::Value;
 
 /// The keys of an issuer are asked for again after so many seconds.
-const FRESH: u64 = 600;
+pub(crate) const FRESH: u64 = 600;
 /// A token with a key that is not known makes the server ask at most once in so many seconds. Anybody can send such tokens.
 const PATIENCE: u64 = 60;
 /// When the issuer does not answer, its last keys count for so long.
 const STALE: u64 = 24 * 3600;
 /// While the server waits for the keys, it answers nobody.
-const WAIT: Duration = Duration::from_secs(5);
+pub(crate) const WAIT: Duration = Duration::from_secs(5);
 /// So many issuers are remembered. A program names them, and has a few.
 const ISSUERS: usize = 32;
 
@@ -41,7 +41,7 @@ impl Keys {
 
 pub type Issuers = HashMap<String, Keys>;
 
-fn bad(msg: impl Into<String>) -> Error {
+pub(crate) fn bad(msg: impl Into<String>) -> Error {
     Error::new("R001", msg)
 }
 
@@ -87,7 +87,7 @@ fn value(json: &Json) -> Value {
     }
 }
 
-fn answer(found: Result<Json, No>) -> Value {
+pub(crate) fn answer(found: Result<Json, No>) -> Value {
     match found {
         Ok(claims) => Value::Ok(Arc::new(value(&claims))),
         Err(why) => Value::Err(Arc::new(Value::str(why.to_string()))),
@@ -95,7 +95,7 @@ fn answer(found: Result<Json, No>) -> Value {
 }
 
 /// Whoever can change the keys on their way can sign everything. Only this computer needs no protection for that.
-fn protected(address: &str) -> Result<(), Error> {
+pub(crate) fn protected(address: &str) -> Result<(), Error> {
     let url = net::parse(address)?;
     let (host, _) = net::place(&url)?;
     let own = host == "localhost" || host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
@@ -164,8 +164,8 @@ impl LocalHost {
         Ok(if newer == keys { found } else { token::check_public(token, &newer, expect) })
     }
 
-    /// The keys at this address, asked for not longer than `age` seconds ago
-    fn keys_of(&self, address: &str, age: u64) -> Result<Arc<str>, Error> {
+    /// The keys at this address, or another public document of an issuer, asked for not longer than `age` seconds ago
+    pub(crate) fn keys_of(&self, address: &str, age: u64) -> Result<Arc<str>, Error> {
         let now = now();
         let known = lock(&self.visitors.issuers).get(address).map(|keys| (keys.text.clone(), keys.came, keys.asked));
         if let Some((text, came, asked)) = &known {
@@ -174,7 +174,7 @@ impl LocalHost {
                 return Ok(text.clone());
             }
         }
-        let ask = net::Ask { method: net::Method::GET, body: None, headers: &[], any_status: false };
+        let ask = net::Ask { method: net::Method::GET, body: None, headers: &[], any_status: false, only_here: false };
         match (self.http_within(address, ask, WAIT), known) {
             (Ok(resp), _) => {
                 let text: Arc<str> = resp.body.into();

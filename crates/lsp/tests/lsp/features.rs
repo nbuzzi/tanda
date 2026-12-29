@@ -443,3 +443,24 @@ fn newer_language_completions() {
     proposed("let x: ¦", &["Ptr", "Tcp", "Listener", "Udp"], &[]);
     proposed("while let Some(r) = rows.first() { r.¦ }", &["name", "size"], &["filter"]);
 }
+
+#[test]
+fn type_parameters() {
+    let data = "fn top<T: Ordered>(xs: [T]) -> Option<T> { let best = xs.max(); best }\nstruct Page<T> { items: [T] }\n";
+    let hover = |text: &str, parts: &[&str]| {
+        let found = Client::new().at("textDocument/hover", &format!("{data}{text}"))["contents"]["value"].to_string();
+        for part in parts {
+            assert!(found.contains(part), "{text}: {found} lacks {part}");
+        }
+    };
+    hover("t¦op([1])", &["fn top<T: Ordered>(xs: [T]) -> Option<T>"]);
+    hover("let p: Pa¦ge<Int> = Page { items: [] };", &["struct Page<T> { items: [T] }"]);
+    hover("let x¦ = Page { items: [1] };", &["let x: Page<Int>"]);
+    // Inside of the function the type is the parameter, also when it is used with others.
+    hover("fn all<T>(xs: [T]) -> Int { let fir¦st = xs.get(0); xs.len() }\nall([1]); all([\"a\"]);", &["let first: Option<T>"]);
+    // Also while something else is wrong
+    hover("fn all<T>(xs: [T]) -> Int { let fir¦st = xs.get(0); nope }\nall([1])", &["let first: Option<T>"]);
+    proposed("fn one<T>(xs: [T]) -> [T] { xs }\nrows.¦", &["one", "filter"], &["area"]);
+    proposed("fn one<Item: ¦>(xs: [Item]) -> Int { 1 }", &["Ordered", "Number", "Key", "Data", "Row"], &["Int"]);
+    proposed("fn one<Item>(xs: ¦) -> Int { 1 }", &["Item", "Int", "Row"], &[]);
+}

@@ -1,6 +1,7 @@
 //! Calls: functions of the program, builtins, methods and variants.
 use crate::effects;
 use crate::expr::{count, is_place, Spot};
+use crate::generics::is_number;
 use crate::settle::Job;
 use crate::typing::{bad, cst, ex, is_postfix, list, option};
 use crate::wants::Want;
@@ -144,10 +145,11 @@ impl Cx<'_> {
                     return self.call_value(func, given, span);
                 }
                 if let Some(&index) = self.funcs.get(name.as_str()) {
-                    if !types.is_empty() {
+                    if !types.is_empty() && self.sigs[index as usize].generics.is_empty() {
                         self.error("C022", span, format!("{name} takes no types"));
                     }
-                    return self.call_func(index, given, span);
+                    let types = types.iter().map(|t| self.type_of(t, true)).collect();
+                    return self.call_func(index, given, types, hint, span);
                 }
                 if let Some(&index) = self.externs.get(name.as_str()) {
                     if !types.is_empty() {
@@ -201,7 +203,7 @@ impl Cx<'_> {
         }
     }
 
-    fn call_func(&mut self, index: u32, args: Vec<Arg>, span: Span) -> Expr {
+    fn call_func(&mut self, index: u32, args: Vec<Arg>, written: Vec<Type>, hint: Option<&Type>, span: Span) -> Expr {
         let sig = &self.sigs[index as usize];
         let (params, result) = (sig.params.clone(), sig.result.clone());
         let needed = params.len() - sig.defaults.len();
@@ -226,13 +228,36 @@ impl Cx<'_> {
             self.error("C022", span, msg);
             return self.visit(args, span);
         }
+        let generic = !sig.generics.is_empty();
+        let (mut number, mut params, mut result) = (index, params, result);
+        if generic {
+            let types;
+            (number, types, result) = self.use_generic(index, written, span);
+            params.iter_mut().zip(types).for_each(|(p, t)| p.1 = t);
+            // What the place expects helps, but not Json, which holds any value.
+            if let Some(hint) = hint.filter(|t| **t != Type::Json) {
+                self.suggest(&result, hint);
+            }
+            self.f.retype |= args.len() < params.len();
+        }
         // What is left out is a constant, at a place without text.
         let nowhere = Span { start: span.end, end: span.end };
+        let sig = &self.sigs[index as usize];
         let left = params.iter().skip(args.len()).zip(sig.defaults.iter().skip(args.len() - needed));
         let left: Vec<Expr> = left.map(|((_, ty), (value, _))| cst(value.clone(), ty.clone(), nowhere)).collect();
         self.f.touch.call(index, span);
-        let args = args.into_iter().zip(&params).map(|(a, (_, t))| self.arg(a, t)).chain(left).collect();
-        ex(ExprKind::Call(index, args), result, span)
+        if !generic {
+            let args = args.into_iter().zip(&params).map(|(a, (_, t))| self.arg(a, t)).chain(left).collect();
+            return ex(ExprKind::Call(index, args), result, span);
+        }
+        // Values say the types, and then lambdas know what they get.
+        let mut done: Vec<Option<Expr>> = args.iter().map(|_| None).collect();
+        let (values, functions): (Vec<_>, Vec<_>) = args.into_iter().enumerate().partition(|(i, _)| !matches!(params[*i].1, Type::Fn(..)));
+        for (i, arg) in values.into_iter().chain(functions) {
+            done[i] = Some(self.arg(arg, &params[i].1));
+        }
+        let args = done.into_iter().flatten().chain(left).collect();
+        ex(ExprKind::Call(number, args), result, span)
     }
 
     /// A function of a library. What it writes into has to be a variable, and one only it writes into.
@@ -318,7 +343,7 @@ impl Cx<'_> {
             ("Option", "Some") | ("Result", "Ok" | "Err") => return self.wrap(&name.text, args, hint, span),
             _ => {}
         }
-        let ty = self.named(&of.text, of.span);
+        let ty = self.opened_named(&of.text, of.span);
         if let Some(Type::Enum(e)) = &ty {
             let Some(index) = e.variants.iter().position(|(n, _)| **n == *name.text) else {
                 let names: Vec<&str> = e.variants.iter().map(|(n, _)| &**n).collect();
@@ -465,6 +490,9 @@ impl Cx<'_> {
             }
             _ => {}
         }
+        if let (Type::Own(_), "float", 0, true) = (&ty, word, args.len(), is_number(&ty)) {
+            return self.coerce(recv.read(), &Type::Float);
+        }
         if let (Type::Int, Some(id)) = (&ty, method_of("float", word, args.len())) {
             let e = self.coerce(recv.read(), &Type::Float);
             return self.call_builtin(id, Some(Recv::Value(e)), args, types, hint, span);
@@ -481,7 +509,7 @@ impl Cx<'_> {
         if let Some(index) = own {
             all.push(Arg::Done(recv.read()));
             all.extend(args);
-            return self.call_func(index, all, span);
+            return self.call_func(index, all, types, hint, span);
         }
         if let Some(&index) = self.externs.get(word) {
             all.push(Arg::Done(recv.read()));
@@ -636,6 +664,8 @@ impl Cx<'_> {
                 diag.fix = Some(Fix { span: name.span, text: near.to_string() });
             } else if word == "set" {
                 diag.msg.push_str(": write x[i] = value");
+            } else if let Type::Own(own) = ty {
+                diag.msg.push_str(&format!(": {} can be any type, so write the type, or take what is needed as a function", own.name));
             } else if prefix(ty).is_empty() && !names.is_empty() {
                 diag.msg.push_str(&format!(": functions for it are {}", names.join(", ")));
             } else if let Some(other) = ["str", "list", "map", "int", "float", "bytes"].into_iter().find(|p| on(p)) {
@@ -862,6 +892,12 @@ impl Cx<'_> {
                 self.suggest(b, d);
             }
             (Type::Tuple(a), Type::Tuple(b)) if a.len() == b.len() => a.iter().zip(b).for_each(|(a, b)| self.suggest(a, b)),
+            (Type::Record(a), Type::Record(b)) if a.name.is_some() && a.name == b.name => {
+                a.args.iter().zip(&b.args).for_each(|(a, b)| self.suggest(a, b));
+            }
+            (Type::Enum(a), Type::Enum(b)) if a.name == b.name => {
+                a.args.iter().zip(&b.args).for_each(|(a, b)| self.suggest(a, b));
+            }
             _ => {}
         }
     }

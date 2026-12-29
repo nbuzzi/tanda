@@ -214,7 +214,7 @@ fn is_of_sound(builtin: &Builtin) -> bool {
 
 /// What only a program that answers others needs: `web_serve`, its answers and pages, and what protects its visitors.
 fn is_of_servers(builtin: &Builtin) -> bool {
-    let starts = ["http_", "web_", "ws.", "password_", "session", "random_", "jwt_", "refresh_"];
+    let starts = ["http_", "web_", "ws.", "password_", "session", "random_", "jwt_", "refresh_", "oidc_"];
     starts.iter().any(|start| builtin.name.starts_with(start))
         || matches!(builtin.name, "el" | "text" | "fragment" | "render_html" | "mime_type" | "hmac_sha256" | "same_secret" | "rate_limit")
 }

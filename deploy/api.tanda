@@ -1,0 +1,43 @@
+// A small API to deploy: it keeps notes in a file of the project folder.
+needs listen, write("notes.json"), env("API_TOKEN")
+import web;
+
+struct Note { id: Int, text: Str }
+struct NewNote { text: Str }
+
+fn load() -> [Note] {
+  if exists("notes.json") { read("notes.json").json() } else { [] }
+}
+
+fn signed_in(req: HttpRequest) -> Option<HttpResponse> {
+  let token = env("API_TOKEN").expect("the server has no API_TOKEN");
+  if req.headers.get("authorization") == Some(f"Bearer {token}") {
+    None
+  } else {
+    Some(http_json(401, {error: "sign in first"}))
+  }
+}
+
+@get("/health")
+fn health() -> HttpResponse {
+  http_json(200, {ok: true})
+}
+
+@get("/notes")
+fn list_notes() -> [Note] {
+  load()
+}
+
+@post("/notes")
+@status(201)
+@guard("signed_in")
+fn add_note(new: NewNote) -> Note {
+  let mut notes = load();
+  let note = Note { id: notes.len() + 1, text: new.text };
+  notes.push(note);
+  write("notes.json", notes.to_json_pretty() + "\n");
+  save();
+  note
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))

@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 319 builtin functions and methods, with their types and what they touch.
+description: All 321 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 319. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 321. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -124,6 +124,8 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-refresh_start"><b>refresh_start</b>(&#123;Str: Str&#125;, Int) <i>-&#62;</i> Str</code> | A random token that gets a new one: `refresh_start({"user": "7"}, 1209600)` keeps the map on the server, and the token counts for so many seconds. Error R001 for more than 4096 bytes or 30 days. |
 | <code id="fn-refresh_next"><b>refresh_next</b>(Str) <i>-&#62;</i> Option&#60;(Str, &#123;Str: Str&#125;)&#62;</code> | The next token and the map that was kept, or None. Each token works once. When one comes back later, somebody has a copy, so its whole sign-in ends. All of them end when the program does. |
 | <code id="fn-refresh_end"><b>refresh_end</b>(Str) <i>-&#62;</i> Bool</code> | Ends the sign-in of this token, also with an old one. It says whether there was one. |
+| <code id="fn-oidc_start"><b>oidc_start</b>(Str, Str, Str, Str) <i>-&#62;</i> HttpResponse</code> | Sends a visitor to sign in with another service (OpenID Connect): `oidc_start("https://accounts.google.com", client_id, "https://my.site/back", "email")` is the answer for the address behind the button. The third text is where they come back to. Needs `net` for the hosts of the service. Error R001 for an address without https, apart from this computer, and R013 when the service cannot be reached. |
+| <code id="fn-oidc_finish"><b>oidc_finish</b>(HttpRequest, Str) <i>-&#62;</i> Result&#60;Json, Str&#62;</code> | For the address where they come back: `oidc_finish(req, client_secret)` gives who they are, as the service says it, or `Err` with why nobody is signed in. `who.sub` is what stays the same for a person. Then make a session with `session_start`. Needs `net`. Error R013 when the service does not take the secret of the app. |
 | <code id="fn-rate_limit"><b>rate_limit</b>(Str, Int, Int) <i>-&#62;</i> Bool</code> | Whether something may be done once more. `rate_limit(f"signin {name}", 5, 300)` is true five times at once, and then once a minute. The key says what is counted. It counts in the memory of this program. |
 
 ## Text: Str

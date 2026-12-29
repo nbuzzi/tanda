@@ -108,6 +108,10 @@ fn faults_of_the_old_language() {
 fn loops() {
     run("loops.txt");
 }
+#[test]
+fn generics() {
+    run("generics.txt");
+}
 
 #[test]
 fn databases() {
@@ -154,6 +158,10 @@ mod native {
     #[test]
     fn faults_of_the_old_language() {
         compare("old-faults.txt", true);
+    }
+    #[test]
+    fn generics() {
+        compare("generics.txt", true);
     }
     #[test]
     fn databases() {

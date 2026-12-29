@@ -1,0 +1,284 @@
+---
+title: A VPS with Ubuntu
+description: Take an API in Tanda to a server of your own, with a user without rights, a firewall, automatic HTTPS, updates without a cut and backups, step by step.
+---
+
+After this page your API answers at `https://api.example.com`, comes back by itself when it fails, and you update it without anybody noticing.
+
+It is the same on DigitalOcean, Hetzner, Linode or any company that rents a server with Ubuntu 24.04. The smallest one is enough: the sample server takes less than 10 MB of memory.
+
+## What you need
+
+- A server with **Ubuntu 24.04** and an x86-64 processor, which you enter over SSH with your key.
+- A **domain** with an `A` record that points to the address of the server. Here it is `api.example.com`: write yours everywhere instead.
+- Docker on your computer, to compile Tanda. The server does not need it, and is no good place to compile: that takes a lot of memory.
+
+<When open>
+
+## 1. Prepare everything on your computer
+
+```sh title="on your computer"
+git clone --depth 1 https://github.com/nbuzzi/tanda
+docker build --target binary --output tanda/deploy tanda
+scp -r tanda/deploy user@api.example.com:
+```
+
+The second line puts the file `tanda`, compiled for Linux, beside those of this guide.
+
+</When>
+
+## 2. Programs and firewall
+
+From here on, everything is on the server:
+
+```sh
+sudo apt update
+sudo apt install -y ufw caddy cron unattended-upgrades
+sudo ufw allow OpenSSH
+sudo ufw allow 80/tcp
+sudo ufw allow 443
+sudo ufw --force enable
+```
+
+SSH and the web are open, and nothing else. **Allow `OpenSSH` before you turn on the firewall**, or you lock yourself out. `unattended-upgrades` installs the security repairs of Ubuntu by itself.
+
+## 3. A user, the command and the key
+
+```sh
+cd ~/deploy
+sudo adduser --system --group --home /var/lib/notes --no-create-home notes
+sudo install -m 755 tanda /usr/local/bin/tanda
+echo "API_TOKEN=$(openssl rand -hex 32)" | sudo tee /etc/notes.env > /dev/null
+sudo chmod 600 /etc/notes.env
+```
+
+The user `notes` cannot log in or touch what belongs to others. Only root reads the key of the API, and gives it to the program.
+
+## 4. The service
+
+```ini title="notes@.service"
+# /etc/systemd/system/notes@.service. notes@8080 and notes@8081 are the same server on two ports: update.sh changes from one to the other.
+[Unit]
+Description=Notes, an API in Tanda, on port %i
+After=network-online.target
+Wants=network-online.target
+# Never give up starting it again.
+StartLimitIntervalSec=0
+
+[Service]
+User=notes
+Group=notes
+# The project folder: /var/lib/notes, made by systemd and owned by the user.
+StateDirectory=notes
+WorkingDirectory=/var/lib/notes
+EnvironmentFile=/etc/notes.env
+ExecStart=/usr/local/bin/tanda /srv/notes/%i/api.tanda --allow-listen=%i --allow-env=API_TOKEN --seconds 0 -- %i
+Restart=always
+RestartSec=1
+# tanda ends with 130 when it is asked to stop.
+SuccessExitStatus=130
+
+# What the process may not do, whatever the program says.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```sh
+sudo cp vps/notes@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+```
+
+- **`Restart=always`** starts it again when it fails, and it starts with the server too.
+- **The data goes to `/var/lib/notes`**, the only place where the program can write.
+- **The `@`** allows two copies, on the ports 8080 and 8081. Normally one runs. The other one appears during an update.
+
+## 5. HTTPS with Caddy
+
+```text title="Caddyfile"
+# /etc/caddy/Caddyfile. Caddy gets the certificate for the name by itself, and renews it.
+api.example.com {
+	encode gzip
+	log
+	reverse_proxy {
+		# One line, "to 127.0.0.1:8080". update.sh writes it.
+		import /etc/caddy/notes.upstream
+		# When the server has to start again, a request waits instead of failing.
+		lb_try_duration 10s
+		transport http {
+			# Shorter than the 5 s after which web_serve closes a quiet connection.
+			keepalive 3s
+		}
+	}
+}
+```
+
+```sh
+sudo cp vps/Caddyfile /etc/caddy/Caddyfile
+sudo sed -i 's/api.example.com/YOUR-DOMAIN/' /etc/caddy/Caddyfile
+```
+
+Caddy asks for the certificate and renews it by itself. For that the domain has to point to the server already. Do not reload it yet: the next step does.
+
+## 6. Start it
+
+```sh
+mkdir app
+cp api.tanda health.tanda app/
+sudo vps/update.sh app
+curl https://api.example.com/health
+```
+
+It has to answer `{"ok":true}`. To add a note:
+
+```sh
+sudo cat /etc/notes.env
+curl -H "Authorization: Bearer THE-KEY" -H 'Content-Type: application/json' \
+  -d '{"text":"hello"}' https://api.example.com/notes
+```
+
+## Update without a cut
+
+Change the programs in `app`, and run the same as the first time:
+
+```sh
+sudo vps/update.sh app
+```
+
+```sh title="update.sh"
+#!/bin/sh
+# usage: sudo ./update.sh FOLDER
+# Starts the programs of FOLDER beside the ones that run, on the other port. When they answer, Caddy sends the visitors there, and the old
+# server ends. When they do not, nothing has changed for anybody.
+set -eu
+tanda=/usr/local/bin/tanda
+upstream=/etc/caddy/notes.upstream
+
+# A program that is wrong gets no further than this line.
+"$tanda" check "$1/api.tanda"
+
+old=$(sed -n 's/^to 127.0.0.1://p' "$upstream" 2> /dev/null || true)
+if [ "$old" = 8080 ]; then new=8081; else new=8080; fi
+
+release=/srv/notes/releases/$(date +%Y%m%d-%H%M%S)
+mkdir -p /srv/notes/releases
+cp -r "$1" "$release"
+chmod -R a+rX "$release"
+ln -sfn "$release" "/srv/notes/$new"
+systemctl restart "notes@$new"
+
+tries=0
+until "$tanda" "$release/health.tanda" --read-only "--allow-net=127.0.0.1:$new" -- "$new" > /dev/null 2>&1; do
+  tries=$((tries + 1))
+  if [ "$tries" = 10 ]; then
+    systemctl stop "notes@$new"
+    echo "the new version does not answer, so nothing was changed. See: journalctl -u notes@$new" >&2
+    exit 1
+  fi
+  sleep 1
+done
+
+echo "to 127.0.0.1:$new" > "$upstream"
+systemctl reload caddy
+systemctl enable --quiet "notes@$new"
+if [ -n "$old" ]; then
+  # Requests that the old one has already get their answers.
+  sleep 2
+  systemctl disable --quiet --now "notes@$old"
+fi
+echo "running: $release on port $new"
+```
+
+The new version starts beside the old one, on the other port. When it answers, Caddy sends the visitors there and the old one ends. **When it has a mistake or does not answer, nothing changes** and the old one goes on. Each version stays in `/srv/notes/releases`, so to go back you run `update.sh` with one of those folders.
+
+For some seconds both run on the same data. When the new one keeps its files in another form, let it understand the old form too. A WebSocket that is open is cut, and has to connect again.
+
+## See what happens
+
+```sh
+systemctl status 'notes@*'        # whether it runs, and how much memory it takes
+journalctl -u 'notes@*' --since today   # what the program printed, and its errors
+journalctl -u caddy --since today       # the requests, one on each line
+```
+
+## Backups
+
+```sh title="backup.sh"
+#!/bin/sh
+# /etc/cron.daily/notes-backup: one archive for each day, for two weeks.
+set -eu
+umask 077
+mkdir -p /var/backups/notes
+tar -czf "/var/backups/notes/$(date +%F).tar.gz" -C /var/lib/notes --exclude=.tanda .
+find /var/backups/notes -name '*.tar.gz' -mtime +14 -delete
+```
+
+```sh
+sudo install -m 755 vps/backup.sh /etc/cron.daily/notes-backup
+sudo /etc/cron.daily/notes-backup
+sudo ls -l /var/backups/notes
+```
+
+This keeps one copy for each day **on the same server**, which does not help when the server is lost. Take it somewhere else now and then, or turn on the backups of the company of the VPS. To go back to a copy:
+
+```sh title="to restore"
+sudo systemctl stop 'notes@*'
+sudo tar -xzf /var/backups/notes/2026-12-29.tar.gz -C /var/lib/notes
+sudo systemctl start notes@8080       # or 8081: the one in /etc/caddy/notes.upstream
+```
+
+## With nginx instead of Caddy
+
+<details>
+<summary>The configuration, with WebSocket too</summary>
+
+```nginx title="nginx.conf"
+# /etc/nginx/sites-available/notes, before certbot adds the certificate.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name api.example.com;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # For @ws
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+}
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+```
+
+Turn it on with a link in `sites-enabled`, and ask for the certificate with `sudo certbot --nginx -d api.example.com`. `update.sh` is written for Caddy: with nginx you have to change the port and reload it in another way.
+
+</details>
+
+## What was tried
+
+On 29 December 2026, in a virtual machine with a new Ubuntu 24.04:
+
+- **The whole guide**, except the certificate: it was an internal one of Caddy, because there was no real domain.
+- **Two updates while 8 clients asked without a pause**: 1973 requests, none with an error of the server. Two clients found their connection closed and had to open another.
+- **A broken version**: the old one went on answering.
+- **Killing the process**: it was back in less than 2 seconds. The requests that waited for an answer at that moment got a 502.
+
+The configuration of nginx was tried with requests and with a WebSocket, without HTTPS.

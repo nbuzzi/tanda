@@ -16,7 +16,7 @@ pub fn encode(picture: &Picture) -> Vec<u8> {
     let mut above = vec![0u8; width * step];
     let mut tries: [Vec<u8>; 5] = std::array::from_fn(|_| vec![0u8; width * step]);
     for pixels in picture.rgba().chunks_exact(width * 4) {
-        for (to, from) in row.chunks_exact_mut(step).zip(pixels.chunks_exact(4)) {
+        for (to, from) in row.chunks_exact_mut(step).zip(pixels.as_chunks::<4>().0) {
             to.copy_from_slice(&from[..step]);
         }
         for (kind, out) in tries.iter_mut().enumerate() {

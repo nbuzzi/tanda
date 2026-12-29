@@ -132,7 +132,7 @@ HTTP/1.1 403 Forbidden
 {"error":"this comes from another site"}
 ```
 
-Con páginas en lugar de JSON es igual: <Repo path="blob/main/examples/web_login.tanda">web_login.tanda</Repo> tiene los formularios.
+Para que la gente entre con su cuenta de Google o de otro lado, mirá [Entrar con otro servicio](/es/signin/). Con páginas en lugar de JSON es igual: <Repo path="blob/main/examples/web_login.tanda">web_login.tanda</Repo> tiene los formularios.
 
 ## Claves para programas
 
@@ -213,8 +213,7 @@ who are you?
 | Qué | Cómo está hoy |
 |---|---|
 | Cifrado de la conexión | Falta. Lo hace un proxy |
-| Iniciar sesión con Google y otros (OpenID Connect) | En camino. Los [tokens y permisos](/es/tokens/) ya están |
-| Segundo factor, passkeys | No están |
+| Segundo factor, passkeys | No están. Un [servicio para entrar](/es/signin/) puede pedirlos |
 | Sesiones después de reiniciar, o para varios servidores | Están en memoria. Para más, guardá el hash de un `random_token()` en tu base de datos |
 | Límites por computadora | `rate_limit` cuenta nombres o claves. Un handler no ve la dirección del visitante |
 | Un handler lento | Corre un handler por vez, así que frena a los demás |

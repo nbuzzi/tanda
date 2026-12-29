@@ -410,6 +410,12 @@ mod tokens {
     }
 }
 
+/// RFC 7636, appendix B
+#[test]
+fn a_challenge_is_the_one_of_the_standard() {
+    assert_eq!(crate::challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+}
+
 mod refresh {
     use crate::{Refresh, LONGEST};
 
