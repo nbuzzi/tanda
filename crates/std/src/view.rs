@@ -54,7 +54,7 @@ fn made(text: Cow<str>, was: &Value) -> Result<Value, Error> {
     room(text.len())?;
     Ok(match (text, was) {
         // Nothing in it had to change.
-        (Cow::Borrowed(new), Value::Str(old)) if new.len() == old.len() => was.clone(),
+        (Cow::Borrowed(new), Value::Str(old)) if std::ptr::eq(new, &**old) => was.clone(),
         (text, _) => Value::str(text),
     })
 }
@@ -297,5 +297,15 @@ mod tests {
     fn data_cannot_end_its_script() {
         assert_eq!(run("html.data", &[Value::str("</script><!--&\u{2028}")]), "\"\\u003c/script\\u003e\\u003c!--\\u0026\\u2028\"");
         assert_eq!(run("html.data", &[Value::list(vec![Value::Int(1)])]), "[1]");
+    }
+
+    /// What is refused is replaced, also when the replacement is exactly as long as it.
+    #[test]
+    fn a_refused_text_of_the_length_of_its_replacement_is_refused() {
+        for (name, given, written) in [("html.css", "</style", NO_STYLE), ("html.url", "javascript:alert(123)", BLOCKED)] {
+            assert_eq!(given.len(), written.len());
+            assert_eq!(run(name, &[Value::str(given)]), written, "{name}");
+            assert_eq!(run(name, &[Value::some(Value::str(given))]), written, "{name}");
+        }
     }
 }
