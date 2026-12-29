@@ -59,7 +59,13 @@ pub fn call_text(name: &str, params: &[String], result: &str) -> (String, Vec<(u
 
 pub fn func_parts(f: &FnDecl) -> (Vec<String>, String) {
     let needed = f.params.len() - f.defaults.len();
+    let own = f.owner.as_ref().map(|o| o.receiver);
     let param = |(i, (n, t)): (usize, &(Name, TypeExpr))| {
+        match own {
+            Some(Receiver::Read) if i == 0 => return "self".into(),
+            Some(Receiver::Change) if i == 0 => return "mut self".into(),
+            _ => {}
+        }
         let value = i.checked_sub(needed).map(|i| format!(" = {}", default_text(&f.defaults[i])));
         format!("{}: {}{}", n.text, type_text(t), value.unwrap_or_default())
     };
@@ -206,7 +212,15 @@ pub fn def_text(p: &Program, def: &Def, ty: Option<&Type>) -> String {
             let written = p.funcs.iter().flat_map(|f| &f.params).find(|(n, _)| n.span == def.span);
             format!("{}: {}", def.name, written.map_or("_".into(), |(_, t)| type_text(t)))
         }
-        Kind::Func(i) => format!("fn {}", p.funcs.get(i).map_or(String::new(), func_text)),
+        Kind::Func(i) => {
+            let of = def.owner.as_ref().map_or(String::new(), |o| format!("{o}::"));
+            format!("fn {of}{}", p.funcs.get(i).map_or(String::new(), func_text))
+        }
+        Kind::Interface(i) => {
+            let of = |f: &&FnDecl| f.owner.as_ref().is_some_and(|o| o.name.text == def.name);
+            let heads = p.funcs.iter().filter(of).map(|f| format!("fn {}", func_text(f))).collect();
+            braces("interface", &with_params(&def.name, p.interfaces.get(i).map_or(&[], |i| &i.generics)), heads)
+        }
         Kind::Extern(i) => p.externs.get(i).map_or(def.name.clone(), |f| {
             let (params, result) = extern_parts(f);
             format!("extern {:?} fn {}", f.lib.0, call_text(&f.name.text, &params, &result).0)
@@ -281,6 +295,8 @@ pub fn word_help(word: &str) -> Option<&'static str> {
         "const" => "A value that never changes. Functions see it too.",
         "struct" => "A record with a name.",
         "enum" => "A value that is one of several cases.",
+        "interface" => "The methods that a type says it has: `struct Memory: Store`. It is a bound, `<S: Store>`, and a type, `[Store]`.",
+        "impl" => "Methods of a type, outside of it: `impl Store for Memory { }`. They can stand in the type as well.",
         "fn" => "A function. Its types are written, and its last parameters may have a value: `n: Int = 2`. It sees constants and other functions, and no variable of the top level.",
         "extern" => {
             "Functions of a library of the system, with the types of C: `extern \"user32\" { fn GetSystemMetrics(index: i32) -> i32; }`."
@@ -436,6 +452,52 @@ mod tests {
         let wrong = crate::doc::Doc::new(source.replace("break 'a", "break 'b"), 1.into());
         assert_eq!(wrong.errors().len(), 1);
         assert!(crate::help::hover(&wrong, source.find("total").unwrap()).unwrap().to_string().contains("let total: Int"));
+    }
+
+    #[test]
+    fn methods_and_interfaces() {
+        let source = "interface Store { fn find(self, id: Int) -> Str; fn has(self, id: Int) -> Bool { self.find(id) != \"\" } }\n\
+            // Keeps all of it\n\
+            struct Memory: Store { rows: {Int: Str}\n  fn find(self, id: Int) -> Str { self.rows.get(id).or(\"\") }\n  \
+            fn add(mut self, id: Int, text: Str = \"-\") { self.rows[id] = text; }\n  fn open() -> Memory { Memory { rows: {:} } }\n}\n\
+            struct Empty: Store { n: Int }\nimpl Empty { fn find(self, id: Int) -> Str { \"\" } }\n\
+            fn first<S: Store>(s: S) -> Str { s.find(1) }\n\
+            let mut m = Memory::open();\nm.add(1);\nlet all: [Store] = [m, Empty { n: 1 }];\nall[0].find(1) + first(m) + str(m.has(2))";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(doc.errors().is_empty(), "{:?}", doc.errors());
+        let hover = |at: usize| crate::help::hover(&doc, at).map(|h| h.to_string()).unwrap_or_default();
+        let last = |what: &str| source.rfind(what).unwrap();
+        assert!(hover(last("Store]")).contains("interface Store {"), "{}", hover(last("Store]")));
+        assert!(
+            hover(last("m.add") + 2).contains(r#"fn Memory::add(mut self, id: Int, text: Str = \"-\")"#),
+            "{}",
+            hover(last("m.add") + 2)
+        );
+        assert!(hover(last("has(2)")).contains("fn Store::has(self, id: Int) -> Bool"), "{}", hover(last("has(2)")));
+        assert!(hover(last("open()")).contains("fn Memory::open() -> Memory"), "{}", hover(last("open()")));
+        assert!(hover(source.find("self.rows").unwrap()).contains("self: Memory"));
+        // The method of the interface, the two of the types, and three calls
+        let renamed = doc.rename(last("find(1)"), "seek").unwrap();
+        assert_eq!(renamed.len(), 6, "{renamed:?}");
+        assert_eq!(doc.rename(source.find("find").unwrap(), "seek").unwrap(), renamed);
+        assert_eq!(doc.rename(source.find("Store").unwrap(), "Shop").unwrap().len(), 5);
+        assert!(doc.rename(source.find("self").unwrap(), "me").is_err());
+        let help = |at: usize| crate::help::signature(&doc, at).unwrap().to_string();
+        assert!(help(last("m.add(1") + 6).contains("add(id: Int, text: Str"));
+        assert!(help(last("find(1") + 5).contains("find(id: Int) -> Str"));
+        let symbols = doc.symbols();
+        assert_eq!(symbols[1]["children"].as_array().map(Vec::len), Some(4), "{symbols}");
+        let items = |text: &str, after: &str| {
+            let doc = crate::doc::Doc::new(source.replace("m.add(1);", text), 1.into());
+            let at = doc.text.rfind(after).unwrap() + after.len();
+            crate::complete::complete(&doc, at, None, true).to_string()
+        };
+        let own = items("m.", "\nm.");
+        assert!(["\"add\"", "\"find\"", "\"has\"", "\"rows\""].iter().all(|n| own.contains(n)) && !own.contains("\"open\""), "{own}");
+        assert!(items("Memory::", "\nMemory::").contains("open()"));
+        assert!(items("struct X: St { n: Int }", "struct X: St").contains("\"Store\""));
+        assert!(items("fn g<T: St>(t: T) { }", "<T: St").contains("\"Store\""));
+        assert!(!items("", "= Memory::open();\n").contains("\"find\""));
     }
 
     #[test]

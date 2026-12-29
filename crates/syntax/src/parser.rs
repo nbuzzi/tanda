@@ -546,7 +546,8 @@ impl<'a> Parser<'a> {
         }
         if self.is_name("pub") {
             let group = if self.is_ahead(1, "(") { 4 } else { 1 };
-            let declares = |t| matches!(t, Tok::Word("fn" | "struct" | "enum" | "const") | Tok::Name("use" | "static" | "interface" | "trait"));
+            let declares =
+                |t| matches!(t, Tok::Word("fn" | "struct" | "enum" | "const") | Tok::Name("use" | "static" | "interface" | "trait"));
             if declares(self.peek(group)) {
                 self.at += group;
             }
@@ -568,6 +569,10 @@ impl<'a> Parser<'a> {
             (Tok::Word("struct"), _) => self.structure(vec![])?,
             (Tok::Word("enum"), _) => self.enumeration(vec![])?,
             (Tok::Name("interface" | "trait"), Tok::Name(_)) => self.nest(|p| p.scoped(Self::interface))?,
+            // `impl[0]` is a variable.
+            (Tok::Name("impl"), Tok::Word("[")) if self.peek(3) == Tok::Word("]") && self.peek(4) == Tok::Word("{") => {
+                self.nest(|p| p.scoped(Self::implementation))?
+            }
             (Tok::Name("impl"), Tok::Name(_) | Tok::Word("<")) => self.nest(|p| p.scoped(Self::implementation))?,
             (Tok::Word("const"), _) => self.constant()?,
             (Tok::Name("static"), Tok::Name(_)) => self.constant()?,
@@ -1198,10 +1203,10 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// The names of functions and enums, also of those inside of blocks
+/// The names of functions, structs and enums, also of those inside of blocks
 pub(crate) fn declared<'t, 'a: 't>(tokens: &'t [Token<'a>]) -> impl Iterator<Item = &'a str> + 't {
     tokens.windows(2).filter_map(|w| match (w[0].tok, w[1].tok) {
-        (Tok::Word("fn" | "enum"), Tok::Name(name)) => Some(name),
+        (Tok::Word("fn" | "enum" | "struct"), Tok::Name(name)) => Some(name),
         _ => None,
     })
 }

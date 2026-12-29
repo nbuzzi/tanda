@@ -46,7 +46,10 @@ fn methods_of_a_type() {
     // The own method comes before the builtin with its name.
     is("struct A { xs: [Int] fn len(self) -> Int { self.xs.len() } fn get(self, i: Int) -> Int { self.xs[i] } } let a = A { xs: [5, 6] }; a.len() + a.get(1)", "8");
     is("enum E { A(Int), B fn n(self) -> Int { match self { Self::A(n) => n, Self::B => 0 } } } E::A(5).n() + E::B.n()", "5");
-    is("struct P<T> { a: T fn both<U>(self, b: U) -> (T, U) { (self.a, b) } } P { a: 1 }.both(\"x\").1 + str(P { a: 2 }.both::<Int>(3).1)", "\"x3\"");
+    is(
+        "struct P<T> { a: T fn both<U>(self, b: U) -> (T, U) { (self.a, b) } } P { a: 1 }.both(\"x\").1 + str(P { a: 2 }.both::<Int>(3).1)",
+        "\"x3\"",
+    );
     is("struct P<T> { a: T fn map<U>(self, f: fn(T) -> U) -> P<U> { P { a: f(self.a) } } } P { a: 2 }.map(|n| n * 1.5).a", "3.0");
     // `impl`, as in Rust
     is("struct A { x: Int }\nimpl A { fn f(&self) -> Int { self.x } fn set(&mut self, x: Int) { self.x = x; } }\nlet mut a = A { x: 1 }; a.set(5); a.f()", "5");
@@ -69,14 +72,20 @@ fn a_method_changes_its_variable() {
     // An error takes the change back: the variable is set at the end.
     is(&format!("{c}let r = try {{ c.add(\"x\".int()) }}; (r.is_err(), c.n)"), "(true, 0)");
     // Places inside of others, and their steps are taken once
-    is(&format!("{c}let mut cs = [c, c]; let mut i = 0; fn next(i: Int) -> Int {{ i + 1 }} cs[next(i)].add(3); (cs[0].n, cs[1].n, c.n)"), "(0, 3, 0)");
+    is(
+        &format!("{c}let mut cs = [c, c]; let mut i = 0; fn next(i: Int) -> Int {{ i + 1 }} cs[next(i)].add(3); (cs[0].n, cs[1].n, c.n)"),
+        "(0, 3, 0)",
+    );
     is(&format!("{c}let mut m = {{\"a\": (c, 1)}}; m[\"a\"].0.add(3); m[\"a\"].0.n"), "3");
     // The arguments see the variable as it was.
     is(&format!("{c}c.add(4); c.add(c.n); c.n"), "8");
     is(&format!("{c}for i in 1..=3 {{ c.add(i); }} c.n"), "6");
     is("struct A { n: Int fn up(mut self) -> Int requires self.n < 5 ensures self.n > 0 && result == self.n { self.n += 1; self.n } } let mut a = A { n: 0 }; a.up() + a.up()", "3");
     is("struct A { n: Int fn up(mut self) ensures [1, 2].any(|x| x == self.n) { self.n += 1; } } let mut a = A { n: 0 }; a.up(); a.n", "1");
-    has("struct A { n: Int fn up(mut self) { self.n += 1; } }\nlet a = A { n: 0 };\na.up();", &["C030", "a cannot change: write let mut a"]);
+    has(
+        "struct A { n: Int fn up(mut self) { self.n += 1; } }\nlet a = A { n: 0 };\na.up();",
+        &["C030", "a cannot change: write let mut a"],
+    );
     has("struct A { n: Int fn up(mut self) { self.n += 1; } }\nA { n: 0 }.up();", &["C030", "put it in a let mut first"]);
     has("struct A { n: Int fn up(self) { self.n += 1; } }", &["C030", "write mut self"]);
     let up = "struct A { n: Int fn up(self) { self.n += 1; } }";
@@ -88,14 +97,20 @@ fn a_method_changes_its_variable() {
 fn interfaces_as_bounds() {
     stores("fn both<T, S: Reader<T>>(s: S) -> ([T], Option<T>) { (s.all(), s.first()) } both(Shelf { items: [1, 2] }).0.len() + both(Words { text: \"a b c\" }).0.len()", "5");
     stores("fn put<T, S: Store<T>>(s: S, x: T) -> S { let mut s = s; s.save(x); s } put(Shelf { items: [1] }, 2).items.sum()", "3");
-    stores("fn says<S: Store<Str>>(s: S) -> Str { s.name() } says(Words { text: \"\" }) + says(Shelf { items: [\"\"] })", "\"wordsa store\"");
+    stores(
+        "fn says<S: Store<Str>>(s: S) -> Str { s.name() } says(Words { text: \"\" }) + says(Shelf { items: [\"\"] })",
+        "\"wordsa store\"",
+    );
     // A value of the interface has it too.
     stores("fn n<S: Reader<Str>>(s: S) -> Int { s.all().len() } let s: Store<Str> = Words { text: \"a b\" }; n(s)", "2");
     // A type that has one inside
     stores("struct Loud<S: Store<Str>>: Reader<Str> { inner: S fn all(self) -> [Str] { self.inner.all().map(|s| s.upper()) } } Loud { inner: Words { text: \"a b\" } }.first()", "Some(\"A\")");
     has(&format!("{STORES}fn f<S: Store<Str>>(s: S) -> Int {{ 1 }}\nf(5)"), &["C023", "Int is no Store<Str>, which f asks of S"]);
     has(&format!("{STORES}fn f<S: Store<Str>>(s: S) -> Int {{ 1 }}\nf(Shelf {{ items: [1] }})"), &["C023", "Shelf<Int> is no Store<Str>"]);
-    has("interface A { fn f(self) -> Int; }\nstruct B { x: Int }\nfn g<T: A>(t: T) -> Int { t.f() }\ng(B { x: 1 })", &["C023", "B is no A", "write struct B: A"]);
+    has(
+        "interface A { fn f(self) -> Int; }\nstruct B { x: Int }\nfn g<T: A>(t: T) -> Int { t.f() }\ng(B { x: 1 })",
+        &["C023", "B is no A", "write struct B: A"],
+    );
     has("interface A { fn f(self) -> Int; }\nfn g<T>(t: T) -> Int { t.f() }", &["C021", "T has no method \"f\""]);
     has("interface A { fn f(self) -> Int; }\nfn g<T: B>(t: T) -> Int { 1 }", &["C010", "no bound \"B\""]);
     has("interface A<T> { fn f(self) -> T; }\nfn g<T: A>(t: T) -> Int { 1 }", &["C022", "A takes 1 type, found 0"]);
@@ -104,7 +119,10 @@ fn interfaces_as_bounds() {
 #[test]
 fn interfaces_as_types() {
     stores("let ss: [Store<Str>] = [Shelf { items: [\"x\"] }, Words { text: \"a b\" }]; ss.map(|s| s.all().len()).sum()", "3");
-    stores("let mut s: Store<Str> = Words { text: \"a\" }; s.save(\"b\"); (s.all().len(), s.name(), s.first())", "(2, \"words\", Some(\"a\"))");
+    stores(
+        "let mut s: Store<Str> = Words { text: \"a\" }; s.save(\"b\"); (s.all().len(), s.name(), s.first())",
+        "(2, \"words\", Some(\"a\"))",
+    );
     stores("let mut ss: [Store<Str>] = [Shelf { items: [] }, Words { text: \"\" }]; for i in 0..2 { ss[i].save(\"q\"); } ss.map(|s| s.first().or(\"-\"))", "[\"q\", \"q\"]");
     stores("struct App { store: Store<Str> fn put(mut self, x: Str) -> Int { self.store.save(x) } } let mut a = App { store: Words { text: \"a\" } }; a.put(\"bc\")", "4");
     // One interface as a wider one
@@ -115,22 +133,40 @@ fn interfaces_as_types() {
     // Which type it is
     stores("let s: Store<Str> = Words { text: \"a b\" }; match s { Words(w) => w.text, Shelf(_) => \"\" }", "\"a b\"");
     // As text and as JSON it is the value.
-    stores("let s: Store<Str> = Words { text: \"a b\" }; str(s) + str(Some(s)) + [s].to_json()", "\"{\\\"text\\\":\\\"a b\\\"}{\\\"text\\\":\\\"a b\\\"}[{\\\"text\\\":\\\"a b\\\"}]\"");
+    stores(
+        "let s: Store<Str> = Words { text: \"a b\" }; str(s) + str(Some(s)) + [s].to_json()",
+        "\"{\\\"text\\\":\\\"a b\\\"}{\\\"text\\\":\\\"a b\\\"}[{\\\"text\\\":\\\"a b\\\"}]\"",
+    );
     stores("let s: Store<Str> = Words { text: \"a\" }; let j: Json = s; j.text.str()", "\"a\"");
     stores("let a: Store<Str> = Words { text: \"a\" }; let b: Store<Str> = Shelf { items: [\"a\"] }; (a == a, a == b)", "(true, false)");
     has(&format!("{STORES}let s: Store<Int> = Words {{ text: \"\" }};"), &["C023", "expected Store<Int>, found Words"]);
     has(&format!("{STORES}\"{{}}\".json::<Store<Int>>()"), &["C023", "cannot be read from text"]);
-    has("interface A { fn f(self) -> Int; }\nstruct B<T>: A { x: T fn f(self) -> Int { 1 } }\nlet a: A = B { x: 1 };", &["C023", "B<Int> can be the type parameter of a function, and not a value of the type A"]);
-    has("interface A { fn f(self) -> Int; }\nstruct B: A { inner: A fn f(self) -> Int { 1 } }\nlet a: [A] = [];", &["C023", "cannot keep a A inside", "struct Logged<S: A>"]);
+    has(
+        "interface A { fn f(self) -> Int; }\nstruct B<T>: A { x: T fn f(self) -> Int { 1 } }\nlet a: A = B { x: 1 };",
+        &["C023", "B<Int> can be the type parameter of a function, and not a value of the type A"],
+    );
+    has(
+        "interface A { fn f(self) -> Int; }\nstruct B: A { inner: A fn f(self) -> Int { 1 } }\nlet a: [A] = [];",
+        &["C023", "cannot keep a A inside", "struct Logged<S: A>"],
+    );
     ok("interface Alone { fn f(self) -> Int; }\nfn g(a: Alone) -> Int { a.f() }\n1");
 }
 
 #[test]
 fn what_interfaces_ask_for() {
     let a = "interface A { fn f(self, n: Int) -> Int; fn g(mut self); }\n";
-    has(&format!("{a}struct B: A {{ x: Int }}"), &["C023", "B has to have fn f(self, n: Int) -> Int and fn g(mut self), because A asks for it"]);
-    has(&format!("{a}struct B: A {{ x: Int fn f(self, n: Str) -> Int {{ 1 }} fn g(mut self) {{ }} }}"), &["C023", "A asks for fn f(self, n: Int) -> Int, and this is fn f(self, n: Str) -> Int"]);
-    has(&format!("{a}struct B: A {{ x: Int fn f(self, n: Int) -> Int {{ 1 }} fn g(self) {{ }} }}"), &["C023", "A asks for fn g(mut self), and this is fn g(self)"]);
+    has(
+        &format!("{a}struct B: A {{ x: Int }}"),
+        &["C023", "B has to have fn f(self, n: Int) -> Int and fn g(mut self), because A asks for it"],
+    );
+    has(
+        &format!("{a}struct B: A {{ x: Int fn f(self, n: Str) -> Int {{ 1 }} fn g(mut self) {{ }} }}"),
+        &["C023", "A asks for fn f(self, n: Int) -> Int, and this is fn f(self, n: Str) -> Int"],
+    );
+    has(
+        &format!("{a}struct B: A {{ x: Int fn f(self, n: Int) -> Int {{ 1 }} fn g(self) {{ }} }}"),
+        &["C023", "A asks for fn g(mut self), and this is fn g(self)"],
+    );
     ok(&format!("{a}struct B: A {{ x: Int fn f(self, other: Int) -> Int {{ 1 }} fn g(mut self) {{ }} }}\n1"));
     ok(&format!("{a}struct B {{ x: Int }}\nimpl A for B {{ fn f(self, n: Int) -> Int {{ 1 }} fn g(mut self) {{ }} }}\nlet b: A = B {{ x: 1 }}; b.f(1)"));
     has("struct B: C { x: Int }", &["C010", "no interface \"C\""]);

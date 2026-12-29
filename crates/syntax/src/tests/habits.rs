@@ -27,6 +27,13 @@ fn pub_and_use_and_attributes_are_ignored() {
 }
 
 #[test]
+fn a_type_of_the_program_is_no_habit() {
+    let p = program("struct Box<T> { it: T fn new(it: T) -> Box<T> { Box { it } } }\nBox::new(1)");
+    assert!(matches!(&p.funcs[0].result.as_ref().unwrap().kind, TypeKind::Name(name, args) if name == "Box" && args.len() == 1));
+    assert!(shown("struct Box { n: Int }\nBox::new(1)").contains("Box::new"));
+}
+
+#[test]
 fn names_of_types() {
     let cases = [
         ("i32", "Int"),
@@ -152,6 +159,7 @@ fn conversions_that_do_nothing() {
         ("\"x\".into()", "\"x\""),
         ("a.b.into()", "a.b"),
         ("String::from(\"x\")", "\"x\""),
+        ("Box::new(f(1))", "f(1)"),
         ("String::new() + a", "\"\" + a"),
         ("Vec::new()", "[]"),
         ("Vec::<i32>::new()", "[]"),

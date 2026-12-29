@@ -225,9 +225,20 @@ impl Cx<'_> {
                 };
                 if !is_face(of) {
                     if self.names_type(of) {
-                        self.error("C023", face.span, format!("{of} is a type and not an interface: a type cannot be built on another one, so keep it in a field"));
+                        self.error(
+                            "C023",
+                            face.span,
+                            format!("{of} is a type and not an interface: a type cannot be built on another one, so keep it in a field"),
+                        );
                     } else {
-                        self.unknown("C010", &format!("no interface \"{of}\""), of, face.span, &words, "write interface Name { fn f(self); }");
+                        self.unknown(
+                            "C010",
+                            &format!("no interface \"{of}\""),
+                            of,
+                            face.span,
+                            &words,
+                            "write interface Name { fn f(self); }",
+                        );
                     }
                     continue;
                 }
@@ -320,7 +331,8 @@ impl Cx<'_> {
             let Some(of) = self.named(&ty, Span::default()).filter(|t| *t != Type::Never) else { continue };
             // `struct Shelf<T>: Store<T>` is a `Shelf<Int>` in a `Store<Int>`.
             let mine = owns(&of);
-            let place = |own: &Arc<Own>| args.iter().position(|t| matches!(&t.kind, TypeKind::Name(n, a) if a.is_empty() && **n == *own.name));
+            let place =
+                |own: &Arc<Own>| args.iter().position(|t| matches!(&t.kind, TypeKind::Name(n, a) if a.is_empty() && **n == *own.name));
             let types: Option<Vec<Type>> = mine.iter().map(|o| place(o).map(|i| Type::Own(own[i].clone()))).collect();
             if let Some(types) = types {
                 variants.push((Arc::from(&*ty), vec![of.with(&mine, &types)]));
@@ -351,7 +363,9 @@ impl Cx<'_> {
             Some(types.iter().map(|t| t.with(&own, args)).collect())
         };
         match ty {
-            Type::Own(own) => own.faces.clone().iter().find_map(|f| if *f.name == *face { Some(f.args.clone()) } else { through(self, &f.name, &f.args) }),
+            Type::Own(own) => {
+                own.faces.clone().iter().find_map(|f| if *f.name == *face { Some(f.args.clone()) } else { through(self, &f.name, &f.args) })
+            }
             _ => {
                 let (name, args) = name_of(ty)?;
                 if is_interface(ty) && **name == *face {
@@ -378,7 +392,8 @@ impl Cx<'_> {
         for i in 0..names.len() {
             names.extend(self.table.faces.get(&names[i]).into_iter().flatten().map(|(n, _)| n.text.clone()));
         }
-        let (name, index) = names.iter().filter(|n| self.table.interfaces.contains_key(*n)).find_map(|n| Some((n.clone(), get(self, n)?)))?;
+        let (name, index) =
+            names.iter().filter(|n| self.table.interfaces.contains_key(*n)).find_map(|n| Some((n.clone(), get(self, n)?)))?;
         let args = self.face_args(ty, &name)?;
         Some((index, [ty.clone()].into_iter().chain(args).collect()))
     }
@@ -392,14 +407,23 @@ impl Cx<'_> {
         for i in 0..types.len() {
             types.extend(self.table.faces.get(types[i]).into_iter().flatten().map(|(n, _)| n.text.as_str()));
         }
-        let mut names: Vec<String> = self.table.methods.keys().filter(|(of, _)| types.contains(&of.as_str())).map(|(_, n)| n.clone()).collect();
+        let mut names: Vec<String> =
+            self.table.methods.keys().filter(|(of, _)| types.contains(&of.as_str())).map(|(_, n)| n.clone()).collect();
         names.sort_unstable();
         names.dedup();
         names
     }
 
     /// `x.f(...)` for a method of the program
-    pub fn call_method(&mut self, method: (u32, Vec<Type>), recv: Recv, args: Vec<Arg>, types: Vec<Type>, hint: Option<&Type>, span: Span) -> Expr {
+    pub fn call_method(
+        &mut self,
+        method: (u32, Vec<Type>),
+        recv: Recv,
+        args: Vec<Arg>,
+        types: Vec<Type>,
+        hint: Option<&Type>,
+        span: Span,
+    ) -> Expr {
         let (index, mut written) = method;
         let sig = &self.sigs[index as usize];
         let (receiver, name, takes) = (sig.receiver, sig.name.clone(), sig.generics.len());
@@ -566,7 +590,8 @@ impl Cx<'_> {
                             let have = self.sigs[own as usize].head(&types);
                             if !have.fits(&want) {
                                 let at = p.funcs[own as usize].name.span;
-                                let msg = format!("{} asks for {}, and this is {}", face.text, want.text(&f.name.text), have.text(&f.name.text));
+                                let msg =
+                                    format!("{} asks for {}, and this is {}", face.text, want.text(&f.name.text), have.text(&f.name.text));
                                 self.error("C023", at, msg);
                             }
                         }
@@ -577,7 +602,11 @@ impl Cx<'_> {
             }
             if let Some((span, face, _)) = missing.first().cloned() {
                 let heads: Vec<String> = missing.iter().filter(|m| m.1 == face).map(|m| m.2.clone()).collect();
-                self.errors.push(Diag::new("C023", span, format!("{name} has to have {}, because {face} asks for it", heads.join(" and "))));
+                self.errors.push(Diag::new(
+                    "C023",
+                    span,
+                    format!("{name} has to have {}, because {face} asks for it", heads.join(" and ")),
+                ));
             }
         }
     }
@@ -708,7 +737,15 @@ impl Resolver {
 
 /// The body of a method of an interface for a value of the type of that interface: it looks which type it is, and calls the method of that
 /// one. `number` gives the function for a use.
-pub fn looks(func: &mut Func, face: &str, types: &[Type], has: &dyn Fn(&Type, &str, &[Type]) -> bool, outer: usize, changes: bool, number: &mut dyn FnMut(Vec<Type>) -> u32) {
+pub fn looks(
+    func: &mut Func,
+    face: &str,
+    types: &[Type],
+    has: &dyn Fn(&Type, &str, &[Type]) -> bool,
+    outer: usize,
+    changes: bool,
+    number: &mut dyn FnMut(Vec<Type>) -> u32,
+) {
     let Type::Enum(of) = &types[0] else { return };
     let span = func.span;
     let (value, params) = (func.params, func.params as usize);

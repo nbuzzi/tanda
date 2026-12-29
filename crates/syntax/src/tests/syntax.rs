@@ -454,7 +454,13 @@ fn type_parameters() {
         "fn f<T: Ordered + Data, U>(m: {T: U}, r: {name: T}) -> {T: Int} where U: Key { }\nstruct Page<T> { items: [T], by: {T: Int} }\nenum Found<K, V> { One({K: V}) }\nfn g(r: {T: Int}) { }",
     );
     let shown = |params: &[TypeParam]| {
-        let bounds = |p: &TypeParam| p.bounds.iter().map(|b| if let TypeKind::Name(n, _) = &b.kind { n.clone() } else { String::new() }).collect::<Vec<_>>().join("+");
+        let bounds = |p: &TypeParam| {
+            p.bounds
+                .iter()
+                .map(|b| if let TypeKind::Name(n, _) = &b.kind { n.clone() } else { String::new() })
+                .collect::<Vec<_>>()
+                .join("+")
+        };
         params.iter().map(|p| format!("{}:{}", p.name.text, bounds(p))).collect::<Vec<_>>().join(" ")
     };
     assert_eq!(shown(&p.funcs[0].generics), "T:Ordered+Data U:Key");

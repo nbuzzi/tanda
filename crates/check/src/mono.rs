@@ -6,8 +6,8 @@ use crate::wants::{holds, Want};
 use crate::Sig;
 use std::collections::HashMap;
 use std::sync::Arc;
-use tanda_core::hir::{Expr, ExprKind, Func, Lambda, SlotInfo};
 use tanda_core::ast::Receiver;
+use tanda_core::hir::{Expr, ExprKind, Func, Lambda, SlotInfo};
 use tanda_core::types::Own;
 use tanda_core::{Diag, Span, Type};
 
@@ -58,7 +58,14 @@ impl At<'_> {
 }
 
 /// `rest` are the program itself and its tests.
-pub fn make(sigs: &[Sig], uses: &[Use], plain: &Plain, resolver: &Resolver, all: Vec<Func>, rest: Vec<&mut Func>) -> Result<Made, Vec<Diag>> {
+pub fn make(
+    sigs: &[Sig],
+    uses: &[Use],
+    plain: &Plain,
+    resolver: &Resolver,
+    all: Vec<Func>,
+    rest: Vec<&mut Func>,
+) -> Result<Made, Vec<Diag>> {
     let mut count = 0;
     let numbers = sigs.iter().map(|sig| {
         sig.generics.is_empty().then(|| {

@@ -203,9 +203,12 @@ pub(crate) fn holds(want: Want, ty: &Type) -> bool {
         },
         Want::Same | Want::Show => no_function(ty),
         Want::Data => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Ptr | Type::Open(_)) || own(t, want)),
-        Want::Read => {
-            !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Range | Type::Ptr | Type::Open(_)) || is_node(t) || own(t, want) || matches!(t, Type::Enum(e) if e.interface))
-        }
+        Want::Read => !has(ty, &|t| {
+            matches!(t, Type::Fn(..) | Type::Bytes | Type::Range | Type::Ptr | Type::Open(_))
+                || is_node(t)
+                || own(t, want)
+                || matches!(t, Type::Enum(e) if e.interface)
+        }),
         Want::Fields => matches!(ty, Type::Record(s) if s.fields.iter().all(|(_, t)| cell(t))),
         Want::Content => match ty {
             Type::Option(t) => !matches!(**t, Type::Option(_)) && holds(want, t),

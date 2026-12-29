@@ -7,7 +7,7 @@ use crate::typing::{bad, cst, ex, is_postfix, list, option};
 use crate::wants::Want;
 use crate::{builtin, signature, Cx};
 use tanda_core::ast::{self, ExprKind as A, Name, Receiver, TypeExpr};
-use tanda_core::hir::{self, Expr, ExprKind};
+use tanda_core::hir::{self, Expr, ExprKind, Part};
 use tanda_core::window::Word;
 use tanda_core::{builtins, closest, open, CType, Diag, Effect, Fix, Span, Type, Value};
 
@@ -513,6 +513,12 @@ impl Cx<'_> {
             ("unwrap", 0) | ("expect", 1) if own.is_none() => {
                 self.visit(args, span);
                 return self.propagate(recv.read(), false, span);
+            }
+            // The parser leaves these to the checker when some type of the program has a method with that name.
+            ("into", 0) if own.is_none() => return recv.read(),
+            ("to_string", 0) if own.is_none() => {
+                self.want(Want::Show, &ty, span);
+                return ex(ExprKind::Interp(vec![Part::Value(recv.read(), None)]), Type::Str, span);
             }
             _ => {}
         }

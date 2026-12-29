@@ -161,6 +161,7 @@ impl<'a> Parser<'a> {
     pub fn known_path(&mut self, span: Span, of: &str, name: &str) -> P<Option<Expr>> {
         let calls = self.is("(");
         let kind = match (of, name) {
+            _ if self.declared.contains(of) => return Ok(None),
             ("String" | "Vec" | "HashMap" | "BTreeMap", "new" | "with_capacity") if calls => {
                 self.args()?;
                 match of {
@@ -173,7 +174,8 @@ impl<'a> Parser<'a> {
                 let params = vec![(Pat { kind: PatKind::Bind(made_up(0)), span }, None)];
                 ExprKind::Lambda { params, body: Box::new(name_expr(&made_up(0), span)) }
             }
-            ("String" | "Vec" | "HashMap" | "BTreeMap", "from") if calls => {
+            // Values are copied when they have to be, so there is nothing to box.
+            ("String" | "Vec" | "HashMap" | "BTreeMap", "from") | ("Box", "new") if calls => {
                 let open = self.at;
                 self.bump();
                 let value = self.at_place(Place::default(), |p| {
@@ -182,7 +184,7 @@ impl<'a> Parser<'a> {
                     p.close(open, ")", "")?;
                     Ok(value)
                 })?;
-                if matches!(of, "String" | "Vec") {
+                if matches!(of, "String" | "Vec" | "Box") {
                     return Ok(Some(value));
                 }
                 let name = Name { text: "to_map".into(), span };

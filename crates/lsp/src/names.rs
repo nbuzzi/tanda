@@ -17,6 +17,7 @@ pub enum Kind {
     Const(usize),
     Struct(usize),
     Enum(usize),
+    Interface(usize),
     /// Of the enum, and its position there
     Variant(usize, usize),
     Field(usize, usize),
@@ -30,8 +31,68 @@ pub struct Def {
     /// Where a variable can be seen. Everything else can be seen everywhere.
     pub seen: Span,
     pub piece: Piece,
+    /// Of a method: the type or interface that it stands in
+    pub owner: Option<String>,
     /// Position in `Names::bound`
     from: usize,
+}
+
+/// Which methods a type has: those that stand in it, and those that its interfaces write out for it
+#[derive(Default)]
+pub struct Kin {
+    /// The interfaces of a type, or those that an interface asks for
+    parents: HashMap<String, Vec<String>>,
+    methods: HashMap<(String, String), usize>,
+}
+
+impl Kin {
+    /// A type and all of its interfaces, the closest first
+    pub fn line(&self, of: &str) -> Vec<String> {
+        let mut out = vec![of.to_string()];
+        let mut i = 0;
+        while let Some(name) = out.get(i) {
+            let more = self.parents.get(name).cloned().unwrap_or_default();
+            more.into_iter().for_each(|m| {
+                if !out.contains(&m) {
+                    out.push(m);
+                }
+            });
+            i += 1;
+        }
+        out
+    }
+
+    pub fn method(&self, of: &str, name: &str) -> Option<usize> {
+        self.line(of).into_iter().find_map(|of| self.methods.get(&(of, name.to_string())).copied())
+    }
+
+    /// The definitions that are one method: that of an interface, and those of the types that have it.
+    fn same(&self, of: &str, name: &str) -> Vec<usize> {
+        let has = |t: &String| self.methods.contains_key(&(t.clone(), name.to_string()));
+        let mut all = vec![of.to_string()];
+        loop {
+            let mut more: Vec<String> = all.iter().flat_map(|t| self.line(t)).filter(has).collect();
+            more.extend(self.parents.keys().filter(|t| has(t) && self.line(t).iter().any(|up| all.contains(up))).cloned());
+            more.retain(|t| !all.contains(t));
+            more.sort();
+            more.dedup();
+            if more.is_empty() {
+                break;
+            }
+            all.extend(more);
+        }
+        all.into_iter().filter_map(|t| self.methods.get(&(t, name.to_string())).copied()).collect()
+    }
+}
+
+/// The names under which methods of a type are found: its own, or those of the interfaces that a type parameter has
+pub fn homes(ty: &Type) -> Vec<String> {
+    match ty {
+        Type::Record(s) => s.name.iter().map(|n| n.to_string()).collect(),
+        Type::Enum(e) => vec![e.name.to_string()],
+        Type::Own(own) => own.faces.iter().map(|f| f.name.to_string()).collect(),
+        _ => vec![],
+    }
 }
 
 /// `{name}` stands for `{name: name}`: one word is the field and the variable.
@@ -95,6 +156,7 @@ pub struct Names {
     pub ensures: Vec<Span>,
     /// Every `x.name` and `x.name(...)`
     pub members: Vec<Member>,
+    pub kin: Kin,
 }
 
 pub struct Member {
@@ -138,6 +200,7 @@ impl<'a> Resolver<'a> {
             span: name.span,
             seen: Span::default(),
             piece: self.piece,
+            owner: None,
             from: usize::MAX,
         });
         let def = self.out.defs.len() - 1;
@@ -168,8 +231,26 @@ impl<'a> Resolver<'a> {
                 self.def(Kind::Variant(i, j), name);
             }
         }
+        for (i, face) in p.interfaces.iter().enumerate() {
+            let def = self.def(Kind::Interface(i), &face.name);
+            self.types.entry(&face.name.text).or_insert(def);
+        }
+        let structs = p.structs.iter().map(|s| (&s.name, &s.interfaces));
+        let enums = p.enums.iter().map(|e| (&e.name, &e.interfaces));
+        let faces = p.interfaces.iter().map(|i| (&i.name, &i.parents));
+        let named = structs.chain(enums).chain(faces).flat_map(|(name, faces)| faces.iter().map(move |f| (name, f)));
+        for (name, face) in named.chain(p.impls.iter().map(|(name, face)| (name, face))) {
+            if let TypeKind::Name(face, _) = &face.kind {
+                self.out.kin.parents.entry(name.text.clone()).or_default().push(face.clone());
+            }
+        }
         for (i, f) in p.funcs.iter().enumerate() {
             let def = self.def(Kind::Func(i), &f.name);
+            if let Some(owner) = &f.owner {
+                self.out.defs[def].owner = Some(owner.name.text.clone());
+                self.out.kin.methods.entry((owner.name.text.clone(), f.name.text.clone())).or_insert(def);
+                continue;
+            }
             self.top.entry(&f.name.text).or_insert(def);
         }
         for (i, f) in p.externs.iter().enumerate() {
@@ -184,6 +265,15 @@ impl<'a> Resolver<'a> {
 
     fn go(&mut self) {
         let p = self.p;
+        let params = p.structs.iter().map(|s| &s.generics).chain(p.enums.iter().map(|e| &e.generics));
+        let params = params.chain(p.interfaces.iter().map(|i| &i.generics));
+        params.flatten().flat_map(|g| &g.bounds).for_each(|t| self.ty(t));
+        let faces = p.structs.iter().map(|s| &s.interfaces).chain(p.enums.iter().map(|e| &e.interfaces));
+        faces.chain(p.interfaces.iter().map(|i| &i.parents)).flatten().for_each(|t| self.ty(t));
+        for (name, face) in &p.impls {
+            self.type_name(name);
+            self.ty(face);
+        }
         for s in &p.structs {
             s.fields.iter().for_each(|(_, t)| self.ty(t));
         }
@@ -197,6 +287,7 @@ impl<'a> Resolver<'a> {
         for (i, f) in p.funcs.iter().enumerate() {
             self.piece = Piece::Func(i);
             self.scopes = vec![vec![]];
+            f.generics.iter().flat_map(|g| &g.bounds).for_each(|t| self.ty(t));
             f.defaults.iter().for_each(|e| self.expr(e));
             for (name, ty) in &f.params {
                 self.ty(ty);
@@ -269,7 +360,7 @@ impl<'a> Resolver<'a> {
                     }
                     None => {
                         let from = self.out.bound.len() - 1;
-                        self.out.defs.push(Def { kind, name: text.clone(), span: pat.span, seen, piece: self.piece, from });
+                        self.out.defs.push(Def { kind, name: text.clone(), span: pat.span, seen, piece: self.piece, owner: None, from });
                         let def = self.out.defs.len() - 1;
                         self.used(&name, def, Short::No);
                         def
@@ -323,8 +414,8 @@ impl<'a> Resolver<'a> {
     fn path(&mut self, of: Option<&Name>, name: &Name) {
         let found = match of {
             Some(of) => match self.type_name(of).map(|d| self.out.defs[d].kind) {
-                Some(Kind::Enum(i)) => self.variant(Some(i), &name.text),
-                _ => None,
+                Some(Kind::Enum(i)) => self.variant(Some(i), &name.text).or_else(|| self.out.kin.method(&of.text, &name.text)),
+                _ => self.out.kin.method(&of.text, &name.text),
             },
             None if matches!(name.text.as_str(), "Some" | "None" | "Ok" | "Err") => None,
             None => self.variant(None, &name.text),
@@ -438,7 +529,7 @@ impl<'a> Resolver<'a> {
             ExprKind::Method { recv, name, types, args } => {
                 self.expr(recv);
                 self.out.members.push(Member { name: name.clone(), of: recv.span, whole: e.span, call: true, piece: self.piece });
-                if self.top.contains_key(name.text.as_str()) {
+                if self.top.contains_key(name.text.as_str()) || self.out.kin.methods.keys().any(|(_, n)| *n == name.text) {
                     self.ask(name, Of::Method(recv.span, args.len()), Short::No);
                 }
                 types.iter().for_each(|t| self.ty(t));
@@ -556,12 +647,14 @@ impl Names {
         for ask in self.asks.iter().filter(|a| only.is_none_or(|p| p == a.piece)) {
             let types = types(ask.piece);
             let function = || {
-                self.defs.iter().position(|d| matches!(d.kind, Kind::Func(_) | Kind::Extern(_) | Kind::Const(_)) && d.name == ask.name.text)
+                let top = |d: &Def| matches!(d.kind, Kind::Func(_) | Kind::Extern(_) | Kind::Const(_)) && d.owner.is_none();
+                self.defs.iter().position(|d| top(d) && d.name == ask.name.text)
             };
             let def = match ask.of {
                 Of::Value(span) => types.of(span).and_then(|t| self.field_of(t, &ask.name.text)),
                 Of::Record(span) => types.of(span).and_then(|t| self.field_of(t, &ask.name.text)),
                 Of::Method(span, args) => match types.of(span) {
+                    Some(t) if self.method(t, &ask.name.text).is_some() => self.method(t, &ask.name.text),
                     Some(t) if method_of(t, &ask.name.text, Some(args)).is_some() => None,
                     _ => function(),
                 },
@@ -588,6 +681,19 @@ impl Names {
         out.sort_by_key(|u| (u.span.start, u.def));
         out.dedup_by_key(|u| (u.span, u.def));
         out
+    }
+
+    /// The method of the program that `.name()` is on a type
+    pub fn method(&self, ty: &Type, name: &str) -> Option<usize> {
+        homes(ty).iter().find_map(|of| self.kin.method(of, name))
+    }
+
+    /// This definition, and for a method those that have to have the same name.
+    pub fn family(&self, def: usize) -> Vec<usize> {
+        match &self.defs[def] {
+            Def { owner: Some(owner), name, .. } => self.kin.same(owner, name),
+            _ => vec![def],
+        }
     }
 
     fn field_of(&self, ty: &Type, name: &str) -> Option<usize> {

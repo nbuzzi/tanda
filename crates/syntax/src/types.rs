@@ -93,6 +93,8 @@ impl<'a> Parser<'a> {
         }
         let mut args = if self.is("<") || (self.is("::") && self.is_ahead(1, "<")) { self.type_args()? } else { vec![] };
         let wanted = match &name.text[..] {
+            // `struct Box<T>` is what many programs begin with.
+            own if self.declared.contains(own) => return Ok(TypeKind::Name(name.text, args)),
             "Vec" | "Box" => 1,
             "HashMap" | "BTreeMap" => 2,
             word => return Ok(TypeKind::Name(type_word(word).into(), args)),
