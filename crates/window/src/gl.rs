@@ -583,6 +583,15 @@ impl GlWindow {
         self.verts.len() / 3
     }
 
+    /// The number of the window on the screen, by which a test finds it
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn number(&self) -> usize {
+        match &self.backend {
+            Backend::Native(native) => native.number(),
+            Backend::Headless { .. } => 0,
+        }
+    }
+
     /// Closes the window and releases its OpenGL context.
     pub fn close(&mut self) {
         match &mut self.backend {

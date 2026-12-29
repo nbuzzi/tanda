@@ -207,18 +207,40 @@ type IoExitHandler = unsafe extern "C" fn(*mut Display, *mut c_void);
 thread_local! {
     /// This thread belongs to a window of this file.
     static OURS: Cell<bool> = const { Cell::new(false) };
-    /// Its connection is gone, and nothing more can be asked.
-    static CUT: Cell<bool> = const { Cell::new(false) };
+    /// The number of its window and its `Shared`, while the window is in use
+    static WINDOW: Cell<(c_ulong, *const Shared)> = const { Cell::new((0, null())) };
 }
+
+/// The head of what Xlib says about a request that was refused
+#[repr(C)]
+struct XErrorEvent {
+    kind: c_int,
+    display: *mut Display,
+    resource: c_ulong,
+    serial: c_ulong,
+    code: u8,
+}
+
+const BAD_WINDOW: u8 = 3;
+const BAD_DRAWABLE: u8 = 9;
+/// From here on the codes are those of extensions, such as GLX.
+const FIRST_OF_EXTENSIONS: u8 = 128;
 static ERRORS_BEFORE: OnceLock<Option<ErrorHandler>> = OnceLock::new();
 static IO_ERRORS_BEFORE: OnceLock<Option<IoErrorHandler>> = OnceLock::new();
 
-/// What Xlib calls when the server refuses a request. A window that is gone says so with an event too, so there is nothing to do here.
+/// What Xlib calls when the server refuses a request. When it says that our window is gone, the thread goes no further, as after a cut
+/// connection: the library of OpenGL would draw on with sizes that it never got, and write over memory that is not its own.
 unsafe extern "C" fn on_error(display: *mut Display, event: *mut c_void) -> c_int {
     if !OURS.get() {
         if let Some(Some(before)) = ERRORS_BEFORE.get() {
             return before(display, event);
         }
+    }
+    let (window, shared) = WINDOW.get();
+    let error = &*event.cast::<XErrorEvent>();
+    let gone = matches!(error.code, BAD_WINDOW | BAD_DRAWABLE | FIRST_OF_EXTENSIONS..);
+    if gone && window != 0 && error.resource == window {
+        stay(display, shared);
     }
     0
 }
@@ -233,9 +255,25 @@ unsafe extern "C" fn on_io_error(display: *mut Display) -> c_int {
     0
 }
 
-/// In place of `exit`: the thread of the window sees it and ends.
-unsafe extern "C" fn on_cut(_: *mut Display, _: *mut c_void) {
-    CUT.set(true);
+/// Where the thread of a window ends up when its window or its connection is taken away while the libraries may still use it. It waits
+/// here until the process ends, and keeps all that it has: nothing of it is used or given back again. Xlib locks the display for the
+/// one who has the error, and the library of OpenGL locks each display once more when the process ends, so the lock is given back
+/// first, or the process never ends. SAFETY: in a handler of Xlib, and `shared` is the `Shared` of the window of this thread.
+unsafe fn stay(display: *mut Display, shared: *const Shared) -> ! {
+    let shared = &*shared;
+    shared.lost.store(true, Relaxed);
+    shared.open.store(false, Relaxed);
+    if let Ok(api) = apis() {
+        (api.x11.XUnlockDisplay)(display);
+    }
+    loop {
+        std::thread::park();
+    }
+}
+
+/// In place of `exit`, on the thread of the window. Xlib would go on with a connection that is gone. SAFETY: as `stay`.
+unsafe extern "C" fn on_cut(display: *mut Display, shared: *mut c_void) {
+    stay(display, shared.cast());
 }
 
 #[link(name = "dl")]
@@ -317,6 +355,7 @@ c_fns!(X11Api {
     XFreeCursor(*mut Display, Cursor) -> c_int;
     XNextEvent(*mut Display, *mut XEvent) -> c_int;
     XFlush(*mut Display) -> c_int;
+    XUnlockDisplay(*mut Display) -> ();
     XFree(*mut c_void) -> c_int;
     XSetErrorHandler(Option<ErrorHandler>) -> Option<ErrorHandler>;
     XSetIOErrorHandler(Option<IoErrorHandler>) -> Option<IoErrorHandler>;
@@ -409,6 +448,8 @@ struct Shared {
     look: AtomicBool,
     /// The window has the keyboard.
     focused: AtomicBool,
+    /// The window or the connection was taken away, and the thread of the window does not come back.
+    lost: AtomicBool,
     /// The number of the window, by which a test finds it
     #[cfg(test)]
     id: std::sync::atomic::AtomicUsize,
@@ -451,6 +492,7 @@ impl GlBackend {
             pointer: Mutex::new(Pointer::default()),
             look: AtomicBool::new(false),
             focused: AtomicBool::new(true),
+            lost: AtomicBool::new(false),
             #[cfg(test)]
             id: std::sync::atomic::AtomicUsize::new(0),
         });
@@ -462,8 +504,19 @@ impl GlBackend {
             .name("glx-window".into())
             .spawn(move || glx_thread(api, thread_shared, &title, width, height, rx, ready_tx))
             .map_err(|e| Error::NoScreen(format!("cannot open an OpenGL window: {e}")))?;
-        ready_rx.recv().unwrap_or_else(|_| Err(Error::NoScreen("OpenGL window thread exited before creating a GLX context".into())))?;
+        loop {
+            match ready_rx.recv_timeout(Duration::from_millis(10)) {
+                Err(mpsc::RecvTimeoutError::Timeout) if !shared.lost.load(Relaxed) => {}
+                Ok(ready) => break ready?,
+                Err(_) => return Err(Error::NoScreen("OpenGL window thread exited before creating a GLX context".into())),
+            }
+        }
         Ok(GlBackend { shared, tx, thread: Some(thread) })
+    }
+
+    #[cfg(test)]
+    pub fn number(&self) -> usize {
+        self.shared.id.load(Relaxed)
     }
 
     pub fn is_open(&self) -> bool {
@@ -503,7 +556,13 @@ impl GlBackend {
             // Its user may have closed it just now.
             return if self.is_open() { Err(Error::Lost("the OpenGL window is closed".into())) } else { Ok(0) };
         }
-        ack_rx.recv().unwrap_or(Ok(0))
+        loop {
+            match ack_rx.recv_timeout(Duration::from_millis(10)) {
+                // A connection that is cut while the frame is drawn: no answer comes.
+                Err(mpsc::RecvTimeoutError::Timeout) if !self.shared.lost.load(Relaxed) => {}
+                answer => return answer.unwrap_or(Ok(0)),
+            }
+        }
     }
 
     pub fn close(&mut self) {
@@ -511,7 +570,7 @@ impl GlBackend {
         let _ = self.tx.send(Command::Close);
         if let Some(thread) = self.thread.take() {
             let end = Instant::now() + LAST;
-            while !thread.is_finished() && Instant::now() < end {
+            while !thread.is_finished() && !self.shared.lost.load(Relaxed) && Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(2));
             }
             if thread.is_finished() {
@@ -594,7 +653,7 @@ fn glx_thread(
 ) {
     OURS.set(true);
     // SAFETY: all X11 and GLX calls for this window happen exclusively on this thread.
-    let handles = match unsafe { create_glx_window(api, title, width, height) } {
+    let handles = match unsafe { create_glx_window(api, &shared, title, width, height) } {
         Ok(h) => h,
         Err(err) => {
             shared.open.store(false, Relaxed);
@@ -602,6 +661,7 @@ fn glx_thread(
             return;
         }
     };
+    WINDOW.set((handles.window, Arc::as_ptr(&shared)));
     #[cfg(test)]
     shared.id.store(handles.window as usize, Relaxed);
     let _ = ready.send(Ok(()));
@@ -671,9 +731,6 @@ fn glx_thread(
                     _ => {}
                 }
             }
-            if CUT.get() {
-                shared.open.store(false, Relaxed);
-            }
             if !shared.open.load(Relaxed) {
                 break;
             }
@@ -704,15 +761,11 @@ fn glx_thread(
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
         }
-        // A connection that is gone takes all of it with it. It is still closed: the library of OpenGL keeps a note of it, and waits
-        // forever for a lock of it when the process ends.
-        if CUT.get() {
-            (api.x11.XCloseDisplay)(handles.display);
-            return;
-        }
         (api.x11.XFreeCursor)(handles.display, hold.unseen);
         (api.gl.glXMakeCurrent)(handles.display, 0, null_mut());
         (api.gl.glXDestroyContext)(handles.display, handles.context);
+        // From here on it may well be gone: that is what is wanted.
+        WINDOW.set((0, null()));
         (api.x11.XDestroyWindow)(handles.display, handles.window);
         (api.x11.XFreeColormap)(handles.display, handles.colormap);
         (api.x11.XFlush)(handles.display);
@@ -751,8 +804,8 @@ unsafe fn draw(api: &Apis, frame: &Frame) {
     }
 }
 
-/// SAFETY: called only on the dedicated GLX thread with valid `api` pointers.
-unsafe fn create_glx_window(api: &'static Apis, title: &str, width: u32, height: u32) -> Result<GlxHandles, Error> {
+/// SAFETY: called only on the dedicated GLX thread with valid `api` pointers, and `shared` lives as long as the display is used.
+unsafe fn create_glx_window(api: &'static Apis, shared: &Shared, title: &str, width: u32, height: u32) -> Result<GlxHandles, Error> {
     let display = (api.x11.XOpenDisplay)(null());
     if display.is_null() {
         return Err(Error::NoScreen("cannot open X11 display for an OpenGL window".into()));
@@ -800,7 +853,7 @@ unsafe fn create_glx_window(api: &'static Apis, title: &str, width: u32, height:
     // A key that is held then repeats without going up in between, so it is pressed once.
     (api.x11.XkbSetDetectableAutoRepeat)(display, 1, null_mut());
     if let Some(on_cut_of) = api.on_cut {
-        on_cut_of(display, Some(on_cut), null_mut());
+        on_cut_of(display, Some(on_cut), std::ptr::from_ref(shared).cast_mut().cast());
     }
     let window = (api.x11.XCreateWindow)(
         display,
@@ -868,6 +921,7 @@ mod tests {
     type Fake = unsafe extern "C" fn(*mut Display, c_uint, Bool, c_ulong) -> c_int;
     type Sync = unsafe extern "C" fn(*mut Display, Bool) -> c_int;
     type Kill = unsafe extern "C" fn(*mut Display, c_ulong) -> c_int;
+    type Focus = unsafe extern "C" fn(*mut Display, Window, c_int, c_ulong) -> c_int;
 
     /// Another program on the same screen, as somebody who sits there
     struct Desk {
@@ -923,7 +977,7 @@ mod tests {
         }
     }
 
-    fn until(what: impl Fn() -> bool) -> bool {
+    fn until(mut what: impl FnMut() -> bool) -> bool {
         let end = Instant::now() + Duration::from_secs(10);
         while !what() && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(10));
@@ -938,8 +992,10 @@ mod tests {
         let desk = Desk::new();
         std::thread::sleep(Duration::from_millis(500));
         let id = window.shared.id.load(Relaxed) as Window;
-        // SAFETY: the mouse goes into the window, which then gets the keys.
-        unsafe { (desk.api.x11.XWarpPointer)(desk.display, 0, id, 0, 0, 0, 0, 10, 10) };
+        // The keys go to this window, also when another test opens one over it.
+        let focus: Focus = desk.sym(c"libX11.so.6", c"XSetInputFocus");
+        // SAFETY: the window of this test; 1 gives the keys back to where the mouse is when it is gone.
+        unsafe { focus(desk.display, id, 1, 0) };
         desk.done();
         std::thread::sleep(Duration::from_millis(200));
         // The key `a`
@@ -980,6 +1036,62 @@ mod tests {
         desk.done();
         assert!(until(|| !window.is_open()));
         window.close();
+    }
+
+    #[test]
+    fn a_connection_that_is_cut_while_a_frame_is_drawn_closes_the_window() {
+        taken_away_while_drawn("Tanda cut while drawing", cut);
+    }
+
+    #[test]
+    fn a_window_that_is_destroyed_while_a_frame_is_drawn_is_closed() {
+        taken_away_while_drawn("Tanda destroyed while drawing", destroy);
+    }
+
+    fn taken_away_while_drawn(title: &str, take: fn(usize)) {
+        let color = crate::Color::parse("white").unwrap();
+        // Where in a frame it is noticed is chance, so it is tried many times.
+        for round in 0..40_u64 {
+            let Ok(mut window) = GlWindow::open(title, 320, 240) else {
+                assert_eq!(round, 0, "a window could be opened before");
+                return;
+            };
+            let draw = |window: &mut GlWindow| {
+                for i in 0..200 {
+                    window.cube(i as f32 * 0.01, 0.0, 0.0, 0.3, 0.6, 0.0, 1.0, 0.9, 0.4, 0.2).unwrap();
+                }
+                window.text(1.0, 1.0, 12.0, "cut", color).unwrap();
+                window.show().unwrap();
+            };
+            let number = window.number();
+            let other = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(round * 7 % 90));
+                take(number);
+            });
+            assert!(until(|| {
+                draw(&mut window);
+                !window.is_open()
+            }));
+            other.join().unwrap();
+            draw(&mut window);
+            window.close();
+        }
+    }
+
+    /// Ends the connection of the client that made this window, as `xkill` does.
+    fn cut(window: usize) {
+        let desk = Desk::new();
+        let kill: Kill = desk.sym(c"libX11.so.6", c"XKillClient");
+        // SAFETY: a window of a test of this file.
+        unsafe { kill(desk.display, window as c_ulong) };
+        desk.done();
+    }
+
+    fn destroy(window: usize) {
+        let desk = Desk::new();
+        // SAFETY: a window of a test of this file.
+        unsafe { (desk.api.x11.XDestroyWindow)(desk.display, window as Window) };
+        desk.done();
     }
 
     #[test]
