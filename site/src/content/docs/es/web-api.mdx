@@ -10,6 +10,10 @@ Después de esta página podés escribir un servidor que responde HTTP con JSON,
 
 Para consultar una API ajena, mirá [APIs y red](/es/apis/). Para mandar páginas enteras, [Páginas desde el servidor](/es/ssr/).
 
+:::note[Más de lo que tiene la descarga]
+Los handlers con parámetros con tipos, `@guard`, `@status` y las salas de WebSocket llegaron después de la versión 0.3.0. En ella, un handler recibe un `HttpRequest`. Hasta la próxima versión, [compilá Tanda desde el código](/es/install/) para probarlo.
+:::
+
 ## La más chica
 
 Una annotation arriba de una función dice qué pedidos responde. `web_serve` escucha y las llama:
@@ -298,10 +302,10 @@ GET /share?of=0
 HTTP/1.1 500 Internal Server Error
 Content-Type: application/json
 
-{"error":"100 / 0: division by zero"}
+{"error":"internal error"}
 ```
 
-El visitante ve el mensaje del error. Si eso dice demasiado, atrapalo con `try` y respondé con un `HttpResponse` propio.
+El visitante no ve el mensaje, porque puede decir de más. Queda en la salida del servidor: `500 100 / 0: division by zero`. Para decir algo más, atrapá el error con `try` y respondé con un `HttpResponse` propio.
 
 ## Guardar lo que cambia
 
@@ -342,7 +346,7 @@ test "a long body is refused" {
 
 ## Otros sitios, y WebSocket
 
-`http_cors` deja que las páginas de otro sitio lean una respuesta. La pregunta que un navegador hace antes (`OPTIONS`) se responde sola. Una función con `@ws` recibe la conexión abierta, y los pings se responden por ella:
+Un servidor está cerrado para las páginas de otros sitios hasta que `web_allow_origin` nombra uno. Ahí esas páginas pueden leer respuestas, mandar pedidos y abrir WebSockets. La pregunta que un navegador hace antes (`OPTIONS`) se responde sola. Una función con `@ws` recibe la conexión abierta, y los pings se responden por ella:
 
 ```tanda title="count.tanda" listens
 needs listen
@@ -350,7 +354,7 @@ import web;
 
 @get("/count")
 fn count() -> HttpResponse {
-  http_json(200, {orders: 3}).http_cors("https://shop.example")
+  http_json(200, {orders: 3})
 }
 
 @ws("/live")
@@ -360,11 +364,13 @@ fn live(ws: WebSocket) {
   }
 }
 
+web_allow_origin("https://shop.example");
 web_serve(args().first().or("127.0.0.1:8080"))
 ```
 
 ```http ask
 GET /count
+Origin: https://shop.example
 ```
 
 ```http answer
@@ -382,7 +388,8 @@ Origin: https://shop.example
 ```http answer
 HTTP/1.1 204 No Content
 Allow: GET, HEAD, OPTIONS
-Access-Control-Allow-Origin: *
+Access-Control-Allow-Origin: https://shop.example
+Access-Control-Allow-Credentials: true
 
 
 ```
@@ -427,6 +434,7 @@ Las annotations se parecen a los decoradores de NestJS, y detrás hay mucho meno
 ## Lo que conviene saber antes de usarlo
 
 - **Un handler por vez.** Puede haber muchas conexiones abiertas a la vez, también WebSockets, y ninguna frena a las demás mientras espera. Pero hay un solo hilo, así que un handler lento frena a todos.
+- **Contraseñas y sesiones** tienen su propia página: [Proteger una app](/es/security/).
 - **Sin cifrado.** Para HTTPS poné adelante un servidor como Caddy o nginx.
 - **Solo esta computadora llega** con `127.0.0.1:8080`. Para todas las demás tiene que ser `0.0.0.0:8080`, en el programa y en lo que permitís.
 - No recibe archivos en un formulario (`multipart/form-data`), no comprime y no habla HTTP/2.

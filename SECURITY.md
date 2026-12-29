@@ -19,6 +19,8 @@ These are security problems:
   A name stands for every address that the system gives for it at that moment.
 - **Allowing a library is allowing everything.** With `--allow-lib=user32` the program calls code that can do all that your user can, and a wrong declaration can crash `tanda`. No library is loaded without that option.
 - **Who may listen can be reached.** With `--allow-listen=8080` only programs of this computer can connect, of any user of it, and with `--allow-listen=0.0.0.0:8080` all who reach the computer. What they send is not encrypted, and Tanda does not ask who they are.
+- **A web server protects some things by itself and not others.** Requests are read strictly, HTML is escaped, and pages of other sites are kept out. It has no TLS, so a proxy has to stand in front of it, and whether a visitor may see something is for the program to
+  say. [Decision 055](docs/decisions/055-protecting-a-web-app.md) has the whole list.
 - **A window can look like any other.** With `--allow-window` a program can ask for a password in a window that looks like one of the system, and it gets the keyboard when it opens. Nothing that is typed elsewhere reaches it.
 - **A sound can only disturb.** With `--allow-sound` a program can be loud, at any hour. It cannot record.
 - **Everything in the project folder can be read**, also files with keys, and what a program shows goes to the agent and to the provider of its model.

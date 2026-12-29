@@ -240,6 +240,10 @@ pub enum Op {
         d: R,
         addr: R,
     },
+    WebAllowOrigin {
+        d: R,
+        origin: R,
+    },
     WsRecv {
         d: R,
         ws: R,
@@ -713,6 +717,7 @@ impl Code {
                 CallValue { d, f, .. } => d.max(f),
                 ParMap { d, list, f } => d.max(list).max(f),
                 WebServe { d, addr } => d.max(addr),
+                WebAllowOrigin { d, origin } => d.max(origin),
                 WsRecv { d, ws } | WsClose { d, ws } => d.max(ws),
                 WsSend { d, ws, msg } => d.max(ws).max(msg),
                 WsJoin { d, ws, room } | WsLeave { d, ws, room } => d.max(ws).max(room),

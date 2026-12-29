@@ -509,7 +509,7 @@ function tell(what, answer, quiet) {
   const parts = [];
   for (const kind of refused) {
     const why = make("p.why", text.why[kind]);
-    if (["exec", "net", "lib", "listen", "window", "sound"].includes(kind)) why.append(" ", link(text.install, install));
+    if (["exec", "net", "lib", "listen", "server", "window", "sound"].includes(kind)) why.append(" ", link(text.install, install));
     parts.push(why);
   }
   const facts = [];

@@ -22,6 +22,27 @@ pub fn parse_cookies(header: &str) -> Vec<(String, String)> {
     out
 }
 
+/// The headers of an answer in Tanda are a map, which has each name once, and an answer may set several cookies. So the header for one
+/// cookie has this name and then the name of the cookie, and the server writes all of them as `Set-Cookie`.
+pub const SET_COOKIE: &str = "Set-Cookie#";
+
+/// The cookie with who is signed in. The browser takes a name with `__Host-` only over a safe connection, for this host alone and for all
+/// paths, so no other server of the same domain can put one in its place.
+pub const SESSION: &str = "__Host-session";
+
+/// A cookie as it should be when nobody says otherwise: no script reads it, it goes over a safe connection only, and other sites cannot
+/// send it with a form. Browsers take `http://localhost` for safe.
+pub fn guarded(name: &str, value: &str, seconds: i64) -> SetCookie {
+    SetCookie {
+        path: Some("/".into()),
+        max_age: Some(seconds),
+        secure: true,
+        http_only: true,
+        same_site: Some(SameSite::Lax),
+        ..SetCookie::new(name, value)
+    }
+}
+
 /// Where a browser sends a cookie when the request comes from another site.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SameSite {

@@ -16,6 +16,7 @@ mod paths;
 mod programs;
 mod project;
 mod proxy;
+mod secure;
 mod service;
 mod socket;
 mod sound;
@@ -230,6 +231,7 @@ pub struct LocalHost {
     /// Pixels of what is open
     pixels: Arc<AtomicU64>,
     sounds: sound::Sounds,
+    visitors: secure::Visitors,
 }
 
 impl LocalHost {
@@ -261,6 +263,7 @@ impl LocalHost {
             pads: Mutex::default(),
             pixels: Arc::default(),
             sounds: sound::Sounds::default(),
+            visitors: secure::Visitors::default(),
         })
     }
 
@@ -893,6 +896,8 @@ impl LocalHost {
             "env" => self.env(text(args, 0)?),
             "args" => Ok(Value::list(self.options.args.iter().map(Value::str).collect())),
             "wait" => self.wait(args),
+            "random_token" | "random_bytes" | "password_hash" | "password_check" | "hmac_sha256" | "same_secret" | "session_start"
+            | "session" | "session_end" | "rate_limit" => self.secure(name, args),
             "clock" => Ok(Value::Float(self.start.elapsed().as_secs_f64())),
             "open.close" => match args.first() {
                 Some(Value::Open(kind, _)) if kind.word() == "playing" => self.playing("playing.stop", args),

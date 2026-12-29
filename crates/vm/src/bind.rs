@@ -170,6 +170,10 @@ pub(crate) fn answer(route: &CompiledRoute, request: &Request, value: &Value) ->
             };
             let mut response = Response::new(status(200)).with("Content-Type", "text/html; charset=utf-8").map_err(|e| e.to_string())?;
             response.body = html.map_err(|e| e.msg)?.into_bytes();
+            if route.wrap == RouteWrap::Page {
+                let policy = tanda_std::ssr::page_policy(value).map_err(|e| e.msg)?;
+                response.set(tanda_std::ssr::POLICY, &policy).map_err(|e| e.to_string())?;
+            }
             Ok(response)
         }
     }
@@ -197,14 +201,4 @@ fn back(request: &Request) -> String {
         (Some(host) == request.headers.get("host")).then(|| format!("/{}", path.split('#').next().unwrap_or("").trim_start_matches('/')))
     });
     page.unwrap_or_else(|| "/".into())
-}
-
-/// A page of another site can send a form here, with what the browser of the visitor adds by itself. An `@action` does not take that.
-pub(crate) fn foreign(request: &Request) -> bool {
-    match request.headers.get("sec-fetch-site") {
-        Some(from) => from == "cross-site",
-        None => {
-            request.headers.get("origin").is_some_and(|from| from.split_once("://").map(|(_, host)| host) != request.headers.get("host"))
-        }
-    }
 }

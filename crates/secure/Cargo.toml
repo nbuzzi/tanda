@@ -1,0 +1,12 @@
+[package]
+name = "tanda-secure"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Random values, passwords, sessions and limits for servers. Every algorithm comes from a library that experts maintain."
+
+[dependencies]
+argon2 = "0.6"
+# The one that TLS uses here already, so there is one library for both.
+aws-lc-rs = "1"
+base64 = "0.22"
