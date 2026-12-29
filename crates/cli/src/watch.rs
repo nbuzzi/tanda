@@ -86,7 +86,7 @@ fn start(script: Script, set: &Settings, number: usize, sent: &Sent, current: &M
 }
 
 /// Goes on until somebody stops it.
-pub fn watch(path: &Path, set: &Settings) -> Result<(), Stop> {
+pub fn watch(path: &Path, set: &Settings) -> Result<i32, Stop> {
     let current = Arc::new(Mutex::new(None::<Arc<Job>>));
     let ours = current.clone();
     on_stop(move || {
@@ -97,14 +97,18 @@ pub fn watch(path: &Path, set: &Settings) -> Result<(), Stop> {
         }
         std::process::exit(130);
     });
-    let say = |line: &str| drop(write(std::io::stderr(), line));
+    let say = |line: &str| {
+        let _ = write(std::io::stderr(), line);
+    };
     // The first time there has to be a file.
     source(&Source::File(path.into()))?;
     let mut running: Option<Running> = None;
     let sent = Sent::default();
     let mut texts = Texts::new();
     let mut because = String::new();
-    for number in 1.. {
+    let mut number = 0;
+    loop {
+        number += 1;
         let script = source(&Source::File(path.into()));
         let (used, wrong) = match &script {
             Ok(script) => check(script, set),
@@ -141,7 +145,6 @@ pub fn watch(path: &Path, set: &Settings) -> Result<(), Stop> {
         }
         because = wait(&mut texts, &set.root);
     }
-    Ok(())
 }
 
 /// Until the text of one of them is another one. Gives its name.

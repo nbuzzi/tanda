@@ -81,7 +81,7 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
         Command::Version => drop(show(concat!("tanda ", env!("CARGO_PKG_VERSION")))),
         Command::Guide => drop(show(GUIDE)),
         Command::Builtins(word) => drop(show(&tools::builtins(word.as_deref()).map_err(|msg| Stop(1, msg))?)),
-        Command::Run(Source::File(path)) if set.watch => watch::watch(&path, &set)?,
+        Command::Run(Source::File(path)) if set.watch => return watch::watch(&path, &set),
         Command::Run(Source::File(path)) if is_view(&path) => {
             return Err(Stop(2, format!("{0} is a view, and a program uses it. `tanda check {0}` checks it", path.display())));
         }
