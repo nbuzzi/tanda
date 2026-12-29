@@ -202,6 +202,7 @@ pub fn program(funcs: Vec<Func>, slots: u32, main: Vec<Expr>) -> Program {
         needs: vec![],
         externs: vec![],
         routes: vec![],
+        places: vec![],
         funcs,
         main: func("the program", 0, slots, block(main)),
         tests: vec![],

@@ -278,6 +278,7 @@
   "result.err": "El motivo de `Err` como Option, y None si es `Ok`. Después de `try` es el mensaje: `(try { fail(\"no\") }).err()` da `Some(\"no\")`.",
   "result.map": "Cambia el valor de `Ok`, y deja `Err` como está. `(try { \"4\".int() }).map(|n| n * 2)` da `Ok(8)`.",
   "web_serve": "Escucha en una dirección como `\"127.0.0.1:8080\"` y llama a la función cuya annotation corresponde a cada pedido: `@get`, `@post`, `@page`, `@ws` y las demás. Muestra `listening http://...` cuando está listo, y termina cuando se detiene el programa. Necesita `listen`, y `--seconds 0` para seguir más de un minuto. Puede haber muchas conexiones abiertas a la vez, y corre un handler por vez. [Hacer una API web](/es/web-api/) lo muestra.",
+  "web_ask": "Manda un pedido a las rutas del mismo programa y da la respuesta, sin abrir un puerto: `web_ask(\"GET\", \"/hello/Ana\", \"\", {:}).status`. También corre todo lo que está alrededor del handler, así que un `test` puede probar una API entera. Los nombres de los encabezados van en minúsculas. Error R004 para un método que no existe o una dirección que no empieza con `/`. [Alrededor de tus handlers](/es/middleware/) lo muestra.",
   "ws.recv": "Espera el próximo texto del otro lado, y da None cuando la conexión se cerró. Los pings se responden solos. Error R004 si el mensaje no es texto.",
   "ws.send": "Manda un texto. Error R013 si la conexión termina mientras se manda.",
   "ws.close": "Termina la conexión en orden, con el código 1000. Cerrarla otra vez no hace nada.",

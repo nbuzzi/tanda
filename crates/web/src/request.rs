@@ -3,6 +3,8 @@
 //! The rules are those of RFC 9110 (what HTTP means) and RFC 9112 (how HTTP/1.1 is written). Where being lax lets two programs
 //! disagree about where a request ends, this parser refuses: that disagreement is how a request is smuggled past a proxy.
 use crate::form::{parse_form, percent_decode};
+use std::fmt;
+use std::sync::Arc;
 
 /// The most bytes of a request line, without its line end. A longer one is refused with 414.
 pub const MAX_REQUEST_LINE: usize = 8 * 1024;
@@ -84,6 +86,11 @@ pub struct Headers {
 impl Headers {
     pub fn new() -> Headers {
         Headers::default()
+    }
+
+    /// Header lines that a program made and that are only read again here. Nothing is checked.
+    pub fn of(list: Vec<(String, String)>) -> Headers {
+        Headers { list }
     }
 
     pub(crate) fn push(&mut self, name: String, value: String) {
@@ -226,6 +233,19 @@ enum Line {
     ChunkEnd,
 }
 
+/// The most bytes of the body for a method and a path, in the place of `Limits::body`. It is asked when the head is complete, so nothing of
+/// a body that is too long is kept, or even waited for.
+#[derive(Clone)]
+pub struct BodyLimit(pub Arc<LimitOf>);
+
+type LimitOf = dyn Fn(Method, &str) -> usize + Send + Sync;
+
+impl fmt::Debug for BodyLimit {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("BodyLimit")
+    }
+}
+
 /// Reads the requests of one connection, one after the other.
 ///
 /// It keeps what it has read of a request that is not complete: never more than the limits allow. After `Step::Done` it is
@@ -233,6 +253,7 @@ enum Line {
 #[derive(Debug)]
 pub struct Parser {
     limits: Limits,
+    body_limit: Option<BodyLimit>,
     state: State,
     /// The line that is being read, as far as it came.
     line: Vec<u8>,
@@ -255,6 +276,7 @@ impl Parser {
     pub fn new(limits: Limits) -> Parser {
         Parser {
             limits,
+            body_limit: None,
             state: State::Head,
             line: Vec::new(),
             start: None,
@@ -264,6 +286,11 @@ impl Parser {
             body: Vec::new(),
             expects: false,
         }
+    }
+
+    /// The same, with a limit for the body that depends on the method and the path.
+    pub fn with_body_limit(limits: Limits, body: BodyLimit) -> Parser {
+        Parser { body_limit: Some(body), ..Parser::new(limits) }
     }
 
     /// Whether no byte of a request is held. When the client closes the connection now, nothing is lost.
@@ -303,6 +330,9 @@ impl Parser {
                             self.start = Some(request_line(&line)?);
                         }
                     } else if line.is_empty() {
+                        if let (Some(BodyLimit(limit)), Some(start)) = (&self.body_limit, &self.start) {
+                            self.limits.body = limit(start.method, &start.path);
+                        }
                         self.state = self.framing()?;
                         if self.state == State::Body(0) {
                             return Ok(self.done(at));
@@ -381,7 +411,7 @@ impl Parser {
             body: std::mem::take(&mut self.body),
             authority: start.authority,
         };
-        *self = Parser::new(self.limits);
+        *self = Parser { body_limit: self.body_limit.take(), ..Parser::new(self.limits) };
         Step::Done { request, used }
     }
 

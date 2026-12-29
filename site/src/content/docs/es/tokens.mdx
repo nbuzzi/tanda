@@ -214,7 +214,7 @@ Las claves se piden una vez y se guardan 10 minutos. Si llega un token con una c
 | Iniciar sesión con Google y otros, en un navegador (OpenID Connect) | [Entrar con otro servicio](/es/signin/). `jwt_from` es para un token que trae la app |
 | Anular un token firmado antes de tiempo | No se puede. Hacelo corto |
 | Tokens de renovación después de reiniciar, o para varios servidores | Están en memoria. Al reiniciar, todos inician sesión de nuevo |
-| `@guard` en `@ws` | Todavía no. Comprobá el token en el primer mensaje |
+| Un token para un `@ws` desde un navegador | El navegador no manda `Authorization` ahí. Usá una sesión con `@guard`, o comprobá el token en el primer mensaje |
 | Tokens cifrados (JWE) | No están. No pongas nada secreto en un token |
 | Tokens propios con clave pública | No están. `jwt_sign` usa una clave compartida, así que quien puede comprobar un token también puede hacerlo |
 

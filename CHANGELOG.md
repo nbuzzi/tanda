@@ -30,14 +30,20 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Pictures from PNG files: `picture(read_bytes("hero.png"))` makes an Image, and `img.size()` is its width and height. `w.sprite(image, part, place, flip)` draws a part of it in any size, so one file can hold all pictures of a game.
 - A handler of `@get`, `@post` and the others takes what it needs as parameters with types: `fn one(id: Int)` for `/orders/:id`, `page: Int = 1` for `?page=2`, and a struct for the body, as JSON or as a form. What does not fit is answered with 400, and the
   handler is not called. It may give any value that JSON can hold, None is 404, and `@status(201)` sets the status. Handlers with `HttpRequest` and `HttpResponse` work as before.
-- `@guard("signed_in")` asks a function before a handler, for example whether the visitor may do this.
+- `@guard("signed_in")` asks a function before a handler, for example whether the visitor may do this. It works with `@ws` too.
+- What a server does around many handlers: `@middleware("log")` runs before and after, `@interceptor("envelope")` changes what a handler gave, and `@filter("problem")` makes the answer for errors. They stand on a handler, or on a struct with `@controller("/api")`, and
+  then hold for every path below it. [docs/decisions/035-the-way-of-a-request.md](docs/decisions/035-the-way-of-a-request.md) has the order, and what NestJS and ASP.NET call the same.
+- A handler can give `Result<T, E>`. `Err(HttpError { status: 409, code: "taken", message: "..." })` is an answer with that status, and a type of your own goes to the `@filter` that takes it.
+- `@limit("body", "5 MB")` and `@limit("time", "2 s")` for a handler or for all below a path. Without them a body has at most 1 MB, and a request is worked on for 30 seconds at most, so a handler without an end no longer stops the server.
+- `web_ask("GET", "/orders/1", "", {:})` asks the routes of the program itself, without a port. So a `test` can try a whole API.
+- The description of the MCP tool names the builtins for servers only when the user allows `listen`.
+- **Breaking:** the message of an error in a handler is not sent to the visitor any more, because it can have paths and data in it. It is printed, and the answer is `{"error": "internal error"}`. For the text of before, write a `@filter` that sends `e.message`.
 - `@page("/", "Title")` has a title, and a page that begins with `el("html", ...)` decides about its whole document and still has actions.
 - A form with `on:submit` works without JavaScript, and a submit button with a name is sent with its form.
 - A server keeps many connections open at once, so an idle one no longer holds up the others. WebSockets have rooms: `ws.join(room)`, `ws.leave(room)` and `ws.broadcast(room, text)`.
 - 3D with OpenGL on Linux too, with X11 or Xwayland.
 - Pages from the server are made several times faster: a node holds its finished HTML and no tree. A wrong tag is an error at its `el` now, and not at `render_html`.
 - **Breaking:** a server is closed to the pages of other sites. A browser that sends a `@post`, `@put`, `@patch`, `@delete`, `@action` or a WebSocket from another site gets 403, and `OPTIONS` no longer allows every site. `web_allow_origin("https://app.example.com")` lets one in, and `"*"` all of them, without cookies.
-- **Breaking:** an error in a handler answers `{"error":"internal error"}`. Its message is only in the output of the server.
 - **Breaking:** a page of `http_page` or `@page` runs only the scripts that the program put into it with `el("script", ...)`, so an attribute such as `onclick` does nothing. The name of an attribute with a space, a quote or a slash is error R001: before, a name from a visitor could bring an attribute of its own.
 - Passwords: `password_hash(password)` gives what to keep, with Argon2id, and `password_check(password, kept)` says if it fits.
 - Sessions: `session_start(req, res, {"user": id}, seconds)` signs in, `session(req)` says who asks, and `session_end(req, res)` signs out. The browser gets a random number in a cookie that no script and no other site can use.

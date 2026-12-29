@@ -29,8 +29,10 @@ fn uses_vm_only(program: &hir::Program) -> bool {
         match &e.kind {
             Extern(_, _) => true,
             Builtin { id, args, .. } => {
-                matches!(tanda_core::builtins::ALL[*id as usize].name, "save" | "listen" | "connect" | "web_serve" | "service_run")
-                    || args.iter().any(expr_vm)
+                matches!(
+                    tanda_core::builtins::ALL[*id as usize].name,
+                    "save" | "listen" | "connect" | "web_serve" | "web_ask" | "web_allow_origin" | "service_run"
+                ) || args.iter().any(expr_vm)
             }
             Const(_) | Local(_) | FuncRef(_) | Break(_) | Continue(_) | Return(None) => false,
             Lambda(l) => expr_vm(&l.body),

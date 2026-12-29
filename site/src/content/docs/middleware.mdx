@@ -1,0 +1,280 @@
+---
+title: Around your handlers
+description: Middleware, guards, interceptors, error filters and limits for a web API in Tanda. The order of a request, one form for all errors, tests without a port, and what NestJS and ASP.NET Core call the same.
+---
+import Features from "../../components/Features.astro";
+
+After this page you can write once what a server does for every request: a log, who may enter, one form for all answers and errors, and limits. You should know the handlers of [Build a web API](/web-api/).
+
+<Features lang="en" only={["pipeline", "server"]} />
+
+**Newer than the download 0.3.0:** all of this page is in the main branch, so [build Tanda yourself](/install/) or wait for the next version.
+
+## The order
+
+```text
+request ─> middleware ─> route ─> guard ─> parameters ─> interceptor ─> handler
+                                                                           │
+answer  <─ middleware <─ filter, when something went wrong <─ interceptor <┘
+```
+
+| Annotation | Its function | What for |
+|---|---|---|
+| `@middleware("log")` | `fn(HttpRequest, fn(HttpRequest) -> HttpResponse) -> HttpResponse` | Every request, before and after: logs, headers, times |
+| `@guard("signed_in")` | `fn(HttpRequest) -> Option<HttpResponse>` | Who may go on |
+| `@guard("may", "orders:read")` | `fn(HttpRequest, Str) -> Option<HttpResponse>` | The same, with a text for each handler, as `@Roles` in NestJS. See [Tokens](/tokens/) |
+| `@interceptor("envelope")` | `fn(HttpRequest, fn() -> Json) -> Json` | Changes what the handler gave, before it is an answer |
+| `@interceptor("cached")` | `fn(HttpRequest, fn() -> HttpResponse) -> HttpResponse` | Around the handler, with its whole answer |
+| `@filter("problem")` | `fn(HttpError, HttpRequest) -> HttpResponse` | The answer when something went wrong |
+| `@limit("body", "5 MB")`, `@limit("time", "2 s")` | | How much and how long |
+
+The text is the name of a function. The checker looks it up before the server starts, so a slip in the name, a function of another kind or a missing `needs` never reaches a visitor.
+
+## A whole server
+
+Annotations on a function are for that handler. On a `struct` with `@controller("/api")` they hold for every path from there on, and with `"/"` for the whole server:
+
+```tanda title="shop.tanda" listens
+needs listen, env("API_TOKEN")
+import web;
+
+struct Product { id: Int, name: Str, stock: Int }
+struct Buy { product: Int, units: Int }
+enum ShopError { Unknown(Int), SoldOut(Str) }
+
+@controller("/")
+@middleware("timed")
+@filter("problem")
+struct App {}
+
+@controller("/api")
+@interceptor("envelope")
+@filter("shop_error")
+struct Api {}
+
+@controller("/api/admin")
+@guard("signed_in")
+@limit("time", "2 s")
+struct Admin {}
+
+fn timed(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse {
+  let start = clock();
+  let mut res = next(req);
+  print(f"{req.method} {req.path} {res.status} {(clock() - start) * 1000.0:.1} ms");
+  res.headers["Cache-Control"] = "no-store";
+  res
+}
+
+fn signed_in(req: HttpRequest) -> Option<HttpResponse> {
+  let token = env("API_TOKEN").expect("the server has no API_TOKEN");
+  if req.headers.get("authorization") == Some(f"Bearer {token}") {
+    None
+  } else {
+    Some(http_json(401, {title: "sign in first"}))
+  }
+}
+
+fn envelope(req: HttpRequest, next: fn() -> Json) -> Json {
+  {data: next(), path: req.path}
+}
+
+fn problem(e: HttpError, req: HttpRequest) -> HttpResponse {
+  // What is wrong inside of the server is printed, and not told to visitors.
+  let title = if e.status < 500 { e.message } else { "something is wrong here" };
+  http_json(e.status, {title, status: e.status})
+}
+
+fn shop_error(e: ShopError, req: HttpRequest) -> HttpResponse {
+  match e {
+    ShopError::Unknown(id) => http_json(404, {title: f"there is no product {id}"}),
+    ShopError::SoldOut(name) => http_json(409, {title: f"{name} is sold out"}),
+  }
+}
+
+fn products() -> [Product] {
+  [{id: 1, name: "Lamp", stock: 4}, {id: 2, name: "Stool", stock: 0}]
+}
+
+fn find_product(id: Int) -> Result<Product, ShopError> {
+  match products().find(|p| p.id == id) {
+    Some(product) => Ok(product),
+    None => Err(ShopError::Unknown(id)),
+  }
+}
+
+@get("/api/products/:id")
+fn one(id: Int) -> Result<Product, ShopError> {
+  find_product(id)
+}
+
+@post("/api/buy")
+@status(201)
+fn buy(wish: Buy) -> Result<Product, ShopError> {
+  let product = find_product(wish.product)?;
+  if product.stock < wish.units {
+    return Err(ShopError::SoldOut(product.name));
+  }
+  Ok(product)
+}
+
+@get("/api/admin/average")
+fn average(of: Int) -> Int {
+  products().map(|p| p.stock).sum() / of
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+The interceptor puts every value into the same form:
+
+```http ask
+GET /api/products/1
+```
+
+```http answer
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"data":{"id":1,"name":"Lamp","stock":4},"path":"/api/products/1"}
+```
+
+## Errors with a type
+
+`one` gives a `Result`. Its `Ok` is sent like any value, and its `Err` goes to the filter that takes a `ShopError`. The `?` in `buy` hands an error on from any depth. When no filter takes the type, the program is refused.
+
+```http ask
+POST /api/buy
+Content-Type: application/json
+
+{"product": 2, "units": 1}
+```
+
+```http answer
+HTTP/1.1 409 Conflict
+Content-Type: application/json
+
+{"title":"Stool is sold out"}
+```
+
+Everything else that goes wrong is an `HttpError` with `status`, `code` and `message`: a body that does not fit, an address that nobody answers, a bug. One filter gives all of them the same form:
+
+```http ask
+GET /api/products/lamp
+```
+
+```http answer
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+
+{"title":"id: \"lamp\" is not a whole number","status":400}
+```
+
+```http ask
+GET /nowhere
+```
+
+```http answer
+HTTP/1.1 404 Not Found
+Cache-Control: no-store
+
+{"title":"not found","status":404}
+```
+
+For an error without a type of your own, a handler gives `Result<Product, HttpError>` and `Err(HttpError { status: 409, code: "sold_out", message: "Stool is sold out" })`. It needs no filter.
+
+**A visitor never sees the message of a bug.** It can have a path or a piece of data in it. The terminal shows it, and without a filter the answer is `{"error":"internal error"}`:
+
+```http ask
+GET /api/admin/average?of=0
+Authorization: Bearer demo
+```
+
+```http answer
+HTTP/1.1 500 Internal Server Error
+
+{"title":"something is wrong here","status":500}
+```
+
+```text
+500 GET /api/admin/average R001 4 / 0: division by zero
+GET /api/admin/average 500 0.1 ms
+```
+
+## A place protects what is below it
+
+`signed_in` stands on `/api/admin`, so it is asked for every path from there on, also for a handler that somebody adds next year without thinking of it:
+
+```http ask
+GET /api/admin/average?of=2
+```
+
+```http answer
+HTTP/1.1 401 Unauthorized
+Content-Type: application/json
+
+{"title":"sign in first"}
+```
+
+- It goes by whole parts of the path: `/api/admin` covers `/api/admin/users`, and not `/api/administration`.
+- The shortest path stands outermost, and on one struct the order is from top to bottom.
+- Of filters and limits, the nearest one counts.
+- A guard protects a `@ws` too, and is asked before it opens. Middleware does not run around a WebSocket.
+
+## Limits that are there without asking
+
+| | Without `@limit` | When it is passed |
+|---|---|---|
+| Body | 1 MB, at most 64 MB with `@limit` | 413, before the body is read |
+| Headers | 32 KB and 100 lines | 431 |
+| Time of the program for one request | 30 s | 503, and the next visitor is served |
+
+## Test the whole way without a port
+
+`web_ask` sends a request through all of this and gives the answer. No port is opened, so it runs in `tanda test` like any other:
+
+```tanda title="hello.tanda" test
+@controller("/")
+@guard("polite")
+struct App {}
+
+fn polite(req: HttpRequest) -> Option<HttpResponse> {
+  if req.query.get("please") == Some("yes") { None } else { Some(http_text(403, "say please")) }
+}
+
+@get("/hello/:name")
+fn hello(name: Str) -> Str {
+  f"hello {name}"
+}
+
+test "it wants a please" {
+  assert web_ask("GET", "/hello/Ana", "", {:}).status == 403;
+  let res = web_ask("GET", "/hello/Ana?please=yes", "", {:});
+  assert res.status == 200;
+  assert res.body.json::<Str>() == "hello Ana";
+  assert res.headers["content-type"] == "application/json";
+}
+```
+
+```text output
+1 passed, 0 failed
+```
+
+## Beside NestJS and ASP.NET Core
+
+| Tanda | NestJS | ASP.NET Core |
+|---|---|---|
+| `@middleware` | `consumer.apply(Log).forRoutes(...)`, `app.use()` | `app.Use(async (ctx, next) => ...)` |
+| `@guard` | `@UseGuards()` | `[Authorize]`, an authorization filter |
+| `@interceptor` | `@UseInterceptors()` | Action filters and result filters |
+| `@filter` | `@UseFilters()`, `HttpException` | Exception filters, `ProblemDetails` |
+| A struct with `@controller("/api")` | `@Controller('api')`, `setGlobalPrefix` | `[Route]`, `MapGroup("/api")` |
+| `@limit("time", "2 s")` | Not built in | `AddRequestTimeouts` |
+| `web_ask` | `supertest` | `WebApplicationFactory` |
+
+What both have and Tanda does not have yet:
+
+- **Injection.** These functions take the request, and no services. That is the next step.
+- **Work at the same time.** One handler runs at a time, so a slow one holds up the others for as long as its limit allows.
+
+There is no container that puts the parts together when the server starts. They are functions, and the checker looks at their names, their types and what they touch before it runs.
