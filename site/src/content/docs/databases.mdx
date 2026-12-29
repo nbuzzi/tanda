@@ -167,7 +167,9 @@ db.query::<Item>("select * from items where sku in @skus", ["A1", "C3"])
 
 ```text output
 3
-[{"sku":"A1","stock":4,"tags":["new","blue"]},{"sku":"C3","stock":9,"tags":["blue"]}]
+sku	stock	tags
+A1	4	["new","blue"]
+C3	9	["blue"]
 ```
 
 A field with several values, such as `tags`, is kept as JSON in its column and read back from it.
