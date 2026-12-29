@@ -148,7 +148,7 @@ impl Cache {
         let (Some(until), true) = (until, bytes <= MOST_BYTES) else { return };
         if self.parts.len() >= MOST_PARTS || self.bytes + bytes > MOST_BYTES {
             self.parts.retain(|_, kept| kept.until > now);
-            self.bytes = self.parts.iter().map(|(_, kept)| kept.bytes).sum();
+            self.bytes = self.parts.values().map(|kept| kept.bytes).sum();
             // Too much of it is still good. To begin again costs less than to know which one was used last.
             if self.parts.len() >= MOST_PARTS || self.bytes + bytes > MOST_BYTES {
                 self.parts.clear();
