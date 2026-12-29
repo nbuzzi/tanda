@@ -415,6 +415,11 @@ pub const ALL: &[Builtin] = &[
     machine("result.map", "(Result<T, E>, fn(T) -> U) -> Result<U, E>", ""),
     // Web and services
     machine("web_serve", "(Str)", "serves annotated HTTP and WebSocket routes on addr"),
+    machine(
+        "web_ask",
+        "(Str, Str, Str, {Str: Str}) -> HttpResponse",
+        "web_ask(\"GET\", \"/path\", body, headers): what the routes of this program answer, without a port",
+    ),
     machine("ws.recv", "(WebSocket) -> Option<Str>", "next WebSocket text message, or None on close"),
     machine("ws.send", "(WebSocket, Str)", "sends a WebSocket text message"),
     machine("ws.join", "(WebSocket, Str)", "joins a broadcast room"),

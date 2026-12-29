@@ -46,7 +46,7 @@ pub fn news(watched: &Watched, request: &Request, host: &dyn Host) -> Response {
             let text = bind::call("to_json", &[Value::Map(Arc::new(all))], &[]).map(|text| tanda_std::text(&text));
             answer("application/json", text.unwrap_or_default())
         }
-        _ => bind::refusal(404, "there is nothing here"),
+        _ => bind::refusal(404, "there is nothing here", ""),
     }
 }
 
@@ -65,7 +65,7 @@ pub fn with_script(mut response: Response, request: &Request) -> Response {
 /// Who writes the program sees in the page what went wrong. Otherwise it is only in the output, because a visitor should not read it.
 pub fn mistake(msg: &str, request: &Request) -> Response {
     if !request.headers.get("accept").is_some_and(|kinds| kinds.contains("text/html")) {
-        return bind::refusal(500, msg);
+        return bind::refusal(500, msg, "");
     }
     let text = tanda_std::ssr::escaped(msg);
     let page = format!("<!DOCTYPE html><html><head><title>500</title></head><body><h1>500</h1><pre>{text}</pre></body></html>");

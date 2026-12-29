@@ -68,9 +68,9 @@
       "en": { "name": "Programs in a web page", "text": "`tanda wasm` puts a program into a page, where it runs as WebAssembly." },
       "es": { "name": "Programas en una página web", "text": "`tanda wasm` pone un programa en una página, y ahí corre como WebAssembly." } },
 
-    { "id": "pipeline", "group": "backend", "state": "planned", "after": ["server"],
-      "en": { "name": "Middlewares, filters and interceptors", "text": "What runs before, around and after a handler, in one place for many routes." },
-      "es": { "name": "Middlewares, filters e interceptors", "text": "Lo que corre antes, alrededor y después de un handler, en un solo lugar para muchas rutas." } },
+    { "id": "pipeline", "group": "backend", "state": "works", "after": ["server"],
+      "en": { "name": "Middlewares, filters and interceptors", "text": "What runs before, around and after a handler, and its limits, in one place for many routes." },
+      "es": { "name": "Middlewares, filters e interceptors", "text": "Lo que corre antes, alrededor y después de un handler, y sus límites, en un solo lugar para muchas rutas." } },
     { "id": "services", "group": "backend", "state": "planned", "after": ["pipeline"],
       "en": { "name": "Services, state and sessions", "text": "Values that live longer than a request, and who the visitor is." },
       "es": { "name": "Services, estado y sesiones", "text": "Valores que viven más que un pedido, y quién es el visitante." } },

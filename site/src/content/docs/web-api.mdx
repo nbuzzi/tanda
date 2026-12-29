@@ -234,6 +234,7 @@ Method Not Allowed
 | `@controller("/api/orders")` | `fn` | Stands in front of the path of this function. `@get("/")` under it is `/api/orders` |
 | `@ws("/live")` | `fn` | Talks over a WebSocket |
 | `@guard("signed_in")` | `fn` | Asks this function first, whether the request may go on |
+| `@middleware`, `@interceptor`, `@filter`, `@limit` | `fn`, or `struct` with `@controller` | What stands around it: [Around your handlers](/middleware/) |
 | `@status(201)` | `fn` | The status of a good answer, instead of 200 |
 | `@api` | `fn`, `struct`, `enum` | A mark for readers and tools. It changes nothing |
 | `@page`, `@action`, `@component` | `fn` | HTML instead of JSON: [Pages from the server](/ssr/) |
@@ -255,6 +256,7 @@ The checker finds out where each parameter comes from, by its type and its name:
 |---|---|
 | Any value that JSON can hold | 200 with JSON, or the number of `@status` |
 | `Option` | None is 404 |
+| `Result` | `Ok` like the value in it, and `Err` with [an error of its own](/middleware/#errors-with-a-type) |
 | Nothing | 204 |
 | `HttpResponse` | What you made with `http_json(status, value)`, `http_text`, `http_html` or `http_response(status, body, headers)` |
 
@@ -305,7 +307,7 @@ Content-Type: application/json
 {"error":"internal error"}
 ```
 
-The visitor does not see the message, because it can say too much. It is in the output of the server: `500 100 / 0: division by zero`. To say more, catch the error with `try`, and answer with an `HttpResponse` of your own.
+The visitor does not see the message, because it can have a path or a piece of data in it. The terminal shows it. For an answer of your own, give a `Result`, or write a `@filter`: [Around your handlers](/middleware/).
 
 ## Keep what changes
 
@@ -419,17 +421,17 @@ The annotations look like the decorators of NestJS, and there is much less behin
 
 | In NestJS | In Tanda today |
 |---|---|
-| `@Controller()`, `@Get()`, `@Post()` | `@controller`, `@get`, `@post`. The prefix is written on each function, because there are no classes |
+| `@Controller()`, `@Get()`, `@Post()` | `@controller`, `@get`, `@post`. The prefix is written on each function, because there are no classes. What is shared stands on a `struct` with `@controller` |
 | `@Param()`, `@Query()`, `ParseIntPipe` | Parameters with types: `id: Int`, `page: Int = 1` |
 | `@Body()` with a DTO and `ValidationPipe` | A struct as a parameter. It checks fields and types, and has no rules such as "at least 3 letters" |
 | `@HttpCode()`, `NotFoundException` | `@status(201)`, None of an `Option`, or an `HttpResponse`. An error that nobody caught is 500 |
 | `@UseGuards()` | `@guard("signed_in")` |
-| Interceptors, middleware, filters | Missing |
+| Interceptors, middleware, filters | `@interceptor`, `@middleware`, `@filter`: [Around your handlers](/middleware/) |
 | Providers and injection | Missing. A handler calls functions, and [`use`](/functions/) brings them from other files |
 | Modules | Files of the project |
 | WebSocket gateways | `@ws`, with rooms: `ws.join`, `ws.leave` and `ws.broadcast` |
 | OpenAPI | Missing |
-| Testing module | `test`, with values, and no request |
+| Testing module | `test`, with values, or with `web_ask` through the whole way |
 
 ## What to know before you use it
 

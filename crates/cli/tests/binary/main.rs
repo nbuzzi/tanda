@@ -9,6 +9,7 @@ mod files;
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
 mod libraries;
 mod security;
+mod server;
 mod signin;
 mod tests;
 mod tokens;
