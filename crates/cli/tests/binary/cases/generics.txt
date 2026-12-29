@@ -1,0 +1,121 @@
+=== a page of anything
+struct Page<T> { items: [T], total: Int }
+fn page<T>(items: [T], number: Int, size: Int = 2) -> Page<T> {
+  Page { items: items.skip((number - 1) * size).take(size), total: items.len() }
+}
+print(page(["a", "b", "c"], 2).to_json());
+let none: Page<Float> = page([], 1);
+print(none.to_json());
+page([(1, true), (2, false), (3, true)], 1)
+--- 0
+{"items":["c"],"total":3}
+{"items":[],"total":0}
+{"items":[[1,true],[2,false]],"total":3}
+
+=== enums, lambdas and matches
+enum Found<T> { One(T), Many([T]), Nothing }
+fn look<T>(xs: [T], f: fn(T) -> Bool) -> Found<T> {
+  let hits = xs.filter(f);
+  match hits.len() { 0 => Found::Nothing, 1 => Found::One(hits[0]), _ => Found::Many(hits) }
+}
+fn text<T>(f: Found<T>) -> Str {
+  match f { Found::One(x) => f"one {x}", Found::Many(xs) => f"{xs.len()} of them, {xs}", Found::Nothing => "nothing" }
+}
+print(text(look([1, 2, 3], |n| n > 2)));
+print(text(look(["a", "b", "c"], |s| s != "b")));
+print(text(look([1.5], |x| x > 2.0)));
+look([Some(1), None], |x| x.is_none())
+--- 0
+one 3
+2 of them, ["a","c"]
+nothing
+{"One":null}
+
+=== bounds
+fn largest<T: Ordered>(items: [T]) -> Option<T> {
+  let mut best = None;
+  for x in items { best = match best { Some(b) if b >= x => Some(b), _ => Some(x) }; }
+  best
+}
+fn tally<K: Key, V>(xs: [V], by: fn(V) -> K) -> {K: [V]} {
+  let mut out = {:};
+  for x in xs {
+    let mut group = out.get(by(x)).or([]);
+    group.push(x);
+    out[by(x)] = group;
+  }
+  out
+}
+fn scale<T: Number>(xs: [T], by: T) -> [T] { xs.map(|x| x * by + 1) }
+print(f"{largest([3, 9, 2])} {largest(["b", "c"])} {largest([(1, 2.5), (1, 3.5)])}");
+print(tally(["a", "bb", "cc"], |s| s.len()).to_json());
+print(f"{scale([1, 2], 3)} {scale([0.5], 2)}");
+tally(0..5, |n| n % 2 == 0)
+--- 0
+9 c [1,3.5]
+{"1":["a"],"2":["bb","cc"]}
+[4,7] [2.0]
+{"true":[0,2,4],"false":[1,3]}
+
+=== typed JSON and CSV inside of a generic function
+struct Row { name: Str, size: Int }
+fn load<T: Data>(text: Str) -> T { text.json::<T>() }
+fn rows<T: Row>(text: Str) -> [T] { text.csv::<T>() }
+print(load::<Row>("{\"name\": \"a\", \"size\": 1}").name);
+let all: {Str: [Int]} = load("{\"x\": [1, 2]}");
+print(all["x"].sum());
+let r = try { load::<[Row]>("[{\"name\": \"a\", \"size\": \"x\"}]") };
+print(f"{r}");
+rows::<Row>("name,size\nb,2\n")
+--- 0
+a
+3
+{"Err":"[0].size: expected Int, found \"x\""}
+name	size
+b	2
+
+=== functions that call each other, and one that is a value
+fn even<T>(xs: [T]) -> Bool { xs.is_empty() || odd(xs.skip(1)) }
+fn odd<T>(xs: [T]) -> Bool { !xs.is_empty() && even(xs.skip(1)) }
+fn boxed<T>(x: T) -> [T] { [x] }
+fn compose<A, B, C>(f: fn(A) -> B, g: fn(B) -> C) -> fn(A) -> C { |x| g(f(x)) }
+let both = compose(|n: Int| n + 1, boxed);
+(even([1, 2]), odd(["a"]), ["a"].map(boxed), both(4))
+--- 0
+[true,true,[["a"]],[5]]
+
+=== an error while a generic function runs says where
+fn at<T>(xs: [T], i: Int) -> T { xs[i] }
+at(["a"], 0);
+at([1, 2], 5)
+--- 1
+R002 1:34 no item 5 in a list of 2
+fn at<T>(xs: [T], i: Int) -> T { xs[i] }
+
+=== C023 a type parameter that has no order
+fn f<T>(xs: [T]) -> [T] { xs.sort() }
+f([1])
+--- 2
+C023 1:27 T may have no order: write T: Ordered fix: : Ordered
+fn f<T>(xs: [T]) -> [T] { xs.sort() }
+
+=== C023 a type without the bound
+fn f<T: Ordered>(x: T) -> T { x }
+f({a: 1})
+--- 2
+C023 2:1 {a: Int} is not Ordered, which f asks of T: that is Int, Float, Str, Bool, and tuples and lists of these
+f({a: 1})
+
+=== C023 a function that would need itself for ever larger types
+fn f<T>(x: T, n: Int) -> Int { if n == 0 { 0 } else { f([x], n - 1) } }
+f(1, 3)
+--- 2
+C023 2:1 f would need a new function for each call without end, because the type gets larger each time
+f(1, 3)
+
+=== C024 a type that nobody can know
+fn load<T: Data>(text: Str) -> T { text.json::<T>() }
+let x = load("1");
+--- 2
+C024 2:9 the type T of load cannot be found out: write it, as in load::<Int>(...)
+let x = load("1");

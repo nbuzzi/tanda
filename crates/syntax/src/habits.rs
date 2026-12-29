@@ -70,6 +70,18 @@ pub(crate) fn names_of(pat: &Pat) -> Pat {
     Pat { kind, span: pat.span }
 }
 
+/// What a bound of another language is called here. Empty when it says nothing: every type can be copied, compared and shown.
+pub(crate) fn bound_word(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Ord" | "PartialOrd" | "Comparable" | "IComparable" => "Ordered",
+        "Hash" => "Key",
+        "Num" | "Numeric" | "INumber" => "Number",
+        "Serialize" | "Deserialize" | "DeserializeOwned" => "Data",
+        "Clone" | "Copy" | "Debug" | "Display" | "ToString" | "Eq" | "PartialEq" | "Send" | "Sync" | "Sized" | "Any" => "",
+        _ => return None,
+    })
+}
+
 /// Words that begin something in other languages, when a name follows them
 pub(crate) fn foreign_word(word: &str) -> Option<&'static str> {
     Some(match word {

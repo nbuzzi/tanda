@@ -447,3 +447,26 @@ fn imports_and_annotations() {
     assert!(errors("@get(123)\nfn f() { }").starts_with("P001"));
     assert!(errors("fn f() { import web; }").starts_with("P009"));
 }
+
+#[test]
+fn type_parameters() {
+    let p = program(
+        "fn f<T: Ordered + Data, U>(m: {T: U}, r: {name: T}) -> {T: Int} where U: Key { }\nstruct Page<T> { items: [T], by: {T: Int} }\nenum Found<K, V> { One({K: V}) }\nfn g(r: {T: Int}) { }",
+    );
+    let shown = |params: &[TypeParam]| {
+        let bounds = |p: &TypeParam| p.bounds.iter().map(|b| b.text.clone()).collect::<Vec<_>>().join("+");
+        params.iter().map(|p| format!("{}:{}", p.name.text, bounds(p))).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(shown(&p.funcs[0].generics), "T:Ordered+Data U:Key");
+    assert_eq!((shown(&p.structs[0].generics), shown(&p.enums[0].generics)), ("T:".into(), "K: V:".into()));
+    // `{T: Int}` is a map when T is a type parameter, and a record with the field T elsewhere.
+    assert!(matches!(p.funcs[0].params[0].1.kind, TypeKind::Map(..)));
+    assert!(matches!(p.funcs[0].params[1].1.kind, TypeKind::Record(..)));
+    assert!(matches!(p.funcs[0].result.as_ref().unwrap().kind, TypeKind::Map(..)));
+    assert!(matches!(p.structs[0].fields[1].1.kind, TypeKind::Map(..)));
+    assert!(matches!(p.enums[0].variants[0].1[0].kind, TypeKind::Map(..)));
+    assert!(matches!(p.funcs[1].params[0].1.kind, TypeKind::Record(..)));
+    // What programs in Rust, C# and TypeScript write
+    let p = program("fn f<T: std::cmp::Ord + Clone + std::fmt::Debug, U: Hash + Eq, V extends Data>(x: T) { }");
+    assert_eq!(shown(&p.funcs[0].generics), "T:Ordered U:Key V:Data");
+}
