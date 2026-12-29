@@ -434,7 +434,7 @@ Las annotations se parecen a los decoradores de NestJS, y detrás hay mucho meno
 ## Lo que conviene saber antes de usarlo
 
 - **Un handler por vez.** Puede haber muchas conexiones abiertas a la vez, también WebSockets, y ninguna frena a las demás mientras espera. Pero hay un solo hilo, así que un handler lento frena a todos.
-- **Se apaga en orden.** Con Ctrl+C o una señal no toma a nadie nuevo, responde los pedidos que ya tiene y termina. A los 8 segundos, o 3 en Windows, corta lo que quede. Un segundo Ctrl+C lo cierra al instante.
+- **Se apaga en orden.** Con Ctrl+C o una señal no toma a nadie nuevo, responde los pedidos que ya tiene y termina. A los 8 segundos, o 2 en Windows, corta lo que quede. Un segundo Ctrl+C lo cierra al instante.
 - **Contraseñas y sesiones** tienen su propia página: [Proteger una app](/es/security/).
 - **Sin cifrado.** Para HTTPS poné adelante un servidor como Caddy o nginx.
 - **Solo esta computadora llega** con `127.0.0.1:8080`. Para todas las demás tiene que ser `0.0.0.0:8080`, en el programa y en lo que permitís.

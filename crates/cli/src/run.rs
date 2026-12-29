@@ -49,8 +49,8 @@ pub struct Job {
     closing: AtomicBool,
 }
 
-/// So long a server may take to answer what it has after a stop. Docker kills after 10 s, and Windows ends a console that closes after 5 s.
-const FINISH: Duration = Duration::from_secs(if cfg!(windows) { 3 } else { 8 });
+/// So long a server may take to answer what it has after a stop. Docker kills after 10 s, and Windows gives 5 s to a console that closes, and 3 s to a window.
+const FINISH: Duration = Duration::from_secs(if cfg!(windows) { 2 } else { 8 });
 /// Nobody wakes the two that wait for each other at the end of a server: they look this often.
 const LOOK: Duration = Duration::from_millis(5);
 

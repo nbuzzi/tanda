@@ -8,7 +8,7 @@
 
 - **It answers what it has, and takes nobody new.** After the first stop it looks once more at who is waiting to connect, closes the listener and answers with `Connection: close`. So a proxy learns at once that it has to ask somebody else.
 - **An open connection gets half a second more.** A proxy keeps connections and may send a request in the moment of the stop. A request that is half here is waited for like always.
-- **At most 8 s, and 3 s on Windows.** Docker and Cloud Run kill after 10 s, and Windows ends a closed console after 5 s. The files that were not saved have to be back before that. A second stop ends at once, as before.
+- **At most 8 s, and 2 s on Windows.** Docker and Cloud Run kill after 10 s, and Windows ends a closed console after 5 s and a program with a window after 3 s. The files that were not saved have to be back before that. A second stop ends at once, as before.
 - **It is no option and no function.** A program cannot forget it. What the stop says and its code (130) are the same, and nothing that stands after `web_serve` runs, so the rules for files hold as before.
 - **WebSocket connections are closed.** They have no end of their own that one could wait for.
 - **The host decides, not the machine.** `Host` has two functions: with `serves` the server says that it answers, and `closing` tells it to end. A host that knows no stop does nothing.
