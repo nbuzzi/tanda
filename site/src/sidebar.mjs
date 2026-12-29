@@ -8,7 +8,7 @@ export const groups = [
   {
     label: "Build",
     es: "Qué hacer",
-    pages: ["tools", "web", "apis", "web-api", "ssr", "views", "forms", "security", "tokens", "signin", "desktop-apps", "games", "games-2d", "games-3d", "godot", "examples"],
+    pages: ["tools", "web", "apis", "web-api", "middleware", "services", "ssr", "views", "forms", "security", "tokens", "signin", "desktop-apps", "games", "games-2d", "games-3d", "godot", "examples"],
   },
   { label: "Deploy", es: "Producción", pages: ["why-api", "deploy", "docker", "wsl", "vps", "aws", "azure", "google-cloud"] },
   { label: "Tools", es: "Herramientas", pages: ["playground", "ide", "vscode", "command", "mcp"] },

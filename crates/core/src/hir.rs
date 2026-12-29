@@ -32,6 +32,8 @@ pub enum RouteFrom {
     Query,
     /// The body: JSON, or the fields of a form
     Body,
+    /// Made by a function with `@singleton` or `@scoped`: a position in `Program::services`
+    Service(u32),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -56,6 +58,106 @@ pub enum RouteGives {
     Nothing,
 }
 
+/// What a route handler does with the `Err` of its `Result`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouteFails {
+    /// It gives no `Result`
+    Never,
+    /// `Err(HttpResponse)`, sent as it is
+    Response,
+    /// `Err(HttpError)`
+    Error,
+    /// Any other type: a filter takes it
+    Typed,
+}
+
+/// A function with `@singleton` or `@scoped`: whoever has a parameter of its type gets what it makes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Service {
+    pub func: u32,
+    /// Made once for each request, and not once for the whole server
+    pub scoped: bool,
+    /// What it makes, without the `Result` around it
+    pub gives: Type,
+    pub params: Vec<Asks>,
+    /// Never `RouteFails::Typed`. The `Err` of a singleton can be of any type, and the server does not start then.
+    pub fails: RouteFails,
+    /// It, or one that it is made from, can end with an `Err` while a request waits.
+    pub can_fail: bool,
+}
+
+/// What a service is made from
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asks {
+    Request,
+    /// A position in `Program::services`, before its own
+    Service(u32),
+}
+
+/// A function that an annotation names, and the services that it takes after the arguments that all of its kind have
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hook {
+    pub func: u32,
+    /// Of `@guard("may", "orders:write")`: what stands behind the name of the function
+    pub texts: Vec<String>,
+    pub services: Vec<u32>,
+}
+
+/// What `@filter` names: a `fn(E, HttpRequest) -> HttpResponse`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Filter {
+    pub hook: Hook,
+    /// None for `HttpError`, which is everything that no other type stands for
+    pub takes: Option<Type>,
+}
+
+/// What `@interceptor` names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Interceptor {
+    pub hook: Hook,
+    /// `fn(HttpRequest, fn() -> Json) -> Json`, and not the one with `HttpResponse`
+    pub data: bool,
+}
+
+/// What stands around handlers: on a route, or on a `struct` with `@controller`, for every path below it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Around {
+    /// Functions, from the outside to the inside
+    pub middleware: Vec<Hook>,
+    /// Functions of `@guard`, asked in this order before the handler
+    pub guards: Vec<Hook>,
+    pub interceptors: Vec<Interceptor>,
+    pub filters: Vec<Filter>,
+    /// `@limit("body", "5 MB")`, in bytes
+    pub body: Option<u64>,
+    /// `@limit("time", "2 s")`, in milliseconds
+    pub time: Option<u64>,
+}
+
+impl Around {
+    /// Every function that may be called
+    pub fn funcs(&self) -> impl Iterator<Item = u32> + '_ {
+        self.hooks().map(|hook| hook.func)
+    }
+
+    pub fn hooks(&self) -> impl Iterator<Item = &Hook> + '_ {
+        let interceptors = self.interceptors.iter().map(|i| &i.hook);
+        self.middleware.iter().chain(&self.guards).chain(interceptors).chain(self.filters.iter().map(|f| &f.hook))
+    }
+
+    pub fn hooks_mut(&mut self) -> impl Iterator<Item = &mut Hook> + '_ {
+        let interceptors = self.interceptors.iter_mut().map(|i| &mut i.hook);
+        self.middleware.iter_mut().chain(&mut self.guards).chain(interceptors).chain(self.filters.iter_mut().map(|f| &mut f.hook))
+    }
+}
+
+/// A `struct` with `@controller("/prefix")`: what holds for every request whose path is there or below.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Area {
+    pub path: String,
+    pub around: Around,
+}
+
 /// A validated HTTP route bound to a function in `Program::funcs`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Route {
@@ -69,8 +171,10 @@ pub struct Route {
     pub status: Option<u16>,
     /// `@page("/", "Title")`
     pub title: Option<String>,
-    /// Functions of `@guard`, asked in this order before the handler, each with the texts that stand behind its name
-    pub guards: Vec<(u32, Vec<String>)>,
+    pub fails: RouteFails,
+    /// The type in the `Err`, for `RouteFails::Typed`
+    pub error: Option<Type>,
+    pub around: Around,
     pub span: Span,
 }
 
@@ -85,6 +189,10 @@ pub struct Program {
     pub externs: Vec<Arc<Extern>>,
     /// Annotated HTTP routes served by `web_serve`.
     pub routes: Vec<Route>,
+    /// What stands around them, by path. The shortest path first
+    pub places: Vec<Area>,
+    /// What they can ask for by its type. Each one is after those that it is made from.
+    pub services: Vec<Service>,
     /// The statements outside of functions. Its value is what the program gives back.
     pub main: Func,
     pub tests: Vec<(String, Func)>,

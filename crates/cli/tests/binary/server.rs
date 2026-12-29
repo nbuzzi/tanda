@@ -1,223 +1,217 @@
-//! `web_serve` against clients that are slow, silent or many. What one of them does must not reach the others.
-use super::ecosystem::{serve, ws_connect, ws_read_server_frame, ws_write_client_frame};
-use super::{project, TempDir};
-use std::io::{BufRead, BufReader, Read, Write};
+//! A server on a real port, asked by visitors who mean it badly. What needs no port is in `cases/web.txt`.
+use super::ecosystem::{header_val, sent, serve, ws_read_server_frame, ws_write_client_frame};
+use super::{project, tanda};
+use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::process::Child;
 use std::time::{Duration, Instant};
 
-const APP: &str = "\
-needs listen
-@get(\"/health\") fn health() -> {ok: Bool} { {ok: true} }
-@get(\"/big\") fn big() -> Str { \"x\".repeat(8000000) }
-@get(\"/huge\") fn huge() -> Str { \"x\".repeat(80000000) }
-@ws(\"/room\") fn room(ws: WebSocket) {
-  ws.join(\"r\")
-  ws.send(\"in\")
-  while let Some(message) = ws.recv() { ws.broadcast(\"r\", message); }
-}
-@ws(\"/pour\") fn pour(ws: WebSocket) {
-  let piece = \"y\".repeat(65536)
-  for _ in 0..200 { ws.send(piece); }
-  ws.close()
-}
-@ws(\"/farewell\") fn farewell(ws: WebSocket) {
-  ws.join(\"f\")
-  ws.broadcast(\"f\", \"z\".repeat(16000000))
-  ws.close()
-}
-web_serve(\"127.0.0.1:0\")
-";
-
-struct Server {
-    child: Child,
-    port: u16,
-    _dir: TempDir,
-}
-
-impl Server {
-    fn new() -> Server {
-        let dir = project();
-        let (child, port) = serve(dir.path(), APP);
-        Server { child, port, _dir: dir }
-    }
-
-    fn connect(&self) -> TcpStream {
-        let stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-        stream.set_write_timeout(Some(Duration::from_secs(20))).unwrap();
-        stream
-    }
-
-    /// The server answers somebody else within this time.
-    fn answers(&self, within: Duration) {
-        let begun = Instant::now();
-        let mut stream = self.connect();
-        stream.set_read_timeout(Some(within)).unwrap();
-        stream.write_all(b"GET /health HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").unwrap();
-        let mut all = String::new();
-        stream.read_to_string(&mut all).unwrap_or_else(|error| panic!("no answer after {:?}: {error}", begun.elapsed()));
-        assert!(all.ends_with("{\"ok\":true}"), "{all}");
-    }
-}
+struct Server(Child, u16, #[allow(dead_code)] tempfile::TempDir);
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
-/// The status line and the body of the next answer on a connection that stays open.
-fn answer(reader: &mut BufReader<TcpStream>) -> (String, Vec<u8>) {
-    let mut status = String::new();
-    reader.read_line(&mut status).unwrap();
-    let mut length = 0;
-    loop {
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
-        if line == "\r\n" {
-            break;
-        }
-        if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-            length = value.trim().parse().unwrap();
-        }
-    }
-    let mut body = vec![0; length];
-    reader.read_exact(&mut body).unwrap();
-    (status.trim_end().to_string(), body)
+fn start(code: &str) -> Server {
+    let dir = project();
+    let (child, port) = serve(dir.path(), &format!("needs listen\n{code}\nweb_serve(\"127.0.0.1:0\")\n"));
+    Server(child, port, dir)
 }
 
-#[test]
-fn one_who_does_not_read_holds_up_nobody() {
-    let server = Server::new();
-    let mut deaf = server.connect();
-    deaf.write_all(b"GET /big HTTP/1.1\r\nHost: a\r\n\r\n".repeat(3).as_slice()).unwrap();
-    std::thread::sleep(Duration::from_millis(500));
-    server.answers(Duration::from_secs(5));
-    // And when it reads after all, everything is there, one answer after the other.
-    let mut reader = BufReader::new(deaf);
-    for _ in 0..3 {
-        let (status, body) = answer(&mut reader);
-        assert_eq!((status.as_str(), body.len()), ("HTTP/1.1 200 OK", 8_000_002));
+impl Server {
+    fn open(&self) -> TcpStream {
+        let stream = TcpStream::connect(("127.0.0.1", self.1)).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        stream
+    }
+
+    /// Everything that comes back until the server closes
+    fn raw(&self, bytes: &[u8]) -> String {
+        let mut stream = self.open();
+        stream.write_all(bytes).unwrap();
+        let mut all = vec![];
+        let _ = stream.read_to_end(&mut all);
+        String::from_utf8_lossy(&all).into_owned()
+    }
+
+    fn get(&self, path: &str) -> (u16, String) {
+        let (status, _, body) = sent(self.1, "GET", path, "", "");
+        (status, body)
     }
 }
 
+const SHOP: &str = "\
+@controller(\"/\") @middleware(\"safe\") @filter(\"problem\") struct App {}
+@controller(\"/admin\") @guard(\"signed_in\") @limit(\"body\", \"100 B\") struct Admin {}
+fn safe(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse {
+  let mut res = next(req);
+  res.headers[\"X-Content-Type-Options\"] = \"nosniff\";
+  res
+}
+fn problem(e: HttpError, req: HttpRequest) -> HttpResponse { http_json(e.status, {title: e.message}) }
+fn signed_in(req: HttpRequest) -> Option<HttpResponse> {
+  if req.headers.get(\"authorization\") == Some(\"Bearer demo\") { None } else { Some(http_json(401, {title: \"sign in\"})) }
+}
+@get(\"/ok\") fn ok() -> Str { \"ok\" }
+@post(\"/admin/up\") fn up(x: Json) -> Int { 1 }
+@get(\"/cookie\") fn cookie(req: HttpRequest) -> Str { req.headers.get(\"cookie\").or(\"\") }
+@ws(\"/admin/live\") fn live(ws: WebSocket) { while let Some(m) = ws.recv() { if m == \"loop\" { while true { } } ws.send(m); } }
+";
+
 #[test]
-fn a_request_that_never_ends_is_cut() {
-    let server = Server::new();
-    let mut slow = server.connect();
-    slow.write_all(b"GET /health HTTP/1.1\r\nHost: a\r\nX-Slow: ").unwrap();
-    slow.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
-    let begun = Instant::now();
-    let mut got = Vec::new();
-    // One byte every half second, well inside of the time that silence may take. It stops shortly before the 30 s are over: a byte that
-    // meets the closed connection resets it, and the reset can throw the 408 away before it is read.
-    loop {
-        if begun.elapsed() < Duration::from_secs(28) {
-            let _ = slow.write_all(b"a");
-        }
-        let mut buffer = [0; 1024];
-        match slow.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(n) => got.extend_from_slice(&buffer[..n]),
-            Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
-            Err(_) => break,
-        }
-        assert!(begun.elapsed() < Duration::from_secs(50), "still open after {:?}", begun.elapsed());
+fn what_stands_around_handlers_on_a_port() {
+    let server = start(SHOP);
+    let (status, headers, body) = sent(server.1, "GET", "/nope", "", "");
+    assert_eq!((status, body.as_str()), (404, r#"{"title":"not found"}"#));
+    assert_eq!(header_val(&headers, "x-content-type-options"), Some("nosniff"));
+    let (status, headers, _) = sent(server.1, "PUT", "/ok", "", "");
+    assert_eq!((status, header_val(&headers, "allow")), (405, Some("GET, HEAD")));
+    assert_eq!(sent(server.1, "GET", "/cookie", "Cookie: a=1\r\nCookie: b=2\r\n", "").2, r#""a=1; b=2""#);
+}
+
+#[test]
+fn a_body_is_refused_before_it_is_sent() {
+    let server = start(SHOP);
+    // Only the head is sent. The limit of the place counts, and not the usual one.
+    let answer = server.raw(b"POST /admin/up HTTP/1.1\r\nHost: a\r\nContent-Length: 101\r\n\r\n");
+    assert!(answer.starts_with("HTTP/1.1 413 ") && answer.contains("limit of 100 bytes"), "{answer}");
+    // Other ways to write the same path have the same limit.
+    let answer = server.raw(b"POST /x/../%61dmin/up HTTP/1.1\r\nHost: a\r\nContent-Length: 101\r\n\r\n");
+    assert!(answer.starts_with("HTTP/1.1 413 "), "{answer}");
+    let answer = server.raw(b"POST /admin/up HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n65\r\n");
+    assert!(answer.starts_with("HTTP/1.1 413 "), "{answer}");
+    let answer = server.raw(b"POST /else HTTP/1.1\r\nHost: a\r\nContent-Length: 1048577\r\n\r\n");
+    assert!(answer.starts_with("HTTP/1.1 413 "), "{answer}");
+    assert_eq!(server.get("/ok").0, 200);
+}
+
+fn upgrade(server: &Server, headers: &str) -> (TcpStream, String) {
+    let mut ws = server.open();
+    write!(ws, "GET /admin/live HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{headers}\r\n").unwrap();
+    let (mut head, mut byte) = (vec![], [0u8; 1]);
+    while !head.ends_with(b"\r\n\r\n") && ws.read(&mut byte).unwrap() == 1 {
+        head.push(byte[0]);
     }
-    let got = String::from_utf8_lossy(&got);
-    assert!(got.starts_with("HTTP/1.1 408 "), "{got:?}");
-}
-
-/// This process needs a file descriptor for each connection. Where the system gives fewer, this is not tried.
-#[cfg(target_os = "linux")]
-#[test]
-fn many_silent_connections_lock_nobody_out() {
-    let limits = std::fs::read_to_string("/proc/self/limits").unwrap();
-    let files = limits.lines().find_map(|line| line.strip_prefix("Max open files")).unwrap();
-    if files.split_whitespace().next().unwrap().parse::<u64>().unwrap_or(u64::MAX) < 2000 {
-        eprintln!("not tried: the limit of open files is under 2000");
-        return;
-    }
-    let server = Server::new();
-    let silent: Vec<TcpStream> = (0..1100).map(|_| server.connect()).collect();
-    for _ in 0..3 {
-        server.answers(Duration::from_secs(2));
-    }
-    drop(silent);
+    (ws, String::from_utf8(head).unwrap())
 }
 
 #[test]
-fn a_member_of_a_room_that_does_not_read_is_let_go() {
-    let server = Server::new();
-    let mut deaf = ws_connect(server.port, "/room", "dGhlIHNhbXBsZSBub25jZQ==");
-    assert_eq!(ws_read_server_frame(&mut deaf), (1, b"in".to_vec()));
-    let mut talker = ws_connect(server.port, "/room", "dGhlIHNhbXBsZSBub25jZQ==");
-    talker.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
-    assert_eq!(ws_read_server_frame(&mut talker), (1, b"in".to_vec()));
-    let message = vec![b'm'; 60_000];
-    for _ in 0..500 {
-        ws_write_client_frame(&mut talker, 1, &message, [1, 2, 3, 4]);
-        assert_eq!(ws_read_server_frame(&mut talker), (1, message.clone()));
-    }
-    server.answers(Duration::from_secs(5));
+fn a_guard_is_asked_before_a_web_socket_opens() {
+    let server = start(&SHOP.replace("\"100 B\")", "\"100 B\") @limit(\"time\", \"300 ms\")"));
+    let (_, head) = upgrade(&server, "");
+    assert!(head.starts_with("HTTP/1.1 401 ") && head.contains("Connection: close"), "{head}");
+    let (mut ws, head) = upgrade(&server, "Authorization: Bearer demo\r\n");
+    assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+    ws_write_client_frame(&mut ws, 1, b"hi", [1, 2, 3, 4]);
+    assert_eq!(ws_read_server_frame(&mut ws), (1, b"hi".to_vec()));
+    // Longer than its time without a message does nothing to it. Working longer does.
+    std::thread::sleep(Duration::from_millis(400));
+    ws_write_client_frame(&mut ws, 1, b"there", [1, 2, 3, 4]);
+    assert_eq!(ws_read_server_frame(&mut ws), (1, b"there".to_vec()));
+    ws_write_client_frame(&mut ws, 1, b"loop", [1, 2, 3, 4]);
+    assert_eq!(ws_read_server_frame(&mut ws), (8, 1011u16.to_be_bytes().to_vec()));
+    assert_eq!(server.get("/ok").0, 200);
 }
 
 #[test]
-fn who_reads_gets_all_that_a_socket_pours_out() {
-    let server = Server::new();
-    let mut ws = ws_connect(server.port, "/pour", "dGhlIHNhbXBsZSBub25jZQ==");
-    std::thread::sleep(Duration::from_millis(500));
-    for _ in 0..200 {
-        let (opcode, data) = ws_read_server_frame(&mut ws);
-        assert_eq!((opcode, data.len()), (1, 65536));
-    }
-    assert_eq!(ws_read_server_frame(&mut ws), (8, vec![3, 232]));
-    server.answers(Duration::from_secs(5));
+fn a_handler_without_an_end_ends() {
+    let server =
+        start("@get(\"/loop\") @limit(\"time\", \"200 ms\") fn f() -> Int { while true { } 1 }\n@get(\"/ok\") fn ok() -> Int { 1 }");
+    let began = Instant::now();
+    assert_eq!(server.get("/loop"), (503, r#"{"error":"it took too long"}"#.into()));
+    assert!(began.elapsed() < Duration::from_secs(3));
+    assert_eq!(server.get("/ok").0, 200);
 }
 
+/// Damaged requests get a refusal or an answer, never silence, and the server is there afterwards.
 #[test]
-fn what_was_sent_before_a_close_still_arrives() {
-    let server = Server::new();
-    let mut ws = ws_connect(server.port, "/farewell", "dGhlIHNhbXBsZSBub25jZQ==");
-    std::thread::sleep(Duration::from_millis(500));
-    let (opcode, data) = ws_read_server_frame(&mut ws);
-    assert_eq!((opcode, data.len()), (1, 16_000_000));
-    assert_eq!(ws_read_server_frame(&mut ws), (8, vec![3, 232]));
-}
-
-/// What may wait for slow connections has a limit, but one answer that is larger than that still arrives.
-#[test]
-fn an_answer_larger_than_the_backlog_arrives() {
-    let server = Server::new();
-    let mut stream = server.connect();
-    stream.write_all(b"GET /huge HTTP/1.1\r\nHost: a\r\n\r\n").unwrap();
-    std::thread::sleep(Duration::from_millis(500));
-    let (status, body) = answer(&mut BufReader::new(stream));
-    assert_eq!((status.as_str(), body.len()), ("HTTP/1.1 200 OK", 80_000_002));
-}
-
-/// 24 times 16 MB that nobody reads must not all be kept.
-#[test]
-fn what_waits_for_deaf_websockets_has_a_limit() {
-    let server = Server::new();
-    let deaf: Vec<TcpStream> = (0..24).map(|_| ws_connect(server.port, "/farewell", "dGhlIHNhbXBsZSBub25jZQ==")).collect();
-    std::thread::sleep(Duration::from_millis(1000));
-    let whole = deaf
-        .into_iter()
-        .filter(|ws| {
-            let mut ws = ws;
-            let mut got = 0;
-            let mut buffer = vec![0; 1 << 16];
-            while let Ok(n @ 1..) = ws.read(&mut buffer) {
-                got += n;
-                if got >= 16_000_000 {
-                    break;
-                }
+fn nothing_that_is_sent_stops_the_server() {
+    let server = start(SHOP);
+    let good = b"POST /admin/up?a=b HTTP/1.1\r\nHost: a\r\nAuthorization: Bearer demo\r\nContent-Type: application/json\r\nContent-Length: 7\r\n\r\n[1,2,3]";
+    let mut seed = 7u64;
+    let mut next = |n: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) as usize % n
+    };
+    for _ in 0..300 {
+        let mut bytes = good.to_vec();
+        for _ in 0..=next(3) {
+            let at = next(bytes.len());
+            match next(4) {
+                0 => bytes[at] = b"\r\n\0 :%{\"\xff/."[next(11)],
+                1 => drop(bytes.remove(at)),
+                2 => bytes.insert(at, next(256) as u8),
+                _ => bytes[at] ^= 1 << next(8),
             }
-            got >= 16_000_000
-        })
-        .count();
-    assert!((1..24).contains(&whole), "{whole} of 24 got everything");
+        }
+        let mut stream = server.open();
+        stream.write_all(&bytes).unwrap();
+        // Nothing more comes, so a request that waits for more is over at once.
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        let _ = stream.read_to_end(&mut vec![]);
+    }
+    let deep = format!("{}{}", "[".repeat(45), "]".repeat(45));
+    let (status, _, body) = sent(server.1, "POST", "/admin/up", "Authorization: Bearer demo\r\n", &deep);
+    assert_eq!((status, body.as_str()), (200, "1"));
+    assert_eq!(server.get("/ok").0, 200);
+}
+
+const SERVICES: &str = "\
+struct Hits { by: Shared<{Str: Int}> }
+struct User { name: Str }
+@singleton fn hits() -> Hits { Hits { by: shared({:}) } }
+@scoped fn user(req: HttpRequest, hits: Hits) -> Result<User, HttpError> {
+  let Some(name) = req.headers.get(\"authorization\") else { return Err(HttpError { status: 401, code: \"\", message: \"sign in\" }) };
+  hits.by.update_at(name, 0, |n| n + 1);
+  Ok(User { name })
+}
+@post(\"/me\") fn me(user: User, body: [Int]) -> Str { user.name }
+@get(\"/hits\") fn all(hits: Hits) -> {Str: Int} { hits.by.get() }
+@ws(\"/admin/live\") fn live(ws: WebSocket, user: User, hits: Hits) {
+  while let Some(m) = ws.recv() { hits.by.put(m, user.name.len()); ws.send(f\"{user.name} {m}\"); }
+}
+";
+
+#[test]
+fn services_live_as_long_as_the_server_or_the_request() {
+    let server = start(SERVICES);
+    // Who is not known does not learn what is wrong with the body.
+    let (status, _, body) = sent(server.1, "POST", "/me", "", "bad");
+    assert_eq!((status, body.as_str()), (401, r#"{"error":"sign in"}"#));
+    assert_eq!(sent(server.1, "POST", "/me", "Authorization: ana\r\n", "bad").0, 400);
+    assert_eq!(sent(server.1, "POST", "/me", "Authorization: ana\r\n", "[1]").2, r#""ana""#);
+
+    // The same for a WebSocket: refused before it opens, and its services stay with it.
+    let (_, head) = upgrade(&server, "");
+    assert!(head.starts_with("HTTP/1.1 401 "), "{head}");
+    let (mut ws, head) = upgrade(&server, "Authorization: bob\r\n");
+    assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+    for word in ["x", "y"] {
+        ws_write_client_frame(&mut ws, 1, word.as_bytes(), [1, 2, 3, 4]);
+        assert_eq!(ws_read_server_frame(&mut ws), (1, format!("bob {word}").into_bytes()));
+    }
+    assert_eq!(server.get("/hits").1, r#"{"ana":2,"bob":1,"x":3,"y":3}"#);
+}
+
+#[test]
+fn a_server_without_one_of_its_services_does_not_begin() {
+    let dir = project();
+    let code = "needs listen\nstruct A { a: Int }\n@singleton fn a() -> Result<A, Str> { Err(\"no database\") }\n\
+                @get(\"/b\") fn b() -> Int { 1 }\nweb_serve(\"127.0.0.1:0\")\n";
+    super::put(dir.path(), "a.tanda", code);
+    let out = super::tanda(dir.path(), &["--allow-listen=127.0.0.1:0", "--seconds", "5", "a.tanda"]);
+    let text = out.out + &out.err;
+    assert!(text.contains("R007") && text.contains("a gave Err(no database)") && !text.contains("listening"), "{text}");
+}
+
+/// In a browser there are fewer, because its stack is small, so this is no case that both have.
+#[test]
+fn updates_inside_of_updates_end_with_an_error() {
+    let code = "fn deep(all: [Shared<Int>], i: Int) -> Int { if i == all.len() { i } else { all[i].update(|x| deep(all, i + 1)) } }\n\
+                deep((0..2000).map(|i| shared(i)), 0)";
+    let out = tanda(project().path(), &["-e", code]);
+    assert!(out.code == 1 && out.err.contains("R009") && out.err.contains("more than 1000 calls inside of each other"), "{}", out.err);
 }

@@ -44,7 +44,15 @@ pub struct Job {
     unsaid: Mutex<Unsaid>,
     /// For `tanda --watch`
     watched: Option<Arc<Watched>>,
+    /// Is a server answering, and was it asked to finish?
+    serving: AtomicBool,
+    closing: AtomicBool,
 }
+
+/// So long a server may take to answer what it has after a stop. Docker kills after 10 s, and Windows gives 5 s to a console that closes, and 3 s to a window.
+const FINISH: Duration = Duration::from_secs(if cfg!(windows) { 2 } else { 8 });
+/// Nobody wakes the two that wait for each other at the end of a server: they look this often.
+const LOOK: Duration = Duration::from_millis(5);
 
 fn stays_of(host: &LocalHost) -> Stays {
     let mut ran = host.started();
@@ -92,6 +100,21 @@ impl Job {
         match lock(&self.active).take() {
             Some(host) => host.take_back().inspect_err(|e| *lock(&self.left) = Some(e.clone())),
             None => Ok(()),
+        }
+    }
+    /// Lets a server answer what it has. Then, and at once without a server, `stop` can come.
+    pub fn finish(&self) {
+        self.closing.store(true, SeqCst);
+        let end = Instant::now() + FINISH;
+        while self.serving.load(SeqCst) && Instant::now() < end {
+            std::thread::sleep(LOOK);
+        }
+    }
+    fn serves(&self, on: bool) {
+        self.serving.store(on, SeqCst);
+        // What stands after the server in the program does not run any more, as with every other stop.
+        while !on && self.closing.load(SeqCst) && !self.stopped() {
+            std::thread::sleep(LOOK);
         }
     }
     /// From here on the program can do nothing outside of itself. The programs that it started are stopped, and what it changed in files
@@ -212,6 +235,12 @@ impl Host for Door<'_> {
     }
     fn watched(&self) -> Option<&Watched> {
         self.job.watched.as_deref()
+    }
+    fn serves(&self, on: bool) {
+        self.job.serves(on);
+    }
+    fn closing(&self) -> bool {
+        self.job.closing.load(SeqCst)
     }
 }
 

@@ -365,7 +365,7 @@ The folder `out` has a page, the program and the language as WebAssembly. A clic
 | State in the browser, hooks, signals | Missing on pages from the server. With `tanda wasm`, one value for each mounted part |
 | Hydration | Missing. A page has its small script, or a part that runs in the browser by itself |
 | Mistakes of a form beside its fields | `Result<New, Form>` as a parameter: [Forms](/forms/) |
-| Streaming, `Suspense` | Missing. A page is sent when all of it is ready |
+| Streaming, `Suspense` | [`@later`](/views/#parts-that-take-time) in a view, or `later(...)` |
 | Navigation without loading a page | Missing. A link loads the next page |
 | A layout for several pages | A function that takes the content: `fn layout(content: HtmlNode) -> HtmlNode` |
 | Bundler, `node_modules` | None. One command and your files |

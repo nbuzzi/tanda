@@ -130,6 +130,13 @@ impl Response {
         Ok(())
     }
 
+    /// Takes all lines with this name out, and gives the value of the first one.
+    pub fn take(&mut self, name: &str) -> Option<String> {
+        let value = self.header(name).map(String::from);
+        self.headers.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+        value
+    }
+
     pub fn headers(&self) -> &[(String, String)] {
         &self.headers
     }

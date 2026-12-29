@@ -27,7 +27,7 @@ impl Names {
     /// that is there many times inside of others would take very long.
     pub fn learn(&mut self, ty: &Type, seen: &mut HashMap<*const (), bool>) -> bool {
         let (place, name) = match ty {
-            Type::List(a) | Type::Option(a) => return self.all([&**a], seen),
+            Type::List(a) | Type::Option(a) | Type::Shared(a) => return self.all([&**a], seen),
             Type::Map(a, b) | Type::Result(a, b) => return self.all([&**a, &**b], seen),
             Type::Tuple(items) => return self.all(items, seen),
             Type::Fn(..) => return true,
@@ -260,7 +260,9 @@ impl Checker<'_> {
 
     fn same_type(&mut self, a: &Type, b: &Type) -> bool {
         match (a, b) {
-            (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => self.same_type(a, b),
+            (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) | (Type::Shared(a), Type::Shared(b)) => {
+                self.same_type(a, b)
+            }
             (Type::Map(a, x), Type::Map(b, y)) | (Type::Result(a, x), Type::Result(b, y)) => self.same_type(a, b) && self.same_type(x, y),
             (Type::Tuple(a), Type::Tuple(b)) => self.same_types(a, b),
             (Type::Enum(a), Type::Enum(b)) => self.same_enum(a, b),

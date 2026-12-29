@@ -15,7 +15,11 @@ function say(text){
   box.textContent=text;
 }
 function page(){
-  return fetch(location.href,{cache:'no-store',headers:{Accept:'text/html'}}).then(function(r){
+  // With all of its parts at once
+  var whole=new URL(location.href);
+  whole.hash='';
+  whole.searchParams.set('tanda-whole','1');
+  return fetch(whole,{cache:'no-store',headers:{Accept:'text/html'}}).then(function(r){
     if(r.redirected||!/text\/html/.test(r.headers.get('content-type')))return location.reload();
     return r.text().then(function(html){
       var next=new DOMParser().parseFromString(html,'text/html');

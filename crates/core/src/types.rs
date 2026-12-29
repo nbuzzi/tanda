@@ -22,6 +22,8 @@ pub enum Type {
     List(Box<Type>),
     Map(Box<Type>, Box<Type>),
     Option(Box<Type>),
+    /// A place whose value is read and changed by all who have it. The only thing in the language that is not a value of its own.
+    Shared(Box<Type>),
     Result(Box<Type>, Box<Type>),
     Tuple(Vec<Type>),
     /// Without a name when it was written `{a: Int}`.
@@ -102,7 +104,7 @@ impl Type {
     /// The types that this one is made of
     pub fn parts(&self) -> Vec<&Type> {
         match self {
-            Type::List(t) | Type::Option(t) => vec![t],
+            Type::List(t) | Type::Option(t) | Type::Shared(t) => vec![t],
             Type::Map(a, b) | Type::Result(a, b) => vec![a, b],
             Type::Tuple(items) => items.iter().collect(),
             Type::Fn(params, result) => params.iter().chain([&**result]).collect(),
@@ -146,6 +148,7 @@ impl Type {
             }
             Type::List(t) => Type::List(Box::new(t.replace(f))),
             Type::Option(t) => Type::Option(Box::new(t.replace(f))),
+            Type::Shared(t) => Type::Shared(Box::new(t.replace(f))),
             Type::Map(a, b) => Type::Map(Box::new(a.replace(f)), Box::new(b.replace(f))),
             Type::Result(a, b) => Type::Result(Box::new(a.replace(f)), Box::new(b.replace(f))),
             Type::Tuple(items) => Type::Tuple(all(items)),
@@ -204,6 +207,7 @@ impl fmt::Display for Type {
             Type::List(t) => write!(f, "[{t}]"),
             Type::Map(k, v) => write!(f, "{{{k}: {v}}}"),
             Type::Option(t) => write!(f, "Option<{t}>"),
+            Type::Shared(t) => write!(f, "Shared<{t}>"),
             Type::Result(t, e) => write!(f, "Result<{t}, {e}>"),
             Type::Tuple(items) => {
                 write!(f, "(")?;
@@ -234,6 +238,19 @@ impl fmt::Display for Type {
     }
 }
 
+/// Is this the same type, also when one of two equal records was written without its name?
+pub fn alike(a: &Type, b: &Type) -> bool {
+    match (a, b) {
+        (Type::Record(x), Type::Record(y)) => {
+            (x.name.is_none() || y.name.is_none() || x.name == y.name)
+                && x.fields.len() == y.fields.len()
+                && x.fields.iter().zip(&y.fields).all(|((n, a), (m, b))| n == m && alike(a, b))
+        }
+        (Type::Map(k1, v1), Type::Map(k2, v2)) => alike(k1, k2) && alike(v1, v2),
+        _ => a == b,
+    }
+}
+
 /// The records that builtins give back, as (name, fields).
 pub const RECORDS: &[(&str, &str)] = &[
     ("File", "path: Str, name: Str, ext: Str, size: Int, modified: Int, dir: Bool"),
@@ -243,6 +260,7 @@ pub const RECORDS: &[(&str, &str)] = &[
     ("Gamepad", "left: (Float, Float), right: (Float, Float), triggers: (Float, Float), held: [Str], pressed: [Str]"),
     ("HttpRequest", "method: Str, path: Str, body: Str, query: {Str: Str}, headers: {Str: Str}, params: {Str: Str}"),
     ("HttpResponse", "status: Int, body: Str, headers: {Str: Str}"),
+    ("HttpError", "status: Int, code: Str, message: Str"),
     ("HtmlNode", "node: Json"),
     ("Form", "values: {Str: Str}, errors: {Str: Str}"),
 ];
@@ -311,6 +329,9 @@ pub fn parse(text: &str) -> Type {
     }
     if text.starts_with("Option<") {
         return Type::Option(boxed(inner(7)));
+    }
+    if text.starts_with("Shared<") {
+        return Type::Shared(boxed(inner(7)));
     }
     if text.starts_with("Result<") {
         let parts = split(inner(7));

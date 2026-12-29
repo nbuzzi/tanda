@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 321 builtin functions and methods, with their types and what they touch.
+description: All 335 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 321. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 335. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -86,7 +86,9 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-to_json"><b>to_json</b>(T) <i>-&#62;</i> Str</code> | Any value as JSON on one line, with fields and keys in their order. `[1, 2].to_json()` is `"[1,2]"`. None is null, and keys that are no text become text. `inf` and `NaN` are error R004. Functions and Bytes are refused by the checker. |
 | <code id="fn-to_json_pretty"><b>to_json_pretty</b>(T) <i>-&#62;</i> Str</code> | The same as `to_json`, over several lines with 2 spaces. It has no line break at the end: `write("a.json", data.to_json_pretty() + "\n")`. |
 | <code id="fn-to_yaml"><b>to_yaml</b>(T) <i>-&#62;</i> Str</code> | Any value as YAML. Text that could be read as something else, such as `"yes"` or `"007"`, gets quotes. Comments of a file that was read are not kept. |
+| <code id="fn-shared"><b>shared</b>(T) <i>-&#62;</i> Shared&#60;T&#62;</code> | Makes a place that everybody who has it reads and changes together. Every other value of the language is copied, so this is what a server keeps between requests: `let hits = shared(0);`. Inside there can be any data, but no function and no other `Shared` (C023). [Services and state](/services/) shows it. |
 | <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | Listens on an address such as `"127.0.0.1:8080"` and calls the function whose annotation fits each request: `@get`, `@post`, `@page`, `@ws` and the others. Prints `listening http://...` when it is ready, and ends when the program is stopped. Needs `listen`, and `--seconds 0` to go on for more than a minute. Many connections can be open together, and one handler runs at a time. [Build a web API](/web-api/) shows it. |
+| <code id="fn-web_ask"><b>web_ask</b>(Str, Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> HttpResponse</code> | Sends a request to the routes of the program itself and gives the answer, without a port: `web_ask("GET", "/hello/Ana", "", {:}).status`. Everything around the handler runs too, so a `test` can try a whole API. The names of the headers are in small letters. Error R004 for a method that there is not, or an address that does not begin with `/`. [Around your handlers](/middleware/) shows it. |
 | <code id="fn-http_json"><b>http_json</b>(Int, T) <i>-&#62;</i> HttpResponse</code> | An answer with a value as JSON, and its `Content-Type`. `http_json(404, {error: "no such order"})`. The status is a number from 100 to 599. |
 | <code id="fn-http_text"><b>http_text</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | An answer with plain text in UTF-8. |
 | <code id="fn-http_html"><b>http_html</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | An answer with a text that is HTML already. What comes from a visitor has to be escaped before: `text` and `render_html` do that. |
@@ -99,6 +101,9 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-form"><b>form</b>(T) <i>-&#62;</i> Form</code> | A `Form` from a struct: each field as text in `values`, and no `errors`. A page shows a [form](/forms/) with it, and rules add what is wrong: `form.errors["seats"] = "From 1 to 8"`. |
 | <code id="fn-http_cors"><b>http_cors</b>(HttpResponse, Str) <i>-&#62;</i> HttpResponse</code> | The same answer, with the headers that let the pages of another site read it: `http_json(200, 1).http_cors("https://shop.example")`. `"*"` is for all sites. It only adds headers to this answer: to let another site send something too, use `web_allow_origin`. |
 | <code id="fn-mime_type"><b>mime_type</b>(Str) <i>-&#62;</i> Str</code> | The `Content-Type` for the name of a file, by its ending. `mime_type("a.css")` gives `text/css; charset=utf-8`, and an ending that it does not know `application/octet-stream`. |
+| <code id="fn-later"><b>later</b>(fn() <i>-&#62;</i> HtmlNode, HtmlNode) <i>-&#62;</i> HtmlNode</code> | A part of a page that takes time: `later(\|\| reviews(id), text("One moment..."))`. The page is sent with the second one in its place, and the first follows when it is ready. Outside of a page it is made at once. In a [view](/views/#parts-that-take-time) it is `@later`. |
+| <code id="fn-html_cached"><b>html_cached</b>(Str, Float, fn() <i>-&#62;</i> HtmlNode) <i>-&#62;</i> HtmlNode</code> | Makes a part of a page and keeps it: `html_cached("menu", 60, \|\| menu())`. For so many seconds, the same key gives the same part without calling the function, for all visitors. Up to 64 MB are kept, in memory. In a [view](/views/#parts-that-take-time) it is `@cache`. |
+| <code id="fn-html_forget"><b>html_forget</b>(Str)</code> | Takes the part with this key out of what `html_cached` keeps, so that the next one is made anew. For a key that is not there it does nothing. |
 | <code id="fn-service_run"><b>service_run</b>(Str, fn() <i>-&#62;</i> Bool)</code> | Calls the function again and again until it gives false or somebody stops the program. When Windows started the program as a service with this name, it talks to the service manager; otherwise it runs in the terminal. |
 
 ## Servers and their visitors
@@ -329,6 +334,20 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-result-err">Result&#60;T, E&#62;.<b>err</b>() <i>-&#62;</i> Option&#60;E&#62;</code> | The reason in `Err` as an Option, and None for `Ok`. After `try` it is the message: `(try { fail("no") }).err()` is `Some("no")`. |
 | <code id="fn-result-map">Result&#60;T, E&#62;.<b>map</b>(fn(T) <i>-&#62;</i> U) <i>-&#62;</i> Result&#60;U, E&#62;</code> | Changes the value of `Ok`, and leaves `Err` as it is. `(try { "4".int() }).map(\|n\| n * 2)` is `Ok(8)`. |
 
+## One value for everybody: Shared<T>
+
+| Form | What it does |
+|---|---|
+| <code id="fn-shared-get">Shared&#60;T&#62;.<b>get</b>() <i>-&#62;</i> T</code> | What is inside now. It is a copy like any other value, so a later change of the `Shared` does not change it. |
+| <code id="fn-shared-set">Shared&#60;T&#62;.<b>set</b>(T)</code> | Puts another value in the place of the old one. Error R010 inside of a function that `update` or `change` calls for the same `Shared`. |
+| <code id="fn-shared-update">Shared&#60;T&#62;.<b>update</b>(fn(T) <i>-&#62;</i> T) <i>-&#62;</i> T</code> | Calls the function with the value that is there, keeps what it gives and gives that back: `let n = hits.update(\|n\| n + 1);`. When the function fails, nothing is changed. The function cannot change the same `Shared` in another way, which is error R010. For a list or a map that grows, `push`, `put` and `update_at` do not copy all of it. |
+| <code id="fn-shared-change">Shared&#60;T&#62;.<b>change</b>(fn(T) <i>-&#62;</i> (T, U)) <i>-&#62;</i> U</code> | Like `update` for a function that gives two values: the first one is kept, and the second one comes back. So one can look and take in one step: `queue.change(\|all\| (all.skip(1), all.first()))`. |
+| <code id="fn-shared-push">Shared&#60;[T]&#62;.<b>push</b>(T)</code> | Adds a value at the end of the list that is inside. |
+| <code id="fn-shared-put">Shared&#60;&#123;K: V&#125;&#62;.<b>put</b>(K, V)</code> | Puts a value under a key of the map that is inside, in the place of the one that was there. |
+| <code id="fn-shared-find">Shared&#60;&#123;K: V&#125;&#62;.<b>find</b>(K) <i>-&#62;</i> Option&#60;V&#62;</code> | What is under this key of the map that is inside, or None. |
+| <code id="fn-shared-remove">Shared&#60;&#123;K: V&#125;&#62;.<b>remove</b>(K) <i>-&#62;</i> Option&#60;V&#62;</code> | Takes a key out of the map that is inside, and gives what was under it, or None. |
+| <code id="fn-shared-update_at">Shared&#60;&#123;K: V&#125;&#62;.<b>update_at</b>(K, V, fn(V) <i>-&#62;</i> V) <i>-&#62;</i> V</code> | `update` for one key of the map that is inside. When there is nothing under it, the function gets the value that is given: `hits.update_at("/", 0, \|n\| n + 1)`. |
+
 ## WebSocket connections
 
 | Form | What it does |
@@ -451,6 +470,7 @@ These are ordinary records with a name.
 | <span id="record-gamepad">`Gamepad`</span> | `left: (Float, Float), right: (Float, Float), triggers: (Float, Float), held: [Str], pressed: [Str]` |
 | <span id="record-httprequest">`HttpRequest`</span> | `method: Str, path: Str, body: Str, query: {Str: Str}, headers: {Str: Str}, params: {Str: Str}` |
 | <span id="record-httpresponse">`HttpResponse`</span> | `status: Int, body: Str, headers: {Str: Str}` |
+| <span id="record-httperror">`HttpError`</span> | `status: Int, code: Str, message: Str` |
 | <span id="record-htmlnode">`HtmlNode`</span> | `node: Json` |
 | <span id="record-form">`Form`</span> | `values: {Str: Str}, errors: {Str: Str}` |
 

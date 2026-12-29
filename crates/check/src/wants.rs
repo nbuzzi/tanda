@@ -17,6 +17,8 @@ pub enum Want {
     Show,
     /// JSON can hold it
     Data,
+    /// What `shared` keeps. A function in it could hold the place that it is in, and the memory would never be free again.
+    Kept,
     /// Read from JSON, YAML or TOML
     Read,
     /// What goes over the network: Str or Bytes
@@ -91,7 +93,11 @@ impl Cx<'_> {
                     let hint = if has(&ty, &|t| *t == Type::Bytes) { ": turn the bytes into text with .text() or .base64()" } else { "" };
                     ("C023", format!("{ty} does not fit in JSON{hint}"))
                 }
-                Want::Read if has(&ty, &|t| matches!(t, Type::Open(_))) => {
+                Want::Kept => {
+                    let what = if has(&ty, &|t| matches!(t, Type::Shared(_))) { "another Shared" } else { "a function" };
+                    ("C023", format!("{ty} cannot be shared, because there is {what} in it: only data can"))
+                }
+                Want::Read if has(&ty, &|t| matches!(t, Type::Open(_) | Type::Shared(_))) => {
                     ("C023", format!("{ty} cannot be read from text: only a builtin opens something"))
                 }
                 Want::Read if has(&ty, &is_node) => ("C023", format!("{ty} cannot be read from text: markup is only made by a program")),
@@ -158,7 +164,7 @@ impl Cx<'_> {
 fn has(ty: &Type, test: &dyn Fn(&Type) -> bool) -> bool {
     test(ty)
         || match ty {
-            Type::List(t) | Type::Option(t) => has(t, test),
+            Type::List(t) | Type::Option(t) | Type::Shared(t) => has(t, test),
             Type::Map(a, b) | Type::Result(a, b) => has(a, test) || has(b, test),
             Type::Tuple(items) => items.iter().any(|t| has(t, test)),
             Type::Record(s) => s.fields.iter().any(|(_, t)| has(t, test)),
@@ -198,10 +204,13 @@ pub(crate) fn holds(want: Want, ty: &Type) -> bool {
             _ => matches!(ty, Type::Int | Type::Str | Type::Bool),
         },
         Want::Same | Want::Show => no_function(ty),
-        Want::Data => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Ptr | Type::Open(_)) || own(t, want)),
-        Want::Read => {
-            !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Range | Type::Ptr | Type::Open(_)) || is_node(t) || own(t, want))
-        }
+        Want::Kept => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Shared(_)) || own(t, want)),
+        Want::Data => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Ptr | Type::Open(_) | Type::Shared(_)) || own(t, want)),
+        Want::Read => !has(ty, &|t| {
+            matches!(t, Type::Fn(..) | Type::Bytes | Type::Range | Type::Ptr | Type::Open(_) | Type::Shared(_))
+                || is_node(t)
+                || own(t, want)
+        }),
         Want::Fields => matches!(ty, Type::Record(s) if s.fields.iter().all(|(_, t)| cell(t))),
         Want::Content => match ty {
             Type::Option(t) => !matches!(**t, Type::Option(_)) && holds(want, t),

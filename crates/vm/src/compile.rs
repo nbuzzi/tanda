@@ -5,6 +5,7 @@
 //! the reading instruction disturbs it.
 use crate::code::*;
 use crate::info::{heap, indexes, parts, records, Info};
+use crate::shared::SharedOp;
 use std::collections::HashMap;
 use std::mem::replace;
 use std::ptr::null;
@@ -217,11 +218,7 @@ impl<'e> Compiler<'e> {
         for route in &self.hir.routes {
             let func = self.func(route.func);
             self.out.protos[func as usize].owns = true;
-            let guards =
-                route.guards.iter().map(|(guard, texts)| (self.func(*guard), texts.iter().map(Value::str).collect())).collect::<Vec<_>>();
-            for (guard, _) in &guards {
-                self.out.protos[*guard as usize].owns = true;
-            }
+            let around = self.around(&route.around);
             self.out.routes.push(CompiledRoute {
                 method: route.method.clone(),
                 path: route.path.clone(),
@@ -231,8 +228,25 @@ impl<'e> Compiler<'e> {
                 wrap: route.wrap,
                 status: route.status,
                 title: route.title.clone(),
-                guards,
+                fails: route.fails,
+                error: route.error.clone(),
+                around,
             });
+        }
+        for place in &self.hir.places {
+            let around = self.around(&place.around);
+            self.out.places.push(hir::Area { path: place.path.clone(), around });
+        }
+        for service in &self.hir.services {
+            let func = self.func(service.func);
+            self.out.protos[func as usize].owns = true;
+            self.out.protos[func as usize].name = self.hir.funcs[service.func as usize].name.clone();
+            self.out.services.push(hir::Service { func, ..service.clone() });
+        }
+        if !self.hir.routes.is_empty() || !self.hir.places.is_empty() {
+            let next = self.small(1, 2, |d| Op::WebNext { d, req: 0, id: 1 });
+            let inner = self.small(0, 1, |d| Op::WebInner { d, id: 0 });
+            self.out.nexts = (next, inner);
         }
         while let Some((proto, job)) = self.queue.pop() {
             self.function(proto, job);
@@ -246,6 +260,28 @@ impl<'e> Compiler<'e> {
             self.broken("instructions that do not hold together");
         }
         self.error.map_or(Ok(self.out), Err)
+    }
+
+    /// The same, with the functions of the code. Their registers are filled from outside, so they are always cleared.
+    fn around(&mut self, around: &hir::Around) -> hir::Around {
+        let mut out = around.clone();
+        for hook in out.hooks_mut() {
+            hook.func = self.func(hook.func);
+            self.out.protos[hook.func as usize].owns = true;
+        }
+        out
+    }
+
+    /// A function of one instruction that gives what this one puts into register 0.
+    fn small(&mut self, params: u32, regs: usize, op: impl Fn(R) -> Op) -> u32 {
+        let proto = self.proto(params, true);
+        let start = self.out.ops.len();
+        self.out.ops.extend([op(0), Op::Ret(0)]);
+        self.out.spans.extend([Span::default(); 2]);
+        let made = &mut self.out.protos[proto as usize];
+        (made.start, made.regs) = (start, regs);
+        made.does = Does { host: true, unknown: true, tries: true, ..Does::default() };
+        proto
     }
 
     // Functions
@@ -2073,11 +2109,78 @@ impl<'e> Compiler<'e> {
                 self.emit(Op::WebServe { d, addr: o.reg });
                 self.done(o, &addr.ty);
             }
+            ("later", [make, meanwhile]) => {
+                let (f, a) = (self.operand(make, &[meanwhile]), self.operand(meanwhile, &[]));
+                self.does.host = true;
+                self.does.light = false;
+                let there = self.emit(Op::Later { d, f: f.reg, a: a.reg, to: 0 });
+                self.apply(&Callee::Value(f), &[], false, d);
+                self.land([there]);
+                self.done(f, &make.ty);
+                self.done(a, &meanwhile.ty);
+            }
+            ("html_cached", [key, seconds, make]) => {
+                let (k, s) = (self.operand(key, &[seconds, make]), self.operand(seconds, &[make]));
+                let f = self.callee(make);
+                let t = self.temp();
+                self.left.push(t);
+                self.does.host = true;
+                self.does.light = false;
+                let there = self.emit(Op::CacheGet { d: t, key: k.reg, to: 0 });
+                self.apply(&f, &[], false, t);
+                self.emit(Op::CachePut { key: k.reg, seconds: s.reg, a: t });
+                self.land([there]);
+                self.emit(Op::Move(d, t));
+                self.done(k, &key.ty);
+                self.done(s, &seconds.ty);
+            }
+            ("html_forget", [key]) => {
+                let k = self.operand(key, &[]);
+                self.does.host = true;
+                self.emit(Op::CacheForget { d, key: k.reg });
+                self.done(k, &key.ty);
+            }
+            ("web_ask", args @ [_, _, _, _]) => {
+                let start = self.next as R;
+                for _ in args {
+                    self.temp();
+                }
+                for (i, arg) in args.iter().enumerate() {
+                    self.go(arg, Dst::Reg(start + i as R));
+                    self.hold(start + i as R, &arg.ty);
+                }
+                // The handlers may do anything, and what a failed one changed is taken back.
+                (self.does.host, self.does.unknown, self.does.tries, self.does.light) = (true, true, true, false);
+                self.emit(Op::WebAsk { d, start });
+                for (i, arg) in args.iter().enumerate() {
+                    self.done(Operand { reg: start + i as R, temp: true }, &arg.ty);
+                }
+            }
             ("web_allow_origin", [origin]) => {
                 let o = self.operand(origin, &[]);
                 self.does.host = true;
                 self.emit(Op::WebAllowOrigin { d, origin: o.reg });
                 self.done(o, &origin.ty);
+            }
+            (name, args) if SharedOp::of(name).is_some_and(|what| what.args() == args.len()) => {
+                let Some(what) = SharedOp::of(name) else { return };
+                let start = self.next as R;
+                for _ in args {
+                    self.temp();
+                }
+                for (i, arg) in args.iter().enumerate() {
+                    self.go(arg, Dst::Reg(start + i as R));
+                    self.hold(start + i as R, &arg.ty);
+                }
+                self.does.shares = true;
+                self.does.light = false;
+                // The function that it calls runs inside of this run, as with `par_map`.
+                self.does.unknown |= what.calls();
+                self.does.maps |= what.calls();
+                self.emit(Op::Shared { d, start, what });
+                for (i, arg) in args.iter().enumerate() {
+                    self.done(Operand { reg: start + i as R, temp: true }, &arg.ty);
+                }
             }
             ("ws.recv", [ws]) => {
                 let o = self.operand(ws, &[]);

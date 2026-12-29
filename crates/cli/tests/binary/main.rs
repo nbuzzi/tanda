@@ -3,6 +3,8 @@
 mod build;
 mod cases;
 mod ecosystem;
+#[cfg(unix)]
+mod ends;
 mod files;
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
 mod libraries;
@@ -10,6 +12,7 @@ mod memory;
 mod security;
 mod server;
 mod signin;
+mod slow_clients;
 mod tests;
 mod tokens;
 mod views;
