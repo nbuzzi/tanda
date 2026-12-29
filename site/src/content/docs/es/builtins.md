@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 319 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 321 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 319. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 321. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -124,6 +124,8 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-refresh_start"><b>refresh_start</b>(&#123;Str: Str&#125;, Int) <i>-&#62;</i> Str</code> | Un token al azar que se renueva: `refresh_start({"user": "7"}, 1209600)` guarda el mapa en el servidor, y el token vale esos segundos. Error R001 si son más de 4096 bytes o 30 días. |
 | <code id="fn-refresh_next"><b>refresh_next</b>(Str) <i>-&#62;</i> Option&#60;(Str, &#123;Str: Str&#125;)&#62;</code> | El token siguiente y el mapa guardado, o None. Cada token sirve una vez. Si uno vuelve más tarde, alguien tiene una copia, así que termina todo ese inicio de sesión. Todos terminan cuando termina el programa. |
 | <code id="fn-refresh_end"><b>refresh_end</b>(Str) <i>-&#62;</i> Bool</code> | Termina el inicio de sesión de este token, también con uno viejo. Dice si había uno. |
+| <code id="fn-oidc_start"><b>oidc_start</b>(Str, Str, Str, Str) <i>-&#62;</i> HttpResponse</code> | Manda a un visitante a entrar con otro servicio (OpenID Connect): `oidc_start("https://accounts.google.com", client_id, "https://my.site/back", "email")` es la respuesta para la dirección del botón. El tercer texto es a dónde vuelve. Necesita `net` para los hosts del servicio. Error R001 si una dirección no es https, salvo esta computadora, y R013 si no se puede llegar al servicio. |
+| <code id="fn-oidc_finish"><b>oidc_finish</b>(HttpRequest, Str) <i>-&#62;</i> Result&#60;Json, Str&#62;</code> | Para la dirección a la que vuelve: `oidc_finish(req, client_secret)` da quién es, según el servicio, o `Err` con el motivo por el que nadie entró. `who.sub` es lo que no cambia para una persona. Después iniciá una sesión con `session_start`. Necesita `net`. Error R013 si el servicio no acepta el secreto de la app. |
 | <code id="fn-rate_limit"><b>rate_limit</b>(Str, Int, Int) <i>-&#62;</i> Bool</code> | Si algo se puede hacer una vez más. `rate_limit(f"signin {name}", 5, 300)` da true cinco veces seguidas, y después una por minuto. La clave dice qué se cuenta. Cuenta en la memoria de este programa. |
 
 ## Texto: Str

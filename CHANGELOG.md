@@ -36,6 +36,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `random_token()` and `random_bytes(n)`, `hmac_sha256(key, text)` for webhooks, `same_secret(a, b)`, and `rate_limit(key, times, seconds)` against many tries.
 - Signed tokens for APIs (JWT): `jwt_sign(claims, key, seconds)` and `jwt_check(token, [key], issuer, audience)`, and `jwt_from(token, url, issuer, audience)` for tokens of another service, by its public keys. Issuer, audience, time and signature are always checked. `refresh_start`, `refresh_next` and `refresh_end` give tokens that work
   once and get a new one, and `req.http_bearer()` reads the token of a request. The example is `examples/web_tokens.tanda`.
+- Sign in with Google, Microsoft, Keycloak and others (OpenID Connect): `oidc_start(issuer, client_id, back, scope)` sends the visitor there, and `oidc_finish(req, client_secret)` says who came back. PKCE, state and nonce are always checked. The example is `examples/web_signin.tanda`.
 - `@guard("may", "orders:write")` gives the function of a guard a text more, so one function can guard many handlers.
 - Cookies: `req.http_cookies()` reads them, and `res.http_set_cookie(name, value, seconds)` sets one, safe by default. An answer can set several.
 - Each answer of a server has `X-Content-Type-Options: nosniff`, a referrer policy, and a content policy when it is HTML. What the program sets itself stays. [What Tanda protects and what not](https://tandalang.dev/security/).

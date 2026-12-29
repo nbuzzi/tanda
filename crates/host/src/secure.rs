@@ -18,6 +18,8 @@ pub struct Visitors {
     sessions: Mutex<Sessions<Arc<Map>>>,
     limits: Mutex<Limits>,
     pub(crate) refresh: Mutex<Refresh<Arc<Map>>>,
+    /// Signs the cookies of those who are on the way to sign in. It is new each time the program starts.
+    pub(crate) sign_in: std::sync::OnceLock<String>,
     pub(crate) issuers: Mutex<crate::tokens::Issuers>,
 }
 
@@ -48,9 +50,14 @@ fn headers(args: &[Value], i: usize) -> Result<(&Record, usize, &Arc<Map>), Erro
 
 /// The token that the browser of this request sent
 fn brought(args: &[Value]) -> Result<Option<String>, Error> {
+    cookie(args, SESSION)
+}
+
+/// The cookie with this name of the request that is the first argument
+pub(crate) fn cookie(args: &[Value], which: &str) -> Result<Option<String>, Error> {
     let (_, _, headers) = headers(args, 0)?;
     let Some(Value::Str(sent)) = headers.get(&Key(Value::str("cookie"))) else { return Ok(None) };
-    Ok(parse_cookies(sent).into_iter().find(|(name, _)| name == SESSION).map(|(_, value)| value))
+    Ok(parse_cookies(sent).into_iter().find(|(name, _)| name == which).map(|(_, value)| value))
 }
 
 /// The same answer, which also gives the browser this session. Without a token it takes the cookie away.
