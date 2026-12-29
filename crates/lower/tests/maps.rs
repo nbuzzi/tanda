@@ -28,7 +28,7 @@ fn reading_and_writing() {
         "let mut m: {Int: Int} = {:}; for i in 0..60 { m[i * 7 % 40] = i; } let mut n = 0; for i in 0..40 { n += m[i]; } (m, n)",
         "let mut m = {\"a\": 1}; m[\"a\"] += 5; m[\"b\"] += 1; m",
         "let mut m = {\"a\": 1}; let r = try { m[\"b\"] -= 1 }; let q = try { m[\"a\"] /= 0 }; (m, r, q)",
-        "let m = {\"a\": \"x\", \"b\": \"y\", \"a\": \"z\"}; (m, m[\"a\"], m[\"c\"])",
+        "let m = {\"a\": \"x\", \"b\": \"y\", \"a\".lower(): \"z\"}; (m, m[\"a\"], m[\"c\"])",
         "let m: {Str: Int} = {:}; (m.is_empty(), m.len(), m.get(\"x\"), m.get(\"x\").or(4), m[\"\"])",
         "let mut m = {1: \"a\", 2: \"b\"}; let old = m; m[1] = \"c\"; m[3] = m[2]; m[2] += \"!\"; (old, m)",
         "let mut m = {1: \"a\"}; m[1] = m[1]; m[1] = m[1] + m[1]; m[2] = m[1]; m",
