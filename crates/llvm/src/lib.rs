@@ -16,10 +16,15 @@
 //! Nothing of the program goes into the text as it is: functions have numbers instead of names, and every byte of a constant is written
 //! as its two hexadecimal digits.
 use std::fmt::Write;
-use tanda_ir::{abi, Block, Cmp, End, FloatCmp, FloatOp, Func, IntOp, Kind, Mem, Module, One, Op, OverOp, Static, To, Val, ASCII};
+use tanda_ir::{
+    abi, Block, Cmp, End, FloatCmp, FloatOp, Func, IntOp, Kind, Mem, Module, One, Op, OverOp, Static, To, Val, ASCII, ITEMS, LEN,
+};
 
 /// The count of a constant block. It is never changed, and adding or taking a few would leave it below 0.
 const CONSTANT: i64 = i64::MIN / 2;
+
+/// A constant text up to this long is compared in the code itself, without a call of the runtime.
+const COMPARED_HERE: usize = 32;
 
 /// What the text is for
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -517,8 +522,69 @@ impl<'m> Writer<'m> {
                 let code = self.v(*code);
                 self.call(code, args, results, out);
             }
-            Op::Rt(n, args) => self.rt(usize::from(*n), args, out),
+            Op::Rt(n, args) => match self.constant_compared(usize::from(*n), args) {
+                Some((other, text)) => self.equals_constant(&first, &other, text),
+                None => self.rt(usize::from(*n), args, out),
+            },
         }
+    }
+
+    /// For `text_equal` with a short constant on one side: the other side, and the bytes of the constant.
+    fn constant_compared(&self, n: usize, args: &[Val]) -> Option<(String, &'m [u8])> {
+        if abi::TABLE[n].name != "text_equal" {
+            return None;
+        }
+        let module = self.module;
+        let constant = |v: Val| {
+            let at: usize = self.names[v as usize].strip_prefix("@s")?.parse().ok()?;
+            let Static::Text(_, text) = &module.statics[at];
+            (text.len() <= COMPARED_HERE).then_some(text.as_slice())
+        };
+        let (a, b) = (args[0], args[1]);
+        match (constant(a), constant(b)) {
+            (_, Some(text)) => Some((self.v(a), text)),
+            (Some(text), None) => Some((self.v(b), text)),
+            (None, None) => None,
+        }
+    }
+
+    /// Whether the text or Bytes in `p` are these bytes, looked at here. It costs no steps and cannot fail, as the function of the
+    /// runtime that it stands for. No byte behind the end is read: the length is compared first.
+    fn equals_constant(&mut self, out: &str, p: &str, text: &[u8]) {
+        let at = self.further(p, i64::from(LEN));
+        let len = self.give(format_args!("load i64, ptr {at}, align 8"));
+        let same = self.give(format_args!("icmp eq i64 {len}, {}", text.len()));
+        if text.is_empty() {
+            self.line(format_args!("{out} = or i1 {same}, false"));
+            return;
+        }
+        let from = self.here.clone();
+        let (look, done) = (self.label(), self.label());
+        self.line(format_args!("br i1 {same}, label %{look}, label %{done}"));
+        self.begin(&look);
+        // All differences in one word, in pieces of 8, 4, 2 and 1 bytes
+        let mut differs: Option<String> = None;
+        let mut at = 0;
+        while at < text.len() {
+            let size = [8, 4, 2, 1].into_iter().find(|size| at + size <= text.len()).expect("1 always fits");
+            let want = text[at..at + size].iter().rev().fold(0u64, |all, byte| all << 8 | u64::from(*byte));
+            let place = self.further(p, i64::from(ITEMS) + at as i64);
+            let bits = 8 * size;
+            let mut piece = self.give(format_args!("load i{bits}, ptr {place}, align 1"));
+            if size < 8 {
+                piece = self.give(format_args!("zext i{bits} {piece} to i64"));
+            }
+            let other = self.give(format_args!("xor i64 {piece}, {}", want as i64));
+            differs = Some(match differs {
+                Some(before) => self.give(format_args!("or i64 {before}, {other}")),
+                None => other,
+            });
+            at += size;
+        }
+        let equal = self.give(format_args!("icmp eq i64 {}, 0", differs.expect("the constant is not empty")));
+        self.line(format_args!("br label %{done}"));
+        self.begin(&done);
+        self.line(format_args!("{out} = phi i1 [ false, %{from} ], [ {equal}, %{look} ]"));
     }
 
     /// One more or one less for a block that is not null and not a constant. A block whose count becomes 0 is freed.
@@ -732,4 +798,42 @@ fn export(position: usize, f: u32, func: &Func, how: How, out: &mut String) {
             .unwrap();
     }
     writeln!(out, "  ret i64 %status\n}}").unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROGRAM: &str = "block k0 text
+static s0 text k0 \"o\"
+static s1 text k0 \"a longer text than what is compared in the code\"
+export f0, f1
+func f0 \"short\" (ptr) -> (int, bool) {
+b0(v0: ptr):
+  v1 = static s0
+  v2 = rt text_equal(v0, v1)
+  release v0
+  v3 = int 0
+  ret v3, v2
+}
+func f1 \"long\" (ptr) -> (int, bool) {
+b0(v0: ptr):
+  v1 = static s1
+  v2 = rt text_equal(v1, v0)
+  release v0
+  v3 = int 0
+  ret v3, v2
+}
+";
+
+    /// A short constant is compared where it stands: the call cost much of a loop over the characters of a text.
+    #[test]
+    fn a_short_constant_is_compared_without_the_runtime() {
+        let module = tanda_ir::parse(PROGRAM).unwrap();
+        let text = emit(&module, How::default());
+        let of = |name: &str| text.split(&format!(" {name}(")).nth(1).unwrap().split("\n}").next().unwrap().to_string();
+        let asks = format!("i64 {}\n", 8 * abi::find("text_equal").unwrap());
+        assert!(!of("@f0").contains(&asks), "{}", of("@f0"));
+        assert!(of("@f1").contains(&asks), "{}", of("@f1"));
+    }
 }

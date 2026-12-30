@@ -5,6 +5,11 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Classes and inheritance: `class Product(name: Str, cents: Int)`, with the constructor in the head, `private`, `requires`, one parent class with `override` and `super`, `abstract class`, and `match` on which class it is. Objects are values that are copied. See [classes](https://tandalang.dev/classes/).
+- Editors: names, hovers, completion, rename and the outline know classes, and they have colors.
+
+## 0.5.2 (2026-12-30)
+
 - Fixed: a struct and an interface with one name, of which one has type parameters, ended the checker with an error inside of tanda.
 - Fixed in editors: renaming a field left out the places where it is assigned to, as in `a.x = 1`, and refused to rename. Hover knows these places too.
 - Rules beside the fields of a struct: `struct NewUser { @filled name: Str, @email mail: Str, @min(10) password: Str }`. A body that breaks one is answered with 422 and what is wrong with each field, before the handler runs. `@min`, `@max`, `@pattern`, `@filled`, `@email`, `@url`, a text of your own for each, and
@@ -14,8 +19,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - The example `examples/shop/` is a whole API: accounts, tokens, products and orders in SQLite, with rules, its description, and tests without a port.
 - A service can be behind an interface: with `@singleton fn mail() -> Mail { ... }`, a handler asks for a `Mail`, and a test puts another one there.
 - Fixed: `@guard`, `@middleware` and the others could take a method with the name in their text instead of the function.
-- Classes and inheritance: `class Product(name: Str, cents: Int)`, with the constructor in the head, `private`, `requires`, one parent class with `override` and `super`, `abstract class`, and `match` on which class it is. Objects are values that are copied. See [classes](https://tandalang.dev/classes/).
-- Editors: names, hovers, completion, rename and the outline know classes, and they have colors.
+- The IDE has a setting, off by default, that runs and tests programs as native code, as `--native` does. They run in a process of their own, with the same permissions, limit of time, Stop and undo. Plan and the debugger use the interpreter, as do programs that native code cannot run yet.
+- Faster with `--llvm`, with and without `--release`: comparing a text with a short one that is written in the program, as in `c == "a"` or a `match` on texts, is done in place.
 
 ## 0.5.1 (2026-12-30)
 

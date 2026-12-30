@@ -1,6 +1,7 @@
 //! Plan, run, test and undo, with exactly the permissions that the person gave.
+use crate::apart::{self, Apart, End, Order};
 use crate::engine::{Going, Local, Open};
-use crate::load::{compile, failed, refused, STACK};
+use crate::load::{compile_keeping, failed, refused, STACK};
 use crate::needs::{self, Grant};
 use crate::protocol::{limit, Fault};
 use crate::session::Events;
@@ -31,6 +32,14 @@ pub struct Job {
     programs: Arc<Programs>,
     /// The host while the program runs. Locked during the last step.
     active: Mutex<Option<Arc<LocalHost>>>,
+    /// The same, also after the run
+    seen: Mutex<Option<Arc<LocalHost>>>,
+    /// What the runs before that one started: of the tests of one program
+    ran_before: Mutex<Vec<String>>,
+    /// The last step is done: what had to be written is written.
+    finished: AtomicBool,
+    /// The process that runs the program, when it is not this one
+    apart: Mutex<Option<Arc<Apart>>>,
 }
 
 impl Job {
@@ -44,6 +53,9 @@ impl Job {
         let mut active = lock(&self.active);
         self.check()?;
         *active = Some(host.clone());
+        if let Some(before) = lock(&self.seen).replace(host.clone()) {
+            lock(&self.ran_before).extend(started(&before));
+        }
         Ok(())
     }
     /// What must not be interrupted: `stop` waits for it, and after `stop` it is not done.
@@ -52,6 +64,7 @@ impl Job {
         self.check()?;
         let out = f();
         if out.is_ok() {
+            self.finished.store(true, SeqCst);
             *active = None;
         }
         out
@@ -65,17 +78,49 @@ impl Job {
         self.stop.store(true, SeqCst);
         // Before the files, which started programs could still write.
         self.programs.stop();
+        let apart = lock(&self.apart).clone();
+        if let Some(apart) = apart {
+            return apart.stop();
+        }
         let host = lock(&self.active).clone();
         if let Some(host) = host {
             let _ = host.stop();
         }
         self.undo()
     }
+    /// From here on `stop` is its stop. An error when `stop` came first.
+    fn attach(&self, apart: &Arc<Apart>) -> Result<(), Error> {
+        let mut there = lock(&self.apart);
+        self.check()?;
+        *there = Some(apart.clone());
+        Ok(())
+    }
+    /// The other process did not take the program, so `stop` is again about a run in this one.
+    fn detach(&self) {
+        *lock(&self.apart) = None;
+    }
+    pub(crate) fn finished(&self) -> bool {
+        self.finished.load(SeqCst)
+    }
+    pub(crate) fn stopped(&self) -> bool {
+        self.stop.load(SeqCst)
+    }
+    pub(crate) fn programs(&self) -> Arc<Programs> {
+        self.programs.clone()
+    }
+    /// The programs that the run started
+    pub(crate) fn ran(&self) -> Vec<String> {
+        let mut ran = lock(&self.seen).as_deref().map(started).unwrap_or_default();
+        ran.extend(lock(&self.ran_before).iter().cloned());
+        ran.sort();
+        ran.dedup();
+        ran
+    }
 }
 
 /// What is printed, on its way to the window.
 #[derive(Default)]
-struct Paper {
+pub(crate) struct Paper {
     text: String,
     /// How much of `text` was sent
     sent: usize,
@@ -85,7 +130,7 @@ struct Paper {
 }
 
 impl Paper {
-    fn line(&mut self, line: &str) {
+    pub(crate) fn line(&mut self, line: &str) {
         if self.full {
             return;
         }
@@ -133,7 +178,7 @@ impl Host for Door<'_> {
 }
 
 /// Counts what the differences of one answer take.
-fn changes(all: &[Change]) -> Vec<Json> {
+pub(crate) fn changes(all: &[Change]) -> Vec<Json> {
     let mut left = limit("diffBytes");
     let whole = all.iter().map(|c| c.diff.len()).sum::<usize>() <= left;
     let one = |c: &Change| {
@@ -186,8 +231,8 @@ fn cancelled(ran: &[String]) -> Fault {
 }
 
 /// Does `f` on a thread with enough stack. This thread sends what is printed, and stops the job when nobody wants it any more.
-fn guarded<T: Send>(
-    going: &Going,
+pub(crate) fn guarded<T: Send>(
+    stopped_outside: &dyn Fn() -> bool,
     job: &Job,
     paper: &Mutex<Paper>,
     say: impl Fn(Vec<&str>),
@@ -216,7 +261,7 @@ fn guarded<T: Send>(
         let mut stopped = false;
         while receive.recv_timeout(TICK) == Err(RecvTimeoutError::Timeout) {
             flush();
-            if !stopped && going.stopped() {
+            if !stopped && stopped_outside() {
                 stopped = true;
                 let _ = job.stop();
             }
@@ -232,11 +277,33 @@ fn guarded<T: Send>(
 }
 
 /// Everything that a run needs, after the person was asked.
-struct Ready<'a> {
-    program: &'a hir::Program,
-    sources: &'a Sources<'a>,
-    options: tanda_host::Options,
-    limits: Limits,
+pub(crate) struct Ready<'a> {
+    pub(crate) program: &'a hir::Program,
+    pub(crate) sources: &'a Sources<'a>,
+    pub(crate) options: tanda_host::Options,
+    pub(crate) limits: Limits,
+    /// As code of the processor. Only in a process of its own.
+    pub(crate) native: bool,
+}
+
+impl Ready<'_> {
+    /// The statements of the program, or one of its tests.
+    fn execute(&self, test: Option<usize>, host: &dyn Host) -> Result<Value, Error> {
+        if self.native {
+            use tanda_native::Start;
+            let Limits { seconds, items, depth, bytes, steps, .. } = self.limits;
+            let limits = tanda_native::Limits { seconds: seconds.unwrap_or(u64::MAX), items, depth, bytes, steps };
+            let mut options = tanda_native::Options::default();
+            // What the program may write into must not have a part in making its code.
+            options.keep_out.push(self.options.root.clone());
+            options.keep_out.extend(self.options.write.iter().cloned());
+            return tanda_native::run(self.program, test.map_or(Start::Main, Start::Test), host, &limits, &options).0;
+        }
+        match test {
+            None => tanda_vm::run(self.program, host, &self.limits),
+            Some(index) => tanda_vm::run_test(self.program, index, host, &self.limits).map(|()| Value::Unit),
+        }
+    }
 }
 
 impl Local {
@@ -260,6 +327,7 @@ impl Local {
         let job = &turn.1;
         let paper = Mutex::new(Paper::default());
         let began = Instant::now();
+        let stopped = || going.stopped();
         let quiet = |_: Vec<&str>| {};
         let ended =
             |ok: bool, value: String, changes: Vec<Json>, problems: Vec<Json>, ran: Vec<String>, printed: String, since: Instant| {
@@ -272,8 +340,14 @@ impl Local {
             How::Test => json!({"tests": [], "problems": problems}),
             _ => ended(false, String::new(), vec![], problems, vec![], String::new(), began),
         };
+        // A plan and the debugger stay with the interpreter.
+        let wants = how != How::Plan && self.settings().native;
 
-        let (compiled, sources) = guarded(going, job, &paper, quiet, || compile(&open.work, path, source))?;
+        let (compiled, sources, used, can) = guarded(&stopped, job, &paper, quiet, || {
+            let (compiled, sources, used) = compile_keeping(&open.work, path, source);
+            let can = wants && compiled.as_ref().is_ok_and(|(program, _)| cfg!(target_arch = "x86_64") && tanda_native::can_run(program));
+            (compiled, sources, used, can)
+        })?;
         let (program, lines) = match compiled {
             Ok(good) => good,
             Err(diags) => return Ok(self.seen(open, how, path, not_run(refused(&diags, &sources)))),
@@ -290,12 +364,67 @@ impl Local {
         // Only a run serves side by side, as with the command.
         let workers = if how == How::Run { usize::try_from(self.settings().workers).unwrap_or(1) } else { 1 };
         let limits = Limits { seconds: options.seconds, stop: Some(job.stop.clone()), workers, ..Limits::default() };
-        let ready = Ready { program: &program, sources: &sources, options, limits };
+        let seconds = self.settings().run_seconds;
+        let ready = Ready { program: &program, sources: &sources, options, limits, native: false };
         let say = |lines: Vec<&str>| going.call.events.send("program.printed", json!({"tag": tag, "lines": lines}));
         let began = Instant::now();
+        if can {
+            let order = Order {
+                folder: open.work.clone(),
+                path: path.into(),
+                text: source.into(),
+                used,
+                grants: wanted,
+                seconds,
+                tests: how == How::Test,
+            };
+            let events = &going.call.events;
+            let apart = guarded(&stopped, job, &paper, say, || self.apart(job, &order, &paper, tag, events))?;
+            if let Some((end, tested)) = apart {
+                let printed = lock(&paper).text.clone();
+                let lost = |how: String| {
+                    let why = format!(
+                        "the native code ended unexpectedly ({how}). What it wrote before it started a program can be taken back with undo"
+                    );
+                    failed(&Error::new("R009", why), &sources)
+                };
+                let ran_of = |done: &Json| serde_json::from_value::<Vec<String>>(done["ran"].clone()).unwrap_or_default();
+                let mut answer = match end {
+                    End::Stopped { ran } => return Err(cancelled(&ran)),
+                    End::Done(done) if job.stopped() && (how == How::Test || done.get("ok").is_none()) => {
+                        return Err(cancelled(&ran_of(&done)))
+                    }
+                    // The stop ended it before it could say anything, so nothing is known about what it did.
+                    End::Died(_) if job.stopped() => {
+                        let why = "it was stopped. What it wrote before it started a program can be taken back with undo";
+                        return Err(Fault::new("E_CANCELLED", why).data(json!({"ran": []})));
+                    }
+                    End::Done(done) if how == How::Test => match done.get("tests") {
+                        Some(tests) => json!({"tests": tests, "problems": []}),
+                        None => json!({"tests": tested, "problems": [done["problem"]]}),
+                    },
+                    End::Died(how_it_ended) if how == How::Test => json!({"tests": tested, "problems": [lost(how_it_ended)]}),
+                    End::Done(done) => match done.get("ok") {
+                        Some(ok) => {
+                            let list = ok[1].as_array().cloned().unwrap_or_default();
+                            self.changed(open, &list, events);
+                            let value = ok[0].as_str().unwrap_or_default().into();
+                            ended(true, value, list, vec![], ran_of(&done), printed, began)
+                        }
+                        None => ended(false, String::new(), vec![], vec![done["problem"].clone()], ran_of(&done), printed, began),
+                    },
+                    End::Died(how_it_ended) => ended(false, String::new(), vec![], vec![lost(how_it_ended)], vec![], printed, began),
+                };
+                answer["native"] = true.into();
+                return Ok(self.seen(open, how, path, answer));
+            }
+            // All guarantees hold in the interpreter too, and whoever asked for native code hears of it.
+            lock(&paper).line("note: native code could not be started here, so the interpreter runs the program");
+        }
         let answer = match how {
             How::Test => {
-                let tests = guarded(going, job, &paper, say, || tests(&ready, job, &lines, tag, &going.call.events))?;
+                let said = |test: &Json| going.call.events.send("program.tested", json!({"tag": tag, "test": test}));
+                let tests = guarded(&stopped, job, &paper, say, || tests(&ready, job, &lines, &said))?;
                 if job.check().is_err() {
                     return Err(cancelled(&tests.map(|t| t.1).unwrap_or_default()));
                 }
@@ -305,23 +434,42 @@ impl Local {
                 }
             }
             _ => {
-                let (end, ran) = guarded(going, job, &paper, say, || run(&ready, job, &paper))?;
+                let (end, ran) = guarded(&stopped, job, &paper, say, || run(&ready, job, &paper))?;
                 if end.is_err() && job.check().is_err() {
                     return Err(cancelled(&ran));
                 }
                 let printed = lock(&paper).text.clone();
                 match end {
                     Ok((value, list)) => {
+                        let list = changes(&list);
                         if how == How::Run {
                             self.changed(open, &list, &going.call.events);
                         }
-                        ended(true, value, changes(&list), vec![], ran, printed, began)
+                        ended(true, value, list, vec![], ran, printed, began)
                     }
                     Err(problem) => ended(false, String::new(), vec![], vec![problem], ran, printed, began),
                 }
             }
         };
         Ok(self.seen(open, how, path, answer))
+    }
+
+    /// Runs it in a process of its own. None: there is no such process to be had, and nothing has run.
+    fn apart(&self, job: &Job, order: &Order, paper: &Mutex<Paper>, tag: &str, events: &Events) -> Option<(End, Vec<Json>)> {
+        let (apart, mut output) = Apart::start(self.tanda()?).ok()?;
+        // A stop that came first ends the run, and `Drop` of the pipes ends the process.
+        if job.attach(&apart).is_err() {
+            apart.stop_unheard();
+            return Some((End::Stopped { ran: vec![] }, vec![]));
+        }
+        if !apart.send(&mut output, order) {
+            apart.stop_unheard();
+            job.detach();
+            return job.stopped().then(|| (End::Stopped { ran: vec![] }, vec![]));
+        }
+        let mut tested = vec![];
+        let end = apart.read(output, |message| apart::pass_on(message, paper, tag, events, &mut tested));
+        Some((end, tested))
     }
 
     /// Asks for what is not allowed yet, and waits for the answer.
@@ -367,8 +515,9 @@ impl Local {
     }
 
     /// Tells the window at once which files a run changed.
-    fn changed(&self, open: &Open, list: &[Change], events: &Events) {
-        let names: BTreeSet<&str> = list.iter().flat_map(|c| c.path.split(" -> ")).filter(|p| paths::parts(p).is_ok()).collect();
+    fn changed(&self, open: &Open, list: &[Json], events: &Events) {
+        let both = list.iter().flat_map(|c| [c["path"].as_str(), c["from"].as_str()]);
+        let names: BTreeSet<&str> = both.flatten().filter(|p| paths::parts(p).is_ok()).collect();
         for name in &names {
             open.watch.own(&open.root.real.join(name.replace('/', std::path::MAIN_SEPARATOR_STR)));
         }
@@ -380,7 +529,8 @@ impl Local {
     pub fn undo(&self, open: &Open, going: &Going) -> Result<Json, Fault> {
         let turn = Turn::take(open)?;
         let paper = Mutex::new(Paper::default());
-        let out = guarded(going, &turn.1, &paper, |_| {}, || turn.1.last(|| Ok(tanda_host::undo(&open.work, &|| turn.1.check()))))?;
+        let out =
+            guarded(&|| going.stopped(), &turn.1, &paper, |_| {}, || turn.1.last(|| Ok(tanda_host::undo(&open.work, &|| turn.1.check()))))?;
         let (done, unsaid) = out.unwrap_or_else(|e| (Err(e), tanda_host::Unsaid::default()));
         let taken = match done {
             Ok(taken) => {
@@ -399,8 +549,9 @@ impl Local {
                 return Err(Fault::new(code, e.msg));
             }
         };
-        self.changed(open, &taken.changes, &going.call.events);
-        Ok(json!({"changes": changes(&taken.changes)}))
+        let list = changes(&taken.changes);
+        self.changed(open, &list, &going.call.events);
+        Ok(json!({ "changes": list }))
     }
 }
 
@@ -411,17 +562,14 @@ pub fn tag(input: &Json) -> Result<&str, Fault> {
 
 type Done<T> = Result<T, Json>;
 
-fn run(ready: &Ready, job: &Job, paper: &Mutex<Paper>) -> (Done<(String, Vec<Change>)>, Vec<String>) {
+pub(crate) fn run(ready: &Ready, job: &Job, paper: &Mutex<Paper>) -> (Done<(String, Vec<Change>)>, Vec<String>) {
     let host = match LocalHost::new(ready.options.clone()) {
         Ok(host) => Arc::new(host),
         Err(error) => return (Err(failed(&error, ready.sources)), vec![]),
     };
     let door = Door { host: &host, job, paper };
-    let end = door
-        .declare(&ready.program.needs)
-        .and_then(|()| job.begin(&host))
-        .and_then(|()| tanda_vm::run(ready.program, &door, &ready.limits))
-        .and_then(|value| {
+    let end =
+        door.declare(&ready.program.needs).and_then(|()| job.begin(&host)).and_then(|()| ready.execute(None, &door)).and_then(|value| {
             let shown = if matches!(value, Value::Unit) { String::new() } else { tanda_std::text(&value) };
             job.last(|| host.commit()).map(|changes| (shown, changes))
         });
@@ -447,17 +595,15 @@ fn back(mut error: Error, job: &Job, sources: &Sources) -> Json {
 }
 
 /// One after the other, each with the files as they are. The changes of each one are taken back.
-fn tests(ready: &Ready, job: &Job, lines: &[usize], tag: &str, events: &Events) -> Done<(Vec<Json>, Vec<String>)> {
+pub(crate) fn tests(ready: &Ready, job: &Job, lines: &[usize], said: &dyn Fn(&Json)) -> Done<(Vec<Json>, Vec<String>)> {
     let (mut out, mut ran, mut before) = (vec![], vec![], 0);
     for (index, (name, _)) in ready.program.tests.iter().enumerate() {
         let host = Arc::new(LocalHost::new(ready.options.clone()).map_err(|e| failed(&e, ready.sources))?);
         // What the tests print belongs to each of them, and all of it has the limit of one program.
         let own = Mutex::new(Paper { before, ..Paper::default() });
         let door = Door { host: &host, job, paper: &own };
-        let end = door
-            .declare(&ready.program.needs)
-            .and_then(|()| job.begin(&host))
-            .and_then(|()| tanda_vm::run_test(ready.program, index, &door, &ready.limits));
+        let end =
+            door.declare(&ready.program.needs).and_then(|()| job.begin(&host)).and_then(|()| ready.execute(Some(index), &door).map(drop));
         let problem = match (end, job.undo()) {
             (Err(error), _) | (Ok(()), Err(error)) => Some(failed(&error, ready.sources)),
             (Ok(()), Ok(())) => None,
@@ -470,7 +616,7 @@ fn tests(ready: &Ready, job: &Job, lines: &[usize], tag: &str, events: &Events) 
         before += printed.len();
         let line = lines.get(index).copied().unwrap_or(1);
         let test = json!({"name": name, "line": line, "ok": problem.is_none(), "printed": printed, "problem": problem});
-        events.send("program.tested", json!({"tag": tag, "test": test}));
+        said(&test);
         out.push(test);
     }
     Ok((out, ran))

@@ -77,6 +77,7 @@ export function fakeHost(options = {}) {
     shell: "bash",
     runSeconds: 60,
     workers: 1,
+    native: false,
     agents: false,
     uiFont: "Inter",
     codeFont: "JetBrains Mono",
@@ -506,7 +507,7 @@ export function fakeHost(options = {}) {
       const codeFonts = ["JetBrains Mono", "Fira Code", "Geist Mono", "IBM Plex Mono", "Source Code Pro", "Roboto Mono", "Inconsolata", "System Mono"];
       const providers = ["off", "ollama", "openai", "anthropic", "gemini"];
       const allowedKeys = new Set([
-        "language", "theme", "textSize", "shell", "runSeconds", "workers", "agents",
+        "language", "theme", "textSize", "shell", "runSeconds", "workers", "native", "agents",
         "uiFont", "codeFont", "ligatures", "opacity", "blur",
         "inlineSuggestions", "aiProvider", "aiModel", "aiUrl",
       ]);
@@ -518,6 +519,7 @@ export function fakeHost(options = {}) {
         between(now.workers ?? 1, 1, 64) &&
         shells.some((shell) => shell.id === now.shell) &&
         typeof now.agents === "boolean" &&
+        typeof (now.native ?? false) === "boolean" &&
         uiFonts.includes(now.uiFont ?? "Inter") &&
         codeFonts.includes(now.codeFont ?? "JetBrains Mono") &&
         typeof now.ligatures === "boolean" &&

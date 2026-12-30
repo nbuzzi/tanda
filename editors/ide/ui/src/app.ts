@@ -27,6 +27,7 @@ export class App {
     shell: "",
     runSeconds: 60,
     workers: 1,
+    native: false,
     uiFont: "Inter",
     codeFont: "JetBrains Mono",
     ligatures: true,

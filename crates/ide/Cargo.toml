@@ -13,6 +13,7 @@ tanda-check.workspace = true
 tanda-vm.workspace = true
 tanda-std.workspace = true
 tanda-host.workspace = true
+tanda-native.workspace = true
 tanda-lsp.workspace = true
 dunce = "1"
 getrandom = "0.4"
