@@ -33,6 +33,10 @@ struct Part<'a> {
 fn take(all: &[u8], at: u64, len: u64) -> Option<&[u8]> {
     all.get(usize::try_from(at).ok()?..usize::try_from(at.checked_add(len)?).ok()?)
 }
+/// A place so far behind another. One that does not fit in the number lies behind every file.
+fn after(at: u64, more: u64) -> u64 {
+    at.saturating_add(more)
+}
 fn u16_at(all: &[u8], at: u64) -> Option<u64> {
     Some(u16::from_le_bytes(take(all, at, 2)?.try_into().ok()?).into())
 }
@@ -79,30 +83,30 @@ impl Image {
         }
         let (table, size, count) = (u64_at(file, 0x28)?, u16_at(file, 0x3a)?, u16_at(file, 0x3c)?);
         let header = |i: u64| table.checked_add(i * size);
-        let names_at = u64_at(file, header(u16_at(file, 0x3e)?)? + 0x18)?;
+        let names_at = u64_at(file, after(header(u16_at(file, 0x3e)?)?, 0x18))?;
         let (mut parts, mut names, mut fix) = (vec![], vec![], vec![]);
         for i in 0..count {
             let h = header(i)?;
-            let (kind, flags, address) = (u32_at(file, h + 4)?, u64_at(file, h + 8)?, u64_at(file, h + 16)?);
-            let (at, len, link) = (u64_at(file, h + 24)?, u64_at(file, h + 32)?, u32_at(file, h + 40)?);
+            let (kind, flags, address) = (u32_at(file, after(h, 4))?, u64_at(file, after(h, 8))?, u64_at(file, after(h, 16))?);
+            let (at, len, link) = (u64_at(file, after(h, 24))?, u64_at(file, after(h, 32))?, u32_at(file, after(h, 40))?);
             if matches!(kind, REL | RELR) && len > 0 {
                 return None;
             }
             if kind == RELA {
                 for entry in 0..len / 24 {
-                    let e = at + entry * 24;
+                    let e = after(at, entry * 24);
                     // R_X86_64_RELATIVE, an address inside of itself, and nothing else
-                    if u64_at(file, e + 8)? != 8 {
+                    if u64_at(file, after(e, 8))? != 8 {
                         return None;
                     }
-                    fix.push((u64_at(file, e)?, u64_at(file, e + 16)?));
+                    fix.push((u64_at(file, e)?, u64_at(file, after(e, 16))?));
                 }
                 continue;
             }
             if flags & ALLOC != 0 && len > 0 {
                 if flags & WRITE != 0 {
                     // What the linker makes for the loader of the system, which there is none of
-                    let name = text(file, names_at + u32_at(file, h)?)?;
+                    let name = text(file, after(names_at, u32_at(file, h)?))?;
                     // Constants with addresses in them, which are read-only once those are written
                     if kind == PROGBITS && name.starts_with(b".data.rel.ro") {
                         parts.push(Part { address, bytes: take(file, at, len)?, code: false });
@@ -114,10 +118,10 @@ impl Image {
                 }
             }
             if kind == DYNSYM {
-                let strings = u64_at(file, header(link)? + 0x18)?;
+                let strings = u64_at(file, after(header(link)?, 0x18))?;
                 for symbol in 0..len / 24 {
-                    let s = at + symbol * 24;
-                    names.push((text(file, strings + u32_at(file, s)?)?.to_vec(), u64_at(file, s + 8)?));
+                    let s = after(at, symbol * 24);
+                    names.push((text(file, after(strings, u32_at(file, s)?))?.to_vec(), u64_at(file, after(s, 8))?));
                 }
             }
         }
@@ -254,6 +258,19 @@ impl Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Offsets as large as they can be, which lead nowhere
+    #[test]
+    fn no_offset_of_a_file_overflows() {
+        let mut elf = vec![0u8; 128];
+        elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        elf[18] = 62;
+        (elf[0x3a], elf[0x3c]) = (64, 2);
+        for table in [u64::MAX, u64::MAX - 40] {
+            elf[0x28..0x30].copy_from_slice(&table.to_le_bytes());
+            assert!(Image::from_elf(&elf, 1).is_none());
+        }
+    }
 
     #[test]
     fn it_comes_back_as_it_was_and_a_damaged_one_does_not() {

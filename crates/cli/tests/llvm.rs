@@ -191,3 +191,30 @@ fn clang_works_where_no_program_may_write() {
     assert!(Path::new(used.trim()).starts_with(&code), "{used}");
     assert_eq!(std::fs::read_dir(&code).unwrap().count(), 0, "it is removed afterwards");
 }
+
+/// A run that was killed while `clang` worked leaves its folder, which no system clears from a folder for caches.
+#[test]
+fn an_old_folder_that_clang_left_is_removed() {
+    if std::env::var_os("TANDA_CLANG").is_none() {
+        println!("TANDA_CLANG is not set: nothing was run");
+        return;
+    }
+    let (folder, caches) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let code = caches.path().join("tanda/code");
+    let (old, new) = (code.join("tanda-llvm-1-1-0"), code.join("tanda-llvm-2-2-0"));
+    for work in [&old, &new] {
+        std::fs::create_dir_all(work).unwrap();
+        std::fs::write(work.join("module.ll"), "left").unwrap();
+    }
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 60 * 60);
+    std::fs::File::open(&old).unwrap().set_modified(long_ago).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanda"))
+        .args(["--llvm", "-e", "1 + 2"])
+        .current_dir(folder.path())
+        .env("XDG_CACHE_HOME", caches.path())
+        .output()
+        .unwrap();
+    assert_eq!(said(&out), "3\n");
+    // Another run may be using the new one.
+    assert!(!old.exists() && new.exists());
+}

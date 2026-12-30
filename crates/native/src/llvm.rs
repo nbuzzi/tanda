@@ -134,19 +134,20 @@ mod real {
     }
 
     /// A new folder that only this user can read and write. It is in the folder for kept code, which no program may touch, also one that
-    /// runs meanwhile. Where there is no such folder it is one for temporary files, which on Windows is the user's own.
+    /// runs meanwhile. Where nothing can be made there it is one for temporary files, which on Windows is the user's own.
     struct Private(PathBuf);
 
     impl Private {
         fn new() -> std::io::Result<Private> {
-            let base = tanda_core::made_code::folder().filter(|folder| private_folder(folder).is_ok()).unwrap_or_else(|| {
-                let base = std::env::temp_dir();
-                if base.is_absolute() || cfg!(windows) {
-                    base
-                } else {
-                    PathBuf::from("/tmp")
-                }
-            });
+            let kept = tanda_core::made_code::folder().filter(|folder| private_folder(folder).is_ok());
+            if let Some(Ok(made)) = kept.map(Private::within) {
+                return Ok(made);
+            }
+            let base = std::env::temp_dir();
+            Private::within(if base.is_absolute() || cfg!(windows) { base } else { PathBuf::from("/tmp") })
+        }
+
+        fn within(base: PathBuf) -> std::io::Result<Private> {
             let base = std::path::absolute(base)?;
             let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_nanos());
             let mut last = None;
@@ -288,6 +289,18 @@ mod real {
         std::fs::remove_file(file)
     }
 
+    /// The folders that `Private` made for a run that was killed before it took them away. No `clang` runs for as long as these are old.
+    fn clear_left(folder: &Path) {
+        let Ok(all) = std::fs::read_dir(folder) else { return };
+        let day = Duration::from_secs(24 * 60 * 60);
+        for entry in all.flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with("tanda-llvm-")) {
+            let old = entry.metadata().is_ok_and(|about| about.is_dir() && about.modified().is_ok_and(|at| at.elapsed().is_ok_and(|t| t > day)));
+            if old {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+
     /// Writes `content` to `file`, and takes away the oldest ones when they are too much together.
     fn keep(content: &[u8], file: &Path) -> std::io::Result<()> {
         let folder = file.parent().expect("it is in a folder");
@@ -306,6 +319,7 @@ mod real {
         #[cfg(windows)]
         let _ = remove(file);
         std::fs::rename(&new, file)?;
+        clear_left(folder);
         let mut all: Vec<(SystemTime, u64, PathBuf)> = std::fs::read_dir(folder)?
             .flatten()
             .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.metadata().ok()?.len(), entry.path())))
