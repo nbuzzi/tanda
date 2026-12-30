@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname } from "node:path";
 import * as vscode from "vscode";
 import { LanguageClient } from "vscode-languageclient/node";
-import { find, flags, type Permissions } from "./program";
+import { find, flags, speed, type Permissions } from "./program";
 import { views } from "./views";
 
 const INSTALL = "https://tandalang.dev/install/";
@@ -131,7 +131,15 @@ async function file(title: string, words: string[], from: unknown) {
   const doc = await vscode.workspace.openTextDocument(uri);
   if (doc.isDirty && !(await doc.save())) return void vscode.window.showErrorMessage("The program could not be saved, so it was not run.");
   const folder = vscode.workspace.getWorkspaceFolder(uri);
-  return start(title, folder?.uri ?? vscode.Uri.file(dirname(uri.fsPath)), [...words, uri.fsPath]);
+  const own = vscode.workspace.getConfiguration("tanda", uri);
+  const how = title.toLowerCase() as "run" | "watch" | "test" | "plan";
+  let fast: string[];
+  try {
+    fast = speed(how, { native: own.get<boolean>("native", false), workers: own.get<number>("workers", 0) });
+  } catch (e) {
+    return void vscode.window.showErrorMessage(`Not run: ${e instanceof Error ? e.message : e}`);
+  }
+  return start(title, folder?.uri ?? vscode.Uri.file(dirname(uri.fsPath)), [...fast, ...words, uri.fsPath]);
 }
 
 async function undo() {

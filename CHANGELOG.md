@@ -7,6 +7,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 - Editors: completion and hover know the annotations, `@` then `get`, `guard`, `limit` and the others. Before, `@get` was described as the HTTP client `get`.
 - Fixed in editors: renaming a function that `@guard("...")`, `@middleware`, `@interceptor` or `@filter` names was refused. The name in the text is changed with it now, and go to definition and hover work there.
+- Editors: annotations, `use`, `trait` and `impl` have colors, and the IDE opens the list of annotations when `@` is typed.
+- The extension of VS Code has the settings `tanda.native` and `tanda.workers`, and snippets for routes, guards and a database.
 
 ## 0.4.0 (2026-12-30)
 
