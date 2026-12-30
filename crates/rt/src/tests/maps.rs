@@ -188,6 +188,10 @@ fn limits_and_missing_keys() {
         kit.fails("fail_key", &[ty.into(), map.block, 1], &[x], &error);
         kit.fails("map_put_text", &[map.block, x, 22, 1], &[], "R009 a list of more than 22 values");
         assert_eq!(kit.put_key(&map, &Value::str("k3"), 22).a, 0);
+        // Also a key that was found just now is refused when the map has more entries than this place allows.
+        let k = kit.text("k3");
+        kit.fails("map_put_text", &[map.block, k, 21, 1], &[], "R009 a list of more than 21 values");
+        kit.free(k);
         for i in 22..30 {
             assert_eq!(kit.put_key(&map, &Value::str(format!("k{i}")), u64::MAX).a, 0);
         }
