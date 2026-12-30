@@ -335,15 +335,19 @@ pub const ANNOTATIONS: &[(&str, &str, &str)] = &[
         "check(\"${1:rules}\")$0",
         "On a struct: a function that looks at the whole value of a body, after the rules of its fields, and says what is wrong.",
     ),
-    ("min", "min(${1:1})$0", "Before a field: the least value of a number, or the fewest characters or items. A last text is the message."),
-    ("max", "max(${1:100})$0", "Before a field: the most, as `@min` is the least."),
-    ("pattern", "pattern(\"${1:[A-Z]+}\")$0", "Before a field: a regex that all of the text fits."),
-    ("filled", "filled", "Before a field: a text with something other than spaces."),
-    ("email", "email", "Before a field: the form of an e-mail address."),
-    ("url", "url", "Before a field: an address with `http://` or `https://`."),
     ("component", "component", "A part of a page: the checker insists that the function gives an `HtmlNode`."),
     ("api", "api", "A mark for readers and tools. It changes nothing."),
     ("service", "service(\"${1:Name}\")$0", "A mark with a name. It takes one text."),
+];
+
+/// Those that stand before a field of a struct, and say what fits it in the body of a request
+pub const RULES: &[(&str, &str, &str)] = &[
+    ("min", "min(${1:1})$0", "The least value of a number, or the fewest characters or items. A last text is the message."),
+    ("max", "max(${1:100})$0", "The most, as `@min` is the least."),
+    ("pattern", "pattern(\"${1:[A-Z]+}\")$0", "A regex that all of the text fits."),
+    ("filled", "filled", "A text with something other than spaces."),
+    ("email", "email", "The form of an e-mail address."),
+    ("url", "url", "An address with `http://` or `https://`."),
 ];
 
 /// The snippet of an annotation as it is read: `@get("/path")`.

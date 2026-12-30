@@ -59,7 +59,7 @@ pub fn complete(doc: &Doc, at: usize, trigger: Option<&str>, snippets: bool) -> 
     let called = src[end..].starts_with('(');
     if before == "@" {
         let mut list = List { doc, range: doc.span(Span::new(start, end)), snippets: snippets && !called, items: vec![] };
-        list.annotations();
+        list.annotations(start);
         return Value::Array(list.items);
     }
     let mut list = List { doc: &marked, range: doc.span(Span::new(start, end)), snippets: snippets && !called, items: vec![] };
@@ -578,8 +578,9 @@ impl List<'_> {
         }
     }
 
-    fn annotations(&mut self) {
-        for (name, written, help) in show::ANNOTATIONS {
+    fn annotations(&mut self, at: usize) {
+        let all = if scan::in_struct(&self.doc.text, self.doc.bits(), at) { show::RULES } else { show::ANNOTATIONS };
+        for (name, written, help) in all {
             let text = if self.snippets { written.to_string() } else { name.to_string() };
             self.add(name, 14, &show::annotation_text(written), help, "1", text);
         }
