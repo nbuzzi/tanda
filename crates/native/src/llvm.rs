@@ -2,8 +2,11 @@
 //! makes a shared library of it, and this loads it. Building Tanda needs no LLVM.
 //!
 //! What `clang` gets to see is made only by `tanda-llvm`, in a new folder that nobody else can write into, and the folder is removed as
-//! soon as the library is loaded: nothing is ever used a second time. `clang` is looked for only in folders that the program cannot
-//! write into, gets none of the variables of the process, and runs in that folder.
+//! soon as the library is loaded. `clang` is looked for only in folders that the program cannot write into, gets none of the variables of
+//! the process, and runs in that folder.
+//!
+//! With a cache, the library is kept there under the SHA-256 of the text, the `clang` and its flags. What is loaded from there has to be a
+//! file that even its owner cannot write, in a folder that only its owner can enter, and no program can touch that folder.
 use std::path::{Path, PathBuf};
 use tanda_core::Error;
 
@@ -14,9 +17,9 @@ pub const SUPPORTED: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"
 pub const CLANG: &str = "TANDA_CLANG";
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub use linux::{find_clang, Library};
+pub use linux::{find_clang, Background, Library, Request};
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-pub use other::{find_clang, Library};
+pub use other::{find_clang, Background, Library, Request};
 
 fn no(message: impl std::fmt::Display) -> Error {
     Error::new("R009", format!("--llvm: {message}"))
@@ -25,17 +28,27 @@ fn no(message: impl std::fmt::Display) -> Error {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod linux {
     use super::{no, Path, PathBuf, CLANG};
+    use sha2::{Digest, Sha256};
     use std::ffi::{c_void, CStr, CString};
     use std::io::{Read, Write};
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
     use std::time::{Duration, Instant, SystemTime};
     use tanda_core::Error;
     use tanda_ir::Module;
 
     /// So long `clang` may work
     const PATIENCE: Duration = Duration::from_secs(120);
+
+    // Without -fno-slp-vectorize, bench/speed/tanda/mandelbrot.tanda takes about a third longer.
+    const FLAGS: [&str; 10] =
+        ["--no-default-config", "-O2", "-fno-slp-vectorize", "-ffp-contract=off", "-fPIC", "-shared", "-nostdlib", "-x", "ir", "-o"];
+
+    /// So much the kept code may take together
+    const MOST_KEPT: u64 = 256 << 20;
 
     fn is_program(path: &Path) -> bool {
         path.metadata().is_ok_and(|about| about.is_file() && about.permissions().mode() & 0o111 != 0)
@@ -104,27 +117,15 @@ mod linux {
         std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?.write_all(content)
     }
 
-    /// Runs `clang` on `module.ll` in the folder, and gives the path of the library.
-    fn compile(clang: &Path, folder: &Path, keep_out: &[PathBuf]) -> Result<PathBuf, Error> {
+    /// Runs `clang` on `module.ll` in the folder, and gives the path of the library. It is stopped as soon as `stop` is set.
+    fn compile(clang: &Path, folder: &Path, keep_out: &[PathBuf], stop: &AtomicBool) -> Result<PathBuf, Error> {
         let said = folder.join("said");
         let errors = std::fs::File::create(&said).map_err(no)?;
         let out = folder.join("module.so");
         let path = std::env::join_paths(safe_path(keep_out)).map_err(no)?;
         let mut command = Command::new(clang);
-        // Without -fno-slp-vectorize, bench/speed/tanda/mandelbrot.tanda takes about a third longer.
         command
-            .args([
-                "--no-default-config",
-                "-O2",
-                "-fno-slp-vectorize",
-                "-ffp-contract=off",
-                "-fPIC",
-                "-shared",
-                "-nostdlib",
-                "-x",
-                "ir",
-                "-o",
-            ])
+            .args(FLAGS)
             .arg(&out)
             .arg(folder.join("module.ll"))
             .env_clear()
@@ -144,6 +145,11 @@ mod linux {
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(no(format!("clang took more than {} s: leave out --llvm", PATIENCE.as_secs())));
+                }
+                None if stop.load(Ordering::Relaxed) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(no("the run is over"));
                 }
                 None => std::thread::sleep(Duration::from_millis(1)),
             }
@@ -168,23 +174,156 @@ mod linux {
     // SAFETY: as above.
     unsafe impl Sync for Library {}
 
-    impl Library {
-        /// `module` has to be one that `ir::verify` accepts.
-        pub fn new(module: &Module, clang: &Path, keep_out: &[PathBuf]) -> Result<Library, Error> {
-            let begun = Instant::now();
+    /// Code that only this user can have written: a file that even its owner cannot write, in a folder that nobody else can enter.
+    fn kept(file: &Path) -> bool {
+        // SAFETY: it only asks who we are.
+        let me = unsafe { libc::geteuid() };
+        let own = |path: &Path, mode: u32| {
+            path.symlink_metadata().is_ok_and(|about| {
+                let kind = if mode == 0o700 { about.is_dir() } else { about.is_file() && about.nlink() == 1 };
+                kind && about.uid() == me && about.mode() & 0o7777 == mode
+            })
+        };
+        file.parent().is_some_and(|folder| own(folder, 0o700)) && own(file, 0o400)
+    }
+
+    /// Puts a copy of `library` at `file`, and takes away the oldest ones when they are too much together.
+    fn keep(library: &Path, file: &Path) -> std::io::Result<()> {
+        let folder = file.parent().expect("it is in a folder");
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+        // Another run may be doing the same: each writes a file of its own, and the name goes to a whole one.
+        let new = file.with_extension(format!("{}.new", std::process::id()));
+        let _ = std::fs::remove_file(&new);
+        let mut to = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o400).open(&new)?;
+        std::io::copy(&mut std::fs::File::open(library)?, &mut to)?;
+        // Whatever the mask of the process says
+        to.set_permissions(std::fs::Permissions::from_mode(0o400))?;
+        std::fs::rename(&new, file)?;
+        let mut all: Vec<(SystemTime, u64, PathBuf)> = std::fs::read_dir(folder)?
+            .flatten()
+            .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.metadata().ok()?.len(), entry.path())))
+            .collect();
+        all.sort();
+        let mut together: u64 = all.iter().map(|(_, size, _)| size).sum();
+        for (_, size, old) in all {
+            if together <= MOST_KEPT {
+                break;
+            }
+            if old != file && std::fs::remove_file(old).is_ok() {
+                together -= size;
+            }
+        }
+        Ok(())
+    }
+
+    /// What `clang` is asked to make for a module, and where it may be kept
+    pub struct Request {
+        text: String,
+        exports: usize,
+        clang: PathBuf,
+        keep_out: Vec<PathBuf>,
+        /// Where the library of exactly this text, `clang` and flags lies once it was made
+        file: Option<PathBuf>,
+    }
+
+    impl Request {
+        /// `module` has to be one that `ir::verify` accepts. `cache` is the folder for what was made before, if there is one.
+        pub fn new(module: &Module, clang: &Path, keep_out: &[PathBuf], cache: Option<&Path>) -> Request {
+            let text = tanda_llvm::emit(module);
+            // Another `clang` at the same place gives another name too.
+            let which = clang.canonicalize().and_then(|path| Ok((path.metadata()?, path)));
+            let file = cache.zip(which.ok()).map(|(folder, (about, path))| {
+                let mut all = Sha256::new();
+                for part in [path.as_os_str().as_bytes(), text.as_bytes(), FLAGS.join(" ").as_bytes()] {
+                    all.update((part.len() as u64).to_le_bytes());
+                    all.update(part);
+                }
+                for number in [about.len(), about.mtime() as u64, about.mtime_nsec() as u64] {
+                    all.update(number.to_le_bytes());
+                }
+                let name: String = all.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+                folder.join(name + ".so")
+            });
+            Request { text, exports: module.exports.len(), clang: clang.to_path_buf(), keep_out: keep_out.to_vec(), file }
+        }
+
+        /// The library that was kept before, when there is one that can be trusted and loaded
+        pub fn cached(&self) -> Option<Library> {
+            let file = self.file.as_deref().filter(|file| kept(file))?;
+            Library::open(file, self.exports).ok()
+        }
+
+        /// Makes the library in a folder that is removed with what comes back.
+        fn build(&self, stop: &AtomicBool) -> Result<(Private, PathBuf), Error> {
             let folder = Private::new().map_err(|e| no(format!("no folder for temporary files: {e}")))?;
-            write_new(&folder.0.join("module.ll"), tanda_llvm::emit(module).as_bytes()).map_err(no)?;
-            let out = compile(clang, &folder.0, keep_out)?;
-            let out = CString::new(out.as_os_str().as_bytes()).map_err(no)?;
-            // SAFETY: the library was made just now from our own text, and has nothing that runs when it is loaded.
-            let handle = unsafe { libc::dlopen(out.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+            write_new(&folder.0.join("module.ll"), self.text.as_bytes()).map_err(no)?;
+            let out = compile(&self.clang, &folder.0, &self.keep_out, stop)?;
+            // A cache that cannot be written costs time the next time, and nothing else.
+            if let Some(file) = &self.file {
+                let _ = keep(&out, file);
+            }
+            Ok((folder, out))
+        }
+    }
+
+    /// `clang` at work while the program runs by other code. What it made is kept for the next run. Dropping this stops it.
+    pub struct Background {
+        stop: Arc<AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Background {
+        /// Nothing where it could not be kept, or where there is no processor to spare.
+        pub fn start(request: Request) -> Option<Background> {
+            if request.file.is_none() || std::thread::available_parallelism().map_or(true, |n| n.get() < 2) {
+                return None;
+            }
+            let stop = Arc::new(AtomicBool::new(false));
+            let seen = stop.clone();
+            let thread = std::thread::Builder::new().spawn(move || drop(request.build(&seen))).ok()?;
+            Some(Background { stop, thread: Some(thread) })
+        }
+    }
+
+    impl Drop for Background {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    impl Library {
+        /// The kept library, or a new one. `module` has to be one that `ir::verify` accepts.
+        pub fn new(module: &Module, clang: &Path, keep_out: &[PathBuf], cache: Option<&Path>) -> Result<Library, Error> {
+            let begun = Instant::now();
+            let request = Request::new(module, clang, keep_out, cache);
+            let library = match request.cached() {
+                Some(library) => library,
+                None => {
+                    let (_folder, out) = request.build(&AtomicBool::new(false))?;
+                    Library::open(&out, request.exports)?
+                }
+            };
+            // For who measures: how long the run waited for its code.
+            if std::env::var_os("TANDA_LLVM_TIMES").is_some() {
+                eprintln!("llvm: compile {:.1} ms", begun.elapsed().as_secs_f64() * 1000.0);
+            }
+            Ok(library)
+        }
+
+        fn open(file: &Path, exports: usize) -> Result<Library, Error> {
+            let file = CString::new(file.as_os_str().as_bytes()).map_err(no)?;
+            // SAFETY: the library was made by us from our own text, and has nothing that runs when it is loaded.
+            let handle = unsafe { libc::dlopen(file.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
             if handle.is_null() {
                 // SAFETY: after a failed `dlopen` this is a text.
                 let why = unsafe { CStr::from_ptr(libc::dlerror()) }.to_string_lossy().into_owned();
                 return Err(no(format!("the code cannot be loaded: {why}")));
             }
             let mut library = Library { handle, exports: Vec::new() };
-            for i in 0..module.exports.len() {
+            for i in 0..exports {
                 let name = CString::new(format!("tanda_export_{i}")).expect("no zero in it");
                 // SAFETY: the handle is open.
                 let at = unsafe { libc::dlsym(library.handle, name.as_ptr()) };
@@ -192,10 +331,6 @@ mod linux {
                     return Err(no("a function is missing in the code"));
                 }
                 library.exports.push(at.cast_const().cast());
-            }
-            // For who measures: how long the run waited for its code.
-            if std::env::var_os("TANDA_LLVM_TIMES").is_some() {
-                eprintln!("llvm: compile {:.1} ms", begun.elapsed().as_secs_f64() * 1000.0);
             }
             Ok(library)
         }
@@ -220,13 +355,30 @@ mod other {
     use tanda_core::Error;
 
     pub enum Library {}
+    pub enum Request {}
+    pub enum Background {}
+
+    impl Request {
+        pub fn new(_: &tanda_ir::Module, _: &Path, _: &[PathBuf], _: Option<&Path>) -> Request {
+            unreachable!("there is no `clang` to ask for on this system")
+        }
+        pub fn cached(&self) -> Option<Library> {
+            match *self {}
+        }
+    }
+
+    impl Background {
+        pub fn start(request: Request) -> Option<Background> {
+            match request {}
+        }
+    }
 
     pub fn find_clang(_: &[PathBuf]) -> Result<PathBuf, Error> {
         Err(no("there is no code of LLVM for this system yet, only for Linux on x86-64: leave out --llvm"))
     }
 
     impl Library {
-        pub fn new(_: &tanda_ir::Module, _: &Path, _: &[PathBuf]) -> Result<Library, Error> {
+        pub fn new(_: &tanda_ir::Module, _: &Path, _: &[PathBuf], _: Option<&Path>) -> Result<Library, Error> {
             Err(no("there is no code of LLVM for this system yet, only for Linux on x86-64: leave out --llvm"))
         }
         pub fn export(&self, _: usize) -> *const u8 {

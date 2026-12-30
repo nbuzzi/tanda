@@ -37,6 +37,9 @@ pub enum Engine {
     Interpreter,
     /// As code that LLVM makes, with an installed `clang`
     Llvm,
+    /// As the kept code of LLVM when there is one, and else as `Machine` while that code is made. Without a `clang`, or a place to keep
+    /// the code, it is `Machine`.
+    Auto,
 }
 
 #[derive(Debug, Clone)]
@@ -46,13 +49,15 @@ pub struct Options {
     pub checks: Checks,
     /// The folders that the program may write into: nothing that lies there is run to make its code
     pub keep_out: Vec<std::path::PathBuf>,
+    /// Where code that LLVM made is kept for the next run, such as `tanda_core::made_code::folder()`. None keeps nothing.
+    pub cache: Option<std::path::PathBuf>,
 }
 
 impl Default for Options {
     /// A debug build looks for blocks that are left, freed twice or used after they were freed.
     fn default() -> Self {
         let keep_out = std::env::current_dir().into_iter().collect();
-        Options { engine: Engine::Machine, checks: Checks { keep: cfg!(debug_assertions), fail_at: None }, keep_out }
+        Options { engine: Engine::Machine, checks: Checks { keep: cfg!(debug_assertions), fail_at: None }, keep_out, cache: None }
     }
 }
 
@@ -75,6 +80,8 @@ struct Compiled {
     code: Code,
     /// Upper bound of stack bytes needed to run
     stack_need: usize,
+    /// Code for the next run that is being made meanwhile. It is stopped when this one is over.
+    _making: Option<llvm::Background>,
 }
 
 /// What runs the module
@@ -97,6 +104,7 @@ impl Compiled {
     fn of(mut ir: Lowered, result: &Type, how: &Options, limits: &Limits) -> Result<Compiled, Error> {
         let result = ir.tables.types.find(result).ok_or_else(|| mistake("the type of the result is not there"))?;
         let (options, mut stack_need) = improve::improve_with(&mut ir.module, limits.depth);
+        let mut making = None;
         let code = match how.engine {
             Engine::Machine => Code::Machine(Machine::new(&ir.module, options)?),
             Engine::Interpreter => Code::Interpreter,
@@ -104,10 +112,27 @@ impl Compiled {
                 // Its frames are not those that `improve` counted, so it gets all the stack there is, and `enter` always looks.
                 stack_need = stack::ENOUGH;
                 let clang = llvm::find_clang(&how.keep_out)?;
-                Code::Llvm(llvm::Library::new(&ir.module, &clang, &how.keep_out)?)
+                Code::Llvm(llvm::Library::new(&ir.module, &clang, &how.keep_out, how.cache.as_deref())?)
+            }
+            // The kept code of LLVM when there is one. If not, the program runs as with `Machine`, which gives the same, and `clang` makes
+            // the code meanwhile: a program that ends first waits for nothing.
+            Engine::Auto => {
+                let clang = (llvm::SUPPORTED && how.cache.is_some()).then(|| llvm::find_clang(&how.keep_out).ok()).flatten();
+                let request = clang.map(|clang| llvm::Request::new(&ir.module, &clang, &how.keep_out, how.cache.as_deref()));
+                match request.as_ref().and_then(llvm::Request::cached) {
+                    Some(library) => {
+                        stack_need = stack::ENOUGH;
+                        Code::Llvm(library)
+                    }
+                    None => {
+                        let machine = Machine::new(&ir.module, options)?;
+                        making = request.and_then(llvm::Background::start);
+                        Code::Machine(machine)
+                    }
+                }
             }
         };
-        Ok(Compiled { ir, result, code, stack_need })
+        Ok(Compiled { ir, result, code, stack_need, _making: making })
     }
 
     fn run(&self, stack_end: usize, host: &dyn Host, limits: &Limits, options: &Options) -> (Result<Value, Error>, u64) {

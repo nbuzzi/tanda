@@ -1422,6 +1422,7 @@ name = "tanda-native"
 version = "0.3.0"
 dependencies = [
  "libc",
+ "sha2",
  "tanda-check",
  "tanda-core",
  "tanda-host",

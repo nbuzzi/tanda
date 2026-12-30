@@ -19,7 +19,7 @@ fn clang() -> Option<PathBuf> {
 }
 
 fn library(clang: &std::path::Path, module: &Module) -> Library {
-    Library::new(module, clang, &[]).unwrap_or_else(|e| panic!("{e}\n{}", print(module)))
+    Library::new(module, clang, &[], None).unwrap_or_else(|e| panic!("{e}\n{}", print(module)))
 }
 
 /// Calls what stands at `exports[export]` and gives its results, the status first.

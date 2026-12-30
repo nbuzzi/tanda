@@ -127,6 +127,8 @@ pub struct Settings {
     pub native: bool,
     /// The same with code that LLVM makes, by an installed `clang`. Not in the help either.
     pub llvm: bool,
+    /// The code of LLVM when it was made before, and else the own code while it is made
+    pub llvm_auto: bool,
     /// Starts the program again when one of its files is saved
     pub watch: bool,
     /// Only for the server: agents may read what is open in the IDE.
@@ -159,6 +161,7 @@ impl Default for Settings {
             args: vec![],
             native: false,
             llvm: false,
+            llvm_auto: false,
             watch: false,
             ide: false,
             build: Order::default(),
@@ -364,6 +367,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             "--fix" => set.fix = true,
             "--native" => set.native = true,
             "--llvm" => (set.native, set.llvm) = (true, true),
+            "--llvm-auto" => (set.native, set.llvm_auto) = (true, true),
             "--watch" => set.watch = true,
             "--ide" => set.ide = true,
             "--own-folder" => set.build.own_folder = true,

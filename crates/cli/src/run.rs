@@ -355,6 +355,13 @@ fn native_options(set: &Settings) -> tanda_native::Options {
     // What the program may write into must not have a part in making its code.
     options.keep_out.push(set.root.clone());
     options.keep_out.extend(set.write.iter().cloned());
+    if set.llvm || set.llvm_auto {
+        options.cache = tanda_core::made_code::folder();
+    }
+    // It falls back by itself, and says nothing.
+    if set.llvm_auto {
+        options.engine = tanda_native::Engine::Auto;
+    }
     if set.llvm {
         if tanda_native::llvm::SUPPORTED {
             options.engine = tanda_native::Engine::Llvm;
