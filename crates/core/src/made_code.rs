@@ -4,10 +4,15 @@
 //! `crates/native` also loads nothing that its owner could write, which a program cannot make, as it cannot say the mode of a file.
 use std::path::{Path, PathBuf};
 
-/// `tanda/code` in the folder for caches of this user: `XDG_CACHE_HOME`, or `.cache` in `HOME`. None without a full path to one.
+/// `tanda/code` in the folder for caches of this user: `XDG_CACHE_HOME`, or `.cache` in `HOME`, and `LOCALAPPDATA` on Windows. None
+/// without a full path to one.
 pub fn folder() -> Option<PathBuf> {
     let full = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
-    let caches = full("XDG_CACHE_HOME").or_else(|| full("HOME").map(|home| home.join(".cache")))?;
+    let caches = if cfg!(windows) {
+        full("LOCALAPPDATA")?
+    } else {
+        full("XDG_CACHE_HOME").or_else(|| full("HOME").map(|home| home.join(".cache")))?
+    };
     Some(caches.join("tanda").join("code"))
 }
 
@@ -23,7 +28,10 @@ fn real(path: &Path) -> PathBuf {
 
 /// Whether `path` is the folder of `folder`, or lies in it
 pub fn is_in(path: &Path) -> bool {
-    folder().is_some_and(|folder| path.starts_with(&folder) || path.starts_with(real(&folder)))
+    // Windows does not tell `Code` and `code` apart.
+    let same = |p: &Path| if cfg!(windows) { PathBuf::from(p.to_string_lossy().to_lowercase()) } else { p.to_path_buf() };
+    let path = same(path);
+    folder().is_some_and(|folder| path.starts_with(same(&folder)) || path.starts_with(same(&real(&folder))))
 }
 
 #[cfg(test)]

@@ -116,7 +116,7 @@ fn auto_keeps_the_code_of_a_long_run_and_loads_only_what_nobody_could_write() {
     std::fs::set_permissions(code, std::fs::Permissions::from_mode(0o600)).unwrap();
     std::fs::write(code, "not a library").unwrap();
     assert_eq!(run(), first);
-    assert_eq!((mode(code), std::fs::read(code).unwrap().starts_with(b"\x7fELF")), (0o400, true));
+    assert_eq!((mode(code), std::fs::read(code).unwrap().starts_with(b"tandacode1\n")), (0o400, true));
 }
 
 /// Also a program that may write anywhere cannot touch the folder, as what lies there is run.

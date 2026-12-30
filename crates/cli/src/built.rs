@@ -106,6 +106,8 @@ fn start(pack: Arc<Pack>) -> i32 {
     }
     let set = Settings { args, root, ..pack.set.clone() };
     let job = crate::job(&pack.name, Cut::No);
+    let set = Settings { native: set.code.is_some(), ..set };
+    crate::time_limit(&job, &pack.name, &set);
     let mode = run::Mode { stdin: true, live: Some(crate::live), built: true, ..Default::default() };
     let report = run::run(&script, &set, mode, &job, |value| Ok(output::Shown::new(value)));
     crate::unless_stopped(&job);

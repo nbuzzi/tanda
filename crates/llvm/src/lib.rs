@@ -26,10 +26,55 @@ const CONSTANT: i64 = i64::MIN / 2;
 const QUIET: i64 = 1 << 51;
 const NEW_NAN: i64 = 0xfff8_0000_0000_0000_u64 as i64;
 
-const HEADER: &str = "\
+/// What the text is for
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct How {
+    /// Windows and not Linux, both on x86-64
+    pub windows: bool,
+    /// Without counting steps, and with whatever bits a NaN has. Nothing else differs: see SPEC.md.
+    pub release: bool,
+}
+
+const LINUX: &str = "\
 target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
 target triple = \"x86_64-unknown-linux-gnu\"
+attributes #0 = { nounwind \"no-builtins\" \"probe-stack\"=\"inline-asm\" \"inline-max-stacksize\"=\"4096\" }
+";
 
+/// The functions that the runtime calls and is called by keep the convention of Linux (`x86_64_sysvcc`), under which there is room below
+/// the stack that Windows does not leave alone: `noredzone`. Without the library of C, the two names that code for Windows expects are
+/// made here: `__chkstk` touches each page of a large frame in order, as the stack grows only that way, and `_fltused` says nothing.
+const WINDOWS: &str = "\
+target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
+target triple = \"x86_64-pc-windows-msvc\"
+attributes #0 = { nounwind noredzone \"no-builtins\" \"inline-max-stacksize\"=\"4096\" }
+
+module asm \".text\"
+module asm \".globl __chkstk\"
+module asm \"__chkstk:\"
+module asm \"  pushq %rcx\"
+module asm \"  pushq %rax\"
+module asm \"  cmpq $0x1000, %rax\"
+module asm \"  leaq 24(%rsp), %rcx\"
+module asm \"  jb 2f\"
+module asm \"1:\"
+module asm \"  subq $0x1000, %rcx\"
+module asm \"  testq %rcx, (%rcx)\"
+module asm \"  subq $0x1000, %rax\"
+module asm \"  cmpq $0x1000, %rax\"
+module asm \"  ja 1b\"
+module asm \"2:\"
+module asm \"  subq %rax, %rcx\"
+module asm \"  testq %rcx, (%rcx)\"
+module asm \"  popq %rax\"
+module asm \"  popq %rcx\"
+module asm \"  retq\"
+module asm \".globl _fltused\"
+module asm \"_fltused:\"
+module asm \"  .long 0x9875\"
+";
+
+const HEADER: &str = "\
 declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
@@ -41,18 +86,18 @@ declare void @llvm.trap()
 !0 = !{}
 !1 = !{!\"branch_weights\", i32 1, i32 4000}
 !2 = !{!\"branch_weights\", i32 4000, i32 1}
-attributes #0 = { nounwind \"probe-stack\"=\"inline-asm\" \"inline-max-stacksize\"=\"4096\" }
 ";
 
 /// `module` has to be one that `ir::verify` accepts. The same module always gives the same text.
-pub fn emit(module: &Module) -> String {
-    let mut out = String::from(HEADER);
+pub fn emit(module: &Module, how: How) -> String {
+    let mut out = String::from(if how.windows { WINDOWS } else { LINUX });
+    out.push_str(HEADER);
     statics(module, &mut out);
     for (i, func) in module.funcs.iter().enumerate() {
-        Writer::new(module, func).function(i, &mut out);
+        Writer::new(module, func, how).function(i, &mut out);
     }
     for (i, f) in module.exports.iter().enumerate() {
-        export(i, *f, &module.funcs[*f as usize], &mut out);
+        export(i, *f, &module.funcs[*f as usize], how, &mut out);
     }
     out
 }
@@ -147,10 +192,11 @@ struct Writer<'m> {
     /// Numbers for names that the IR has no value for
     count: u32,
     open: i64,
+    how: How,
 }
 
 impl<'m> Writer<'m> {
-    fn new(module: &'m Module, func: &'m Func) -> Writer<'m> {
+    fn new(module: &'m Module, func: &'m Func, how: How) -> Writer<'m> {
         let mut names: Vec<String> = (0..func.kinds.len()).map(|v| format!("%v{v}")).collect();
         for inst in func.blocks.iter().flat_map(|b| &b.insts) {
             let constant = match inst.op {
@@ -173,8 +219,9 @@ impl<'m> Writer<'m> {
             Op::One(One::Sqrt, a) => Some((inst.out[0], vec![a])),
             _ => None,
         });
-        let raw = raw.collect();
-        Writer { module, func, names, raw, exact: HashMap::new(), body: String::new(), here: String::new(), count: 0, open: 0 }
+        // In release mode a NaN keeps the bits that LLVM gives it.
+        let raw = if how.release { HashMap::new() } else { raw.collect() };
+        Writer { module, func, names, raw, exact: HashMap::new(), body: String::new(), here: String::new(), count: 0, open: 0, how }
     }
 
     fn function(mut self, at: usize, out: &mut String) {
@@ -308,7 +355,7 @@ impl<'m> Writer<'m> {
         let at = self.further("%ctx", i64::from(abi::LEFT));
         let left = self.give(format_args!("load i64, ptr %left"));
         self.line(format_args!("store i64 {left}, ptr {at}, align 8"));
-        let result = self.give(format_args!("call {{ i64, i64 }} {function}(ptr %ctx{args}) nounwind"));
+        let result = self.give(format_args!("call x86_64_sysvcc {{ i64, i64 }} {function}(ptr %ctx{args}) nounwind"));
         let left = self.give(format_args!("load i64, ptr {at}, align 8"));
         self.line(format_args!("store i64 {left}, ptr %left"));
         result
@@ -572,6 +619,10 @@ impl<'m> Writer<'m> {
     }
 
     fn step(&mut self, out: &str, n: &str) {
+        if self.how.release {
+            self.line(format_args!("{out} = or i1 false, false"));
+            return;
+        }
         let left = self.give(format_args!("load i64, ptr %left"));
         let now = self.give(format_args!("sub i64 {left}, {n}"));
         self.line(format_args!("store i64 {now}, ptr %left"));
@@ -700,9 +751,10 @@ impl<'m> Writer<'m> {
 }
 
 /// So that a function of the program can be called from outside: takes the arguments out of `area` and puts the results there.
-fn export(position: usize, f: u32, func: &Func, out: &mut String) {
+fn export(position: usize, f: u32, func: &Func, how: How, out: &mut String) {
     let area = i64::from(abi::AREA);
-    writeln!(out, "define i64 @tanda_export_{position}(ptr %ctx) #0 {{").unwrap();
+    let seen = if how.windows { "dllexport " } else { "" };
+    writeln!(out, "define {seen}x86_64_sysvcc i64 @tanda_export_{position}(ptr %ctx) #0 {{").unwrap();
     writeln!(out, "  %da = getelementptr i8, ptr %ctx, i64 {}\n  %depth = load i64, ptr %da, align 8", abi::DEPTH).unwrap();
     let mut args = String::new();
     for (i, kind) in func.params.iter().enumerate() {

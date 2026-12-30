@@ -13,10 +13,10 @@ tanda-lower.workspace = true
 tanda-rt.workspace = true
 tanda-x64.workspace = true
 tanda-llvm.workspace = true
+sha2 = "0.10"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_Memory", "Win32_System_Threading"] }

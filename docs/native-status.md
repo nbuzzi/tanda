@@ -24,7 +24,7 @@ Before you take a part: `git fetch`, look at the branches and `gh pr list`, writ
 | Repairs of what the review of steps and embedding found | done, pull request open | `steps-review` |
 | Publication: release, website, editor, making the repository public | taken by the agent of the publication | `editor` and others |
 | Files, libraries of the system, programs that go on running ([decision 010](decisions/010-libraries-and-the-system.md)) | taken by its author | `libraries-plan` |
-| `llvm`: the IR as LLVM IR for `clang`, `tanda --llvm` ([decision 061](decisions/061-llvm.md)) | done, to be reviewed. Linux x86-64 only. Compared with the interpreter like `x64` | `r2/llvm` |
+| `llvm`: the IR as LLVM IR for `clang`, `tanda --llvm` ([decision 061](decisions/061-llvm.md)) | done, to be reviewed. Linux and Windows x86-64, also `tanda build --llvm` and `--release`. Compared with the interpreter like `x64` | `r2/llvm` |
 | `object`: writers for ELF and PE with everything a loader needs, tested with `readelf` and `llvm-readobj` | **free**. Needs only `ir.md` | |
 | `a64`: encoder for arm64, tested against a known assembler for every form and register | **free** | |
 | Replacement for `regex` without backtracking, as plain functions over bytes, with a list of the syntax | **free** | |

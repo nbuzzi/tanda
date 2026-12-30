@@ -79,6 +79,12 @@ impl Pack {
             "name": self.name, "version": self.version, "console": self.console, "own_folder": self.own_folder,
             "may": may, "main": self.main, "text": self.text, "files": files.collect::<Vec<_>>(),
         });
+        // Only in a program of `tanda build --llvm`
+        let mut all = all;
+        if let Some(code) = &set.code {
+            all["code"] = code.iter().map(|byte| format!("{byte:02x}")).collect::<String>().into();
+            all["release"] = set.release.into();
+        }
         Ok(format!("{all:#}\n").into_bytes())
     }
 
@@ -89,7 +95,14 @@ impl Pack {
         let flag = |map: &Map<String, Json>, key: &str| map.get(key)?.as_bool();
         let may = all.get("may")?.as_object()?;
         let folders = |key: &str| Some(texts(may.get(key)?)?.into_iter().map(Into::into).collect());
+        let code = match all.get("code") {
+            None => None,
+            Some(code) => Some(bytes_of(code.as_str()?)?.into()),
+        };
+        let release = if code.is_some() { flag(&all, "release")? } else { false };
         let set = Settings {
+            code,
+            release,
             read: folders("read")?,
             write: folders("write")?,
             read_only: flag(may, "read_only")?,
@@ -120,6 +133,12 @@ impl Pack {
             files: all.get("files")?.as_array()?.iter().map(file).collect::<Option<_>>()?,
         })
     }
+}
+
+fn bytes_of(hex: &str) -> Option<Vec<u8>> {
+    let digit = |d: u8| (d as char).to_digit(16);
+    let pairs = hex.as_bytes().chunks(2);
+    pairs.map(|pair| Some((digit(pair[0])? * 16 + digit(*pair.get(1)?)?) as u8)).collect()
 }
 
 /// The files of a built program, for the parser

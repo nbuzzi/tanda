@@ -9,7 +9,7 @@ Read before anything else: `AGENTS.md`, `SPEC.md`, `crates/core/src` (all of it)
 Decided by the owner. Do not open these again:
 
 - Tanda does not stay based on another language. Rust is a scaffold that is taken down at the end.
-- **The code generator is our own,** and it is the default: no LLVM, no Cranelift, no C compiler, no system assembler or linker in its path. Since [decision 061](decisions/061-llvm.md) there is also an optimizing mode, `--llvm`, which is off unless asked for and uses an installed `clang`: the owner wants Tanda as close to the speed of Rust as it can get. Building Tanda still needs no LLVM.
+- **The code generator is our own,** and it is the default: no LLVM, no Cranelift, no C compiler, no system assembler or linker in its path. Since [decision 061](decisions/061-llvm.md) there is also an optimizing mode, `--llvm`, which is off unless asked for and uses an installed `clang`, on Linux and Windows, also for `tanda build`: the owner wants Tanda as close to the speed of Rust as it can get. Building Tanda still needs no LLVM.
 - The language stays what it is: small, typed, for agents, with the meaning written in `SPEC.md`. Native code changes how fast a program runs and never what it does.
 - Order of the project: the current version is published, then this, then the IDE.
 

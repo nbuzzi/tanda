@@ -129,6 +129,10 @@ pub struct Settings {
     pub llvm: bool,
     /// The code of LLVM when it was made before, and else the own code while it is made
     pub llvm_auto: bool,
+    /// The code of LLVM without counting steps and with whatever bits a NaN has
+    pub release: bool,
+    /// Of a built program: the code that `tanda build --llvm` put into it
+    pub code: Option<std::sync::Arc<[u8]>>,
     /// Starts the program again when one of its files is saved
     pub watch: bool,
     /// Only for the server: agents may read what is open in the IDE.
@@ -162,6 +166,8 @@ impl Default for Settings {
             native: false,
             llvm: false,
             llvm_auto: false,
+            release: false,
+            code: None,
             watch: false,
             ide: false,
             build: Order::default(),
@@ -188,6 +194,7 @@ const OPTIONS: &[&str] = &[
     "--trace",
     "--all",
     "--fix",
+    "--release",
     "--seconds",
     "--steps",
     "--watch",
@@ -213,7 +220,7 @@ tanda FILE -- a b      run it with arguments: args() gives them, and stdin() wha
 tanda plan FILE        show what it would change, as diffs, and write nothing (also --plan)
 tanda check FILE       only check it; --fix applies the repairs that the messages propose
 tanda test FILE...     run its tests, or those of all programs in a folder; what they change in files is taken back
-tanda build FILE       make one file that runs without tanda (-o NAME says which)
+tanda build FILE       make one file that runs without tanda (-o NAME says which); --llvm optimizes it with clang
 tanda undo             take back the last run that wrote files
 tanda db up            run the migrations that a database does not have yet: files of SQL in migrations/.
                        new NAME makes one, state says what has run, plan shows the SQL, down takes back the last.
@@ -365,6 +372,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             "--trace" => set.trace = true,
             "--all" => set.all = true,
             "--fix" => set.fix = true,
+            "--release" => set.release = true,
             "--native" => set.native = true,
             "--llvm" => (set.native, set.llvm) = (true, true),
             "--llvm-auto" => (set.native, set.llvm_auto) = (true, true),
@@ -465,7 +473,20 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     if !set.args.is_empty() && !matches!(command, Command::Run(_) | Command::Test(_)) {
         return Err("arguments after -- go with running or testing a program".into());
     }
-    if set.native && !matches!(command, Command::Run(_) | Command::Test(_)) {
+    if set.release && !(set.llvm || set.llvm_auto) {
+        return Err("--release goes with --llvm".into());
+    }
+    if set.release && !matches!(command, Command::Run(_) | Command::Build(_)) {
+        return Err("--release goes with running a program or with tanda build".into());
+    }
+    if set.release && set.steps.is_some() {
+        return Err("--release does not count steps: leave out --steps".into());
+    }
+    if set.llvm_auto && matches!(command, Command::Build(_)) {
+        return Err("--llvm-auto goes with running a program: tanda build takes --llvm".into());
+    }
+    let built_with_llvm = set.llvm && matches!(command, Command::Build(_));
+    if set.native && !built_with_llvm && !matches!(command, Command::Run(_) | Command::Test(_)) {
         return Err(format!("{} goes with running or testing a program", if set.llvm { "--llvm" } else { "--native" }));
     }
     if set.watch {
@@ -621,6 +642,10 @@ mod tests {
             (&["undo", "--plan"], "--plan goes with"),
             (&["check", "--native", "a"], "--native goes with"),
             (&["check", "--llvm", "a"], "--llvm goes with"),
+            (&["build", "--native", "a"], "--native goes with"),
+            (&["--release", "a"], "--release goes with --llvm"),
+            (&["test", "--llvm", "--release", "a"], "--release goes with running"),
+            (&["--llvm", "--release", "--steps", "5", "a"], "does not count steps"),
             (&["mcp", "--all"], "do not go with tanda mcp"),
             (&["mcp", "x"], "too many"),
             (&["a", "--ide"], "--ide goes with"),

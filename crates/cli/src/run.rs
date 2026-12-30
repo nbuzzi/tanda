@@ -321,7 +321,7 @@ fn options(set: &Settings, mode: Mode) -> Options {
     }
 }
 
-fn limits(set: &Settings) -> Limits {
+pub(crate) fn limits(set: &Settings) -> Limits {
     Limits {
         seconds: set.seconds,
         steps: set.steps.unwrap_or(u64::MAX),
@@ -350,23 +350,26 @@ fn execute(program: &hir::Program, test: Option<usize>, host: &dyn Host, set: &S
 
 /// In a debug build `TANDA_NATIVE` can ask for the interpreter of the IR, or for no memory from the n-th request on: `interpreter`,
 /// `memory=17`, or both with a comma.
-fn native_options(set: &Settings) -> tanda_native::Options {
+pub(crate) fn native_options(set: &Settings) -> tanda_native::Options {
     let mut options = tanda_native::Options::default();
     // What the program may write into must not have a part in making its code.
     options.keep_out.push(set.root.clone());
     options.keep_out.extend(set.write.iter().cloned());
     if set.llvm || set.llvm_auto {
         options.cache = tanda_core::made_code::folder();
+        options.release = set.release;
     }
     // It falls back by itself, and says nothing.
     if set.llvm_auto {
         options.engine = tanda_native::Engine::Auto;
     }
-    if set.llvm {
+    if set.code.is_some() {
+        (options.engine, options.built, options.release) = (tanda_native::Engine::Built, set.code.clone(), set.release);
+    } else if set.llvm {
         if tanda_native::llvm::SUPPORTED {
             options.engine = tanda_native::Engine::Llvm;
         } else {
-            note("--llvm is only for Linux on x86-64 yet: it runs as with --native");
+            note("--llvm is only for Linux and Windows on x86-64: it runs as with --native");
         }
     }
     if cfg!(debug_assertions) {

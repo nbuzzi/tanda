@@ -1,5 +1,7 @@
 //! Runs a checked program as code of the processor: `lower` makes the IR, `x64` the code, and `rt` is what the code calls. The answer is the
 //! one of `tanda_vm::run`: the same value or error, and the same number of steps.
+#[cfg(target_arch = "x86_64")]
+mod image;
 mod improve;
 pub mod llvm;
 #[cfg(target_arch = "x86_64")]
@@ -40,6 +42,8 @@ pub enum Engine {
     /// As the kept code of LLVM when there is one, and else as `Machine` while that code is made. Without a `clang`, or a place to keep
     /// the code, it is `Machine`.
     Auto,
+    /// As the code of `Options::built`, which needs no `clang`. When it is not the code of this program, as `Machine`.
+    Built,
 }
 
 #[derive(Debug, Clone)]
@@ -51,13 +55,24 @@ pub struct Options {
     pub keep_out: Vec<std::path::PathBuf>,
     /// Where code that LLVM made is kept for the next run, such as `tanda_core::made_code::folder()`. None keeps nothing.
     pub cache: Option<std::path::PathBuf>,
+    /// The code of LLVM without counting steps and with whatever bits a NaN has: see SPEC.md. The other engines ignore it.
+    pub release: bool,
+    /// What `make` gave, for `Engine::Built`
+    pub built: Option<std::sync::Arc<[u8]>>,
 }
 
 impl Default for Options {
     /// A debug build looks for blocks that are left, freed twice or used after they were freed.
     fn default() -> Self {
         let keep_out = std::env::current_dir().into_iter().collect();
-        Options { engine: Engine::Machine, checks: Checks { keep: cfg!(debug_assertions), fail_at: None }, keep_out, cache: None }
+        Options {
+            engine: Engine::Machine,
+            checks: Checks { keep: cfg!(debug_assertions), fail_at: None },
+            keep_out,
+            cache: None,
+            release: false,
+            built: None,
+        }
     }
 }
 
@@ -71,6 +86,14 @@ pub fn run(program: &hir::Program, start: Start, host: &dyn Host, limits: &Limit
     let need = compiled.stack_need;
     stack::with_room(need, |stack_end| compiled.run(stack_end, host, limits, options))
         .unwrap_or_else(|e| (Err(Error::new("R009", format!("the system gives no thread to run in: {e}"))), 0))
+}
+
+/// The code of LLVM for the statements of a program, as `tanda build` puts it into a file. `limits` have to be those of its runs.
+pub fn make(program: &hir::Program, options: &Options, limits: &Limits) -> Result<Vec<u8>, Error> {
+    let mut ir = tanda_lower::lower(program, &program.main)?;
+    improve::improve_with(&mut ir.module, limits.depth);
+    let clang = llvm::find_clang(&options.keep_out)?;
+    llvm::make(&ir.module, llvm::how(options.release), &clang, &options.keep_out)
 }
 
 struct Compiled {
@@ -112,13 +135,15 @@ impl Compiled {
                 // Its frames are not those that `improve` counted, so it gets all the stack there is, and `enter` always looks.
                 stack_need = stack::ENOUGH;
                 let clang = llvm::find_clang(&how.keep_out)?;
-                Code::Llvm(llvm::Library::new(&ir.module, &clang, &how.keep_out, how.cache.as_deref())?)
+                let target = llvm::how(how.release);
+                Code::Llvm(llvm::Library::new(&ir.module, target, &clang, &how.keep_out, how.cache.as_deref())?)
             }
             // The kept code of LLVM when there is one. If not, the program runs as with `Machine`, which gives the same, and `clang` makes
             // the code meanwhile: a program that ends first waits for nothing.
             Engine::Auto => {
                 let clang = (llvm::SUPPORTED && how.cache.is_some()).then(|| llvm::find_clang(&how.keep_out).ok()).flatten();
-                let request = clang.map(|clang| llvm::Request::new(&ir.module, &clang, &how.keep_out, how.cache.as_deref()));
+                let target = llvm::how(how.release);
+                let request = clang.map(|clang| llvm::Request::new(&ir.module, target, &clang, &how.keep_out, how.cache.as_deref()));
                 match request.as_ref().and_then(llvm::Request::cached) {
                     Some(library) => {
                         stack_need = stack::ENOUGH;
@@ -131,6 +156,13 @@ impl Compiled {
                     }
                 }
             }
+            Engine::Built => match how.built.as_deref().and_then(|made| llvm::Library::built(&ir.module, how.release, made)) {
+                Some(library) => {
+                    stack_need = stack::ENOUGH;
+                    Code::Llvm(library)
+                }
+                None => Code::Machine(Machine::new(&ir.module, options)?),
+            },
         };
         Ok(Compiled { ir, result, code, stack_need, _making: making })
     }

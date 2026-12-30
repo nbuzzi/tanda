@@ -1,6 +1,6 @@
 //! Modules of the IR as code that LLVM makes, next to the interpreter of the IR, with the small runtime of `ir::fake`: random ones, and
 //! every operation on the numbers at the edges. Without `TANDA_CLANG`, the full path of a `clang`, it does nothing.
-#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#![cfg(all(target_arch = "x86_64", any(target_os = "linux", windows)))]
 #[path = "../../x64/tests/common/mod.rs"]
 mod common;
 
@@ -19,7 +19,7 @@ fn clang() -> Option<PathBuf> {
 }
 
 fn library(clang: &std::path::Path, module: &Module) -> Library {
-    Library::new(module, clang, &[], None).unwrap_or_else(|e| panic!("{e}\n{}", print(module)))
+    Library::new(module, tanda_native::llvm::how(false), clang, &[], None).unwrap_or_else(|e| panic!("{e}\n{}", print(module)))
 }
 
 /// Calls what stands at `exports[export]` and gives its results, the status first.
@@ -234,7 +234,7 @@ b3(v14: float, v15: float):
 fn the_text_holds_no_words_of_the_program() {
     let text = "block k0 text\nstatic s0 text k0 \"\\\"\\nmodule asm\"\nexport f0\nfunc f0 \"} module asm\" () -> (int, ptr) {\nb0:\n  v0 = int 0\n  v1 = static s0\n  ret v0, v1\n}\n";
     let module = parse(text).unwrap();
-    let made = tanda_llvm::emit(&module);
+    let made = tanda_llvm::emit(&module, Default::default());
     assert!(!made.contains("asm\n") && !made.contains("module asm"), "{made}");
-    assert_eq!(made, tanda_llvm::emit(&module));
+    assert_eq!(made, tanda_llvm::emit(&module, Default::default()));
 }
