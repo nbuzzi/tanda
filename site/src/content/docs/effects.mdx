@@ -76,6 +76,8 @@ Which builtin has which effect is said for each one in [Builtins](/builtins/). `
 - What a started program does is not limited by `needs`. Allowing `exec` for a program allows everything that this program can do.
 - Allowing a library is allowing everything: see [Libraries of the system](/programs-and-network/#libraries-of-the-system).
 
+One folder is closed to every program, whatever it is allowed: `tanda/code` in the folder for caches of your user, where [`--llvm`](/llvm/#the-kept-code) keeps the code that it runs. A program may also not move or remove a folder that it lies in, such as `~/.cache` or `%LOCALAPPDATA%`. This is new in 0.5.0.
+
 ## Files change together
 
 Changes to files are kept in memory while the program runs, and the program sees them as done. When the program ends well they are written, all of them, each through a temporary file that takes the place of the old one. When it fails, nothing has changed.

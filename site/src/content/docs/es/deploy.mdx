@@ -38,4 +38,4 @@ Las guías usan la misma API de ejemplo, y todos sus archivos están en la carpe
 - **Tanda no cifra.** Adelante va un servidor como Caddy o nginx, o el de la nube, que pone el HTTPS.
 - **Atiende un pedido a la vez, salvo que pidas más.** Las conexiones abiertas son muchas, pero un handler lento hace esperar a los demás. [`--workers`](/es/web-api/) corre varios a la vez, solo los de handlers que no cambian nada.
 - **Lo que tiene que durar va a un archivo, con `save()`.** La memoria del programa se pierde cuando termina.
-- **Es la versión 0.4 y nadie de afuera la auditó.** Usala para algo que se pueda caer un rato, y no para lo que no puede fallar. Los permisos de `tanda` limitan errores. Por eso las guías suman los límites del sistema: un usuario sin privilegios, un contenedor o las opciones de systemd.
+- **Es la versión 0.5 y nadie de afuera la auditó.** Usala para algo que se pueda caer un rato, y no para lo que no puede fallar. Los permisos de `tanda` limitan errores. Por eso las guías suman los límites del sistema: un usuario sin privilegios, un contenedor o las opciones de systemd.
