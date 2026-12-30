@@ -163,7 +163,10 @@ fn a_type_that_holds_itself_twice_is_refused_in_time() {
         "class W<T>(v: T) { }\nfn g<T>(x: T) -> W<T> { W(x) }",
         "enum W<T> { A(T), B }\nfn g<T>(x: T) -> W<T> { W::A(x) }",
     ] {
-        has(&format!("{made}\nfn f<X>(x: X, n: Int) -> Int {{ if n == 0 {{ 0 }} else {{ f(g(x), n - 1) }} }}\nf(1, 3)"), &["C023", "without end"]);
+        has(
+            &format!("{made}\nfn f<X>(x: X, n: Int) -> Int {{ if n == 0 {{ 0 }} else {{ f(g(x), n - 1) }} }}\nf(1, 3)"),
+            &["C023", "without end"],
+        );
     }
 }
 

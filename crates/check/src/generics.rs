@@ -48,9 +48,7 @@ fn bound_for(want: Want) -> Option<Bound> {
         Want::Key => Bound::Key,
         Want::Data | Want::Read | Want::Kept => Bound::Data,
         Want::Row | Want::ReadRow | Want::DbRow | Want::Fields | Want::Params | Want::ManyParams => Bound::Row,
-        Want::Same | Want::Show | Want::Told | Want::Sent | Want::Content | Want::Inline | Want::Attribute | Want::DbRows => {
-            return None
-        }
+        Want::Same | Want::Show | Want::Told | Want::Sent | Want::Content | Want::Inline | Want::Attribute | Want::DbRows => return None,
     })
 }
 

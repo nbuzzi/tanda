@@ -157,7 +157,9 @@ impl Mono<'_> {
         if self.out.len() >= MOST || grown > LARGEST || huge {
             if self.errors.is_empty() {
                 let msg = match huge && grown <= 1 {
-                    true => format!("{} takes a type with too many parts: a struct that holds another one twice, many levels deep", sig.name),
+                    true => {
+                        format!("{} takes a type with too many parts: a struct that holds another one twice, many levels deep", sig.name)
+                    }
                     false => {
                         format!("{} would need a new function for each call without end, because the type gets larger each time", sig.name)
                     }
