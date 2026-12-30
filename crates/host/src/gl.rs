@@ -3,8 +3,9 @@
 use crate::grants::{not_allowed_at_all, refused};
 use crate::window::{button, float, pair, Room};
 use crate::{lock, text, wrong, LocalHost};
+use std::collections::HashMap;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tanda_core::open::Thing;
 use tanda_core::window::Word;
 use tanda_core::{Effect, Error, Value};
@@ -18,6 +19,8 @@ struct GlPane {
 struct GlState {
     window: GlWindow,
     late: u32,
+    /// The memory of the pictures in the frame, by the mesh that brought each: the frame keeps them when that mesh is closed.
+    pictures: HashMap<usize, Arc<Room>>,
 }
 
 /// Same safeguard as 2D windows against loops that never check `gl_is_open`.
@@ -33,7 +36,7 @@ struct Shape {
     mesh: Mesh,
     /// For its corners, and for the picture on them
     _room: Room,
-    _picture: Option<Room>,
+    picture: Option<Arc<Room>>,
 }
 
 impl Thing for Shape {}
@@ -107,7 +110,7 @@ impl LocalHost {
         }
         .map_err(failed)?;
         self.has_window.store(true, Relaxed);
-        self.keep("GlWindow", GlPane { state: Mutex::new(GlState { window, late: 0 }), _room: room })
+        self.keep("GlWindow", GlPane { state: Mutex::new(GlState { window, late: 0, pictures: HashMap::new() }), _room: room })
     }
 
     /// It takes a part of the memory that windows and images have: 7 numbers of 4 bytes for each corner.
@@ -119,7 +122,7 @@ impl LocalHost {
         }
         let mesh = Mesh::new(vec3_list(args.first())?, vec3_list(args.get(1))?).map_err(failed)?;
         let room = self.room((mesh.triangles() as u32 * 3, 7))?;
-        self.keep("Mesh", Shape { mesh, _room: room, _picture: None })
+        self.keep("Mesh", Shape { mesh, _room: room, picture: None })
     }
 
     /// As `gl_mesh`, with 8 numbers for each corner, and the pixels of the picture once more for each mesh.
@@ -131,10 +134,10 @@ impl LocalHost {
         }
         let (points, uvs) = (vec3_list(args.first())?, uv_list(args.get(1))?);
         let texture = self.texture(args.get(2))?;
-        let picture = self.room(texture.size())?;
+        let picture = Arc::new(self.room(texture.size())?);
         let mesh = Mesh::textured(points, uvs, texture).map_err(failed)?;
         let room = self.room((mesh.triangles() as u32 * 3, 8))?;
-        self.keep("Mesh", Shape { mesh, _room: room, _picture: Some(picture) })
+        self.keep("Mesh", Shape { mesh, _room: room, picture: Some(picture) })
     }
 
     pub(crate) fn gl_call(&self, name: &str, args: &[Value]) -> Result<Value, Error> {
@@ -162,6 +165,7 @@ impl LocalHost {
         match name {
             "gl_clear" => {
                 state.window.clear(f32_arg(args, 1)?, f32_arg(args, 2)?, f32_arg(args, 3)?).map_err(failed)?;
+                state.pictures.clear();
                 Ok(Value::Unit)
             }
             "gl_camera" => {
@@ -211,6 +215,9 @@ impl LocalHost {
                 }
                 let [x, y, z, rx, ry, rz, size] = n;
                 state.window.draw(&shape.mesh, x, y, z, rx, ry, rz, size).map_err(failed)?;
+                if let Some(picture) = &shape.picture {
+                    state.pictures.insert(Arc::as_ptr(picture) as usize, picture.clone());
+                }
                 Ok(Value::Unit)
             }
             "gl_light" => {
@@ -235,7 +242,10 @@ impl LocalHost {
                         return Err(Error::new("R010", "the user has closed this 3D window, and the program goes on: check gl_is_open(w)"));
                     }
                 }
-                let dt = state.window.show().map_err(failed)?;
+                let dt = state.window.show();
+                // The frame is gone, also when it could not be shown.
+                state.pictures.clear();
+                let dt = dt.map_err(failed)?;
                 self.left()?;
                 Ok(Value::Float(dt))
             }

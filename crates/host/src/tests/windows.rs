@@ -510,3 +510,44 @@ fn a_mesh_wears_a_picture() {
     let many = "R001 at most 100000 triangles in a mesh, not 100001";
     fails(&p, many, "gl_textured_mesh", &[corners, uvs, image(2)]);
 }
+
+/// A frame keeps the pictures of the meshes that it has, so they count until it is shown, also when the program has closed them.
+#[test]
+fn a_closed_mesh_in_a_frame_still_counts_its_picture() {
+    let p = held(|o| o.seconds = None);
+    let w = ok(&p, "gl_open", &[s("g"), Value::Int(32), Value::Int(32)]);
+    // Windows without a screen take memory and cost nothing: they leave room for a few pictures only, so that the test is quick.
+    for _ in 0..3 {
+        ok(&p, "gl_open", &size(6000, 6000));
+    }
+    let none = Value::list(vec![]);
+    let pixels = Value::Bytes(vec![255; 1024 * 1024 * 4].into());
+    let make = || -> Result<Value, Error> {
+        let image = call(&p, "image", &[Value::Int(1024), Value::Int(1024), pixels.clone()])?;
+        let mesh = call(&p, "gl_textured_mesh", &[none.clone(), none.clone(), image.clone()]);
+        ok(&p, "open.close", one(&image));
+        mesh
+    };
+    let draw = |mesh: &Value| {
+        let draw = [w.clone(), mesh.clone(), f(0.0), f(0.0), f(0.0), f(0.0), f(0.0), f(0.0), f(1.0)];
+        ok(&p, "gl_draw", &draw);
+    };
+    for end in ["gl_show", "gl_clear"] {
+        let full = (0..200).find_map(|_| match make() {
+            Ok(mesh) => {
+                draw(&mesh);
+                draw(&mesh);
+                ok(&p, "open.close", one(&mesh));
+                None
+            }
+            Err(error) => Some(error),
+        });
+        assert_eq!(full.expect("the memory of pictures has an end").code, "R009");
+        match end {
+            "gl_show" => ok(&p, end, one(&w)),
+            _ => ok(&p, end, &[w.clone(), f(0.0), f(0.0), f(0.0)]),
+        };
+        let mesh = make().unwrap();
+        ok(&p, "open.close", one(&mesh));
+    }
+}
