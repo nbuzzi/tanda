@@ -1386,7 +1386,7 @@ dependencies = [
 
 [[package]]
 name = "tanda-llvm"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "tanda-ir",
 ]
