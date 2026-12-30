@@ -1,5 +1,6 @@
 //! Plan, run, test and undo, with exactly the permissions that the person gave.
 use crate::engine::{Going, Local, Open};
+use crate::load::{compile, failed, refused, STACK};
 use crate::needs::{self, Grant};
 use crate::protocol::{limit, Fault};
 use crate::session::Events;
@@ -10,12 +11,10 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tanda_core::{hir, Change, Diag, Error, Host, Need, Span, Type, Value};
+use tanda_core::{hir, Change, Error, Host, Need, Sources, Type, Value};
 use tanda_host::{LocalHost, Programs};
 use tanda_vm::Limits;
 
-/// For what calls itself for nested programs and values. It is only reserved.
-const STACK: usize = 256 << 20;
 const TICK: Duration = Duration::from_millis(20);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -125,27 +124,12 @@ impl Host for Door<'_> {
     fn commit(&self) -> Result<Vec<Change>, Error> {
         self.host.commit()
     }
+    fn request_until(&self, until: Option<std::time::Instant>) {
+        self.host.request_until(until);
+    }
     fn print(&self, line: &str) {
         lock(self.paper).line(line);
     }
-}
-
-fn problem(code: &str, msg: &str, span: Option<Span>, fix: Option<&str>, source: &str) -> Json {
-    let place = span.map(|s| s.place(source));
-    json!({"code": code, "message": msg, "line": place.map(|p| p.0), "column": place.map(|p| p.1), "fix": fix})
-}
-fn failed(error: &Error, source: &str) -> Json {
-    problem(error.code, &error.msg, error.span, None, source)
-}
-fn refused(diags: &[Diag], source: &str) -> Vec<Json> {
-    diags.iter().map(|d| problem(d.code, &d.msg, Some(d.span), d.fix.as_ref().map(|f| &*f.text), source)).collect()
-}
-
-/// The program, and the line of each test.
-fn compile(source: &str) -> Result<(hir::Program, Vec<usize>), Vec<Diag>> {
-    let tree = tanda_syntax::parse(source)?;
-    let lines = tree.tests.iter().map(|t| t.span.place(source).0).collect();
-    Ok((tanda_check::check(&tree, source)?, lines))
 }
 
 /// Counts what the differences of one answer take.
@@ -250,7 +234,7 @@ fn guarded<T: Send>(
 /// Everything that a run needs, after the person was asked.
 struct Ready<'a> {
     program: &'a hir::Program,
-    source: &'a str,
+    sources: &'a Sources<'a>,
     options: tanda_host::Options,
     limits: Limits,
 }
@@ -289,21 +273,24 @@ impl Local {
             _ => ended(false, String::new(), vec![], problems, vec![], String::new(), began),
         };
 
-        let (program, lines) = match guarded(going, job, &paper, quiet, || compile(source))? {
+        let (compiled, sources) = guarded(going, job, &paper, quiet, || compile(&open.work, path, source))?;
+        let (program, lines) = match compiled {
             Ok(good) => good,
-            Err(diags) => return Ok(self.seen(open, how, path, not_run(refused(&diags, source)))),
+            Err(diags) => return Ok(self.seen(open, how, path, not_run(refused(&diags, &sources)))),
         };
         let wanted = match needs::wanted(&open.work, &program.needs, how == How::Plan) {
             Ok(wanted) => wanted,
-            Err(error) => return Ok(self.seen(open, how, path, not_run(vec![failed(&error, source)]))),
+            Err(error) => return Ok(self.seen(open, how, path, not_run(vec![failed(&error, &sources)]))),
         };
         self.permit(open, tag, path, &wanted, going)?;
 
         let mut options = needs::options(&open.work, &wanted, &program.needs, how == How::Plan);
         options.seconds = Some(self.settings().run_seconds);
         options.programs = Some(job.programs.clone());
-        let limits = Limits { seconds: options.seconds, stop: Some(job.stop.clone()), ..Limits::default() };
-        let ready = Ready { program: &program, source, options, limits };
+        // Only a run serves side by side, as with the command.
+        let workers = if how == How::Run { usize::try_from(self.settings().workers).unwrap_or(1) } else { 1 };
+        let limits = Limits { seconds: options.seconds, stop: Some(job.stop.clone()), workers, ..Limits::default() };
+        let ready = Ready { program: &program, sources: &sources, options, limits };
         let say = |lines: Vec<&str>| going.call.events.send("program.printed", json!({"tag": tag, "lines": lines}));
         let began = Instant::now();
         let answer = match how {
@@ -427,7 +414,7 @@ type Done<T> = Result<T, Json>;
 fn run(ready: &Ready, job: &Job, paper: &Mutex<Paper>) -> (Done<(String, Vec<Change>)>, Vec<String>) {
     let host = match LocalHost::new(ready.options.clone()) {
         Ok(host) => Arc::new(host),
-        Err(error) => return (Err(failed(&error, ready.source)), vec![]),
+        Err(error) => return (Err(failed(&error, ready.sources)), vec![]),
     };
     let door = Door { host: &host, job, paper };
     let end = door
@@ -438,7 +425,7 @@ fn run(ready: &Ready, job: &Job, paper: &Mutex<Paper>) -> (Done<(String, Vec<Cha
             let shown = if matches!(value, Value::Unit) { String::new() } else { tanda_std::text(&value) };
             job.last(|| host.commit()).map(|changes| (shown, changes))
         });
-    let end = end.map_err(|error| back(error, job, ready.source));
+    let end = end.map_err(|error| back(error, job, ready.sources));
     // Notes of the host about the run
     host.printed().iter().for_each(|line| lock(paper).line(line));
     (end, started(&host))
@@ -452,18 +439,18 @@ fn started(host: &LocalHost) -> Vec<String> {
 }
 
 /// Takes back the changes. When that does not work, the message says it.
-fn back(mut error: Error, job: &Job, source: &str) -> Json {
+fn back(mut error: Error, job: &Job, sources: &Sources) -> Json {
     if let Err(second) = job.undo() {
         error.msg.push_str(&format!("; {}", second.msg));
     }
-    failed(&error, source)
+    failed(&error, sources)
 }
 
 /// One after the other, each with the files as they are. The changes of each one are taken back.
 fn tests(ready: &Ready, job: &Job, lines: &[usize], tag: &str, events: &Events) -> Done<(Vec<Json>, Vec<String>)> {
     let (mut out, mut ran, mut before) = (vec![], vec![], 0);
     for (index, (name, _)) in ready.program.tests.iter().enumerate() {
-        let host = Arc::new(LocalHost::new(ready.options.clone()).map_err(|e| failed(&e, ready.source))?);
+        let host = Arc::new(LocalHost::new(ready.options.clone()).map_err(|e| failed(&e, ready.sources))?);
         // What the tests print belongs to each of them, and all of it has the limit of one program.
         let own = Mutex::new(Paper { before, ..Paper::default() });
         let door = Door { host: &host, job, paper: &own };
@@ -472,7 +459,7 @@ fn tests(ready: &Ready, job: &Job, lines: &[usize], tag: &str, events: &Events) 
             .and_then(|()| job.begin(&host))
             .and_then(|()| tanda_vm::run_test(ready.program, index, &door, &ready.limits));
         let problem = match (end, job.undo()) {
-            (Err(error), _) | (Ok(()), Err(error)) => Some(failed(&error, ready.source)),
+            (Err(error), _) | (Ok(()), Err(error)) => Some(failed(&error, ready.sources)),
             (Ok(()), Ok(())) => None,
         };
         ran.extend(started(&host));

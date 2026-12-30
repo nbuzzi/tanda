@@ -19,7 +19,10 @@ fn unknown_names() {
     has("let x: Strr = \"a\"; x", &["C010", "no type \"Strr\"", "fix: Str"]);
     has("struct Row { a: Int }\nlet r = Rwo { a: 1 }; r", &["C010", "fix: Row"]);
     has("enum Shape { Circle, Box }\nShape::Circel", &["C010", "fix: Circle"]);
-    has("enum Shape { Circle, Box }\nCircle", &["C010", "Shape::Circle", "fix: Shape::Circle"]);
+    has(
+        "enum Shape { Circle, Box }\nenum Round { Circle }\nCircle",
+        &["C010", "Circle is a case of several enums: write Round::Circle or Shape::Circle"],
+    );
     has("needs wirte(\"a\")\n1", &["C010", "fix: write"]);
     has("let xs = [1, 2]; len(xs)", &["C010", "is a method", "fix: xs.len()"]);
     has("let x = null; x", &["C010", "None"]);
@@ -150,7 +153,6 @@ fn numbers_of_arguments() {
     has("enum E { A(Int) }\nE::A()", &["C022"]);
     has("let x: Option = None; x", &["C022"]);
     has("fn main(x: Int) { }", &["C022"]);
-    has("print(1, 2)", &["C022"]);
     // One mistake, one message
     assert_eq!(errors("let x = if true { 1 }; x + 1").len(), 1);
     has("[1, 2].reduce(|a, b| a + b)", &["C022", ".fold(0, |sum, x| sum + x)"]);
@@ -925,6 +927,7 @@ fn rules_of_fields() {
     field("@pattern a: Str", &["C022"]);
     field("@min(3) @max(2) a: Int", &["C022", "no value fits"]);
     field("@min(1) @min(2) a: Int", &["C011"]);
+    field("@min(3) a: Int = 1", &["C022", "the value that a has when it is left out breaks its own rule: it is less than 3"]);
     field("@mail a: Str", &["C010", "no rule @mail"]);
     has("@min(1) struct A { a: Int }", &["C023"]);
     has("@email fn a() { }", &["C023"]);

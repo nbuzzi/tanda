@@ -15,6 +15,7 @@ pub struct Program {
     pub consts: Vec<ConstDecl>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
+    pub aliases: Vec<AliasDecl>,
     pub interfaces: Vec<InterfaceDecl>,
     /// `impl Store for Memory`: the type, and the interface that it has. The methods are in `funcs`.
     pub impls: Vec<(Name, TypeExpr)>,
@@ -74,6 +75,8 @@ pub struct StructDecl {
     pub fields: Vec<(Name, TypeExpr)>,
     /// `@min(1)` and others before a field, with its position
     pub rules: Vec<(usize, Attr)>,
+    /// The values of fields that may be left out: `y: Int = 0`. As many as there are fields.
+    pub defaults: Vec<Option<Expr>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +88,14 @@ pub struct EnumDecl {
     pub interfaces: Vec<TypeExpr>,
     /// Variants carry values by position: `Circle(Float)`.
     pub variants: Vec<(Name, Vec<TypeExpr>)>,
+}
+
+/// `type Point = (Float, Float);`, another name for a type
+#[derive(Debug, Clone, PartialEq)]
+pub struct AliasDecl {
+    pub name: Name,
+    pub generics: Vec<TypeParam>,
+    pub ty: TypeExpr,
 }
 
 /// `interface Store: Reader { fn find(self, id: Int) -> Str; }`
@@ -249,6 +260,10 @@ pub enum ExprKind {
     Index(Box<Expr>, Box<Expr>),
     /// `x?`
     Propagate(Box<Expr>),
+    /// `a ?? b`: what is in `a`, and `b` when there is nothing
+    Else(Box<Expr>, Box<Expr>),
+    /// `size: 2`, only as an argument
+    Named(Name, Box<Expr>),
     Block(Block),
     If {
         cond: Box<Expr>,

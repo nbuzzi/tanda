@@ -8,9 +8,11 @@
 use crate::gl::{Frame, Mat4};
 use crate::input::Button;
 use crate::pointer::{middle, Pointer};
+use crate::skin::{self, Skins};
 use crate::{Error, Key};
+use std::cell::Cell;
 use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CStr, CString};
-use std::mem::{size_of, zeroed};
+use std::mem::{size_of, size_of_val, zeroed};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError};
@@ -70,6 +72,9 @@ const GL_LEQUAL: u32 = 0x0203;
 const GL_MODELVIEW: u32 = 0x1700;
 const GL_PROJECTION: u32 = 0x1701;
 const GL_TRIANGLES: u32 = 0x0004;
+const GL_FLOAT: u32 = 0x1406;
+const GL_VERTEX_ARRAY: u32 = 0x8074;
+const GL_COLOR_ARRAY: u32 = 0x8076;
 
 type Display = c_void;
 type Visual = c_void;
@@ -194,6 +199,84 @@ const _: () = assert!(size_of::<XKeyEvent>() <= size_of::<XEvent>());
 const _: () = assert!(size_of::<XConfigureEvent>() <= size_of::<XEvent>());
 const _: () = assert!(size_of::<XClientMessageEvent>() <= size_of::<XEvent>());
 
+type ErrorHandler = unsafe extern "C" fn(*mut Display, *mut c_void) -> c_int;
+type IoErrorHandler = unsafe extern "C" fn(*mut Display) -> c_int;
+type IoExitHandler = unsafe extern "C" fn(*mut Display, *mut c_void);
+
+// Without handlers of our own, Xlib ends the whole process: when somebody destroys the window, or the connection is cut. A run
+// that ends so writes nothing that it was to write. The handlers belong to the process, so those of others are called as before.
+thread_local! {
+    /// This thread belongs to a window of this file.
+    static OURS: Cell<bool> = const { Cell::new(false) };
+    /// The number of its window and its `Shared`, while the window is in use
+    static WINDOW: Cell<(c_ulong, *const Shared)> = const { Cell::new((0, null())) };
+}
+
+/// The head of what Xlib says about a request that was refused
+#[repr(C)]
+struct XErrorEvent {
+    kind: c_int,
+    display: *mut Display,
+    resource: c_ulong,
+    serial: c_ulong,
+    code: u8,
+}
+
+const BAD_WINDOW: u8 = 3;
+const BAD_DRAWABLE: u8 = 9;
+/// From here on the codes are those of extensions, such as GLX.
+const FIRST_OF_EXTENSIONS: u8 = 128;
+static ERRORS_BEFORE: OnceLock<Option<ErrorHandler>> = OnceLock::new();
+static IO_ERRORS_BEFORE: OnceLock<Option<IoErrorHandler>> = OnceLock::new();
+
+/// What Xlib calls when the server refuses a request. When it says that our window is gone, the thread goes no further, as after a cut
+/// connection: the library of OpenGL would draw on with sizes that it never got, and write over memory that is not its own.
+unsafe extern "C" fn on_error(display: *mut Display, event: *mut c_void) -> c_int {
+    if !OURS.get() {
+        if let Some(Some(before)) = ERRORS_BEFORE.get() {
+            return before(display, event);
+        }
+    }
+    let (window, shared) = WINDOW.get();
+    let error = &*event.cast::<XErrorEvent>();
+    let gone = matches!(error.code, BAD_WINDOW | BAD_DRAWABLE | FIRST_OF_EXTENSIONS..);
+    if gone && window != 0 && error.resource == window {
+        stay(display, shared);
+    }
+    0
+}
+
+/// What Xlib calls when the connection breaks, before it calls the one that may end the process.
+unsafe extern "C" fn on_io_error(display: *mut Display) -> c_int {
+    if !OURS.get() {
+        if let Some(Some(before)) = IO_ERRORS_BEFORE.get() {
+            return before(display);
+        }
+    }
+    0
+}
+
+/// Where the thread of a window ends up when its window or its connection is taken away while the libraries may still use it. It waits
+/// here until the process ends, and keeps all that it has: nothing of it is used or given back again. Xlib locks the display for the
+/// one who has the error, and the library of OpenGL locks each display once more when the process ends, so the lock is given back
+/// first, or the process never ends. SAFETY: in a handler of Xlib, and `shared` is the `Shared` of the window of this thread.
+unsafe fn stay(display: *mut Display, shared: *const Shared) -> ! {
+    let shared = &*shared;
+    shared.lost.store(true, Relaxed);
+    shared.open.store(false, Relaxed);
+    if let Ok(api) = apis() {
+        (api.x11.XUnlockDisplay)(display);
+    }
+    loop {
+        std::thread::park();
+    }
+}
+
+/// In place of `exit`, on the thread of the window. Xlib would go on with a connection that is gone. SAFETY: as `stay`.
+unsafe extern "C" fn on_cut(display: *mut Display, shared: *mut c_void) {
+    stay(display, shared.cast());
+}
+
 #[link(name = "dl")]
 extern "C" {
     fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
@@ -273,7 +356,11 @@ c_fns!(X11Api {
     XFreeCursor(*mut Display, Cursor) -> c_int;
     XNextEvent(*mut Display, *mut XEvent) -> c_int;
     XFlush(*mut Display) -> c_int;
+    XUnlockDisplay(*mut Display) -> ();
     XFree(*mut c_void) -> c_int;
+    XSetErrorHandler(Option<ErrorHandler>) -> Option<ErrorHandler>;
+    XSetIOErrorHandler(Option<IoErrorHandler>) -> Option<IoErrorHandler>;
+    XkbSetDetectableAutoRepeat(*mut Display, Bool, *mut Bool) -> Bool;
 });
 
 c_fns!(GlApi {
@@ -290,10 +377,11 @@ c_fns!(GlApi {
     glViewport(i32, i32, i32, i32) -> ();
     glMatrixMode(u32) -> ();
     glLoadMatrixf(*const f32) -> ();
-    glBegin(u32) -> ();
-    glEnd() -> ();
-    glColor3f(f32, f32, f32) -> ();
-    glVertex3f(f32, f32, f32) -> ();
+    glDisable(u32) -> ();
+    glEnableClientState(u32) -> ();
+    glVertexPointer(c_int, u32, c_int, *const c_void) -> ();
+    glColorPointer(c_int, u32, c_int, *const c_void) -> ();
+    glDrawArrays(u32, c_int, c_int) -> ();
     glGetError() -> u32;
     glFlush() -> ();
 });
@@ -301,6 +389,9 @@ c_fns!(GlApi {
 struct Apis {
     x11: X11Api,
     gl: GlApi,
+    skin: skin::Api,
+    /// Since libX11 1.7. With an older one a cut connection still ends the process.
+    on_cut: Option<unsafe extern "C" fn(*mut Display, Option<IoExitHandler>, *mut c_void)>,
 }
 
 static APIS: OnceLock<Result<Apis, String>> = OnceLock::new();
@@ -313,7 +404,20 @@ fn apis() -> Result<&'static Apis, Error> {
         let gl = GlApi::load(gl_lib)?;
         // SAFETY: safe to invoke before opening any X11 display connection.
         unsafe { (x11.XInitThreads)() };
-        Ok(Apis { x11, gl })
+        let on_cut = load_sym(x11_lib, c"XSetIOErrorExitHandler").ok().map(|symbol| {
+            // SAFETY: the signature is that of Xlib.
+            unsafe { std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut Display, Option<IoExitHandler>, *mut c_void)>(symbol) }
+        });
+        // SAFETY: the handlers have the signatures of Xlib and stay as long as the process.
+        unsafe {
+            ERRORS_BEFORE.get_or_init(|| (x11.XSetErrorHandler)(Some(on_error)));
+            if on_cut.is_some() {
+                IO_ERRORS_BEFORE.get_or_init(|| (x11.XSetIOErrorHandler)(Some(on_io_error)));
+            }
+        }
+        let skin =
+            skin::Api::load(|name| load_sym(gl_lib, name).ok()).ok_or_else(|| "libGL.so.1 lacks a function of OpenGL 1.1".to_string())?;
+        Ok(Apis { x11, gl, skin, on_cut })
     })
     .as_ref()
     .map_err(|msg| Error::NoScreen(msg.clone()))
@@ -348,6 +452,11 @@ struct Shared {
     look: AtomicBool,
     /// The window has the keyboard.
     focused: AtomicBool,
+    /// The window or the connection was taken away, and the thread of the window does not come back.
+    lost: AtomicBool,
+    /// The number of the window, by which a test finds it
+    #[cfg(test)]
+    id: std::sync::atomic::AtomicUsize,
 }
 
 impl Shared {
@@ -387,6 +496,9 @@ impl GlBackend {
             pointer: Mutex::new(Pointer::default()),
             look: AtomicBool::new(false),
             focused: AtomicBool::new(true),
+            lost: AtomicBool::new(false),
+            #[cfg(test)]
+            id: std::sync::atomic::AtomicUsize::new(0),
         });
         let (tx, rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
@@ -396,8 +508,19 @@ impl GlBackend {
             .name("glx-window".into())
             .spawn(move || glx_thread(api, thread_shared, &title, width, height, rx, ready_tx))
             .map_err(|e| Error::NoScreen(format!("cannot open an OpenGL window: {e}")))?;
-        ready_rx.recv().unwrap_or_else(|_| Err(Error::NoScreen("OpenGL window thread exited before creating a GLX context".into())))?;
+        loop {
+            match ready_rx.recv_timeout(Duration::from_millis(10)) {
+                Err(mpsc::RecvTimeoutError::Timeout) if !shared.lost.load(Relaxed) => {}
+                Ok(ready) => break ready?,
+                Err(_) => return Err(Error::NoScreen("OpenGL window thread exited before creating a GLX context".into())),
+            }
+        }
         Ok(GlBackend { shared, tx, thread: Some(thread) })
+    }
+
+    #[cfg(test)]
+    pub fn number(&self) -> usize {
+        self.shared.id.load(Relaxed)
     }
 
     pub fn is_open(&self) -> bool {
@@ -433,8 +556,17 @@ impl GlBackend {
             return Ok(0);
         }
         let (ack_tx, ack_rx) = mpsc::sync_channel(1);
-        self.tx.send(Command::Present(Box::new(frame), ack_tx)).map_err(|_| Error::Lost("the OpenGL window is closed".into()))?;
-        ack_rx.recv().unwrap_or(Ok(0))
+        if self.tx.send(Command::Present(Box::new(frame), ack_tx)).is_err() {
+            // Its user may have closed it just now.
+            return if self.is_open() { Err(Error::Lost("the OpenGL window is closed".into())) } else { Ok(0) };
+        }
+        loop {
+            match ack_rx.recv_timeout(Duration::from_millis(10)) {
+                // A connection that is cut while the frame is drawn: no answer comes.
+                Err(mpsc::RecvTimeoutError::Timeout) if !self.shared.lost.load(Relaxed) => {}
+                answer => return answer.unwrap_or(Ok(0)),
+            }
+        }
     }
 
     pub fn close(&mut self) {
@@ -442,7 +574,7 @@ impl GlBackend {
         let _ = self.tx.send(Command::Close);
         if let Some(thread) = self.thread.take() {
             let end = Instant::now() + LAST;
-            while !thread.is_finished() && Instant::now() < end {
+            while !thread.is_finished() && !self.shared.lost.load(Relaxed) && Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(2));
             }
             if thread.is_finished() {
@@ -523,8 +655,9 @@ fn glx_thread(
     rx: mpsc::Receiver<Command>,
     ready: mpsc::SyncSender<Result<(), Error>>,
 ) {
+    OURS.set(true);
     // SAFETY: all X11 and GLX calls for this window happen exclusively on this thread.
-    let handles = match unsafe { create_glx_window(api, title, width, height) } {
+    let handles = match unsafe { create_glx_window(api, &shared, title, width, height) } {
         Ok(h) => h,
         Err(err) => {
             shared.open.store(false, Relaxed);
@@ -532,6 +665,9 @@ fn glx_thread(
             return;
         }
     };
+    WINDOW.set((handles.window, Arc::as_ptr(&shared)));
+    #[cfg(test)]
+    shared.id.store(handles.window as usize, Relaxed);
     let _ = ready.send(Ok(()));
 
     // SAFETY: `handles` are valid and exclusively owned by this thread until cleanup below.
@@ -540,6 +676,7 @@ fn glx_thread(
         (api.gl.glDepthFunc)(GL_LEQUAL);
         let mut ev: XEvent = zeroed();
         let mut hold = Hold::new(api, &handles);
+        let mut skins = Skins::default();
         while shared.open.load(Relaxed) {
             hold.follow(api, &handles, &shared);
             let mut far = false;
@@ -616,24 +753,10 @@ fn glx_thread(
                     (api.gl.glLoadMatrixf)(frame.projection.0.as_ptr());
                     (api.gl.glMatrixMode)(GL_MODELVIEW);
                     (api.gl.glLoadMatrixf)(frame.view.0.as_ptr());
-                    (api.gl.glBegin)(GL_TRIANGLES);
-                    for (v, c) in frame.verts.iter().zip(&frame.colors) {
-                        (api.gl.glColor3f)(c[0], c[1], c[2]);
-                        (api.gl.glVertex3f)(v[0], v[1], v[2]);
-                    }
-                    (api.gl.glEnd)();
-                    // Text lies on the glass: its places are those of the screen already, and it is nearer than everything.
+                    draw(api, &frame);
+                    skins.draw(&api.skin, &frame.textured);
                     if !frame.flat.is_empty() {
-                        let as_it_is = Mat4::identity();
-                        (api.gl.glLoadMatrixf)(as_it_is.0.as_ptr());
-                        (api.gl.glMatrixMode)(GL_PROJECTION);
-                        (api.gl.glLoadMatrixf)(as_it_is.0.as_ptr());
-                        (api.gl.glBegin)(GL_TRIANGLES);
-                        for ([x, y], c) in &frame.flat {
-                            (api.gl.glColor3f)(c[0], c[1], c[2]);
-                            (api.gl.glVertex3f)(*x, *y, -0.9999);
-                        }
-                        (api.gl.glEnd)();
+                        glass(api, &frame);
                     }
                     (api.gl.glFlush)();
                     let err = (api.gl.glGetError)();
@@ -650,6 +773,8 @@ fn glx_thread(
         (api.x11.XFreeCursor)(handles.display, hold.unseen);
         (api.gl.glXMakeCurrent)(handles.display, 0, null_mut());
         (api.gl.glXDestroyContext)(handles.display, handles.context);
+        // From here on it may well be gone: that is what is wanted.
+        WINDOW.set((0, null()));
         (api.x11.XDestroyWindow)(handles.display, handles.window);
         (api.x11.XFreeColormap)(handles.display, handles.colormap);
         (api.x11.XFlush)(handles.display);
@@ -657,8 +782,41 @@ fn glx_thread(
     }
 }
 
-/// SAFETY: called only on the dedicated GLX thread with valid `api` pointers.
-unsafe fn create_glx_window(api: &'static Apis, title: &str, width: u32, height: u32) -> Result<GlxHandles, Error> {
+/// The triangles of the scene that have only colors, as one array: two calls for each corner would be most of the time of a big
+/// scene. SAFETY: on the thread of the context, with the matrices of the scene loaded.
+unsafe fn draw(api: &Apis, frame: &Frame) {
+    let floats = |p: *const f32| p.cast::<c_void>();
+    (api.gl.glEnableClientState)(GL_VERTEX_ARRAY);
+    (api.gl.glEnableClientState)(GL_COLOR_ARRAY);
+    let corners = frame.verts.len().min(frame.colors.len());
+    if corners > 0 {
+        (api.gl.glVertexPointer)(3, GL_FLOAT, 0, floats(frame.verts.as_ptr().cast()));
+        (api.gl.glColorPointer)(3, GL_FLOAT, 0, floats(frame.colors.as_ptr().cast()));
+        (api.gl.glDrawArrays)(GL_TRIANGLES, 0, corners as c_int);
+    }
+}
+
+/// Text lies on the glass: its places are those of the screen already, and nothing hides it. SAFETY: as `draw`.
+unsafe fn glass(api: &Apis, frame: &Frame) {
+    type Flat = ([f32; 2], [f32; 3]);
+    let floats = |p: *const f32| p.cast::<c_void>();
+    let all = frame.flat.as_ptr().cast::<u8>();
+    let as_it_is = Mat4::identity();
+    (api.gl.glLoadMatrixf)(as_it_is.0.as_ptr());
+    (api.gl.glMatrixMode)(GL_PROJECTION);
+    (api.gl.glLoadMatrixf)(as_it_is.0.as_ptr());
+    let step = size_of_val(&frame.flat[0]) as c_int;
+    let place = all.add(std::mem::offset_of!(Flat, 0)).cast();
+    let color = all.add(std::mem::offset_of!(Flat, 1)).cast();
+    (api.gl.glVertexPointer)(2, GL_FLOAT, step, floats(place));
+    (api.gl.glColorPointer)(3, GL_FLOAT, step, floats(color));
+    (api.gl.glDisable)(GL_DEPTH_TEST);
+    (api.gl.glDrawArrays)(GL_TRIANGLES, 0, frame.flat.len() as c_int);
+    (api.gl.glEnable)(GL_DEPTH_TEST);
+}
+
+/// SAFETY: called only on the dedicated GLX thread with valid `api` pointers, and `shared` lives as long as the display is used.
+unsafe fn create_glx_window(api: &'static Apis, shared: &Shared, title: &str, width: u32, height: u32) -> Result<GlxHandles, Error> {
     let display = (api.x11.XOpenDisplay)(null());
     if display.is_null() {
         return Err(Error::NoScreen("cannot open X11 display for an OpenGL window".into()));
@@ -703,6 +861,11 @@ unsafe fn create_glx_window(api: &'static Apis, title: &str, width: u32, height:
     let mut swa: XSetWindowAttributes = zeroed();
     swa.colormap = colormap;
     swa.event_mask = KEY_PRESS_MASK | KEY_RELEASE_MASK | MOUSE_MASK | EXPOSURE_MASK | STRUCTURE_NOTIFY_MASK | FOCUS_CHANGE_MASK;
+    // A key that is held then repeats without going up in between, so it is pressed once.
+    (api.x11.XkbSetDetectableAutoRepeat)(display, 1, null_mut());
+    if let Some(on_cut_of) = api.on_cut {
+        on_cut_of(display, Some(on_cut), std::ptr::from_ref(shared).cast_mut().cast());
+    }
     let window = (api.x11.XCreateWindow)(
         display,
         root,
@@ -766,6 +929,330 @@ mod tests {
         assert!(size_of::<XClientMessageEvent>() <= size_of::<XEvent>());
     }
 
+    type Fake = unsafe extern "C" fn(*mut Display, c_uint, Bool, c_ulong) -> c_int;
+    type Sync = unsafe extern "C" fn(*mut Display, Bool) -> c_int;
+    type Kill = unsafe extern "C" fn(*mut Display, c_ulong) -> c_int;
+    type Focus = unsafe extern "C" fn(*mut Display, Window, c_int, c_ulong) -> c_int;
+
+    /// Another program on the same screen, as somebody who sits there
+    struct Desk {
+        api: &'static Apis,
+        display: *mut Display,
+    }
+
+    impl Desk {
+        fn new() -> Desk {
+            let api = apis().unwrap();
+            // SAFETY: the connection is used by this test alone.
+            let display = unsafe { (api.x11.XOpenDisplay)(null()) };
+            assert!(!display.is_null());
+            Desk { api, display }
+        }
+
+        fn sym<F: Copy>(&self, library: &CStr, name: &CStr) -> F {
+            let symbol = load_sym(open_lib(library).unwrap(), name).unwrap();
+            assert_eq!(size_of::<F>(), size_of::<*mut c_void>());
+            // SAFETY: the types above are those of the documents of Xlib and XTEST.
+            unsafe { std::mem::transmute_copy::<*mut c_void, F>(&symbol) }
+        }
+
+        fn done(&self) {
+            let sync: Sync = self.sym(c"libX11.so.6", c"XSync");
+            // SAFETY: as `new`.
+            unsafe { sync(self.display, 0) };
+        }
+
+        fn key(&self, code: c_uint, down: bool) {
+            let fake: Fake = self.sym(c"libXtst.so.6", c"XTestFakeKeyEvent");
+            // SAFETY: as `new`.
+            unsafe { fake(self.display, code, c_int::from(down), 0) };
+            self.done();
+        }
+    }
+
+    impl Drop for Desk {
+        fn drop(&mut self) {
+            // SAFETY: opened in `new` and closed once.
+            unsafe { (self.api.x11.XCloseDisplay)(self.display) };
+        }
+    }
+
+    fn on_a_screen(title: &str) -> Option<GlBackend> {
+        match GlBackend::open(title, 320, 240) {
+            Ok(backend) => Some(backend),
+            Err(Error::NoScreen(msg)) => {
+                eprintln!("skipping (headless environment): {msg}");
+                None
+            }
+            Err(err) => panic!("unexpected OpenGL error: {err}"),
+        }
+    }
+
+    fn until(mut what: impl FnMut() -> bool) -> bool {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !what() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        what()
+    }
+
+    #[test]
+    #[ignore = "types into the screen: run it under xvfb-run, with --include-ignored"]
+    fn a_held_key_is_pressed_once() {
+        let Some(mut window) = on_a_screen("Tanda held key") else { return };
+        let desk = Desk::new();
+        std::thread::sleep(Duration::from_millis(500));
+        let id = window.shared.id.load(Relaxed) as Window;
+        // The keys go to this window, also when another test opens one over it.
+        let focus: Focus = desk.sym(c"libX11.so.6", c"XSetInputFocus");
+        // SAFETY: the window of this test; 1 gives the keys back to where the mouse is when it is gone.
+        unsafe { focus(desk.display, id, 1, 0) };
+        desk.done();
+        std::thread::sleep(Duration::from_millis(200));
+        // The key `a`
+        desk.key(38, true);
+        assert!(until(|| window.key_held(Key::A)), "the key never arrived");
+        let (mut presses, mut gaps) = (0, 0);
+        // Longer than a key waits before it repeats
+        let end = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < end {
+            presses += u32::from(window.take_pressed() & Key::A.bit() != 0);
+            gaps += u32::from(!window.key_held(Key::A));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        desk.key(38, false);
+        assert!(until(|| !window.key_held(Key::A)), "the key stays down");
+        assert_eq!((presses, gaps), (1, 0), "presses and moments in which it was up");
+        window.close();
+    }
+
+    #[test]
+    fn a_window_that_somebody_destroys_is_closed() {
+        let Some(mut window) = on_a_screen("Tanda destroyed") else { return };
+        let desk = Desk::new();
+        // SAFETY: the window of this test.
+        unsafe { (desk.api.x11.XDestroyWindow)(desk.display, window.shared.id.load(Relaxed) as Window) };
+        desk.done();
+        assert!(until(|| !window.is_open()));
+        window.close();
+    }
+
+    #[test]
+    fn a_window_whose_connection_is_cut_is_closed() {
+        let Some(mut window) = on_a_screen("Tanda killed") else { return };
+        let desk = Desk::new();
+        let kill: Kill = desk.sym(c"libX11.so.6", c"XKillClient");
+        // SAFETY: it ends the connection of the window of this test.
+        unsafe { kill(desk.display, window.shared.id.load(Relaxed) as c_ulong) };
+        desk.done();
+        assert!(until(|| !window.is_open()));
+        window.close();
+    }
+
+    #[test]
+    fn a_connection_that_is_cut_while_a_frame_is_drawn_closes_the_window() {
+        taken_away_while_drawn("Tanda cut while drawing", cut);
+    }
+
+    #[test]
+    fn a_window_that_is_destroyed_while_a_frame_is_drawn_is_closed() {
+        taken_away_while_drawn("Tanda destroyed while drawing", destroy);
+    }
+
+    fn taken_away_while_drawn(title: &str, take: fn(usize)) {
+        let color = crate::Color::parse("white").unwrap();
+        // Where in a frame it is noticed is chance, so it is tried many times.
+        for round in 0..40_u64 {
+            let Ok(mut window) = GlWindow::open(title, 320, 240) else {
+                assert_eq!(round, 0, "a window could be opened before");
+                return;
+            };
+            let draw = |window: &mut GlWindow| {
+                for i in 0..200 {
+                    window.cube(i as f32 * 0.01, 0.0, 0.0, 0.3, 0.6, 0.0, 1.0, 0.9, 0.4, 0.2).unwrap();
+                }
+                window.text(1.0, 1.0, 12.0, "cut", color).unwrap();
+                window.show().unwrap();
+            };
+            let number = window.number();
+            let other = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(round * 7 % 90));
+                take(number);
+            });
+            assert!(until(|| {
+                draw(&mut window);
+                !window.is_open()
+            }));
+            other.join().unwrap();
+            draw(&mut window);
+            window.close();
+        }
+    }
+
+    /// Ends the connection of the client that made this window, as `xkill` does.
+    fn cut(window: usize) {
+        let desk = Desk::new();
+        let kill: Kill = desk.sym(c"libX11.so.6", c"XKillClient");
+        // SAFETY: a window of a test of this file.
+        unsafe { kill(desk.display, window as c_ulong) };
+        desk.done();
+    }
+
+    fn destroy(window: usize) {
+        let desk = Desk::new();
+        // SAFETY: a window of a test of this file.
+        unsafe { (desk.api.x11.XDestroyWindow)(desk.display, window as Window) };
+        desk.done();
+    }
+
+    type GetImage = unsafe extern "C" fn(*mut Display, Drawable, c_int, c_int, c_uint, c_uint, c_ulong, c_int) -> *mut c_void;
+    type GetPixel = unsafe extern "C" fn(*mut c_void, c_int, c_int) -> c_ulong;
+    type Raise = unsafe extern "C" fn(*mut Display, Window) -> c_int;
+
+    impl Desk {
+        /// What is seen at a place of a window, as 0xRRGGBB
+        fn pixel(&self, window: usize, x: c_int, y: c_int) -> u32 {
+            let get: GetImage = self.sym(c"libX11.so.6", c"XGetImage");
+            let at: GetPixel = self.sym(c"libX11.so.6", c"XGetPixel");
+            // SAFETY: a place inside of a window of this test; 2 is ZPixmap. The image of one pixel stays until the test ends.
+            unsafe {
+                let image = get(self.display, window as Window, x, y, 1, 1, !0, 2);
+                assert!(!image.is_null());
+                at(image, 0, 0) as u32 & 0x00FF_FFFF
+            }
+        }
+    }
+
+    /// Whether two colors differ by no more than what a card may round away
+    fn like(a: u32, b: u32) -> bool {
+        [16, 8, 0].iter().all(|at| (a >> at & 255).abs_diff(b >> at & 255) <= 3)
+    }
+
+    const RED: u32 = 0xFF0000;
+    const GREEN: u32 = 0x00FF00;
+    const BLUE: u32 = 0x0000FF;
+    const WHITE: u32 = 0xFFFFFF;
+
+    /// A square that fills the window of the test from corner to corner, with these places in a picture
+    fn square(image: &crate::Image, to: f32) -> crate::Mesh {
+        let corners = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]];
+        let places = [[0.0, 0.0], [to, 0.0], [to, to], [0.0, to]];
+        let points = [0, 1, 2, 0, 2, 3].map(|i| corners[i]).to_vec();
+        let uvs = [0, 1, 2, 0, 2, 3].map(|i| places[i]).to_vec();
+        crate::Mesh::textured(points, uvs, crate::Texture::new(image).unwrap()).unwrap()
+    }
+
+    #[test]
+    #[ignore = "reads the screen: run it under xvfb-run, with --include-ignored and no other window over it"]
+    fn a_picture_is_seen_on_a_shape() {
+        // Red and green above, blue and white below
+        let rgba = [RED, GREEN, BLUE, WHITE].iter().flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect();
+        let four = crate::Image::from_rgba(2, 2, rgba).unwrap();
+        let white = crate::Image::from_rgba(1, 1, vec![255; 4]).unwrap();
+        let mut window = GlWindow::open("Tanda picture", 64, 64).unwrap();
+        let desk = Desk::new();
+        let raise: Raise = desk.sym(c"libX11.so.6", c"XRaiseWindow");
+        // SAFETY: the window of this test.
+        unsafe { raise(desk.display, window.number() as Window) };
+        desk.done();
+
+        // Draws a frame until what is seen at `places` is `wanted`: the server may be a moment behind.
+        let mut see = |what: &str, scene: &dyn Fn(&mut GlWindow), places: &[(c_int, c_int)], wanted: &[u32]| {
+            let mut seen = vec![];
+            let right = until(|| {
+                window.clear(0.0, 0.0, 1.0).unwrap();
+                // At a distance of 1 with 90 degrees, the square from -1 to 1 fills the window.
+                window.camera(0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 90.0).unwrap();
+                scene(&mut window);
+                window.show().unwrap();
+                seen = places.iter().map(|(x, y)| desk.pixel(window.number(), *x, *y)).collect();
+                seen.iter().zip(wanted).all(|(a, b)| like(*a, *b))
+            });
+            assert!(right, "{what}: seen {seen:06x?}, wanted {wanted:06x?}");
+            assert_eq!(window.last_error(), 0, "{what}");
+        };
+        let draw = |w: &mut GlWindow, mesh: &crate::Mesh, z: f32, size: f32| w.draw(mesh, 0.0, 0.0, z, 0.0, 0.0, 0.0, size).unwrap();
+        let quarters = [(16, 16), (48, 16), (16, 48), (48, 48)];
+
+        let once = square(&four, 1.0);
+        see("as the picture is", &|w| draw(w, &once, 0.0, 1.0), &quarters, &[RED, GREEN, BLUE, WHITE]);
+
+        // From 0 to 2, the picture is there twice in each direction.
+        let twice = square(&four, 2.0);
+        let eighths = [(8, 8), (24, 8), (40, 8), (8, 24), (56, 56)];
+        see("again", &|w| draw(w, &twice, 0.0, 1.0), &eighths, &[RED, GREEN, RED, BLUE, WHITE]);
+
+        see(
+            "with the light from the side",
+            &|w| {
+                w.light(1.0, 0.0, 0.0, 0.5).unwrap();
+                draw(w, &once, 0.0, 1.0);
+                w.light(0.0, 0.0, 1.0, 1.0).unwrap();
+            },
+            &quarters,
+            &[0x800000, 0x008000, 0x000080, 0x808080],
+        );
+
+        // The corners are the root of 3 away, so half of the fog is over them: half of the picture and half of the blue behind.
+        let far = 2.0 * 3f32.sqrt();
+        let foggy = [0x800080, 0x008080, 0x0000FF, 0x8080FF];
+        see(
+            "in the fog",
+            &|w| {
+                w.fog(0.0, far).unwrap();
+                draw(w, &once, 0.0, 1.0);
+            },
+            &quarters,
+            &foggy,
+        );
+        see(
+            "twice at the same place, and the fog only once",
+            &|w| {
+                draw(w, &once, 0.0, 1.0);
+                draw(w, &once, 0.0, 1.0);
+            },
+            &quarters,
+            &foggy,
+        );
+        let red = crate::Mesh::new(
+            vec![[-1.0, -1.0, 0.0], [0.0, -1.0, 0.0], [0.0, 1.0, 0.0], [-1.0, -1.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 1.0, 0.0]],
+            vec![[1.0, 0.0, 0.0]; 6],
+        )
+        .unwrap();
+        // The left half is a red shape in front, the right half the picture: what is hidden gets no fog on what hides it.
+        see(
+            "behind a colored shape",
+            &|w| {
+                w.fog(0.0, 1000.0).unwrap();
+                draw(w, &once, 0.0, 1.0);
+                w.fog(999.0, 1000.0).unwrap();
+                draw(w, &red, 0.5, 0.5);
+                w.fog(0.0, 1000.0).unwrap();
+            },
+            &[(24, 24), (48, 16)],
+            &[RED, GREEN],
+        );
+
+        // Text is in front, in its own color, and what comes after it in the next frame has the picture again.
+        let corners = crate::mesh::letters(0.0, 0.0, 60.0, "I");
+        let middle = |of: fn(&(f64, f64)) -> f64| (corners.iter().map(of).sum::<f64>() / corners.len() as f64) as c_int;
+        let middle = (middle(|c| c.0), middle(|c| c.1));
+        let plain = square(&white, 1.0);
+        see(
+            "under a text",
+            &|w| {
+                w.fog(999.0, 1000.0).unwrap();
+                draw(w, &once, 0.0, 1.0);
+                let green = crate::Color::parse("#00ff00").unwrap();
+                w.text(0.0, 0.0, 60.0, "I", green).unwrap();
+                draw(w, &plain, -1.0, 0.1);
+            },
+            &[(48, 48), middle],
+            &[WHITE, GREEN],
+        );
+        window.close();
+    }
+
     #[test]
     fn glx_smoke_test() {
         let mut w = match GlWindow::open("Tanda GLX Smoke", 320, 240) {
@@ -780,8 +1267,8 @@ mod tests {
         w.clear(0.1, 0.2, 0.35).unwrap();
         w.camera(0.0, 1.5, 4.0, 0.0, 0.0, 0.0, 60.0).unwrap();
         w.cube(0.0, 0.0, 0.0, 0.4, 0.7, 0.0, 1.0, 0.9, 0.35, 0.2).unwrap();
-        let dt = w.show().unwrap();
-        assert!(dt > 0.0);
+        assert_eq!(w.show().unwrap(), 0.0, "no time has passed before the first frame");
+        assert!(w.show().unwrap() > 0.0);
         assert_eq!(w.last_error(), 0, "glGetError() must be 0");
         let _ = w.key_held(Key::Escape);
         w.close();

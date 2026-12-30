@@ -38,8 +38,8 @@ enum Place {
 /// `snippets`: the editor can jump between places in the new text.
 pub fn complete(doc: &Doc, at: usize, trigger: Option<&str>, snippets: bool) -> Value {
     let src = &doc.text;
-    if scan::inside(doc.bits(), at).is_some() {
-        return json!([]);
+    if let Some(text) = scan::inside(doc.bits(), at) {
+        return quoted(doc, at, text.start);
     }
     let (start, end) = scan::word_at(src, at);
     if src[start..end].starts_with(|c: char| c.is_ascii_digit()) {
@@ -57,12 +57,20 @@ pub fn complete(doc: &Doc, at: usize, trigger: Option<&str>, snippets: bool) -> 
         _ => Place::Value,
     });
     let called = src[end..].starts_with('(');
+    if before == "@" {
+        let mut list = List { doc, range: doc.span(Span::new(start, end)), snippets: snippets && !called, items: vec![] };
+        list.annotations();
+        return Value::Array(list.items);
+    }
     let mut list = List { doc: &marked, range: doc.span(Span::new(start, end)), snippets: snippets && !called, items: vec![] };
     let piece = marked.piece_at(start);
     match place {
         Place::New => {}
         Place::Member(of) => match marked.types(piece).of(of) {
             Some(ty) => list.members(ty),
+            None if marked.names().is_type(marked.text.get(of.start as usize..of.end as usize).unwrap_or("")) => {
+                list.cases(&marked.text[of.start as usize..of.end as usize]);
+            }
             None => list.every_method(),
         },
         Place::Case(of) => list.cases(&of),
@@ -89,6 +97,9 @@ pub fn complete(doc: &Doc, at: usize, trigger: Option<&str>, snippets: bool) -> 
             }
         }
         Place::Value => {
+            if let Some((f, skip)) = crate::help::called(&marked, start).filter(|_| matches!(before, "(" | ",")) {
+                list.arguments(f, skip);
+            }
             list.variables(piece, start);
             if marked.names().ensures.iter().any(|s| s.start as usize <= start && start <= s.end as usize) {
                 list.add("result", 6, "the value that the function gives back", "", "1", "result".into());
@@ -96,6 +107,32 @@ pub fn complete(doc: &Doc, at: usize, trigger: Option<&str>, snippets: bool) -> 
             list.names();
             list.words(statement(doc, start));
         }
+    }
+    Value::Array(list.items)
+}
+
+/// Inside of a text there is nothing to propose, except in the first one of an annotation that takes a name.
+fn quoted(doc: &Doc, at: usize, from: usize) -> Value {
+    let src = &doc.text;
+    let bits = doc.bits();
+    let i = bits.partition_point(|b| b.start < from);
+    let word = |back: usize| i.checked_sub(back).map_or("", |i| bits[i].text(src));
+    let annotation = if word(1) == "(" && word(3) == "@" { word(2) } else { "" };
+    let (start, end) = scan::word_at(src, at);
+    let mut list = List { doc, range: doc.span(Span::new(start, end)), snippets: false, items: vec![] };
+    match annotation {
+        "guard" | "middleware" | "interceptor" | "filter" | "check" => {
+            let p = &doc.read().program;
+            // A route or a service is not asked around another one.
+            for f in p.funcs.iter().filter(|f| f.owner.is_none() && f.attrs.is_empty() && f.name.text != "main") {
+                list.add(&f.name.text, 3, &show::func_text(f), "", "1", f.name.text.clone());
+            }
+        }
+        "limit" => {
+            list.add("body", 12, "", "The most bytes of a body, such as \"5 MB\".", "1", "body".into());
+            list.add("time", 12, "", "How long the program may work on a request, such as \"2 s\".", "1", "time".into());
+        }
+        _ => {}
     }
     Value::Array(list.items)
 }
@@ -140,11 +177,15 @@ fn look(p: &mut Program) -> Option<Place> {
         found = found.or_else(|| matches!(&face.kind, TypeKind::Name(n, _) if marks(n)).then_some(Place::Interface));
     }
     found = found.or_else(|| p.interfaces.iter().find_map(|i| new(&i.name)));
+    for a in &mut p.aliases {
+        found = found.or_else(|| new(&a.name)).or_else(|| node(Node::Type(&mut a.ty)));
+    }
     for s in &mut p.structs {
         found = found.or_else(|| new(&s.name));
         for (name, ty) in &mut s.fields {
             found = found.or_else(|| new(name)).or_else(|| node(Node::Type(ty)));
         }
+        found = found.or_else(|| s.defaults.iter_mut().flatten().find_map(|e| node(Node::Expr(e))));
     }
     for e in &mut p.enums {
         found = found.or_else(|| new(&e.name));
@@ -417,6 +458,14 @@ impl List<'_> {
         self.add(&f.name.text, if f.owner.is_some() { 2 } else { 3 }, &text, "", rank, new);
     }
 
+    /// `size: ` in a call
+    fn arguments(&mut self, f: &FnDecl, before: usize) {
+        for (name, ty) in f.params.iter().skip(before).filter(|(name, _)| !marks(&name.text)) {
+            let new = if self.snippets { format!("{}: $0", name.text) } else { format!("{}: ", name.text) };
+            self.add(&format!("{}:", name.text), 5, &show::type_text(ty), "", "2", new);
+        }
+    }
+
     fn interfaces(&mut self) {
         let doc = self.doc;
         for def in doc.names().defs.iter().filter(|d| matches!(d.kind, Kind::Interface(_)) && !marks(&d.name)) {
@@ -529,10 +578,32 @@ impl List<'_> {
         }
     }
 
+    fn annotations(&mut self) {
+        for (name, written, help) in show::ANNOTATIONS {
+            let text = if self.snippets { written.to_string() } else { name.to_string() };
+            self.add(name, 14, &show::annotation_text(written), help, "1", text);
+        }
+    }
+
     fn words(&mut self, statement: bool) {
         let values = ["if", "match", "try", "true", "false", "return", "break", "continue", "loop"];
-        let more =
-            ["let", "for", "while", "assert", "fn", "struct", "enum", "interface", "impl", "const", "test", "needs", "extern", "use"];
+        let more = [
+            "let",
+            "for",
+            "while",
+            "assert",
+            "fn",
+            "struct",
+            "enum",
+            "interface",
+            "impl",
+            "type",
+            "const",
+            "test",
+            "needs",
+            "extern",
+            "use",
+        ];
         for word in values.iter().chain(if statement { &more[..] } else { &[] }) {
             self.add(word, 14, "", show::word_help(word).unwrap_or(""), "5", word.to_string());
         }
@@ -546,8 +617,11 @@ impl List<'_> {
                 self.add(&param.name.text, 25, &show::with_params("", std::slice::from_ref(param)), "", "1", param.name.text.clone());
             }
         }
-        for def in
-            doc.names().defs.iter().filter(|d| matches!(d.kind, Kind::Struct(_) | Kind::Enum(_) | Kind::Interface(_)) && !marks(&d.name))
+        for def in doc
+            .names()
+            .defs
+            .iter()
+            .filter(|d| matches!(d.kind, Kind::Struct(_) | Kind::Enum(_) | Kind::Interface(_) | Kind::Alias(_)) && !marks(&d.name))
         {
             let kind = match def.kind {
                 Kind::Struct(_) => 22,
@@ -556,8 +630,10 @@ impl List<'_> {
             };
             self.add(&def.name, kind, &show::def_text(p, def, None), "", "1", def.name.clone());
         }
-        let names =
-            ["Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Ptr", "Option", "Result", "File", "Hit", "Out", "Resp", "Gamepad"];
+        let names = [
+            "Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Ptr", "Option", "Result", "File", "Hit", "Out", "Resp", "Gamepad",
+            "Obj",
+        ];
         for name in names.into_iter().chain(tanda_core::open::KINDS.iter().map(|k| k.name)) {
             let new = match name {
                 "Option" if self.snippets => "Option<$1>$0".into(),

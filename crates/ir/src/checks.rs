@@ -12,6 +12,7 @@ use crate::abi::TABLE;
 use crate::flow::Flow;
 use crate::*;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 /// A function with more blocks than this stays as it is, because what is known has to be kept for each of them.
 const MOST_BLOCKS: usize = 10_000;
@@ -154,10 +155,47 @@ impl Fact {
 }
 
 /// What is known at one place, both lists in order. A cell may be there with several names for its value.
+///
+/// Each list is shared by the places that know the same, and copied only by the one that changes it. Every way out of every block keeps what
+/// is known there, and most blocks, such as those that give a value back after an error, change nothing.
 #[derive(Debug, Clone, PartialEq, Default)]
 struct Here {
-    cells: Vec<(Cell, Is)>,
-    facts: Vec<Fact>,
+    cells: Rc<Vec<(Cell, Is)>>,
+    facts: Rc<Vec<Fact>>,
+}
+
+/// Puts `x` at `at` of this list, which others that share it keep as it is.
+fn insert<T: Copy>(list: &mut Rc<Vec<T>>, at: usize, x: T) {
+    match Rc::get_mut(list) {
+        Some(own) => own.insert(at, x),
+        None => {
+            let mut new = Vec::with_capacity(list.len() + 4);
+            new.extend_from_slice(&list[..at]);
+            new.push(x);
+            new.extend_from_slice(&list[at..]);
+            *list = Rc::new(new);
+        }
+    }
+}
+
+/// Like `Vec::retain`, which asks once about each in order. The list is only copied when something goes.
+fn keep<T: Copy>(list: &mut Rc<Vec<T>>, mut stays: impl FnMut(&T) -> bool) {
+    let Some(first) = list.iter().position(|x| !stays(x)) else { return };
+    match Rc::get_mut(list) {
+        Some(own) => {
+            let mut at = 0;
+            own.retain(|x| {
+                let kept = at < first || at > first && stays(x);
+                at += 1;
+                kept
+            });
+        }
+        None => {
+            let mut new = list[..first].to_vec();
+            new.extend(list[first + 1..].iter().copied().filter(|x| stays(x)));
+            *list = Rc::new(new);
+        }
+    }
 }
 
 impl Here {
@@ -168,7 +206,7 @@ impl Here {
 
     fn note(&mut self, cell: Cell, is: Is) {
         if let (Err(i), true) = (self.cells.binary_search(&(cell, is)), self.cells.len() < MOST) {
-            self.cells.insert(i, (cell, is));
+            insert(&mut self.cells, i, (cell, is));
         }
     }
 
@@ -178,13 +216,13 @@ impl Here {
 
     fn learn(&mut self, fact: Fact) {
         if let (Err(i), true) = (self.facts.binary_search(&fact), self.facts.len() < MOST) {
-            self.facts.insert(i, fact);
+            insert(&mut self.facts, i, fact);
         }
     }
 
     /// Something is stored in this place.
     fn write(&mut self, to: &Cell) {
-        self.cells.retain(|(cell, _)| !cell.meets(to));
+        keep(&mut self.cells, |(cell, _)| !cell.meets(to));
     }
 
     fn not_negative(&self, a: Is) -> bool {
@@ -215,7 +253,7 @@ impl Here {
             _ => {}
         }
         // Next to another number
-        for fact in &self.facts {
+        for fact in self.facts.iter() {
             match (*fact, a, b) {
                 (Fact::Lt(x, Is::Int(m)), _, Is::Int(n)) if x == a && m <= n => return Some(true),
                 (Fact::Le(x, Is::Int(m)), _, Is::Int(n)) if x == a && m < n => return Some(true),
@@ -313,9 +351,12 @@ impl Here {
 }
 
 /// Keeps what is in the other list too. Both are in order.
-fn both<T: Ord>(list: &mut Vec<T>, other: &[T]) {
+fn both<T: Copy + Ord>(list: &mut Rc<Vec<T>>, other: &Rc<Vec<T>>) {
+    if Rc::ptr_eq(list, other) {
+        return;
+    }
     let mut at = 0;
-    list.retain(|x| {
+    keep(list, |x| {
         while other.get(at).is_some_and(|y| y < x) {
             at += 1;
         }
@@ -375,17 +416,75 @@ impl<'f> Known<'f> {
         let widened = vec![false; func.kinds.len()];
         let (goes, begins) = (vec![vec![]; func.blocks.len()], vec![None; func.blocks.len()]);
         let ours = ours(func, codes[at]);
-        Known { func, codes, flow, before, place, made, ours, is, widened, goes, begins, seen: BTreeMap::new(), calls: 0, changed: true }
+        let mut known = Known {
+            func,
+            codes,
+            flow,
+            before,
+            place,
+            made,
+            ours,
+            is,
+            widened,
+            goes,
+            begins,
+            seen: BTreeMap::new(),
+            calls: 0,
+            changed: true,
+        };
+        known.counters();
+        known
+    }
+
+    /// What a loop counts up or down is not the number that it begins with, whatever that is. To find this out one loop after the other
+    /// cost a round for each, so it is said before the first one.
+    fn counters(&mut self) {
+        let func = self.func;
+        for &b in &self.flow.order {
+            for &p in &self.before[b as usize] {
+                if self.place[p as usize] < self.place[b as usize] {
+                    continue;
+                }
+                for to in ways_of(&func.blocks[p as usize].end).into_iter().filter(|to| to.block == b) {
+                    for (&param, &arg) in func.blocks[b as usize].params.iter().zip(&to.args) {
+                        let steps = self.steps(arg, param, 0);
+                        self.widened[param as usize] |= steps;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether `v` is `param` and something more or less, at least on one way to where the branches of a loop meet
+    fn steps(&self, v: Val, param: Val, deep: usize) -> bool {
+        if deep > 4 {
+            return false;
+        }
+        match self.op(v) {
+            Some(Op::Over(OverOp::Add | OverOp::Sub, x, by) | Op::Bin(IntOp::Add | IntOp::Sub, x, by)) => {
+                !matches!(self.op(*by), Some(Op::Int(0))) && (*x == param || self.steps(*x, param, deep + 1))
+            }
+            Some(_) => false,
+            None => {
+                let b = self.made[v as usize].0;
+                let Some(at) = self.func.blocks[b as usize].params.iter().position(|p| *p == v) else { return false };
+                let ways = self.before[b as usize].iter().flat_map(|p| ways_of(&self.func.blocks[*p as usize].end));
+                v != param && ways.filter(|to| to.block == b).any(|to| self.steps(to.args[at], param, deep + 1))
+            }
+        }
     }
 
     fn settle(&mut self) -> bool {
+        // Without a way back, each block is looked at after all that lead to it, and one round says everything.
+        let turns =
+            self.flow.order.iter().any(|b| self.before[*b as usize].iter().any(|p| self.place[*p as usize] >= self.place[*b as usize]));
         for _ in 0..MOST_ROUNDS {
             self.changed = false;
             self.seen.clear();
             for at in 0..self.flow.order.len() {
                 self.block(self.flow.order[at]);
             }
-            if !self.changed {
+            if !self.changed || !turns {
                 return true;
             }
         }
@@ -461,19 +560,29 @@ impl<'f> Known<'f> {
                 }
             }
             let next = if several { Is::Val(*param) } else { only.unwrap_or(Is::Val(*param)) };
-            if !matches!(self.is[*param as usize], Is::Val(_)) && next == Is::Val(*param) {
+            if self.is[*param as usize] != Is::Val(*param) && next == Is::Val(*param) {
                 self.widened[*param as usize] = true;
                 widened_const = true;
             }
             self.set(*param, next);
         }
-        // When a loop header parameter widens from a constant (e.g. Int(0)) to Val(param),
-        // clear downstream stale facts computed under the constant assumption and never narrow it back.
+        // When a parameter is no more what it came with at first (a number, or another value), what was found in the loop on that
+        // belief is forgotten, and it is never narrowed back.
         let at = self.place[b as usize];
         let has_back = from.iter().any(|(p, _, _)| self.place[*p as usize] >= at);
         if widened_const && has_back && from.iter().any(|(p, _, _)| self.place[*p as usize] < at) {
+            // Only what is inside of this loop. What comes after it is looked at again anyway, and to begin that anew too cost one round
+            // for each loop of the function, until there were none left.
+            let mut inside: Vec<Block> = from.iter().map(|(p, _, _)| *p).filter(|p| self.place[*p as usize] >= at).collect();
+            let mut seen = vec![false; self.goes.len()];
+            seen[b as usize] = true;
+            while let Some(k) = inside.pop() {
+                if !std::mem::replace(&mut seen[k as usize], true) {
+                    inside.extend_from_slice(&self.before[k as usize]);
+                }
+            }
             for (k, goes) in self.goes.iter_mut().enumerate() {
-                if self.place[k] >= at {
+                if seen[k] {
                     goes.clear();
                 }
             }
@@ -503,8 +612,8 @@ impl<'f> Known<'f> {
         if back {
             // What was known of the parameters of the last turn
             let old = |is: Is| matches!(is, Is::Val(v) if params.contains(&v));
-            here.cells.retain(|(c, is)| !params.contains(&c.root) && !c.index.is_some_and(|(v, _)| params.contains(&v)) && !old(*is));
-            here.facts.retain(|f| {
+            keep(&mut here.cells, |(c, is)| !params.contains(&c.root) && !c.index.is_some_and(|(v, _)| params.contains(&v)) && !old(*is));
+            keep(&mut here.facts, |f| {
                 let found = std::cell::Cell::new(false);
                 f.with(&|is| {
                     found.set(found.get() || old(is));
@@ -520,10 +629,16 @@ impl<'f> Known<'f> {
         }
         let name = |v: Val| new.iter().find(|(is, _)| *is == Is::Val(v)).map_or(v, |(_, p)| *p);
         let is = |is: Is| if let Is::Val(v) = is { Is::Val(name(v)) } else { is };
-        let facts: Vec<Fact> = here.facts.iter().map(|f| f.with(&is)).collect();
+        // Only what has another name by this is new. Most has not, and what is there already would only be looked for.
+        let facts: Vec<Fact> = here.facts.iter().filter_map(|f| Some(f.with(&is)).filter(|new| new != f)).collect();
         facts.into_iter().for_each(|f| here.learn(f));
-        for (mut cell, value) in here.cells.clone() {
-            (cell.root, cell.index) = (name(cell.root), cell.index.map(|(v, size)| (name(v), size)));
+        let named = |(cell, value): &(Cell, Is)| {
+            let mut new = *cell;
+            (new.root, new.index) = (name(cell.root), cell.index.map(|(v, size)| (name(v), size)));
+            (new != *cell || is(*value) != *value).then_some((new, *value))
+        };
+        let cells: Vec<(Cell, Is)> = here.cells.iter().filter_map(named).collect();
+        for (cell, value) in cells {
             here.note(cell, value);
             here.note(cell, is(value));
         }
@@ -615,7 +730,7 @@ impl<'f> Known<'f> {
             Op::Store(mem, p, n, a) => match self.place(*p, *n as i64, *mem) {
                 // The state of the run is no block.
                 None if self.outside(*p) => {}
-                None => here.cells.clear(),
+                None => keep(&mut here.cells, |_| false),
                 Some(cell) => {
                     here.write(&cell);
                     // Only the lower half of a tag is stored; storing a pointer moves its reference into the block.
@@ -659,7 +774,7 @@ impl<'f> Known<'f> {
     /// Of the counts of references only those stay that are 1, for these blocks. With `ours` the one reference has to be with a value of
     /// this function.
     fn counts(&self, here: &mut Here, stays: impl Fn(Val) -> bool, ours: bool) {
-        here.cells.retain(|(c, is)| !c.is_count() || *is == Is::Int(1) && stays(c.root) && (!ours || self.ours[c.root as usize]));
+        keep(&mut here.cells, |(c, is)| !c.is_count() || *is == Is::Int(1) && stays(c.root) && (!ours || self.ours[c.root as usize]));
     }
 
     /// A function of the runtime changes no block that anybody else has. It may keep a reference to what it is given when it gives blocks.
@@ -1221,6 +1336,46 @@ impl End {
                 f(other);
             }
             End::Ret(_) | End::Trap => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `keep` is `Vec::retain`, also for a list that is shared, which stays as it was for the others.
+    #[test]
+    fn keep_takes_away_what_retain_does() {
+        for gone in 0..32u32 {
+            for shared in [false, true] {
+                let mut list = Rc::new(vec![0, 1, 2, 3, 4]);
+                let other = shared.then(|| list.clone());
+                let mut asked = vec![];
+                keep(&mut list, |x| {
+                    asked.push(*x);
+                    gone & 1 << x == 0
+                });
+                assert_eq!(*list, (0..5).filter(|x| gone & 1 << x == 0).collect::<Vec<u32>>());
+                assert_eq!(asked, [0, 1, 2, 3, 4], "each is asked about once, in order");
+                if let Some(other) = other {
+                    assert_eq!(*other, [0, 1, 2, 3, 4]);
+                    assert_eq!(Rc::ptr_eq(&list, &other), gone == 0, "copied only when something goes");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn insert_leaves_the_shared_list_alone() {
+        for at in 0..=3 {
+            let mut list = Rc::new(vec![1, 2, 3]);
+            let other = list.clone();
+            insert(&mut list, at, 9);
+            assert_eq!(list[at], 9);
+            assert_eq!((list.len(), &other[..]), (4, &[1, 2, 3][..]));
+            insert(&mut list, 0, 8);
+            assert_eq!((list[0], list.len()), (8, 5));
         }
     }
 }

@@ -719,7 +719,7 @@ impl Host for Memory {
             "request" => Err(state.absent(Effect::Net, string(args, 1)?)),
             "udp" => Err(state.absent(Effect::Net, "")),
             "sound" | "tone" => Err(state.absent(Effect::Sound, "")),
-            "gamepad" | "image" | "picture" | "gl_mesh" => Err(state.absent(Effect::Window, "")),
+            "gamepad" | "image" | "picture" | "gl_mesh" | "gl_textured_mesh" => Err(state.absent(Effect::Window, "")),
             // What protects the visitors of a server. A page has none, and nothing in it is a secret for who looks at it.
             "oidc_start" | "oidc_finish" | "jwt_sign" | "jwt_check" | "jwt_from" | "refresh_start" | "refresh_next" | "refresh_end"
             | "random_token" | "random_bytes" | "password_hash" | "password_check" | "hmac_sha256" | "same_secret" | "session_start"

@@ -64,8 +64,9 @@ pub fn inside<E>(value: &Value, at: &mut String, each: &mut dyn FnMut(&Value, &m
         Value::List(items) => items.iter().enumerate().try_for_each(|(i, item)| go(item, &format!("[{i}]"), at)),
         // As in JSON: `{"Card": {...}}`, or with several values `{"Card": [...]}`.
         Value::Enum(one) => {
-            let name = one.of.variants.get(one.variant as usize).map_or("", |(name, _)| name);
-            let dot = if at.is_empty() { "" } else { "." };
+            // Nobody sees which type is behind an interface.
+            let name = one.of.variants.get(one.variant as usize).filter(|_| !one.of.interface).map_or("", |(name, _)| name);
+            let dot = if at.is_empty() || name.is_empty() { "" } else { "." };
             one.args.iter().enumerate().try_for_each(|(i, item)| {
                 let place = if one.args.len() == 1 { String::new() } else { format!("[{i}]") };
                 go(item, &format!("{dot}{name}{place}"), at)

@@ -1,6 +1,6 @@
 ---
 title: Grammar
-description: The whole grammar of Tanda 0.2 in EBNF, from tokens to programs, with the rules that EBNF cannot say.
+description: The whole grammar of Tanda 0.5 in EBNF, from tokens to programs, with the rules that EBNF cannot say.
 ---
 
 After this page you can write a parser, a highlighter or a generator for Tanda. [Syntax](/syntax/) explains the same forms with examples.
@@ -47,7 +47,7 @@ comment    = "//" ? to the end of the line ?
 ```
 
 - Reserved words: `const struct enum fn let mut if else match while for in loop break continue return try assert true false`.
-- `needs`, `extern`, `test`, `interface`, `self`, `requires` and `ensures` are names, except where the rules below expect them. `result` is a name that `ensures` gives.
+- `needs`, `extern`, `test`, `type`, `interface`, `self`, `requires` and `ensures` are names, except where the rules below expect them. `result` is a name that `ensures` gives.
 - Spaces, line breaks and comments separate tokens and mean nothing else, apart from the ends of statements below.
 - After a `.`, digits are a position in a tuple and no float: `t.0.1` is `(t.0).1`.
 
@@ -61,23 +61,25 @@ needs       = "needs" need { "," need } end ;
 need        = ( "read" | "write" | "exec" | "net" | "listen" | "env" | "lib" | "window" | "sound" ) [ "(" text { "," text } [ "," ] ")" ] ;
 test        = "test" text block ;
 
-declaration = const | struct | enum | interface | function | extern ;
+declaration = const | alias | struct | enum | interface | function | extern ;
 const       = "const" name [ ":" type ] "=" expression end ;
-struct      = "struct" name [ type-params ] [ has ] "{" [ rule-field { "," rule-field } [ "," ] ] { method } "}" ;
-rule-field  = { annotation } field-type ;
+alias       = "type" name [ type-params ] "=" type end ;
+struct      = "struct" name [ type-params ] [ has ] "{" [ struct-field { "," struct-field } [ "," ] ] { method } "}" ;
+struct-field = { annotation } field-type [ "=" expression ] ;
+annotation  = "@" name [ "(" ( text | number ) { "," text } ")" ] ;
 field-type  = field-name ":" type ;
 enum        = "enum" name [ type-params ] [ has ] "{" [ case { "," case } [ "," ] ] { method } "}" ;
 case        = name [ "(" type { "," type } [ "," ] ")" ] ;
 
 interface   = "interface" name [ type-params ] [ has ] "{" { method-head ";" | method } "}" ;
 has         = ":" type { "," type } ;
-method      = method-head block ;
+method      = method-head ( block | "=>" expression [ ";" ] ) ;
 method-head = "fn" name [ type-params ] "(" [ [ "mut" ] "self" [ "," ] ] [ parameter { "," parameter } [ "," ] ] ")" [ "->" type ]
               { "requires" head { "," head } | "ensures" head { "," head } } ;
 
 function    = "fn" name [ type-params ] "(" [ parameter { "," parameter } [ "," ] ] ")" [ "->" type ]
               { "requires" head { "," head } | "ensures" head { "," head } }
-              block ;
+              ( block | "=>" expression end ) ;
 parameter   = name ":" type [ "=" expression ] ;
 type-params = "<" type-param { "," type-param } [ "," ] ">" ;
 type-param  = name [ ":" type { "+" type } ] ;
@@ -90,7 +92,7 @@ c-type      = "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32
 
 - `use` with a text on the same line takes in a file. Everywhere else `use` is a name, and `use std::fs;` is a [form from other languages](/syntax/#forms-from-other-languages) that is ignored.
 - In a file that is used there are no statements, no last expression and no `fn main()` without parameters.
-- After a parameter with `=` all the others have one too. The expression is what a `const` may be.
+- After a parameter with `=` all the others have one too. The expression is what a `const` may be, also after a field.
 
 A declaration in a block means the same as one at the top level.
 
@@ -120,7 +122,8 @@ assignment  = place ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expression ;
 place       = name | postfix "." field | postfix "[" expression "]"
             | "(" place { "," place } ")" ;
 
-range       = or [ ( ".." | "..=" ) or ] ;
+range       = else [ ( ".." | "..=" ) else ] ;
+else        = or [ "??" else ] ;
 or          = and { "||" and } ;
 and         = comparison { "&&" comparison } ;
 comparison  = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
@@ -133,7 +136,8 @@ postfix     = primary { "?"
                       | "[" index "]"
                       | "." field [ [ "::" "<" types ">" ] "(" [ arguments ] ")" ] } ;
 field       = field-name | digits ;
-arguments   = expression { "," expression } [ "," ] ;
+arguments   = argument { "," argument } [ "," ] ;
+argument    = [ name ":" ] expression ;
 index       = expression | [ or ] ( ".." | "..=" ) or | [ or ] ".." ;
 types       = type { "," type } [ "," ] ;
 ```
@@ -145,12 +149,13 @@ primary     = int | float | text | ftext | "true" | "false"
             | "(" ")"
             | "(" expression ")"
             | "(" expression "," [ expression { "," expression } [ "," ] ] ")"
-            | "[" [ arguments ] "]"
+            | "[" [ item { "," item } [ "," ] ] "]"
             | "[" expression ";" expression "]"
             | record | map | lambda | block-like
             | "return" [ expression ] | "break" [ label ] [ expression ] | "continue" [ label ]
             | "assert" expression [ "," expression ] ;
 
+item        = [ ".." ] expression ;
 record      = [ name ] "{" [ field-value { "," field-value } [ "," ] ] [ ".." expression ] "}" ;
 field-value = field-name ":" expression | name ;
 map         = "{" ":" "}"
@@ -161,12 +166,14 @@ lambda-param = pattern [ ":" type ] ;
 ```
 
 - `head` below is an expression in which `name {` is a name before a block, and no record. Inside of parentheses or brackets a record can stand again.
+- After an argument with a name, all the others have one too.
 - Without a name before it, `{` begins a map when a key and `:` follow, a record when a name with `:` or `,` follows or `..` does, and a block in every other case. `{}` is an empty block.
 
 ```text
 head        = expression ;
 if          = "if" condition block [ "else" ( block | if ) ] ;
-condition   = head | "let" pattern "=" head ;
+condition   = head | part { "&&" part } ;             ? at least one with "let" ?
+part        = comparison | "let" pattern "=" comparison ;
 match       = "match" head "{" { arm } "}" ;
 arm         = pattern [ "if" expression ] "=>" expression [ "," ] ;
 while       = "while" condition block ;
@@ -199,7 +206,8 @@ whole       = [ "-" ] int ;
 ## Types
 
 ```text
-type        = "_"                                   ? only in let, lambdas and ::<...> ?
+type        = one-type { "?" } ;
+one-type    = "_"                                   ? only in let, lambdas and ::<...> ?
             | name                                  ? Int, Str, a struct, an enum ... ?
             | name "<" types ">"
             | "[" type "]"

@@ -389,41 +389,6 @@ pub fn nested(value: &Value, above: usize, cost: &mut usize) -> Result<(), Fault
     found.map(drop).ok_or_else(|| error("R004", too_deep()))
 }
 
-/// Whether every list and map in it, at any depth, has at most `most` values. Adds to `cost` the work of looking.
-pub fn keeps_to(most: usize, value: &Value, cost: &mut usize) -> bool {
-    let mut left = vec![value];
-    let mut looked = 0;
-    let mut fits = true;
-    while let Some(value) = left.pop() {
-        // Numbers and texts have nothing inside, so they do not wait here.
-        let compound = |v: &&Value| {
-            use Value::*;
-            matches!(v, List(_) | Map(_) | Record(_) | Tuple(_) | Enum(_) | Some(_) | Ok(_) | Err(_))
-        };
-        match value {
-            Value::List(items) => {
-                (fits, looked) = (items.len() <= most, looked + items.len().min(most));
-                left.extend(items.iter().take(most).filter(compound));
-            }
-            Value::Map(map) => {
-                (fits, looked) = (map.len() <= most, looked + map.len().min(most));
-                left.extend(map.values().take(most).filter(compound));
-            }
-            Value::Record(record) => left.extend(record.fields.iter().filter(compound)),
-            Value::Tuple(items) => left.extend(items.iter().filter(compound)),
-            Value::Enum(of) => left.extend(of.args.iter().filter(compound)),
-            Value::Some(v) | Value::Ok(v) | Value::Err(v) => left.extend([&**v]),
-            _ => {}
-        }
-        if !fits {
-            break;
-        }
-        looked += 1;
-    }
-    *cost += looked / 32;
-    fits
-}
-
 /// The end of `sort_by` and its relatives, when the key of every item is known.
 pub fn combine(how: How, list: Arc<Vec<Value>>, keys: Arc<Vec<Value>>) -> Result<Value, Fault> {
     if list.len() != keys.len() {
@@ -486,6 +451,9 @@ pub fn take_all(regs: &mut [Value]) -> Vec<Value> {
 /// knows these registers and reads them with `Op::Text`.
 pub struct Buffer(pub String);
 
+/// Below this length a text that grows stays a plain text.
+const SHORT: usize = 32;
+
 /// `value += more`
 pub fn append(value: &mut Value, more: &str, limit: usize) -> Result<(), Fault> {
     match value {
@@ -494,11 +462,12 @@ pub fn append(value: &mut Value, more: &str, limit: usize) -> Result<(), Fault> 
             if length > limit {
                 return Err(too_long(limit));
             }
-            if length < 256 {
+            // Only a very short text is made anew. To do it for each piece of a longer one was a third of the time of a page.
+            if length < SHORT {
                 *text = joined(text, more);
                 return Ok(());
             }
-            let mut buffer = String::with_capacity(length * 2);
+            let mut buffer = String::with_capacity((length * 2).max(256));
             buffer.push_str(text);
             buffer.push_str(more);
             *value = Value::Func(Arc::new(Buffer(buffer)));
@@ -513,6 +482,18 @@ pub fn append(value: &mut Value, more: &str, limit: usize) -> Result<(), Fault> 
         _ => return Err(fault("a text")),
     }
     Ok(())
+}
+
+/// The text of a variable that grows, to write at its end. A plain text becomes a buffer for it.
+pub fn buffer(value: &mut Value) -> Result<&mut String, Fault> {
+    if let Value::Str(text) = value {
+        let mut buffer = String::with_capacity((text.len() * 2).max(256));
+        buffer.push_str(text);
+        *value = Value::Func(Arc::new(Buffer(buffer)));
+    }
+    let Value::Func(any) = value else { return Err(fault("a text")) };
+    let buffer = Arc::get_mut(any).and_then(|any| any.downcast_mut::<Buffer>()).ok_or_else(|| fault("a text"))?;
+    Ok(&mut buffer.0)
 }
 
 /// The text of a buffer. The register has it as a plain text after this, so reading it twice makes one copy.

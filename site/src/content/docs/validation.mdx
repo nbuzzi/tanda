@@ -8,7 +8,7 @@ After this page your API refuses what makes no sense, tells others how to use it
 
 <Features lang="en" only={["validation", "services"]} />
 
-**Newer than the download 0.3.0:** all of this page is in the main branch, so [build Tanda yourself](/install/) or wait for the next version.
+**Newer than the download 0.5.1:** all of this page is in the main branch, so [build Tanda yourself](/install/) or wait for the next version.
 
 ## Rules beside the fields
 
@@ -77,6 +77,7 @@ The handler did not run. The answer has every mistake with its place, so a page 
 
 - **A last text is your own message:** `@min(1, "order something")`.
 - **An `Option` may be missing.** When it is there, its rules count.
+- **A field with a value may be left out too:** `@min(1) units: Int = 1`.
 - **A rule that cannot be right is an error before the program runs:** `@email` before an Int, or a pattern that is no regex.
 
 ## Rules for the whole value

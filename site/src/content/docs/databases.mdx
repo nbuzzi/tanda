@@ -11,10 +11,6 @@ After this page you can keep data in a database, read it back as structs, and ch
 
 You write the SQL, and Tanda does the rest: it puts the parameters in safely and turns the rows into your types. Who knows [Dapper](https://github.com/DapperLib/Dapper) from .NET knows the idea. This page uses SQLite, which needs no server, and [PostgreSQL](/postgres/) works the same.
 
-:::note
-This is in the main version of Tanda and not yet in 0.3.0, the one to download. To try it today, [build it from the source](/install/).
-:::
-
 ## The first one
 
 SQLite keeps a whole database in one file, and there is nothing to install. `sqlite` opens it, and makes it when it is not there:
@@ -117,6 +113,8 @@ db.query::<User>("select 1 as id, 'Ana' as name")
 R003 3:1 no column "nick" in {id, name}
 db.query::<User>("select 1 as id, 'Ana' as name")
 ```
+
+A cursor that is not read to its end keeps its connection until you close it with `close()`. A database has 16 of them; when your own cursors keep all of them, the next statement is R015 instead of a wait without an end. A database with only one connection, one in memory or a copy of `plan` and `test`, runs everything else on the connection of the cursor.
 
 ## Everything or nothing
 

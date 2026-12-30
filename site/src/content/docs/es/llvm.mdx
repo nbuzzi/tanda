@@ -1,0 +1,76 @@
+---
+title: Código más rápido con LLVM
+description: "Las opciones --llvm, --release y --llvm-auto: qué necesita cada una, qué queda guardado entre ejecuciones, qué resigna --release, y cuándo el código es más rápido y cuándo no."
+---
+
+Después de esta página podés hacer que `clang` optimice un programa, y decidir si en el tuyo vale la pena. Es nuevo en la 0.5.0, y está **apagado hasta que lo pidas**.
+
+```sh
+tanda --llvm sim.tanda                # ejecutarlo como código que optimiza clang
+tanda test --llvm sim.tanda           # sus tests, de la misma forma
+tanda build --llvm sim.tanda -o sim   # un programa que no necesita clang para correr
+tanda --llvm --release sim.tanda      # además, sin contar pasos
+```
+
+Sin estas opciones `tanda` ejecuta los programas como antes. [`--native`](/es/benchmarks/#velocidad) es la otra forma de llegar a código de máquina: es parte de `tanda` y no necesita nada más.
+
+## Qué necesita
+
+- **Linux o Windows en x86-64.** En otros sistemas `tanda` lo avisa y ejecuta sin esto.
+- **`clang` instalado.** Tanda no trae uno. Su mensaje pide la versión 16 o más nueva, pero `tanda` no verifica la versión, y el modo se probó con `clang` 23.1. Con uno más viejo podés recibir un error, R009.
+- **Dónde se busca `clang`:** la ruta completa en la variable `TANDA_CLANG`, o si no el primer `clang` del `PATH`. Las carpetas donde el programa puede escribir quedan afuera, para que un programa no pueda plantar un compilador propio. Sin `clang`, `--llvm` es un error.
+- **En Linux**, `clang` además necesita el enlazador del sistema, `ld`.
+- **En Windows**, `clang` con su propio enlazador, `lld`, como vienen en el instalador de LLVM. No hace falta Visual Studio, ni el Windows SDK, ni ninguna biblioteca de C: `tanda` no enlaza contra nada, y saca el código del archivo por su cuenta en lugar de que lo cargue Windows.
+
+`clang` tiene 120 segundos. La memoria y los procesadores que usa no entran en los [límites](/es/limits/) del programa.
+
+Los programas con rutas, o con un `Shared`, todavía no se pueden convertir en código. `tanda` lo avisa y los ejecuta en el intérprete.
+
+## Qué se mantiene
+
+Sin `--release` un programa da los mismos valores, la misma salida y los mismos errores que antes, y se mantienen los [límites](/es/limits/) de pasos, memoria, tiempo y profundidad y los permisos. No se quita ninguna verificación que el programa necesite.
+
+## El código guardado
+
+El código se guarda, así que solo la primera ejecución de un programa paga por hacerlo. Un programa cambiado, otro `clang` u otras opciones hacen código nuevo. `clang` tiene que estar también en una ejecución que encuentra su código.
+
+| Sistema | Carpeta |
+|---|---|
+| Linux | `$XDG_CACHE_HOME/tanda/code`, o `~/.cache/tanda/code` |
+| Windows | `%LOCALAPPDATA%\tanda\code` |
+
+Lo que hay ahí se ejecuta tal como está, así que la carpeta está protegida, con o sin `--llvm`:
+
+- Ningún programa puede leer ni escribir en ella, tenga los permisos que tenga.
+- Ningún programa puede mover ni borrar una carpeta que la contiene, como tu carpeta personal, `~/.cache` o `%LOCALAPPDATA%`.
+- Para limpiar la caché, borrá lo que hay en la carpeta, y dejá las carpetas `tanda` y `code`.
+
+El código guardado ocupa como mucho 256 MB en total, y lo más viejo se va primero. En Linux un archivo solo se ejecuta si sus permisos muestran que ni vos debías escribirlo. En Windows es de solo lectura en tu propia carpeta, que es una verificación más débil: quien puede escribir como vos puede cambiarlo.
+
+## Un programa que no necesita clang
+
+`tanda build --llvm` pone el código dentro del archivo, y quien lo ejecuta no necesita `clang`. Solo construye para el sistema en el que corre, y el archivo es más grande. Ver [Un programa para repartir](/es/build/#optimizado-con-clang).
+
+## `--release`
+
+Con `--llvm`, para ejecutar un programa o con `tanda build`, `--release` resigna dos cosas a cambio de velocidad:
+
+- **No se cuentan los pasos.** No se puede dar `--steps` junto con él, y la cantidad de pasos que informa una ejecución no dice nada. `--seconds` sigue valiendo, pero una ejecución que tarda demasiado se corta con código de salida 1 y una línea en la salida de errores, y no con un R009 que señala un lugar del programa.
+- **No se dice qué bits tiene un NaN.** Un NaN se comporta y se escribe como siempre, pero los `Bytes` armados con los bits de un número así pueden diferir de los del intérprete, y de una construcción a otra.
+
+El desborde, la división por cero, los índices, la profundidad de llamadas, los límites de memoria y de valores y los permisos se verifican como sin él. Sirve para una sola ejecución, así que no va con `--watch`, ni con `tanda test`.
+
+## `--llvm-auto`
+
+Ejecuta el código guardado cuando lo hay. Si no, ejecuta como con `--native`, mientras `clang` hace el código al costado para la próxima, y empieza recién cuando la ejecución lleva 100 ms. Sin `clang` es `--native`, y no dice nada.
+
+Un programa que termina antes que `clang` no guarda nada, así que uno corto puede no tener nunca su código. Necesita al menos dos procesadores, y no va con `tanda build`. No aparece en `tanda --help`: se está probando como posible opción por defecto, y puede cambiar.
+
+## Qué es rápido y qué no
+
+- **La primera ejecución es más lenta**, en un programa corto mucho más lenta, porque `clang` tiene que hacer el código. En Windows tarda más que en Linux.
+- **Con el código guardado**, los programas que pasan su tiempo en bucles, llamadas y cuentas pueden ganar mucho, y algunos quedan cerca del mismo programa en Rust.
+- **Otros ganan poco o nada, o son más lentos que con `--native`.** Un programa que sobre todo lee archivos, o trabaja con textos y JSON, gasta el tiempo en otro lado.
+- **No es tan rápido como Rust.** Algunos programas, como los que cambian una y otra vez campos con decimales de records en una lista, quedan atrás, también con `--release`.
+
+Los tiempos se tomaron en una máquina con Linux que no estaba tranquila, y casi nada en Windows. Están en la <Repo path="blob/main/docs/decisions/061-llvm.md">decisión 061</Repo>, junto con lo que impide que esto sea lo predeterminado. <Repo path="tree/main/bench/speed">`bench/speed`</Repo> también mide `tanda --llvm`: probá tu propio programa antes de contar con esto.

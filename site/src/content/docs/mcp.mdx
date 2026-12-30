@@ -34,6 +34,7 @@ Checks a program and runs it.
 |---|---|---|
 | `code` | text, required | the program |
 | `plan` | true or false | shows the changes as diffs and writes nothing |
+| `trace` | true or false | adds what the run did, see [the trace](/output/#trace) |
 
 The answer is one text, the same that [the command prints](/output/): lines of `print`, value, changes, or the errors with `isError`. A result that is too long is cut at 200 lines or 16 KB, with the number of lines that are missing.
 
@@ -56,7 +57,7 @@ printf '%s\n' \
 ```
 
 ```text
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"tanda","version":"0.3.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"tanda","version":"0.5.1"}}}
 {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"2\n+ a.txt +1"}]}}
 ```
 

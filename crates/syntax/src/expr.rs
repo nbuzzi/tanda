@@ -23,6 +23,26 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// The condition of an arm
+    pub fn guard(&mut self) -> P<Expr> {
+        self.at_place(Place { guard: true, ..Place::default() }, |p| p.expr())
+    }
+
+    /// `x => x + 1` and `(a, b) => a + b`, as in TypeScript and C#
+    fn is_arrow(&self) -> bool {
+        let after = if self.is("(") { self.close[self.at].saturating_add(1) } else { self.at + 1 };
+        !self.place.guard && self.tokens.get(after).is_some_and(|t| t.tok == Tok::Word("=>"))
+    }
+
+    fn arrow(&mut self) -> P<Expr> {
+        let span = self.span();
+        let param = |p: &mut Self| Ok((p.at_place(Place::default(), |p| p.param())?, if p.eat(":") { Some(p.type_()?) } else { None }));
+        let params = if self.is("(") { self.list(")", param)?.0 } else { vec![param(self)?] };
+        self.expect("=>")?;
+        let body = Box::new(self.expr()?);
+        Ok(expr(ExprKind::Lambda { params, body }, self.since(span)))
+    }
+
     /// The condition or value before a block
     pub fn head(&mut self) -> P<Expr> {
         self.at_place(Place { head: true, ..Place::default() }, |p| p.expr())
@@ -50,10 +70,36 @@ impl<'a> Parser<'a> {
     /// Everything that may follow an operand, down to the assignment
     fn goes_on(&mut self, left: Expr) -> P<Expr> {
         let left = self.binary(left, 1)?;
+        let left = self.otherwise(left)?;
         match self.tok() {
             Tok::Word(".." | "..=" | "=" | "+=" | "-=" | "*=" | "/=" | "%=") => self.assign(left),
             _ => Ok(left),
         }
+    }
+
+    /// `a ?? b ?? c`: the first one that has a value. Each side reaches as far as `||`.
+    fn otherwise(&mut self, left: Expr) -> P<Expr> {
+        if !self.is_else() {
+            return Ok(left);
+        }
+        self.at += 2;
+        let right = self.nest(|p| {
+            let right = p.unary()?;
+            let right = p.binary(right, 1)?;
+            p.otherwise(right)
+        })?;
+        self.wrapped()?;
+        let span = left.span.to(right.span);
+        Ok(expr(ExprKind::Else(Box::new(left), Box::new(right)), span))
+    }
+
+    /// Two `?` that belong together, and a value after them. In `x??.len()` each of them takes out a value.
+    fn is_else(&self) -> bool {
+        let (first, second, next) = (self.token(), self.ahead(1), self.peek(2));
+        let pair = first.tok == Tok::Word("?") && second.tok == Tok::Word("?") && first.span.end == second.span.start;
+        let apart = self.before().is_some_and(|t| t.span.end < first.span.start);
+        let unclear = matches!(next, Tok::Word("-" | "(" | "[" | "*" | "&" | "&&" | "|" | "||"));
+        pair && starts_expr(next) && (apart || !unclear)
     }
 
     fn assign(&mut self, mut left: Expr) -> P<Expr> {
@@ -217,7 +263,7 @@ impl<'a> Parser<'a> {
     /// A `(` or `[` on a line of its own begins something new, so that a forgotten `;` before it does no harm.
     fn postfix(&mut self, mut e: Expr) -> P<Expr> {
         while let Tok::Word(word @ ("?" | "(" | "[" | ".")) = self.tok() {
-            if matches!(word, "(" | "[") && self.token().nl {
+            if matches!(word, "(" | "[") && self.token().nl || self.is_else() {
                 break;
             }
             e = match word {
@@ -276,7 +322,19 @@ impl<'a> Parser<'a> {
     }
 
     pub fn args(&mut self) -> P<Vec<Expr>> {
-        Ok(self.list(")", |p| p.expr())?.0)
+        Ok(self.list(")", |p| p.arg())?.0)
+    }
+
+    /// `size: 2`, or `size = 2` as in Python
+    fn arg(&mut self) -> P<Expr> {
+        if !matches!((self.tok(), self.peek(1)), (Tok::Name(_), Tok::Word(":" | "="))) {
+            return self.expr();
+        }
+        let name = self.name("a name")?;
+        self.bump();
+        let value = self.expr()?;
+        let span = name.span.to(value.span);
+        Ok(expr(ExprKind::Named(name, Box::new(value)), span))
     }
 
     /// `[i]`, `[1..3]`, `[2..]`, `[..2]`, and `[1:3]` as in Python
@@ -297,6 +355,7 @@ impl<'a> Parser<'a> {
     pub fn primary(&mut self) -> P<Expr> {
         match self.tok() {
             Tok::Open => self.interp(None),
+            Tok::Name(_) | Tok::Word("(") if self.is_arrow() => self.arrow(),
             Tok::Name(name) => self.named(name),
             Tok::Label(_) => self.labelled(),
             Tok::Word("break" | "continue") => self.leave(),
@@ -344,31 +403,133 @@ impl<'a> Parser<'a> {
 
     fn while_(&mut self) -> P<Expr> {
         let span = self.bump().span;
-        let (pat, value) = self.choice("while let")?;
+        let Choice { pat, value, more } = self.choice("while let")?;
         let body = self.block()?;
-        let kind = match pat {
-            Some(pat) => ExprKind::WhileLet { pat, value, body },
-            None => ExprKind::While { cond: value, body },
+        let kind = match (pat, more) {
+            (Some(pat), None) => ExprKind::WhileLet { pat, value, body },
+            // `loop { match value { pat if more => body, _ => break } }`
+            (Some(pat), more) => {
+                let at = self.gap();
+                let whole = self.since(span);
+                let leaves = expr(ExprKind::Break(None, None), at);
+                let turn = with_more(pat, value, more, body, leaves);
+                ExprKind::Loop(Block { stmts: vec![], tail: Some(Box::new(expr(turn, whole))), span: whole })
+            }
+            (None, _) => ExprKind::While { cond: value, body },
         };
         Ok(expr(kind, self.since(span)))
     }
 
-    /// What stands after `if` or `while`: a condition, or `let`, a pattern and a value
-    pub fn choice(&mut self, words: &str) -> P<(Option<Pat>, Box<Expr>)> {
-        if !self.eat("let") {
-            return Ok((None, Box::new(self.head()?)));
+    /// What stands after `if` or `while`: a condition, or `let`, a pattern and a value, and more conditions after `&&`
+    pub fn choice(&mut self, words: &str) -> P<Choice> {
+        if self.has_chain() {
+            return self.nest(|p| p.chain(words));
         }
+        if !self.eat("let") {
+            return Ok(Choice { pat: None, value: Box::new(self.head()?), more: None });
+        }
+        self.chosen(words)
+    }
+
+    /// The rest of `choice`, after `let`
+    #[inline(never)]
+    fn chosen(&mut self, words: &str) -> P<Choice> {
         let pat = self.at_place(Place::default(), |p| p.pattern())?;
         if !self.is("=") {
             return Err(self.unexpected("`=` and a value"));
         }
         self.bump();
-        let value = Box::new(self.head()?);
-        if let ExprKind::Binary(BinOp::And | BinOp::Or, ..) = &value.kind {
-            let msg = format!("`{words}` takes one value, put the other condition in an `if` inside of it");
-            return Err(self.error(Diag::new("P007", value.span, msg)));
+        let head = Place { head: true, ..Place::default() };
+        let value = Box::new(self.looked_at()?);
+        let more = if self.also() { Some(self.at_place(head, |p| p.operand(2))?) } else { None };
+        self.only_and(words)?;
+        Ok(Choice { pat: Some(pat), value, more })
+    }
+
+    /// Takes the `&&` between two conditions.
+    fn also(&mut self) -> bool {
+        let found = self.is("&&") || self.is_name("and");
+        if found {
+            self.bump();
         }
-        Ok((Some(pat), value))
+        found
+    }
+
+    fn only_and(&mut self, words: &str) -> P<()> {
+        if let Some((BinOp::Or, _)) = self.operator() {
+            let msg = format!("`{words}` goes on with `&&` only: put the others in parentheses, or in an `if` inside of it");
+            return Err(self.error(Diag::new("P007", self.span(), msg)));
+        }
+        Ok(())
+    }
+
+    /// Is there a `let` after an `&&`, before the block begins?
+    fn has_chain(&self) -> bool {
+        let mut at = self.at;
+        while let Some(token) = self.tokens.get(at) {
+            let joined = at > self.at && matches!(self.tokens[at - 1].tok, Tok::Word("&&") | Tok::Name("and"));
+            match token.tok {
+                Tok::Word("let") if joined => return true,
+                Tok::Word("{" | ";") | Tok::End => return false,
+                _ if self.close[at] < self.tokens.len() => at = self.close[at] + 1,
+                _ => at += 1,
+            }
+        }
+        false
+    }
+
+    /// The value after `let x =` in a head
+    fn looked_at(&mut self) -> P<Expr> {
+        self.at_place(Place { head: true, ..Place::default() }, |p| {
+            let value = p.operand(COMPARE)?;
+            if p.is("..") || p.is("..=") {
+                return p.range(value);
+            }
+            p.otherwise(value)
+        })
+    }
+
+    /// `a && let Some(x) = f() && let Some(y) = g(x)` is one value that is there when all of them hold. It has the names:
+    /// `Some((x, y))` out of `if a { match f() { Some(x) => match g(x) { Some(y) => Some((x, y)), _ => None }, _ => None } } else { None }`.
+    fn chain(&mut self, words: &str) -> P<Choice> {
+        let head = Place { head: true, ..Place::default() };
+        let mut all: Vec<(Option<Pat>, Expr)> = vec![];
+        let start = self.span();
+        loop {
+            if self.eat("let") {
+                let pat = self.at_place(Place::default(), |p| p.pattern())?;
+                self.expect("=")?;
+                all.push((Some(pat), self.looked_at()?));
+            } else {
+                all.push((None, self.at_place(head, |p| p.operand(COMPARE))?));
+            }
+            if !self.also() {
+                break;
+            }
+        }
+        self.only_and(words)?;
+        let span = self.since(start);
+        let names = crate::habits::names_of_all(all.iter().filter_map(|(pat, _)| pat.as_ref()), span);
+        let none = || expr(ExprKind::Name("None".into()), Span { start: span.end, end: span.end });
+        let args = vec![crate::habits::as_value(&names)];
+        let mut whole = expr(ExprKind::Call { func: Box::new(name_expr("Some", span)), types: vec![], args }, span);
+        for (pat, value) in all.into_iter().rev() {
+            let at = value.span;
+            let kind = match pat {
+                Some(pat) => {
+                    let found = Arm { pat, guard: None, body: whole };
+                    let other = Arm { pat: Pat { kind: PatKind::Any, span: at }, guard: None, body: none() };
+                    ExprKind::Match { value: Box::new(value), arms: vec![found, other] }
+                }
+                None => {
+                    let then = Block { stmts: vec![], tail: Some(Box::new(whole)), span: at };
+                    ExprKind::If { cond: Box::new(value), then, other: Some(Box::new(none())) }
+                }
+            };
+            whole = expr(kind, span);
+        }
+        let pat = PatKind::Variant { of: None, name: Name { text: "Some".into(), span }, args: vec![names] };
+        Ok(Choice { pat: Some(Pat { kind: pat, span }), value: Box::new(whole), more: None })
     }
 
     /// `'out: for x in xs { }`
@@ -504,8 +665,23 @@ impl<'a> Parser<'a> {
         let open = self.at;
         self.bump();
         self.at_place(Place::default(), |p| {
+            // Lists that are finished: `[..xs, 1, ..ys]` is `xs + [1] + ys`.
+            let mut parts: Vec<Expr> = vec![];
             let mut items = vec![];
+            let mut from = p.span();
             while !p.is(word) {
+                if p.eat("..") || p.eat("...") {
+                    if !items.is_empty() {
+                        parts.push(expr(ExprKind::List(std::mem::take(&mut items)), p.since(from)));
+                    }
+                    parts.push(p.expr()?);
+                    let more = p.commas();
+                    from = p.span();
+                    if !more {
+                        break;
+                    }
+                    continue;
+                }
                 items.push(p.expr()?);
                 if items.len() == 1 && p.eat(";") {
                     let count = p.expr()?;
@@ -517,7 +693,18 @@ impl<'a> Parser<'a> {
                 }
             }
             p.close(open, word, "`,`")?;
-            Ok(ExprKind::List(items))
+            if parts.is_empty() {
+                return Ok(ExprKind::List(items));
+            }
+            if !items.is_empty() || parts.len() == 1 {
+                parts.push(expr(ExprKind::List(items), p.since(from)));
+            }
+            let mut parts = parts.into_iter();
+            let first = parts.next().map_or(ExprKind::List(vec![]), |e| e.kind);
+            Ok(parts.fold(first, |all, part| {
+                let span = p.since(from);
+                ExprKind::Binary(BinOp::Add, Box::new(expr(all, span)), Box::new(part))
+            }))
         })
     }
 
@@ -642,7 +829,14 @@ impl<'a> Parser<'a> {
 
     fn if_(&mut self) -> P<Expr> {
         let span = self.bump().span;
-        let (bound, value) = self.choice("if let")?;
+        // The condition can be an `if` again, so what comes after it has a function of its own: the stack is for the levels.
+        let choice = self.choice("if let")?;
+        self.if_after(span, choice)
+    }
+
+    #[inline(never)]
+    fn if_after(&mut self, span: Span, choice: Choice) -> P<Expr> {
+        let Choice { pat, value, more } = choice;
         let then = self.block()?;
         if self.is(";") && self.is_ahead(1, "else") {
             self.bump();
@@ -661,7 +855,11 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let kind = match bound {
+        let kind = match pat {
+            Some(pat) if more.is_some() => {
+                let other = other.map_or_else(|| expr(ExprKind::Unit, self.gap()), |e| *e);
+                with_more(pat, value, more, then, other)
+            }
             Some(pat) => ExprKind::IfLet { pat, value, then, other },
             None => ExprKind::If { cond: value, then, other },
         };
@@ -698,7 +896,7 @@ impl<'a> Parser<'a> {
         let mut arms = vec![];
         while !self.is("}") {
             let pat = self.at_place(Place::default(), |p| p.pattern())?;
-            let guard = if self.eat("if") { Some(self.at_place(Place::default(), |p| p.expr())?) } else { None };
+            let guard = if self.eat("if") { Some(self.guard()?) } else { None };
             if !self.is("=>") {
                 return Err(self.unexpected("`=>`"));
             }
@@ -745,6 +943,22 @@ impl<'a> Parser<'a> {
         }
         Ok(expr(ExprKind::Assert { cond: Box::new(cond), msg }, self.since(span)))
     }
+}
+
+/// What `if let` and `while let` have before their block
+pub struct Choice {
+    pub pat: Option<Pat>,
+    pub value: Box<Expr>,
+    /// After the `&&`
+    pub more: Option<Expr>,
+}
+
+/// `if let pat = value && more { then } else { other }`
+pub fn with_more(pat: Pat, value: Box<Expr>, more: Option<Expr>, then: Block, other: Expr) -> ExprKind {
+    let span = then.span;
+    let any = Pat { kind: PatKind::Any, span: other.span };
+    let found = Arm { pat, guard: more, body: expr(ExprKind::Block(then), span) };
+    ExprKind::Match { value, arms: vec![found, Arm { pat: any, guard: None, body: other }] }
 }
 
 /// `Some(x)` or `Shape::Circle(r)` where every part can be a pattern too

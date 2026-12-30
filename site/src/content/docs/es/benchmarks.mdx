@@ -1,6 +1,6 @@
 ---
 title: Mediciones
-description: Qué tan rápido corren los programas en Tanda y cuánta memoria usan, al lado de otros lenguajes. Dónde gana, dónde pierde y por qué. Y qué falta medir.
+description: Qué tan rápido corren los programas en Tanda y cuánta memoria usan, al lado de otros lenguajes. Dónde gana, dónde pierde y por qué. Y si un agente necesita menos tokens con él.
 ---
 import HttpBenchmark from "../../../components/HttpBenchmark.astro";
 import State from "../../../components/State.astro";
@@ -13,13 +13,13 @@ Después de esta página sabés qué tan rápido corren los programas en Tanda, 
 - [HTTP JSON](#http-json): Tanda, Express y FastAPI con la misma ruta.
 - [Páginas desde el servidor](/es/ssr/#cuánto-tarda): **medidas**, al lado de React, Vue, Angular y otros.
 - [Velocidad](#velocidad): **medida**, en una máquina con Linux y una con Windows. Tanda tiene hoy un intérprete, y un experimento con [código nativo](#código-nativo-en-windows).
-- [Tokens](#tokens): **todavía sin medir.** Que un agente necesite menos es una afirmación, y la prueba está escrita.
+- [Tokens](#tokens): **medido, y la afirmación no se sostiene.** Un agente al que no se le pide usar el lenguaje casi nunca lo usa.
 
 ## HTTP JSON
 
 <HttpBenchmark lang="es" />
 
-Para repetir la prueba, instalá [Tanda 0.3.0](/es/install/), Express 5.1.0 y FastAPI 0.115.12 con Uvicorn 0.34.2. <Repo path="tree/8da1c0a/site/tools/http-bench">Ver el script y cómo ejecutarlo.</Repo>
+Para repetir la prueba, instalá <Repo path="releases/tag/v0.3.0">Tanda 0.3.0</Repo>, Express 5.1.0 y FastAPI 0.115.12 con Uvicorn 0.34.2. <Repo path="tree/8da1c0a/site/tools/http-bench">Ver el script y cómo ejecutarlo.</Repo>
 
 ## Velocidad
 
@@ -47,6 +47,10 @@ Los programas que calculan se vuelven mucho más rápidos. Los que arman muchos 
 <Speed lang="es" of="windows" />
 
 </details>
+
+### Con LLVM
+
+`tanda --llvm` deja que un `clang` instalado optimice el programa. Las tablas de arriba son anteriores y no lo tienen. [Código más rápido con LLVM](/es/llvm/) dice cuándo ayuda y cuándo no, y lleva a la medición.
 
 ### Cómo se mide la velocidad
 

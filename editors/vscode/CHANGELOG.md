@@ -1,0 +1,19 @@
+# Changelog of the extension
+
+From 0.5.0 the extension has the number of the Tanda that it is made for. What changed in the language is in the changelog of Tanda.
+
+## 0.5.1
+
+- The number follows Tanda 0.5.1. Nothing changed in the extension.
+
+## 0.5.0
+
+- The settings `tanda.native` and `tanda.workers` run a program as `--native` and `--workers` do.
+- Snippets for a route, a route that reads a body, a guard and a database in SQLite.
+- Colors for annotations such as `@get` and `@guard`, and for `use`, `trait` and `impl`.
+- With Tanda 0.5.0: completion and hover know the annotations, and inside of `@guard("` the names of functions are proposed.
+
+## 0.2.0
+
+- Colors, snippets and mistakes for views, `*.tanda.html`.
+- **Tanda: Run This File Again After Each Change**.

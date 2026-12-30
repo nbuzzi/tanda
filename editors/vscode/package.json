@@ -2,7 +2,7 @@
   "name": "tanda",
   "displayName": "Tanda",
   "description": "Mistakes as you type, completion, and commands to run, plan, test and undo Tanda programs.",
-  "version": "0.2.0",
+  "version": "0.5.1",
   "publisher": "tandalang",
   "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://tandalang.dev",
@@ -85,6 +85,20 @@
           "default": "",
           "scope": "machine",
           "markdownDescription": "The full path of the program `tanda`. Empty: it is looked for in `PATH`. A folder cannot set this, only you."
+        },
+        "tanda.native": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "markdownDescription": "Run, watch and test with `--native`: the program is turned into machine code first, where `tanda` can do that."
+        },
+        "tanda.workers": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 64,
+          "scope": "resource",
+          "markdownDescription": "**Run This File** starts a server with `--workers`: it answers this many requests at once, those whose handlers change nothing. 0: one at a time."
         },
         "tanda.permissions.exec": {
           "type": "array",

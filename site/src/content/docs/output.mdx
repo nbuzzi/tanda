@@ -178,6 +178,26 @@ tanda --json -e 'print("start"); [1][3]'
 
 `tanda check --json` gives `{"ok":true}` or the errors. `tanda test --json` gives `tests` with one object for each test. With several files each one also has its `file`, and `errors` has those of the files that were refused.
 
+## Trace
+
+With `--trace`, a run says what it did. The command writes these lines to stderr, and the MCP server, asked with `"trace": true`, puts them after the result. A kind with nothing has no line.
+
+```text
+trace: read config.json, src/a.rs
+trace: wrote report.txt
+trace: ran git
+trace: reached api.github.com:443
+trace: env CI
+trace: 12 ms
+```
+
+- With `--json` it is one field, `"trace":{"read":[...],"wrote":[...],"ran":[...],"reached":[...],"env":[...],"ms":12}`.
+- `read` are the files whose contents were loaded, also all that `search` went through. What `files`, `stat` and `exists` told is not in it.
+- `wrote` are the changes of the run. After an error it has only what `save()` wrote, and with `--plan` nothing.
+- `ran` are programs and libraries, without their arguments. What they read, wrote or reached themselves is not known to Tanda.
+- There are never contents, values of variables, headers or bodies, and of an address only the host and port.
+- A line shows 50 names, all of them with `--all`.
+
 ## Exit codes
 
 | Code | Meaning |

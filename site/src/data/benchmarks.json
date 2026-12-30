@@ -1,4 +1,360 @@
 {
-  "plan": { "tasks": 20, "reps": 3, "claim": 0.3333333333333333 },
-  "runs": []
+  "plan": {
+    "tasks": 20,
+    "reps": 3,
+    "claim": 0.3333333333333333
+  },
+  "runs": [
+    {
+      "date": "2026-12-29",
+      "model": "claude-sonnet-5-6",
+      "agent": "2.1.357 (Claude Code)",
+      "system": "linux",
+      "tanda": "0.3.0",
+      "build": "27dad9a2bcc7982b",
+      "word": "no",
+      "used": {
+        "used": 1,
+        "runs": 60
+      },
+      "solved": {
+        "normal": 0.95,
+        "tanda": 0.95
+      },
+      "metrics": [
+        {
+          "name": "all tokens",
+          "value": 1.0256,
+          "low": 0.9609,
+          "high": 1.0972
+        },
+        {
+          "name": "tokens by price",
+          "value": 1.0219,
+          "low": 0.961,
+          "high": 1.0905
+        },
+        {
+          "name": "output tokens",
+          "value": 1.004,
+          "low": 0.9265,
+          "high": 1.0882
+        },
+        {
+          "name": "turns",
+          "value": 0.9958,
+          "low": 0.9139,
+          "high": 1.0742
+        },
+        {
+          "name": "seconds",
+          "value": 0.9541,
+          "low": 0.7156,
+          "high": 1.3463
+        }
+      ],
+      "tasks": [
+        {
+          "task": "01-one-setting",
+          "kind": "look",
+          "favorsNormal": true,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 45381
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 45442
+          }
+        },
+        {
+          "task": "02-open-notes",
+          "kind": "look",
+          "favorsNormal": false,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 84398
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 86158
+          }
+        },
+        {
+          "task": "03-missing-texts",
+          "kind": "look",
+          "favorsNormal": false,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 47527
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 47207
+          }
+        },
+        {
+          "task": "04-open-routes",
+          "kind": "look",
+          "favorsNormal": false,
+          "normal": {
+            "solved": 0,
+            "runs": 3,
+            "median": null
+          },
+          "tanda": {
+            "solved": 0,
+            "runs": 3,
+            "median": null
+          }
+        },
+        {
+          "task": "05-one-rule",
+          "kind": "look",
+          "favorsNormal": true,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 45547
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 45596
+          }
+        },
+        {
+          "task": "06-one-line",
+          "kind": "edit",
+          "favorsNormal": true,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 68522
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 68602
+          }
+        },
+        {
+          "task": "07-next-version",
+          "kind": "edit",
+          "favorsNormal": true,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 69645
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 69438
+          }
+        },
+        {
+          "task": "08-rename-function",
+          "kind": "edit",
+          "favorsNormal": false,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 139686
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 152322
+          }
+        },
+        {
+          "task": "09-web-services",
+          "kind": "edit",
+          "favorsNormal": false,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 101228
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 102749
+          }
+        },
+        {
+          "task": "10-old-files",
+          "kind": "edit",
+          "favorsNormal": false,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 131105
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 112423
+          }
+        },
+        {
+          "task": "11-swap-arguments",
+          "kind": "edit",
+          "favorsNormal": false,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 167363
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 155894
+          }
+        },
+        {
+          "task": "12-move-module",
+          "kind": "edit",
+          "favorsNormal": false,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 108476
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 110313
+          }
+        },
+        {
+          "task": "13-price-update",
+          "kind": "data",
+          "favorsNormal": false,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 99300
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 98596
+          }
+        },
+        {
+          "task": "14-sales-by-country",
+          "kind": "data",
+          "favorsNormal": false,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 102087
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 101153
+          }
+        },
+        {
+          "task": "15-big-numbers",
+          "kind": "data",
+          "favorsNormal": false,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 70734
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 95616
+          }
+        },
+        {
+          "task": "16-log-summary",
+          "kind": "data",
+          "favorsNormal": false,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 130044
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 136978
+          }
+        },
+        {
+          "task": "17-inventory",
+          "kind": "data",
+          "favorsNormal": false,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 90752
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 91473
+          }
+        },
+        {
+          "task": "18-who-changed-it",
+          "kind": "run",
+          "favorsNormal": false,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 48109
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 74244
+          }
+        },
+        {
+          "task": "19-commits-in-march",
+          "kind": "run",
+          "favorsNormal": false,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 88810
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 88136
+          }
+        },
+        {
+          "task": "20-failing-tests",
+          "kind": "run",
+          "favorsNormal": false,
+          "normal": {
+            "solved": 3,
+            "runs": 3,
+            "median": 105044
+          },
+          "tanda": {
+            "solved": 3,
+            "runs": 3,
+            "median": 104683
+          }
+        }
+      ]
+    }
+  ]
 }

@@ -45,6 +45,10 @@ fn network(msg: String) -> Error {
     Error::new("R013", msg)
 }
 
+thread_local! {
+    static SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 // ---- what is kept ----
 
 pub struct Tcp {
@@ -573,6 +577,7 @@ impl LocalHost {
             )));
         }
         self.piece()?;
+        self.traced(|seen| &mut seen.reached, || target.to_string());
         Ok(target)
     }
 
@@ -689,6 +694,57 @@ impl LocalHost {
         }
     }
 
+    /// See `Host::readable`. What is closed or no connection counts as readable: reading it says what it is.
+    pub fn which_readable(&self, open: &[Value]) -> Vec<bool> {
+        let connections: Vec<Option<Arc<Tcp>>> = open.iter().map(|value| self.open.get(value)?.ok()).collect();
+        let mut ready: Vec<bool> = connections
+            .iter()
+            .map(|tcp| {
+                tcp.as_ref().is_none_or(|tcp| {
+                    let input = lock(&tcp.input);
+                    !input.left().is_empty() || input.error.is_some() || input.over
+                })
+            })
+            .collect();
+        let mut all: Vec<_> = connections.iter().flatten().map(|tcp| look_for(&*tcp.stream, For::Input)).collect();
+        if !all.is_empty() && pause_any(&mut all, Duration::ZERO) {
+            let mut found = all.iter().map(|one| one.revents != 0);
+            for (ready, tcp) in ready.iter_mut().zip(&connections) {
+                if tcp.is_some() {
+                    *ready |= found.next() == Some(true);
+                }
+            }
+        }
+        ready
+    }
+
+    /// See `Host::write_now`. While another thread writes, nothing is taken.
+    pub fn write_some(&self, open: &Value, bytes: &[u8]) -> Result<usize, Error> {
+        let tcp = self.thing::<Tcp>(std::slice::from_ref(open))?;
+        let wait = Wait { kind: "Tcp", socket: &*tcp.stream, closed: &tcp.closed, what: For::Output };
+        {
+            let mut writes = lock(&tcp.writes);
+            if *writes {
+                return Ok(0);
+            }
+            *writes = true;
+        }
+        let _mine = Turn(&tcp);
+        wait.check()?;
+        self.left()?;
+        let mut done = 0;
+        while done < bytes.len() {
+            match (&*tcp.stream).write(&bytes[done..bytes.len().min(done + SEND)]) {
+                Ok(0) => return Err(broken(ErrorKind::WriteZero.into())),
+                Ok(n) => done += n,
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(e) => return Err(broken(e)),
+            }
+        }
+        Ok(done)
+    }
+
     pub fn tcp(&self, name: &str, args: &[Value]) -> Result<Value, Error> {
         let tcp = self.thing::<Tcp>(args)?;
         let wait = Wait { kind: "Tcp", socket: &*tcp.stream, closed: &tcp.closed, what: For::Input };
@@ -698,7 +754,6 @@ impl LocalHost {
                 let max = usize::try_from(*max).ok().filter(|n| *n > 0);
                 let max =
                     max.ok_or_else(|| Error::new("R001", "read takes how many bytes to read at most, and that is 1 or more"))?.min(CHUNK);
-                let mut buffer = vec![];
                 let read = self.always(&wait, || {
                     let mut input = lock(&tcp.input);
                     // What comes now goes to the program, also when it is the rest of a line that was too long.
@@ -707,14 +762,13 @@ impl LocalHost {
                     if there > 0 {
                         return Ok(input.take(there));
                     }
-                    buffer.resize(max, 0);
-                    let n = input.more(&tcp.stream, &mut buffer)?;
-                    buffer.truncate(n);
-                    // The program may keep it, and mostly less came than it asked for.
-                    if n < max / 2 {
-                        buffer.shrink_to_fit();
-                    }
-                    Ok(std::mem::take(&mut buffer))
+                    // One place for all reads of a thread: to clear 64 KiB for each cost more than the rest of a small request. What
+                    // the program gets is as long as what came.
+                    SCRATCH.with_borrow_mut(|buffer| {
+                        buffer.resize(CHUNK, 0);
+                        let n = input.more(&tcp.stream, &mut buffer[..max])?;
+                        Ok(buffer[..n].to_vec())
+                    })
                 })?;
                 Ok(Value::Bytes(Arc::new(read.map_err(broken)?)))
             }

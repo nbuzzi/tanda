@@ -111,7 +111,12 @@ impl Database {
         if self.one(&Arc::from(there), &Value::Unit, &Type::Int, going)? != Value::some(Value::Int(1)) {
             return Ok(vec![]);
         }
-        let shape = Shape { name: None, args: [].into(), fields: ["name", "hash", "ran"].map(|n| (Arc::from(n), Type::Str)).into() };
+        let shape = Shape {
+            name: None,
+            args: [].into(),
+            defaults: Default::default(),
+            fields: ["name", "hash", "ran"].map(|n| (Arc::from(n), Type::Str)).into(),
+        };
         let rows =
             self.query(&Arc::from("select name, hash, ran from tanda_migrations"), &Value::Unit, &Type::Record(Arc::new(shape)), going)?;
         let Value::List(rows) = rows else { return Ok(vec![]) };

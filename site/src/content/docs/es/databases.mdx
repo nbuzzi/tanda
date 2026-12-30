@@ -11,10 +11,6 @@ Después de esta página podés guardar datos en una base, leerlos como structs,
 
 Vos escribís el SQL y Tanda hace el resto: pone los parámetros de forma segura y convierte las filas en tus tipos. Quien conoce [Dapper](https://github.com/DapperLib/Dapper) de .NET conoce la idea. Esta página usa SQLite, que no necesita un servidor, y [PostgreSQL](/es/postgres/) funciona igual.
 
-:::note
-Esto está en la versión principal de Tanda y todavía no en la 0.3.0, que es la que se descarga. Para probarlo hoy, [compilala desde el código](/es/install/).
-:::
-
 ## La primera
 
 SQLite guarda una base entera en un archivo, y no hay nada que instalar. `sqlite` la abre, y la crea si no está:
@@ -117,6 +113,8 @@ db.query::<User>("select 1 as id, 'Ana' as name")
 R003 3:1 no column "nick" in {id, name}
 db.query::<User>("select 1 as id, 'Ana' as name")
 ```
+
+Un cursor que no se leyó hasta el final se queda con su conexión hasta que lo cierres con `close()`. Una base tiene 16; cuando tus propios cursores las tienen todas, la sentencia siguiente da R015 en vez de esperar sin fin. Una base con una sola conexión, una en memoria o una copia de `plan` y `test`, corre todo lo demás en la conexión del cursor.
 
 ## Todo o nada
 

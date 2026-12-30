@@ -34,7 +34,7 @@ impl Dice {
             8 | 9 => {
                 let n = self.roll(4);
                 let fields = some(self, n).into_iter().enumerate().map(|(i, ty)| (Arc::from(format!("f{i}")), ty)).collect();
-                Type::Record(Arc::new(Shape { name: (n == 2).then(|| "Row".into()), args: vec![], fields }))
+                Type::Record(Arc::new(Shape { name: (n == 2).then(|| "Row".into()), args: vec![], fields, defaults: Default::default() }))
             }
             _ => {
                 let variants = (0..1 + self.roll(4)).map(|i| {

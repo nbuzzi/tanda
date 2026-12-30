@@ -16,6 +16,7 @@ mod format;
 mod json;
 mod lists;
 mod maps;
+mod obj;
 mod read;
 mod regexes;
 pub mod rules;
@@ -35,6 +36,7 @@ pub use csv::{read_records, Cell, Records};
 pub use format::{check_format, format};
 pub use show::{float as write_float, text, to_data, to_json};
 pub use strings::{parse_float, parse_int};
+pub use view::{writer as view_writer, ViewFn};
 
 /// `text.json::<T>()`, for data that the host finds inside of other data
 pub fn read_json(text: &str, ty: &tanda_core::Type) -> Result<Value, Error> {

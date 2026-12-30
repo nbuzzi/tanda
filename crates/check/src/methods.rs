@@ -400,6 +400,22 @@ impl Cx<'_> {
 
     /// The names of all methods that a type has
     pub fn method_names(&self, ty: &Type) -> Vec<String> {
+        let types = self.types_with_methods(ty);
+        let mut names: Vec<String> =
+            self.table.methods.keys().filter(|(of, _)| types.contains(&of.as_str())).map(|(_, n)| n.clone()).collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    /// The function behind the method of this name that a value of this type has
+    pub fn method_of_program(&self, ty: &Type, name: &str) -> Option<u32> {
+        let types = self.types_with_methods(ty);
+        types.iter().find_map(|of| self.table.methods.get(&(of.to_string(), name.to_string())).copied())
+    }
+
+    /// The type itself and the interfaces that it has
+    fn types_with_methods<'t>(&'t self, ty: &'t Type) -> Vec<&'t str> {
         let mut types: Vec<&str> = match ty {
             Type::Own(own) => own.faces.iter().map(|f| &*f.name).collect(),
             _ => name_of(ty).map(|(n, _)| &**n).into_iter().collect(),
@@ -407,11 +423,7 @@ impl Cx<'_> {
         for i in 0..types.len() {
             types.extend(self.table.faces.get(types[i]).into_iter().flatten().map(|(n, _)| n.text.as_str()));
         }
-        let mut names: Vec<String> =
-            self.table.methods.keys().filter(|(of, _)| types.contains(&of.as_str())).map(|(_, n)| n.clone()).collect();
-        names.sort_unstable();
-        names.dedup();
-        names
+        types
     }
 
     /// `x.f(...)` for a method of the program
@@ -460,6 +472,12 @@ impl Cx<'_> {
         let own = spot.ty.clone();
         let mut call = self.call_func(index, with_first(spot.read(), args), written, hint, span);
         let Type::Tuple(both) = call.ty.clone() else { return call };
+        if let ExprKind::Block { items: first, .. } = &mut call.kind {
+            // Arguments with names, in another order than the parameters
+            let last = first.pop();
+            items.append(first);
+            call = last.unwrap_or(call);
+        }
         // The arguments come first. Then the method gets the value itself and not a copy, because nobody reads the place meanwhile.
         if let ExprKind::Call(_, args) = &mut call.kind {
             for arg in args.iter_mut().skip(1).filter(|a| !matches!(a.kind, ExprKind::Const(_) | ExprKind::FuncRef(_))) {

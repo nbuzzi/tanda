@@ -8,7 +8,7 @@ if (process.argv.includes("--site")) {
 
 const data = JSON.parse(readFileSync(process.argv[2] ?? new URL("results.json", import.meta.url), "utf8"));
 if (data.format !== 1) throw new Error(`this program reads format 1, not ${data.format}`);
-const NAMES = { tanda: "Tanda", strings: "Node.js by hand", react: "React", preact: "Preact", vue: "Vue", svelte: "Svelte", solid: "Solid", angular: "Angular" };
+const NAMES = { tanda: "Tanda", "tanda-views": "Tanda, views", strings: "Node.js by hand", react: "React", preact: "Preact", vue: "Vue", svelte: "Svelte", solid: "Solid", angular: "Angular" };
 const number = (x) => (x < 1 ? x.toFixed(3) : x < 10 ? x.toFixed(2) : Math.round(x).toLocaleString("en"));
 const { system, versions, settings } = data;
 

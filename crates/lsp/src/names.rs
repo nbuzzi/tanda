@@ -18,6 +18,7 @@ pub enum Kind {
     Struct(usize),
     Enum(usize),
     Interface(usize),
+    Alias(usize),
     /// Of the enum, and its position there
     Variant(usize, usize),
     Field(usize, usize),
@@ -144,6 +145,18 @@ enum Of {
     Method(Span, usize),
     /// `f(x)`, where f is a variable and a function
     Call(Span, usize),
+    /// `f(size: 2)`: a parameter
+    Param(Called),
+}
+
+/// What an argument with a name is for
+#[derive(Clone)]
+enum Called {
+    Func(String),
+    /// `Memory::open(size: 2)`
+    Of(String, String),
+    /// `x.f(size: 2)`, the place of x
+    Method(Span, String),
 }
 
 #[derive(Default)]
@@ -215,6 +228,19 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// `@guard("signed_in")` names a function in a text, and `@check` too: what renames the function has to change the text too.
+    fn hooks(&mut self) {
+        let p = self.p;
+        let attrs = p.structs.iter().flat_map(|s| &s.attrs).chain(p.funcs.iter().flat_map(|f| &f.attrs));
+        for a in attrs.filter(|a| matches!(a.name.text.as_str(), "guard" | "middleware" | "interceptor" | "filter" | "check")) {
+            let Some((name, text)) = a.args.first() else { continue };
+            let Some(&def) = self.top.get(name.as_str()).filter(|d| matches!(self.out.defs[**d].kind, Kind::Func(_))) else { continue };
+            // Without the quotes
+            let span = Span { start: text.start + 1, end: text.end.saturating_sub(1) };
+            self.used(&Name { text: name.clone(), span }, def, Short::No);
+        }
+    }
+
     fn declare(&mut self) {
         let p = self.p;
         for (i, s) in p.structs.iter().enumerate() {
@@ -243,6 +269,10 @@ impl<'a> Resolver<'a> {
             if let TypeKind::Name(face, _) = &face.kind {
                 self.out.kin.parents.entry(name.text.clone()).or_default().push(face.clone());
             }
+        }
+        for (i, a) in p.aliases.iter().enumerate() {
+            let def = self.def(Kind::Alias(i), &a.name);
+            self.types.entry(&a.name.text).or_insert(def);
         }
         for (i, f) in p.funcs.iter().enumerate() {
             let def = self.def(Kind::Func(i), &f.name);
@@ -274,8 +304,13 @@ impl<'a> Resolver<'a> {
             self.type_name(name);
             self.ty(face);
         }
+        for a in &p.aliases {
+            a.generics.iter().flat_map(|g| &g.bounds).for_each(|t| self.ty(t));
+            self.ty(&a.ty);
+        }
         for s in &p.structs {
             s.fields.iter().for_each(|(_, t)| self.ty(t));
+            s.defaults.iter().flatten().for_each(|e| self.expr(e));
         }
         for e in &p.enums {
             e.variants.iter().flat_map(|v| &v.1).for_each(|t| self.ty(t));
@@ -284,6 +319,7 @@ impl<'a> Resolver<'a> {
             c.ty.iter().for_each(|t| self.ty(t));
             self.expr(&c.value);
         }
+        self.hooks();
         for (i, f) in p.funcs.iter().enumerate() {
             self.piece = Piece::Func(i);
             self.scopes = vec![vec![]];
@@ -452,6 +488,22 @@ impl<'a> Resolver<'a> {
         self.scopes.iter().rev().flat_map(|s| s.iter().rev()).find(|(n, _)| n == name).map(|(_, def)| *def)
     }
 
+    /// `State` in `State.Open`
+    fn type_before(&self, e: &Expr) -> Option<Name> {
+        let ExprKind::Name(name) = &e.kind else { return None };
+        let hidden = self.local(name).is_some() || self.top.contains_key(name.as_str());
+        (!hidden && self.types.contains_key(name.as_str())).then(|| Name { text: name.clone(), span: e.span })
+    }
+
+    /// The names before arguments: `f(size: 2)`
+    fn named(&mut self, called: Option<Called>, args: &[Expr]) {
+        for arg in args {
+            if let (Some(called), ExprKind::Named(name, _)) = (&called, &arg.kind) {
+                self.ask(name, Of::Param(called.clone()), Short::No);
+            }
+        }
+    }
+
     fn ask(&mut self, name: &Name, of: Of, short: Short) {
         self.out.asks.push(Ask { name: name.clone(), of, short, piece: self.piece });
     }
@@ -467,7 +519,8 @@ impl<'a> Resolver<'a> {
             | ExprKind::Continue(_)
             | ExprKind::Return(None) => {}
             ExprKind::Name(text) => {
-                if let Some(def) = self.local(text).or_else(|| self.top.get(text.as_str()).copied()) {
+                let case = || self.variant(None, text).filter(|_| text.starts_with(char::is_uppercase));
+                if let Some(def) = self.local(text).or_else(|| self.top.get(text.as_str()).copied()).or_else(case) {
                     self.used(&Name { text: text.clone(), span: e.span }, def, Short::No);
                 }
             }
@@ -508,7 +561,8 @@ impl<'a> Resolver<'a> {
                 self.expr(to);
             }
             ExprKind::Unary(_, e) | ExprKind::Propagate(e) | ExprKind::TupleField(e, _) | ExprKind::Return(Some(e)) => self.expr(e),
-            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+            ExprKind::Named(_, e) => self.expr(e),
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) | ExprKind::Else(a, b) => {
                 self.expr(a);
                 self.expr(b);
             }
@@ -517,6 +571,12 @@ impl<'a> Resolver<'a> {
                 self.expr(value);
             }
             ExprKind::Call { func, types, args } => {
+                let called = match &func.kind {
+                    ExprKind::Name(name) => Some(Called::Func(name.clone())),
+                    ExprKind::Path(of, name) => Some(Called::Of(of.text.clone(), name.text.clone())),
+                    _ => None,
+                };
+                self.named(called, args);
                 match &func.kind {
                     ExprKind::Name(n) if self.local(n).is_some() && self.top.contains_key(n.as_str()) => {
                         self.ask(&Name { text: n.clone(), span: func.span }, Of::Call(func.span, self.local(n).unwrap_or(0)), Short::No)
@@ -527,6 +587,13 @@ impl<'a> Resolver<'a> {
                 args.iter().for_each(|e| self.expr(e));
             }
             ExprKind::Method { recv, name, types, args } => {
+                self.named(Some(Called::Method(recv.span, name.text.clone())), args);
+                if let Some(of) = self.type_before(recv) {
+                    self.path(Some(&of), name);
+                    types.iter().for_each(|t| self.ty(t));
+                    args.iter().for_each(|e| self.expr(e));
+                    return;
+                }
                 self.expr(recv);
                 self.out.members.push(Member { name: name.clone(), of: recv.span, whole: e.span, call: true, piece: self.piece });
                 if self.top.contains_key(name.text.as_str()) || self.out.kin.methods.keys().any(|(_, n)| *n == name.text) {
@@ -536,6 +603,7 @@ impl<'a> Resolver<'a> {
                 args.iter().for_each(|e| self.expr(e));
             }
             ExprKind::Path(of, name) => self.path(Some(of), name),
+            ExprKind::Field(of, name) if self.type_before(of).is_some() => self.path(self.type_before(of).as_ref(), name),
             ExprKind::Field(of, name) => {
                 self.expr(of);
                 self.out.members.push(Member { name: name.clone(), of: of.span, whole: e.span, call: false, piece: self.piece });
@@ -652,6 +720,21 @@ impl Names {
                 self.defs.iter().position(|d| top(d) && d.name == ask.name.text)
             };
             let def = match ask.of {
+                Of::Param(ref called) => {
+                    let of = match called {
+                        Called::Func(name) => {
+                            self.defs.iter().find(|d| matches!(d.kind, Kind::Func(_)) && d.owner.is_none() && d.name == *name)
+                        }
+                        Called::Of(of, name) => self.kin.method(of, name).map(|d| &self.defs[d]),
+                        Called::Method(span, name) => {
+                            types.of(*span).and_then(|t| self.method(t, name)).map(|d| &self.defs[d]).or_else(|| {
+                                self.defs.iter().find(|d| matches!(d.kind, Kind::Func(_)) && d.owner.is_none() && d.name == *name)
+                            })
+                        }
+                    };
+                    let piece = of.and_then(|d| if let Kind::Func(i) = d.kind { Some(Piece::Func(i)) } else { None });
+                    self.defs.iter().position(|d| d.kind == Kind::Param && Some(d.piece) == piece && d.name == ask.name.text)
+                }
                 Of::Value(span) => types.of(span).and_then(|t| self.field_of(t, &ask.name.text)),
                 Of::Record(span) => types.of(span).and_then(|t| self.field_of(t, &ask.name.text)),
                 Of::Method(span, args) => match types.of(span) {
@@ -682,6 +765,11 @@ impl Names {
         out.sort_by_key(|u| (u.span.start, u.def));
         out.dedup_by_key(|u| (u.span, u.def));
         out
+    }
+
+    /// Is this the name of a type of the program?
+    pub fn is_type(&self, name: &str) -> bool {
+        self.defs.iter().any(|d| d.name == name && matches!(d.kind, Kind::Struct(_) | Kind::Enum(_) | Kind::Interface(_) | Kind::Alias(_)))
     }
 
     /// The method of the program that `.name()` is on a type

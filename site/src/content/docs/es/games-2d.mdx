@@ -135,14 +135,22 @@ while w.is_open() {
 
 Hacé una imagen **una vez, antes del bucle**, y dibujala cuantas veces quieras. Para una figura que mira a la izquierda, hacé una segunda con cada fila dada vuelta con `rev()`.
 
-**Desde un archivo PNG** es más corto, y `w.sprite` dibuja una parte de él en cualquier tamaño. Así un solo archivo tiene todos los pasos de una figura, y el tiempo elige uno. Para leerlo hace falta `needs read("hero.png")`. Es más nuevo que la descarga 0.3.0.
+**Desde un archivo PNG** es más corto, y `w.sprite` dibuja una parte de él en cualquier tamaño. Así un solo archivo tiene todos los pasos de una figura, y el tiempo elige uno. Para leerlo hace falta `needs read("hero.png")`.
 
 ```tanda fragment
 let sheet = picture(read_bytes("hero.png"));
-// One picture of 16 x 16 out of the sheet, four times as big. The last value turns it around.
+// One picture of 16 x 16 out of the sheet, four times as big. The last value mirrors it.
 let step = (time * 8.0).floor() % 4;
 w.sprite(sheet, (step * 16, 0, 16, 16), (x, y, 64, 64), looks_left);
 ```
+
+**Para girarla**, pasá un valor más: un ángulo en radianes, en el sentido de las agujas del reloj alrededor del centro de su lugar. `0` es como está, y `3.14159` la deja cabeza abajo. La imagen de una nave que mira hacia arriba necesita un cuarto de vuelta más que el rumbo en que vuela, porque el ángulo `0` de `cos` y `sin` apunta a la derecha:
+
+```tanda fragment
+w.sprite(ship_picture, (0, 0, 14, 13), (x - 21.0, y - 19.5, 42.0, 39.0), false, angle + 1.5708);
+```
+
+Solo giran las imágenes. Para una forma que gira, calculá las puntas de un `polygon`.
 
 ## 5. Un nivel que cualquiera puede dibujar
 
@@ -175,14 +183,19 @@ Con las dos cosas en un solo paso, una pared también frenaría una caída. `/* 
 
 ## 6. Una cámara
 
-En 2D no hay cámara, y no hace falta. Es un número que se resta de cada lugar al dibujarlo:
+La cámara dice desde dónde se ve el mundo. `w.camera(x, y, zoom)` pone el punto `x`, `y` del mundo en la esquina de arriba a la izquierda, y agranda `zoom` veces todo lo que se dibuja después: formas, imágenes y texto. `w.camera(0.0, 0.0, 1.0)` la termina, para lo que queda fijo en la pantalla, como el puntaje.
 
 ```tanda fragment
 let goal = min(max(hero.x - WIDE * 0.42, 0.0), ends);
 camera += (goal - camera) * min(dt * 5.0, 1.0);
-let cam = camera.round().float();
-w.image(picture, hero.x - cam, hero.y);
+w.clear("#141828");
+w.camera(camera.round().float(), 0.0, 1.0);
+w.image(picture, hero.x, hero.y);
+w.camera(0.0, 0.0, 1.0);
+w.text(20.0, 14.0, 24.0, f"{score}", "white");
 ```
+
+Para que un punto `px`, `py` quede en el centro, restale la mitad de lo que se ve: `w.camera(px - WIDE / 2.0 / zoom, py - HIGH / 2.0 / zoom, zoom)`. `w.mouse()` sigue en píxeles del lienzo, así que en el mundo está en `camera_x + mouse_x / zoom`. `w.clear` pinta todo el lienzo, sea cual sea la cámara. La cámara no gira.
 
 - **En cada cuadro recorre una parte del camino**, así que acompaña con suavidad.
 - **Está redondeada**, o quedaría una línea de luz entre dos bloques.
@@ -229,6 +242,19 @@ Las flechas caminan, espacio salta. Qué hace que se sienta bien:
 - **La luz son círculos** que dejan pasar mucho, uno sobre otro, con un poco de `sin` para que titilen.
 
 <Game name="lanterns" lang="es" />
+
+## Star run
+
+Una nave en un cielo más grande que la ventana. Es el juego más corto de los que muestran una cámara que se mueve y hace zoom, y una imagen que gira. Lanterns se escribió antes de que existiera `w.camera`, y resta la posición de la cámara a mano.
+
+```sh
+tanda --seconds 0 --allow-window --allow-sound examples/games/star_run.tanda
+```
+
+- **`wanted` y `follow`** son la cámara: dónde quiere estar, y cómo llega con suavidad. Los dos son valores simples, así que las pruebas los consultan.
+- **Primero el mundo, después la pantalla:** todo el cielo entre `w.camera(view.x, view.y, view.zoom)` y `w.camera(0.0, 0.0, 1.0)`, y después el puntaje y el mapa.
+
+<Game name="star_run" lang="es" />
 
 ## Seguí por acá
 

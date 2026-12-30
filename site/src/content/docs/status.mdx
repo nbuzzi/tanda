@@ -7,7 +7,7 @@ import State from "../../components/State.astro";
 
 After this page you can decide if Tanda is ready for what you want to do.
 
-**This is version 0.3, an early one.** <When closed>It cannot be downloaded yet: what a visitor can use today is the [playground](/playground/).</When> It is good for trying out, for programs that you look at before they run, and for finding out what is wrong with it. Do not build something on it that has to keep working for years.
+**This is version 0.5, an early one.** <When closed>It cannot be downloaded yet: what a visitor can use today is the [playground](/playground/).</When> It is good for trying out, for programs that you look at before they run, and for finding out what is wrong with it. Do not build something on it that has to keep working for years.
 
 Every part of Tanda has one of three states, on this page and on all others:
 
@@ -23,11 +23,12 @@ What comes next, and what each part waits for, is in the [roadmap](/roadmap/).
 
 ## More about what works
 
-- Annotated REST and WebSocket routes, server-rendered pages with partial updates, and browser WebAssembly (`tanda-0.3.0.wasm`).
-- 2D canvas on Windows and X11, sound on Windows and PulseAudio/PipeWire systems, and OpenGL 3D on Windows.
+- Annotated REST and WebSocket routes, server-rendered pages with partial updates, and browser WebAssembly (`tanda-0.5.1.wasm`).
+- 2D canvas on Windows and X11, sound on Windows and PulseAudio/PipeWire systems, and OpenGL 3D on Windows and on Linux with X11 or Xwayland.
 - The language of the [reference](/syntax/): the parser, the checker and the machine that runs programs.
 - The command `tanda`: run, `check`, `plan`, `test`, `undo`, `builtins`, `guide`.
 - [`tanda build`](/build/), which makes one file for Windows or Linux that runs without `tanda`.
+- [`--llvm`](/llvm/), new in 0.5.0 and off unless asked for: code that an installed `clang` optimizes, on Linux and Windows x86-64. The automated tests of the repository do not run it.
 - An [MCP server](/mcp/), so that an agent can use it as a tool.
 - Files that change together or not at all, with `undo` for the last run.
 - A [playground](/playground/) that runs programs in the browser. It was tried in Chromium, and not yet in Firefox or Safari.
@@ -35,9 +36,10 @@ What comes next, and what each part waits for, is in the [roadmap](/roadmap/).
 
 ## What is missing
 
-- **A measurement of tokens.** The claim about them has [not been tested yet](/benchmarks/#tokens). [Speed](/benchmarks/#speed) was measured, and only for the versions named there.
+- **A saving of tokens.** It was [measured](/benchmarks/#tokens) with one model and one agent, on version 0.3.0, and the answer was no: an agent that is not told to use the language rarely does. [Speed](/benchmarks/#speed) was measured, and only for the versions named there.
 - **Experience.** It is new, and real projects have not put it to the test yet. Expect mistakes.
 - **An audit.** Nobody from outside has reviewed the limits on files and programs. Do not use them as the only wall between hostile code and your machine.
+- **Some downloads.** There is nothing for macOS or for ARM, and no Linux package of the IDE: [build them from the source](/install/).
 - **Packages.** A program can use other files of its project, and nothing from outside of it.
 - **Editor coverage.** Additional editor integrations are still missing. There is a grammar for syntax colors in the repository.
 

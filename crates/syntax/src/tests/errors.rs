@@ -8,6 +8,37 @@ fn one(source: &str, expected: &str) {
 }
 
 #[test]
+fn a_word_of_the_language_is_no_name() {
+    let taken = |word: &str| format!("`{word}` is a word of the language: take another name");
+    for (source, at, word) in [
+        ("fn match(x: Int) -> Int { x }", "1:4", "match"),
+        ("let loop = 1;", "1:5", "loop"),
+        ("fn f(for: Int) -> Int { 1 }", "1:6", "for"),
+        ("struct if { x: Int }", "1:8", "if"),
+        ("const while = 1", "1:7", "while"),
+        ("enum E { return }", "1:10", "return"),
+    ] {
+        one(source, &format!("P001 {at} {}", taken(word)));
+    }
+}
+
+/// Where the name is not written yet, the word on the next line begins something else and is not meant as the name.
+#[test]
+fn a_word_on_the_next_line_is_not_the_missing_name() {
+    for source in ["let\nconst A = 1", "fn\nstruct S { a: Int }", "@\nfn f() { }", "struct\nfn f() { }"] {
+        let found = errors(source);
+        assert!(!found.is_empty() && !found.contains("is a word of the language"), "{source}: {found}");
+    }
+    one("match 1 {\n  while => 2,\n}", "P001 2:3 `while` is a word of the language: take another name");
+}
+
+/// `else` stands where the arm for all the rest is written in other languages.
+#[test]
+fn else_is_no_arm_of_match() {
+    one("match 1 { 1 => 2, else => 3 }", "P001 1:19 the arm for all the rest is written `_ => ...`");
+}
+
+#[test]
 fn says_what_was_expected() {
     one("let x = ;", "P001 1:9 expected a value, found `;`");
     one("let x 5;", "P001 1:7 expected `=` and a value, found `5`");
@@ -109,7 +140,8 @@ fn texts_and_comments_that_do_not_end() {
 
 #[test]
 fn explains_what_does_not_exist_here() {
-    one("while let Some(x) = a && b { }", "P007 1:21 `while let` takes one value, put the other condition in an `if` inside of it");
+    one("while let Some(x) = a || b { }", "P007 1:23 `while let` goes on with `&&` only");
+    one("if a && let Some(x) = b || c { }", "P007 1:25 `if let` goes on with `&&` only");
     one("while let Some(x) { }", "P001 1:19 expected `=` and a value, found `{`");
     one("while let = f() { }", "P001 1:11 expected a pattern, found `=`");
     one("while let Some(x) == f() { }", "P001 1:19 expected `=` and a value, found `==`");
@@ -120,7 +152,6 @@ fn explains_what_does_not_exist_here() {
     one("let x = c ? a : b;", "P007 1:13 there is no `c ? a : b`");
     one("let x = a if c else b;", "P007 1:11 there is no `a if c else b`");
     one("let x = [f(x) for x in xs];", "P007 1:15 there is no `[f(x) for x in xs]`");
-    one("xs.map(x => x + 1);", "P007 1:10 a function without name is written");
     one("xs.map(lambda x: x + 1);", "P007 1:15 a function without name is written");
     one("let f = fn(x: Int) -> Int { x };", "P007 1:9 a function without name is written");
     one("if x in xs { }", "P007 1:6 there is no operator `in`");
@@ -156,7 +187,6 @@ fn explains_what_does_not_exist_here() {
     one("fn f<T>(x: T) where U: Data { }", "P001 1:21 `U` is not one of the type parameters");
     one("f() = 1", "P008 1:1 this cannot be assigned");
     one("(a, 1) = b", "P008 1:5 this cannot be assigned");
-    one("if let Some(x) = a && b { }", "P007 1:18 `if let` takes one value");
     one("'a: { }\nf();", "P007 1:1 only `for`, `while` and `loop` have a label");
     one("'names: 1\nf();", "P003 1:1 this text is not closed, expected `'`");
     one("loop { continue 'a 5 }", "P001 1:20 expected `;`, found `5` fix: ;");

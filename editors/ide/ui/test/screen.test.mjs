@@ -444,13 +444,50 @@ test("formats when the language server can", { skip: skip || noTanda }, async (o
 test("autocomplete triggers cleanly while typing dot completions with real lsp", { skip: skip || noTanda }, async () => {
   const { page, run, complaints } = await browser.open({ files: { "a.tanda": 'let x = "hi";\n' }, trusted: true, server: true });
   await run(`await screen.open({ path: "a.tanda" }); screen.focus()`);
-  await page.waitForTimeout(300);
+  // The language server has read the file; on a busy computer a fixed wait was too short for that.
+  await until(page, `control.calls.some((call) => call.method === "language.send" && call.input.message.method === "textDocument/didOpen")`);
   await page.keyboard.press("Control+End");
   await page.keyboard.type("x.");
   await page.locator(".cm-tooltip-autocomplete").waitFor({ timeout: 5000 });
   await page.locator(".cm-tooltip-autocomplete .cm-completionKind").first().waitFor({ timeout: 5000 });
   const options = await page.getByRole("option").allTextContents();
   assert.ok(options.some((text) => text.includes("len") || text.includes("upper") || text.includes("trim")), `expected string method completion, got: ${options.slice(0, 10)}`);
+  assert.deepEqual(complaints, []);
+});
+
+test("a view shows its mistake, and a program with use shows none that only the language server would see", { skip: skip || noTanda }, async () => {
+  const wrong = { if: "nme", code: "C020", message: "no field nme", line: 2, column: 11, fix: "name" };
+  const { page, run, complaints } = await browser.open({ files: { "views/a.tanda.html": "@view row(item: Str)\n<li>{item.nme}</li>\n", "lib.tanda": "const A: Int = 1;\n", "main.tanda": 'use "lib.tanda";\nA\n' }, checks: { "views/a.tanda.html": [wrong] }, trusted: true, server: true });
+  await run(`await screen.open({ path: "views/a.tanda.html" }); screen.focus()`);
+  await page.locator(".cm-lintRange-error").waitFor();
+  assert.equal(await page.locator(".cm-lintRange-error").textContent(), "nme");
+  await sees(page, "1 problem");
+  // Written right, it goes away.
+  await run(`await screen.open({ path: "views/a.tanda.html", line: 2, column: 11 }); screen.focus()`);
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Delete");
+  await page.keyboard.type("name");
+  await page.locator(".cm-lintRange-error").waitFor({ state: "detached" });
+  // The language server reads no files and would say that there are none here.
+  await run(`await screen.open({ path: "main.tanda" }); screen.focus()`);
+  await page.waitForTimeout(1000);
+  assert.equal(await page.locator(".cm-lintRange-error").count(), 0);
+  await sees(page, "No problems");
+  assert.deepEqual(complaints, []);
+});
+
+test("an at sign opens the list of annotations of the real language server", { skip: skip || noTanda }, async () => {
+  const { page, run, complaints } = await browser.open({ files: { "a.tanda": "let x = 1;\n" }, trusted: true, server: true });
+  await run(`await screen.open({ path: "a.tanda" }); screen.focus()`);
+  await page.waitForTimeout(300);
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("@");
+  await page.locator(".cm-tooltip-autocomplete .cm-completionKind").first().waitFor({ timeout: 5000 });
+  const options = await page.getByRole("option").allTextContents();
+  assert.ok(options.some((text) => text.includes("guard")), `expected annotations, got: ${options.slice(0, 10)}`);
+  // And inside of the quotes, the functions that one can name
+  await page.keyboard.press("Escape");
+  await page.keyboard.type('limit("');
+  await page.getByRole("option", { name: "body" }).waitFor({ timeout: 5000 });
   assert.deepEqual(complaints, []);
 });
 

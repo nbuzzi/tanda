@@ -10,7 +10,7 @@ pub const PAD_BUTTONS: [&str; 16] = [
     "a", "b", "x", "y", "up", "down", "left", "right", "left_bumper", "right_bumper", "left_trigger", "right_trigger",
     "left_stick", "right_stick", "back", "start",
 ];
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 const UP: u32 = 4;
 const LEFT_TRIGGER: u32 = 10;
 

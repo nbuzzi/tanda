@@ -4,6 +4,7 @@ mod consts;
 mod effects;
 mod expr;
 mod generics;
+mod habits;
 mod methods;
 mod mono;
 mod pattern;
@@ -19,7 +20,7 @@ mod wants;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tanda_core::ast::{self, Receiver, TypeExpr, TypeKind};
-use tanda_core::types::{EnumType, Own, Shape};
+use tanda_core::types::{Defaults, EnumType, Own, Shape};
 use tanda_core::{builtins, closest, hir, Diag, Extern, Sources, Span, Type, Value};
 use typing::Fun;
 
@@ -69,6 +70,7 @@ pub(crate) struct Foreign {
 }
 
 enum Named<'a> {
+    Alias(&'a ast::AliasDecl),
     Struct(&'a ast::StructDecl),
     Enum(&'a ast::EnumDecl),
     Interface,
@@ -88,6 +90,8 @@ pub(crate) struct Cx<'a> {
     pub source: &'a str,
     pub files: &'a Sources<'a>,
     types: HashMap<&'a str, Named<'a>>,
+    /// The type parameters of `type Rows<T> = [T];`
+    aliases: HashMap<&'a str, Vec<Arc<Own>>>,
     consts: HashMap<&'a str, Constant<'a>>,
     pub funcs: HashMap<&'a str, u32>,
     pub sigs: Vec<Sig>,
@@ -118,6 +122,8 @@ pub(crate) struct Cx<'a> {
     pub discard: bool,
     /// The label of the loop that is checked next
     pub label: Option<String>,
+    /// The name that a `let` gives the lambda that is checked now
+    pub binding: Option<String>,
 }
 
 impl<'a> Cx<'a> {
@@ -126,6 +132,7 @@ impl<'a> Cx<'a> {
             source: files.text(),
             files,
             types: HashMap::new(),
+            aliases: HashMap::new(),
             consts: HashMap::new(),
             funcs: HashMap::new(),
             sigs: vec![],
@@ -144,6 +151,7 @@ impl<'a> Cx<'a> {
             f: Fun::default(),
             discard: false,
             label: None,
+            binding: None,
         }
     }
 
@@ -156,6 +164,9 @@ impl<'a> Cx<'a> {
         for i in &p.interfaces {
             let own = self.type_params(&i.generics);
             self.table.interfaces.insert(i.name.text.clone(), own);
+        }
+        for a in &p.aliases {
+            self.named(&a.name.text, a.name.span);
         }
         for s in &p.structs {
             self.named(&s.name.text, s.name.span);
@@ -261,7 +272,10 @@ impl<'a> Cx<'a> {
     fn declare(&mut self, p: &'a ast::Program) {
         let mut seen: HashMap<&str, Span> = HashMap::new();
         let names = (p.consts.iter().map(|c| &c.name)).chain(p.structs.iter().map(|s| &s.name));
-        let names = names.chain(p.enums.iter().map(|e| &e.name)).chain(p.interfaces.iter().map(|i| &i.name));
+        let names = names
+            .chain(p.enums.iter().map(|e| &e.name))
+            .chain(p.interfaces.iter().map(|i| &i.name))
+            .chain(p.aliases.iter().map(|a| &a.name));
         let names = names.chain(p.funcs.iter().filter(|f| f.owner.is_none()).map(|f| &f.name));
         let names = names.chain(p.externs.iter().map(|f| &f.name));
         for name in names {
@@ -290,6 +304,7 @@ impl<'a> Cx<'a> {
             self.foreign.push(Foreign { what: Arc::new(Extern { lib, name, params: types, result: f.result, span: f.span }), params });
         }
         let own = p.structs.iter().map(|s| (&s.name, Named::Struct(s))).chain(p.enums.iter().map(|e| (&e.name, Named::Enum(e))));
+        let own = own.chain(p.aliases.iter().map(|a| (&a.name, Named::Alias(a))));
         let own = own.chain(p.interfaces.iter().map(|i| (&i.name, Named::Interface)));
         for (name, decl) in own {
             if typing::plain_type(&name.text).is_some() || matches!(name.text.as_str(), "Option" | "Result" | "Shared") {
@@ -336,6 +351,14 @@ impl<'a> Cx<'a> {
                 self.error("C023", span, msg);
                 Type::Never
             }
+            Named::Alias(decl) => {
+                let decl = *decl;
+                self.types.insert(key, Named::Open);
+                let own = self.type_params(&decl.generics);
+                let ty = self.within(&own, |cx| cx.type_of(&decl.ty, false));
+                self.aliases.insert(key, own);
+                ty
+            }
             Named::Struct(decl) => {
                 let decl = *decl;
                 self.types.insert(key, Named::Open);
@@ -350,8 +373,18 @@ impl<'a> Cx<'a> {
                     }
                     fields
                 });
+                let defaults = match decl.defaults.iter().any(Option::is_some) {
+                    true => self.within(&own, |cx| {
+                        let value = |(e, (_, ty)): (&Option<ast::Expr>, &(Arc<str>, Type))| {
+                            let ty = ty.clone();
+                            e.as_ref().map(|e| cx.fixed(e, "the value of a field", |_| Some(ty)).map_or(Value::Unit, |(value, _)| value))
+                        };
+                        decl.defaults.iter().zip(&fields).map(value).collect()
+                    }),
+                    false => vec![],
+                };
                 let args = own.into_iter().map(Type::Own).collect();
-                Type::Record(Arc::new(Shape { name: Some(Arc::from(name)), args, fields }))
+                Type::Record(Arc::new(Shape { name: Some(Arc::from(name)), args, fields, defaults: Defaults(defaults) }))
             }
             Named::Enum(decl) => {
                 let decl = *decl;
@@ -396,7 +429,7 @@ impl<'a> Cx<'a> {
                     }
                     out.push((Arc::from(&*name.text), self.type_of(ty, open)));
                 }
-                Type::Record(Arc::new(Shape { name: None, args: vec![], fields: out }))
+                Type::Record(Arc::new(Shape { name: None, args: vec![], fields: out, defaults: Defaults::default() }))
             }
             TypeKind::Tuple(items) if items.is_empty() => Type::Unit,
             TypeKind::Tuple(items) => Type::Tuple(items.iter().map(|t| self.type_of(t, open)).collect()),
@@ -444,9 +477,10 @@ impl<'a> Cx<'a> {
                     return Type::Own(own);
                 }
                 let found = if self.types.contains_key(name.as_str()) { self.named(name, t.span) } else { typing::plain_type(name) };
-                match found.or_else(|| self.named(name, t.span)) {
-                    Some(ty) if !generics::owns(&ty).is_empty() => {
-                        let own = generics::owns(&ty);
+                let found = found.or_else(|| self.named(name, t.span));
+                let own = found.as_ref().map_or(vec![], |ty| self.owns_of(name, ty));
+                match found {
+                    Some(ty) if !own.is_empty() => {
                         if count == 0 && open {
                             let types = self.opened(&own, name, t.span);
                             return ty.with(&own, &types);
@@ -491,6 +525,7 @@ impl<'a> Cx<'a> {
                             "HttpResponse",
                             "HtmlNode",
                             "Form",
+                            "Obj",
                         ];
                         let open = tanda_core::open::KINDS.iter().map(|k| k.name);
                         let scope: Vec<Arc<str>> = self.own.iter().map(|o| o.name.clone()).collect();

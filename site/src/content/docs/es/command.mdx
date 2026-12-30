@@ -3,7 +3,7 @@ title: Comando
 description: Cada forma de tanda en la línea de comandos, sus opciones, lo que permiten y lo que responde.
 ---
 
-Después de esta página podés ejecutar, verificar, probar, planear y deshacer programas desde una terminal o un script. Esta es la versión 0.2, y las opciones todavía pueden cambiar.
+Después de esta página podés ejecutar, verificar, probar, planear y deshacer programas desde una terminal o un script. Esta es la versión 0.5, y las opciones todavía pueden cambiar.
 
 | Comando | Qué hace |
 |---|---|
@@ -38,10 +38,17 @@ En lugar de `FILE`, `plan`, `check`, `test` y `build` también aceptan `-` para 
 | `--allow-window` | abrir ventanas en tu pantalla. Un juego también lleva `--seconds 0` |
 | `--allow-sound` | reproducir sonido |
 | `--json` | el resultado como un objeto JSON, ver [Salida](/es/output/#json) |
+| `--trace` | además, qué leyó, escribió, arrancó, alcanzó y pidió la ejecución, y cuánto tardó, ver [Salida](/es/output/#traza). El comando lo escribe en stderr |
 | `--all` | no corta los resultados largos |
 | `--seconds N` | el límite de tiempo; si no se da, 60. Con 0 no hay límite, ver [un programa que se queda](/es/cookbook/#un-programa-que-se-queda) |
 | `--watch` | el programa arranca de nuevo cuando se guarda uno de sus archivos, y [las páginas abiertas lo siguen](/es/views/#editá-con-la-página-abierta). Ahí no hay límite de tiempo, salvo que lo dé `--seconds` |
+| `--workers N` | un servidor puede atender N pedidos a la vez, los de handlers que no cambian nada; 1 si no se indica |
+| `--memory MB` | un límite a todo lo que el programa tiene en memoria, 4096 si no se da; con 0 no hay |
 | `--steps N` | un límite de pasos: llamadas, vueltas de bucles y trabajo con datos grandes. A diferencia de los segundos, se pasa en el mismo lugar en cualquier computadora. Si no se da, no hay |
+| `--native` | convertir antes el programa en código de máquina, ver [velocidad](/es/benchmarks/#velocidad) |
+| `--llvm` | código de máquina que optimiza un `clang` instalado, ver [Código más rápido con LLVM](/es/llvm/) |
+| `--release` | con `--llvm`: sin contar pasos, y [no se dice qué bits tiene un NaN](/es/llvm/#--release) |
+| `--llvm-auto` | el código guardado de `--llvm` si lo hay, y si no `--native`, ver [Código más rápido con LLVM](/es/llvm/#--llvm-auto) |
 | `--plan` | lo mismo que `tanda plan` |
 | `--fix` | con `tanda check FILE` |
 
@@ -178,6 +185,7 @@ fn prices() -> Str { get("https://shop.example.com/prices").body }
 | `--icon FILE.ico` | para Windows |
 | `--name TEXT` | cómo lo llaman los mensajes y Windows; si no se da, el nombre del archivo |
 | `--app-version 1.2.3` | de uno a cuatro números |
+| `--llvm` | pone el código de `clang` dentro del archivo, solo para este sistema, ver [abajo](/es/build/#optimizado-con-clang); `--release` se puede sumar |
 | `--target SYSTEM` | `windows-x64`, `linux-x64` o `linux-arm64` |
 | `--runtime FILE` | el `tanda` de ese sistema, con la misma versión |
 

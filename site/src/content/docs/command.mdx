@@ -3,7 +3,7 @@ title: Command
 description: Every form of tanda on the command line, its options, what they allow, and what it answers.
 ---
 
-After this page you can run, check, test, plan and take back programs from a terminal or a script. This is version 0.2, and options can still change.
+After this page you can run, check, test, plan and take back programs from a terminal or a script. This is version 0.5, and options can still change.
 
 | Command | Does |
 |---|---|
@@ -38,10 +38,17 @@ In place of `FILE`, `plan`, `check`, `test` and `build` also take `-` for a prog
 | `--allow-window` | open windows on your screen. A game also takes `--seconds 0` |
 | `--allow-sound` | play sound |
 | `--json` | the result as one JSON object, see [Output](/output/#json) |
+| `--trace` | also what the run read, wrote, started, reached and asked for, and how long it took, see [Output](/output/#trace). The command writes it to stderr |
 | `--all` | does not cut long results |
 | `--seconds N` | the time limit, 60 without it. 0 is no limit, see [a program that stays](/cookbook/#a-program-that-stays) |
 | `--watch` | the program starts again when one of its files is saved, and [pages that are open follow](/views/#edit-with-the-page-open). There is no limit of time then, unless `--seconds` gives one |
+| `--workers N` | a server may work on N requests at once, those whose handlers change nothing; 1 by default |
+| `--memory MB` | a limit on all that the program holds in memory, 4096 by default; 0 is none |
 | `--steps N` | a limit on steps: calls, turns of loops, and work on big data. Unlike seconds, it is passed at the same place on every computer. Without it there is none |
+| `--native` | turn the program into machine code first, see [speed](/benchmarks/#speed) |
+| `--llvm` | machine code that an installed `clang` optimizes, see [Faster code with LLVM](/llvm/) |
+| `--release` | with `--llvm`: no count of steps, and [which bits a NaN has is not said](/llvm/#--release) |
+| `--llvm-auto` | the kept code of `--llvm` when there is some, and else `--native`, see [Faster code with LLVM](/llvm/#--llvm-auto) |
 | `--plan` | the same as `tanda plan` |
 | `--fix` | with `tanda check FILE` |
 
@@ -178,6 +185,7 @@ fn prices() -> Str { get("https://shop.example.com/prices").body }
 | `--icon FILE.ico` | for Windows |
 | `--name TEXT` | what messages and Windows call it; without it, the name of the file |
 | `--app-version 1.2.3` | one to four numbers |
+| `--llvm` | put the code of `clang` into the file, for this system only, see [there](/build/#optimized-with-clang); `--release` may be added |
 | `--target SYSTEM` | `windows-x64`, `linux-x64` or `linux-arm64` |
 | `--runtime FILE` | the `tanda` of that system, with the same version |
 

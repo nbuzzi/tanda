@@ -38,7 +38,8 @@ fn builtin_of(doc: &Doc, m: &Member) -> Option<(&'static Builtin, Option<Type>)>
 }
 
 pub fn hover(doc: &Doc, at: usize) -> Option<Value> {
-    if scan::inside(doc.bits(), at).is_some() {
+    // In a text there is nothing to say, unless an annotation names a function there.
+    if scan::inside(doc.bits(), at).is_some() && doc.uses_at(at).is_empty() {
         return None;
     }
     let (start, end) = scan::word_at(&doc.text, at);
@@ -52,6 +53,11 @@ pub fn hover(doc: &Doc, at: usize) -> Option<Value> {
 }
 
 fn described(doc: &Doc, word: &str, span: Span, at: usize) -> Option<String> {
+    // `@get` is not the builtin `get`.
+    if scan::before(doc.bits(), span.start as usize).is_some_and(|i| doc.bits()[i].text(&doc.text) == "@") {
+        let (_, written, help) = show::ANNOTATIONS.iter().find(|a| a.0 == word)?;
+        return Some(format!("{}\n\n{help}", code(&show::annotation_text(written))));
+    }
     let uses = doc.uses_at(at);
     if !uses.is_empty() {
         let one = |def: &Def| {
@@ -180,6 +186,29 @@ fn open_call(src: &str, bits: &[Bit], at: usize) -> Option<(usize, usize)> {
         "(" => Some((i, commas)),
         "[" => open.iter().rfind(|(i, _)| bits[*i].text(src) == "(").copied(),
         _ => None,
+    }
+}
+
+/// The function of the program in whose arguments the cursor is, and how many of its parameters stand before the dot
+pub fn called(doc: &Doc, at: usize) -> Option<(&tanda_core::ast::FnDecl, usize)> {
+    let (src, bits, p) = (&doc.text, doc.bits(), &doc.read().program);
+    let i = open_call(src, bits, at)?.0.checked_sub(1)?;
+    let name = bits[i];
+    let sign = |back: usize| i.checked_sub(back).map_or("", |i| bits[i].text(src));
+    let func = || p.funcs.iter().find(|f| f.name.text == name.text(src) && f.owner.is_none());
+    let method = |def: Option<usize>| match doc.names().defs[def?].kind {
+        Kind::Func(i) => p.funcs.get(i),
+        _ => None,
+    };
+    match sign(1) {
+        "fn" => None,
+        "::" => Some((method(doc.names().kin.method(sign(2), name.text(src)))?, 0)),
+        "." => {
+            let of = member(doc, Span::new(name.start, name.end)).and_then(|m| doc.types(m.piece).of(m.of).cloned());
+            let own = of.and_then(|of| method(doc.names().method(&of, name.text(src))));
+            Some((own.or_else(func)?, 1))
+        }
+        _ => Some((func()?, 0)),
     }
 }
 

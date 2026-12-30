@@ -227,7 +227,7 @@ fn json() {
         assert_eq!(kit.call(wrap, &[rows]), Ok(data));
         let deep = |n: usize| (0..n).fold(Value::Null, |v, _| Value::list(vec![v]));
         assert!(kit.call(wrap_list, &[deep(256)]).is_ok());
-        assert_eq!(kit.call(wrap_list, &[deep(257)]).unwrap_err(), "R009 data nested more than 256 levels");
+        assert_eq!(kit.call(wrap_list, &[deep(257)]).unwrap_err(), "R004 data nested deeper than 256 levels");
         assert_eq!(kit.steps(), 0);
     });
 }
@@ -339,7 +339,7 @@ fn setting_places() {
         bad(number, &[Value::Int(0)], "R001 7 / 0: division by zero");
         let deep = (0..255).fold(Value::Null, |v, _| Value::list(vec![v]));
         let error = kit.change(json, &start, &[s("a"), Value::Int(0), deep.clone()]).1;
-        assert_eq!(error, Err("R009 data nested more than 256 levels".into()));
+        assert_eq!(error, Err("R004 data nested deeper than 256 levels".into()));
         assert_eq!(kit.change(set_field, &start, &[s("a"), deep]).1, Ok(Value::Unit));
         assert_eq!(kit.steps(), 0);
         let (after, was) = kit.change(gone, &start, &[s("k")]);

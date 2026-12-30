@@ -283,6 +283,11 @@ impl Making<'_> {
                 of("array").with("prefixItems", all).with("minItems", many).with("maxItems", many)
             }
             Type::Record(shape) => self.record(shape),
+            Type::Enum(face) if face.interface => {
+                let all: Vec<Json> =
+                    face.variants.iter().filter_map(|(_, args)| args.first()).map(|ty| Json(self.schema(ty, &[]))).collect();
+                Obj::new().maybe("oneOf", Some(all).filter(|all| !all.is_empty()))
+            }
             Type::Enum(of_type) => {
                 let bare = of_type.variants.iter().filter(|(_, args)| args.is_empty());
                 let names: Vec<Json> = bare.map(|(name, _)| (&**name).into()).collect();
@@ -312,10 +317,19 @@ impl Making<'_> {
         let rules = program.rules.iter().find(|rules| Some(&rules.of) == shape.name.as_ref());
         let mut fields = Map::default();
         let mut needed: Vec<Json> = vec![];
-        for (name, ty) in &shape.fields {
+        for (i, (name, ty)) in shape.fields.iter().enumerate() {
             let own = rules.and_then(|rules| rules.fields.iter().find(|(n, _)| n == name)).map_or(&[][..], |(_, all)| all);
-            fields.insert(Key(Value::Str(name.clone())), self.schema(ty, own));
-            if !matches!(ty, Type::Option(_)) {
+            let default = shape.defaults.of(i).filter(|value| !matches!(value, Value::None));
+            let mut schema = self.schema(ty, own);
+            if let (Some(default), Value::Map(map)) = (default, &mut schema) {
+                // As JSON has it: a struct is an object there.
+                let json = crate::bind::call("to_json", std::slice::from_ref(default), &[]);
+                if let Ok(value) = json.and_then(|text| crate::bind::call("str.json", &[text], &[Type::Json])) {
+                    Arc::make_mut(map).insert(Key(Value::str("default")), value);
+                }
+            }
+            fields.insert(Key(Value::Str(name.clone())), schema);
+            if default.is_none() && !matches!(ty, Type::Option(_)) {
                 needed.push((&**name).into());
             }
         }

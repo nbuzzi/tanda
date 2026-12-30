@@ -56,3 +56,19 @@ test("a long line costs no time", () => {
   for (const text of ["\"".repeat(5000), "f\"{".repeat(1600), "a".repeat(1_000_000), "/*".repeat(2500)]) colors(text, START);
   assert.ok(performance.now() - start < 2000);
 });
+
+test("annotations, use and interfaces have their own colors", () => {
+  const inked = (line) => {
+    const { parts } = colors(line, START);
+    let from = 0;
+    return parts.flatMap(([end, n]) => [[line.slice(from, (from = end)).trim(), n < 0 ? "" : light.tokenColors[n].settings.foreground]]);
+  };
+  const [touch, key] = ["#be185d", "#6d28d9"];
+  for (const [line, word, ink] of [['@get("/a")', "@get", touch], ["@singleton", "@singleton", touch], ['use "lib/a.tanda";', "use", key], ["use std::fs;", "use", key], ["trait Store {", "trait", key], ["impl Store for A {}", "impl", key]]) {
+    assert.ok(inked(line).some(([text, color]) => text === word && color === ink), `${line}: ${JSON.stringify(inked(line))}`);
+    same(line, line);
+  }
+  // Inside of a text, and as a name, they are nothing special.
+  assert.ok(!inked('let a = "@get";').some(([, color]) => color === touch));
+  assert.ok(!inked("let use = 1;").some(([text, color]) => text === "use" && color === key));
+});

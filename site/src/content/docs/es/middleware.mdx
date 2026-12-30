@@ -8,8 +8,6 @@ Después de esta página podés escribir una sola vez lo que un servidor hace co
 
 <Features lang="es" only={["pipeline", "server"]} />
 
-**Más nuevo que la descarga 0.3.0:** todo lo de esta página está en la rama principal, así que [compilá Tanda](/es/install/) o esperá la próxima versión.
-
 ## El orden
 
 ```text
@@ -227,7 +225,7 @@ Content-Type: application/json
 |---|---|---|
 | Cuerpo | 1 MB, y hasta 64 MB con `@limit` | 413, antes de leer el cuerpo |
 | Encabezados | 32 KB y 100 líneas | 431 |
-| Tiempo del programa para un pedido | 30 s | 503, y se atiende al siguiente visitante |
+| Tiempo del programa para un pedido | 30 s | 503, también cuando el programa espera algo; las transacciones se deshacen y se atiende al siguiente visitante |
 
 ## Probar todo el recorrido sin abrir un puerto
 

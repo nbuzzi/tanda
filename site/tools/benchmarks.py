@@ -37,10 +37,14 @@ def one(files):
         tokens = [report.METRICS["all tokens"](row) for row in solved]
         return {"solved": len(solved), "runs": len(runs), "median": median(tokens) if tokens else None}
 
+    with_it = [row for (task, arm), runs in cells.items() if arm == "tanda" and task in tasks for row in runs]
+    used = sum(any(name.startswith("mcp__tanda") for name in row["tools"]) for row in with_it)
+
     return {
         "date": date.fromtimestamp(max(file.stat().st_mtime for file in files)).isoformat(),
         "model": config["model"], "agent": config["agent"], "system": config["system"], "tanda": config["tanda"]["version"], "build": config["tanda"]["sha256"],
         "word": report.verdict(pairs, found)[0],
+        "used": {"used": used, "runs": len(with_it)},
         "solved": {"normal": number(normal), "tanda": number(other)},
         "metrics": [{"name": name, **{key: number(value) for key, value in zip(["value", "low", "high"], values)}} for name, values in found["ratios"].items()],
         "tasks": [{"task": task, "kind": about.get(task, ("?", ""))[0], "favorsNormal": bool(about.get(task, ("", ""))[1]), "normal": side(a), "tanda": side(b)}

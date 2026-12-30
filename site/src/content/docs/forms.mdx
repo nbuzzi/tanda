@@ -7,10 +7,6 @@ After this page you can write a form that comes back with its mistakes, with and
 
 It builds on [views](/views/) and on [`@action`](/ssr/).
 
-:::note[Not in the download yet]
-What this page shows is in the main branch of the repository, and not in version 0.3.0 that you can download. Until the next version, [build Tanda from its source](/install/).
-:::
-
 ## The model and its rules
 
 A form is read into a struct. The types are the first rules: `seats` has to be a whole number, and a field that is no `Option` has to be there. [Rules beside the fields](/validation/), such as `@min(1) @max(8) seats: Int`, arrive in the same place. What they cannot say goes into a function:

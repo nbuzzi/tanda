@@ -111,16 +111,30 @@ pub struct Settings {
     pub sound: bool,
     pub plan: bool,
     pub json: bool,
+    /// The result says what the run touched.
+    pub trace: bool,
     pub all: bool,
     pub fix: bool,
     /// None is no limit.
     pub seconds: Option<u64>,
     /// None is no limit.
     pub steps: Option<u64>,
+    /// In MB. None is no limit.
+    pub memory: Option<u64>,
+    /// Requests that a server may work on at once. 0 and 1 are one at a time.
+    pub workers: usize,
     /// What stands after `--`, for the program
     pub args: Vec<String>,
     /// Runs programs as code of the processor. Not in the help yet: it is only tried here and there.
     pub native: bool,
+    /// The same with code that LLVM makes, by an installed `clang`. Not in the help either.
+    pub llvm: bool,
+    /// The code of LLVM when it was made before, and else the own code while it is made
+    pub llvm_auto: bool,
+    /// The code of LLVM without counting steps and with whatever bits a NaN has
+    pub release: bool,
+    /// Of a built program: the code that `tanda build --llvm` put into it
+    pub code: Option<std::sync::Arc<[u8]>>,
     /// Starts the program again when one of its files is saved
     pub watch: bool,
     /// Only for the server: agents may read what is open in the IDE.
@@ -144,12 +158,19 @@ impl Default for Settings {
             sound: false,
             plan: false,
             json: false,
+            trace: false,
             all: false,
             fix: false,
             seconds: Some(60),
             steps: None,
+            memory: Some(4096),
+            workers: 0,
             args: vec![],
             native: false,
+            llvm: false,
+            llvm_auto: false,
+            release: false,
+            code: None,
             watch: false,
             ide: false,
             build: Order::default(),
@@ -173,11 +194,15 @@ const OPTIONS: &[&str] = &[
     "--allow-sound",
     "--plan",
     "--json",
+    "--trace",
     "--all",
     "--fix",
+    "--release",
     "--seconds",
     "--steps",
     "--watch",
+    "--memory",
+    "--workers",
     "--ide",
     "-o",
     "--out",
@@ -199,7 +224,7 @@ tanda FILE -- a b      run it with arguments: args() gives them, and stdin() wha
 tanda plan FILE        show what it would change, as diffs, and write nothing (also --plan)
 tanda check FILE       only check it; --fix applies the repairs that the messages propose
 tanda test FILE...     run its tests, or those of all programs in a folder; what they change in files is taken back
-tanda build FILE       make one file that runs without tanda (-o NAME says which)
+tanda build FILE       make one file that runs without tanda (-o NAME says which); --llvm optimizes it with clang
 tanda undo             take back the last run that wrote files
 tanda db up            run the migrations that a database does not have yet: files of SQL in migrations/.
                        new NAME makes one, state says what has run, plan shows the SQL, down takes back the last.
@@ -223,10 +248,13 @@ A program reads and writes inside the project folder and nothing else, unless yo
   --allow-sound        play sound
 Other options:
   --json               the result as one JSON object
+  --trace              also what the run read, wrote, started, reached and asked for, and how long it took
   --all                do not cut long results
   --seconds N          time limit (default 60); 0 is none, and lines come out as they are printed
   --watch              start again when a file of the program is saved; pages that are open follow. No time limit
   --steps N            limit on calls, turns of loops and work on big data, the same on every computer
+  --memory MB          limit on all that the program holds (default 4096); 0 is none
+  --workers N          a server may answer N requests at once, those whose handlers change nothing (default 1)
 
 With tanda build, the options above say what the built program may do. It cannot get more later, and NAME --tanda-needs shows it.
   -o NAME              the file to make; for Windows it ends in .exe
@@ -309,6 +337,16 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
                 let steps = text.parse().ok().filter(|n| *n > 0).ok_or(format!("--steps needs a whole number from 1, not {text}"))?;
                 set.steps = Some(steps);
             }
+            "--workers" => {
+                let text = needs("a number")?;
+                let workers = text.parse().ok().filter(|n| (1..=64).contains(n));
+                set.workers = workers.ok_or(format!("--workers needs a whole number from 1 to 64, not {text}"))?;
+            }
+            "--memory" => {
+                let text = needs("a number of MB")?;
+                let memory: u64 = text.parse().map_err(|_| format!("--memory needs a whole number of MB from 0, not {text}"))?;
+                set.memory = Some(memory).filter(|n| *n > 0);
+            }
             "--allow-exec" | "--allow-net" | "--allow-listen" | "--allow-env" | "--allow-lib" => {
                 let grant = match name.as_str() {
                     "--allow-exec" => &mut set.exec,
@@ -341,9 +379,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             "--allow-sound" => set.sound = true,
             "--plan" => set.plan = true,
             "--json" => set.json = true,
+            "--trace" => set.trace = true,
             "--all" => set.all = true,
             "--fix" => set.fix = true,
+            "--release" => set.release = true,
             "--native" => set.native = true,
+            "--llvm" => (set.native, set.llvm) = (true, true),
+            "--llvm-auto" => (set.native, set.llvm_auto) = (true, true),
             "--watch" => set.watch = true,
             "--ide" => set.ide = true,
             "--own-folder" => set.build.own_folder = true,
@@ -441,8 +483,28 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     if !set.args.is_empty() && !matches!(command, Command::Run(_) | Command::Test(_)) {
         return Err("arguments after -- go with running or testing a program".into());
     }
-    if set.native && !matches!(command, Command::Run(_) | Command::Test(_)) {
-        return Err("--native goes with running or testing a program".into());
+    if set.release && !(set.llvm || set.llvm_auto) {
+        return Err("--release goes with --llvm".into());
+    }
+    if set.release && !matches!(command, Command::Run(_) | Command::Build(_)) {
+        return Err("--release goes with running a program or with tanda build".into());
+    }
+    // Its code is not stopped by a change of a file, and only the end of the process ends it at its time.
+    if set.release && set.watch {
+        return Err("--release goes with one run: leave out --watch".into());
+    }
+    if set.release && set.steps.is_some() {
+        return Err("--release does not count steps: leave out --steps".into());
+    }
+    if set.llvm_auto && matches!(command, Command::Build(_)) {
+        return Err("--llvm-auto goes with running a program: tanda build takes --llvm".into());
+    }
+    let built_with_llvm = set.llvm && matches!(command, Command::Build(_));
+    if set.native && !built_with_llvm && !matches!(command, Command::Run(_) | Command::Test(_)) {
+        return Err(format!("{} goes with running or testing a program", if set.llvm { "--llvm" } else { "--native" }));
+    }
+    if set.workers > 0 && (!matches!(command, Command::Run(_)) || set.watch || set.steps.is_some()) {
+        return Err("--workers goes with running a program, and not with --watch or --steps".into());
     }
     if set.watch {
         if !matches!(command, Command::Run(Source::File(_))) || set.plan || set.json {
@@ -534,6 +596,9 @@ mod tests {
             assert_eq!((command, set.native), (Command::Run(file("a")), true));
         }
         assert!(!read(&["a"]).unwrap().1.native);
+        assert!(!read(&["--native", "a"]).unwrap().1.llvm);
+        let (command, set) = read(&["run", "--llvm", "a"]).unwrap();
+        assert_eq!((command, set.native, set.llvm), (Command::Run(file("a")), true, true));
         assert!(!USAGE.contains("native"));
     }
 
@@ -583,6 +648,10 @@ mod tests {
             (&["--seconds"], "needs a number"),
             (&["--steps", "0", "a"], "from 1"),
             (&["--steps=many", "a"], "not many"),
+            (&["--workers", "0", "a"], "from 1 to 64"),
+            (&["--workers", "65", "a"], "from 1 to 64"),
+            (&["--workers=4", "--steps", "5", "a"], "not with"),
+            (&["--workers=4", "test", "a"], "running a program"),
             (&["--root"], "needs a folder"),
             (&["-e"], "needs the text"),
             (&["-e", "1", "-e", "2"], "once"),
@@ -593,6 +662,12 @@ mod tests {
             (&["a", "--fix"], "--fix goes with"),
             (&["undo", "--plan"], "--plan goes with"),
             (&["check", "--native", "a"], "--native goes with"),
+            (&["check", "--llvm", "a"], "--llvm goes with"),
+            (&["build", "--native", "a"], "--native goes with"),
+            (&["--release", "a"], "--release goes with --llvm"),
+            (&["test", "--llvm", "--release", "a"], "--release goes with running"),
+            (&["--llvm", "--release", "--watch", "a"], "--release goes with one run"),
+            (&["--llvm", "--release", "--steps", "5", "a"], "does not count steps"),
             (&["mcp", "--all"], "do not go with tanda mcp"),
             (&["mcp", "x"], "too many"),
             (&["a", "--ide"], "--ide goes with"),

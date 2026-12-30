@@ -62,17 +62,11 @@ pub(crate) fn written(value: &Value, pretty: bool) -> Result<String, Error> {
 /// Text in double quotes, as JSON writes it.
 pub fn quoted(out: &mut String, text: &str) {
     out.push('"');
-    let bytes = text.as_bytes();
-    let (mut plain, mut i) = (0, 0);
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b >= 0x20 && b != b'"' && b != b'\\' {
-            i += 1;
-            continue;
-        }
-        out.push_str(&text[plain..i]);
-        plain = i + 1;
-        i += 1;
+    let mut rest = text;
+    loop {
+        let at = plain(rest.as_bytes(), |b| (b < 0x20) | (b == b'"') | (b == b'\\'));
+        out.push_str(&rest[..at]);
+        let Some(&b) = rest.as_bytes().get(at) else { break };
         match b {
             b'"' => out.push_str("\\\""),
             b'\\' => out.push_str("\\\\"),
@@ -83,9 +77,23 @@ pub fn quoted(out: &mut String, text: &str) {
             0x0c => out.push_str("\\f"),
             _ => out.push_str(&format!("\\u{b:04x}")),
         }
+        // What was special is one byte of ASCII, so a letter begins after it.
+        rest = &rest[at + 1..];
     }
-    out.push_str(&text[plain..]);
     out.push('"');
+}
+
+/// How many bytes from the start are not special. Sixteen are looked at together, which the compiler does with few instructions of the
+/// processor: most of a text has nothing that has to change.
+pub(crate) fn plain(bytes: &[u8], special: impl Fn(u8) -> bool) -> usize {
+    let mut at = 0;
+    while let Some(chunk) = bytes[at..].first_chunk::<16>() {
+        if chunk.iter().fold(false, |any, &b| any | special(b)) {
+            break;
+        }
+        at += 16;
+    }
+    bytes[at..].iter().position(|&b| special(b)).map_or(bytes.len(), |more| at + more)
 }
 
 /// NaN and infinity in the way that `str.float` reads them.
@@ -97,7 +105,7 @@ pub fn float(out: &mut String, x: f64) {
     };
 }
 
-fn int(out: &mut String, x: i64) {
+pub(crate) fn int(out: &mut String, x: i64) {
     let mut digits = [0u8; 20];
     let (mut at, mut rest) = (20, x.unsigned_abs());
     loop {
@@ -464,4 +472,24 @@ pub fn to_json(value: &Value) -> Result<Json, Error> {
         }
     }
     to_data(value.clone()).map(|v| json(&v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quoted;
+
+    /// Text is looked at sixteen bytes at a time, so what has to change stands at every place of such a piece.
+    #[test]
+    fn what_has_to_change_is_found_at_every_place() {
+        for before in 0..40 {
+            let specials =
+                [("\"", "\\\""), ("\\", "\\\\"), ("\n", "\\n"), ("\r", "\\r"), ("\t", "\\t"), ("\u{1}", "\\u0001"), ("\u{1f}", "\\u001f")];
+            for (special, written) in specials {
+                let (a, b) = ("x".repeat(before), "é ~\u{7f}".repeat(8));
+                let mut out = String::new();
+                quoted(&mut out, &[&a, special, &b, special].concat());
+                assert_eq!(out, ["\"", &a, written, &b, written, "\""].concat(), "{before} {special:?}");
+            }
+        }
+    }
 }

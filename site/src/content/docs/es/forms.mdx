@@ -7,10 +7,6 @@ Después de esta página podés escribir un formulario que vuelve con sus errore
 
 Parte de las [vistas](/es/views/) y de [`@action`](/es/ssr/).
 
-:::note[Todavía no está en la descarga]
-Lo que muestra esta página está en la rama principal del repositorio, y no en la versión 0.3.0 que se puede descargar. Hasta la próxima versión, [compilá Tanda desde el código](/es/install/).
-:::
-
 ## El modelo y sus reglas
 
 Un formulario se lee en un struct. Los tipos son las primeras reglas: `seats` tiene que ser un número entero, y un campo que no es `Option` tiene que estar. Las [reglas junto a los campos](/es/validation/), como `@min(1) @max(8) seats: Int`, llegan al mismo lugar. Lo que ellas no pueden decir va en una función:

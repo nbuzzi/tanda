@@ -121,10 +121,11 @@ fn checked(route: &CompiledRoute, request: &Request, ty: &Type, rules: &[Rules])
     let pairs = pairs(route, request)?;
     let texts = is_form(request) || route.wrap == RouteWrap::Action;
     let (mut fields, mut errors) = (vec![], Map::default());
-    for (name, ty) in &shape.fields {
+    for (i, (name, ty)) in shape.fields.iter().enumerate() {
         let sent: Vec<Value> = pairs.iter().filter(|(n, _)| **n == **name).map(|(_, value)| value.clone()).collect();
         let found = match (texts, sent.last()) {
             (false, Some(value)) => call("json.to", std::slice::from_ref(value), std::slice::from_ref(ty)).map_err(|e| e.msg),
+            (_, None) if default(shape, i, texts).is_some() => Ok(default(shape, i, texts).unwrap_or(Value::None)),
             // A form leaves out an empty list and a box without a tick; JSON says them.
             (false, None) if !matches!(ty, Type::Option(_)) => Err("it is missing".into()),
             _ => field(&sent, ty),
@@ -243,6 +244,12 @@ fn field(sent: &[Value], ty: &Type) -> Result<Value, String> {
     }
 }
 
+/// The value of a field that was not sent. A form leaves out a box without a tick and an empty list, so there it says those.
+fn default(shape: &Shape, i: usize, form: bool) -> Option<Value> {
+    let said = form && matches!(shape.fields[i].1, Type::Bool | Type::List(_));
+    shape.defaults.of(i).filter(|_| !said).cloned()
+}
+
 fn fields(pairs: &[(String, Value)], ty: &Type) -> Result<Value, String> {
     let Type::Record(shape) = ty else {
         let mut map = Map::default();
@@ -254,9 +261,12 @@ fn fields(pairs: &[(String, Value)], ty: &Type) -> Result<Value, String> {
     };
     let Shape { name, fields, .. } = &**shape;
     let mut values = Vec::with_capacity(fields.len());
-    for (name, ty) in fields {
+    for (i, (name, ty)) in fields.iter().enumerate() {
         let sent: Vec<Value> = pairs.iter().filter(|(n, _)| **n == **name).map(|(_, value)| value.clone()).collect();
-        values.push(field(&sent, ty).map_err(|why| format!("{name}: {why}"))?);
+        values.push(match default(shape, i, true) {
+            Some(value) if sent.is_empty() => value,
+            _ => field(&sent, ty).map_err(|why| format!("{name}: {why}"))?,
+        });
     }
     let names: Arc<[Arc<str>]> = fields.iter().map(|(name, _)| name.clone()).collect();
     Ok(Value::Record(Arc::new(Record { name: name.clone(), names, fields: values })))

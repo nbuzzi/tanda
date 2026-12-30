@@ -21,3 +21,10 @@ test("the website shows the last measurement", () => {
   const text = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
   assert.equal(text("../../site/src/data/ssr.json"), text("results.json"), "node report.mjs --site");
 });
+test("the website has a name for everybody who was measured", () => {
+  const text = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const names = text("../../site/src/components/SsrBenchmark.astro").match(/const names = \{(.*)\};/)[1];
+  for (const { apps } of Object.values(JSON.parse(text("results.json")).pages)) {
+    for (const id of Object.keys(apps)) assert.match(names, new RegExp(`(^|,) *"?${id}"?:`), id);
+  }
+});

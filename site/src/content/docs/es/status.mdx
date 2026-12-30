@@ -7,7 +7,7 @@ import State from "../../../components/State.astro";
 
 Después de esta página podés decidir si Tanda está listo para lo que querés hacer.
 
-**Esta es la versión 0.3, una versión temprana.** <When closed>Todavía no se puede descargar: lo que podés usar hoy es el [playground](/es/playground/).</When> Sirve para probarla, para programas que mirás antes de ejecutar y para encontrar qué tiene mal. No construyas encima algo que tenga que seguir funcionando durante años.
+**Esta es la versión 0.5, una versión temprana.** <When closed>Todavía no se puede descargar: lo que podés usar hoy es el [playground](/es/playground/).</When> Sirve para probarla, para programas que mirás antes de ejecutar y para encontrar qué tiene mal. No construyas encima algo que tenga que seguir funcionando durante años.
 
 Cada parte de Tanda tiene uno de tres estados, en esta página y en todas las demás:
 
@@ -23,11 +23,12 @@ Qué sigue, y qué está esperando cada parte, está en la [hoja de ruta](/es/ro
 
 ## Más sobre lo que funciona
 
-- Rutas REST y WebSocket con anotaciones, páginas renderizadas en el servidor con actualizaciones parciales y WebAssembly en el navegador (`tanda-0.3.0.wasm`).
-- Canvas 2D en Windows y X11, audio en Windows y sistemas PulseAudio/PipeWire, y OpenGL 3D en Windows.
+- Rutas REST y WebSocket con anotaciones, páginas renderizadas en el servidor con actualizaciones parciales y WebAssembly en el navegador (`tanda-0.5.1.wasm`).
+- Canvas 2D en Windows y X11, audio en Windows y sistemas PulseAudio/PipeWire, y OpenGL 3D en Windows y en Linux con X11 o Xwayland.
 - El lenguaje de la [referencia](/es/syntax/): el parser, el verificador y la máquina que ejecuta los programas.
 - El comando `tanda`: ejecutar, `check`, `plan`, `test`, `undo`, `builtins`, `guide`.
 - [`tanda build`](/es/build/), que hace un solo archivo para Windows o Linux que funciona sin `tanda`.
+- [`--llvm`](/es/llvm/), nuevo en la 0.5.0 y apagado si no se pide: código que optimiza un `clang` instalado, en Linux y Windows x86-64. Las pruebas automáticas del repositorio no lo ejecutan.
 - Un [servidor MCP](/es/mcp/), para que un agente lo use como herramienta.
 - Archivos que cambian todos juntos o ninguno, con `undo` para la última ejecución.
 - Un [playground](/es/playground/) que ejecuta programas en el navegador. Se probó en Chromium, y todavía no en Firefox ni en Safari.
@@ -35,9 +36,10 @@ Qué sigue, y qué está esperando cada parte, está en la [hoja de ruta](/es/ro
 
 ## Qué falta
 
-- **Una medición de tokens.** La afirmación sobre ellos [todavía no se probó](/es/benchmarks/#tokens). La [velocidad](/es/benchmarks/#velocidad) sí se midió, y solo para las versiones que se nombran ahí.
+- **Un ahorro de tokens.** Se [midió](/es/benchmarks/#tokens) con un solo modelo y un solo agente, en la versión 0.3.0, y la respuesta fue que no: un agente al que no se le dice que use el lenguaje casi nunca lo usa. La [velocidad](/es/benchmarks/#velocidad) sí se midió, y solo para las versiones que se nombran ahí.
 - **Uso.** Es nuevo, y todavía no lo pusieron a prueba proyectos reales. Esperá errores.
 - **Una auditoría.** Nadie de afuera revisó los límites sobre archivos y programas. No los uses como única pared entre código hostil y tu máquina.
+- **Algunas descargas.** No hay nada para macOS ni para ARM, ni un paquete del IDE para Linux: [compilalos desde el código](/es/install/).
 - **Paquetes.** Un programa puede usar otros archivos de su proyecto, y nada de afuera.
 - **Cobertura de editores.** Faltan más integraciones con editores.
 

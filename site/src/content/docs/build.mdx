@@ -5,10 +5,6 @@ description: Make one file for Windows or Linux from a Tanda program, say what i
 
 After this page you can make a program that others start without installing anything: `app.exe` for Windows, or `app` for Linux.
 
-:::note[More than the download has]
-`tanda build` came after version 0.3.0. Until the next version, [build Tanda from its source](/install/) to try them.
-:::
-
 ## Make it
 
 ```tanda title="total.tanda"
@@ -48,7 +44,7 @@ tanda build report.tanda -o report --allow-net=api.example.com
 ```
 
 ```text
-report, made with tanda 0.2.0
+report, made with tanda 0.5.1
 project folder: the one in which it is started
 read: the project folder
 write: report.json
@@ -95,9 +91,18 @@ tanda build notes.tanda -o Notes --no-console --icon notes.ico --name "My notes"
 - The file is not signed, so Windows may warn about it when it was downloaded. It is an ordinary program with nothing packed or hidden, and you can sign it afterwards with your certificate.
 - When an antivirus program complains, report it to its maker as a false alarm.
 
+## Optimized with clang
+
+```sh
+tanda build --llvm total.tanda -o total
+tanda build --llvm --release total.tanda -o total
+```
+
+With `--llvm` the file also has the code that your `clang` made of the program, and whoever runs it needs no `clang`. It works only for the system that builds it, so not with `--target` for another one. The file is larger, and with another `clang` its bytes may differ. A program with routes or a `Shared` is built without that code, and `tanda` says so. What it needs and what `--release` gives up is in [Faster code with LLVM](/llvm/).
+
 ## For the other system
 
-You need the file of `tanda` for that system, with the same version as yours. The download of 0.3.0 is too old for it, so [build it](/install/) on that system and copy the file. Then name it:
+You need the file of `tanda` for that system, with the same version as yours. [Downloads](/install/) exist for Windows and Linux on x86-64. For `linux-arm64`, [build it](/install/) on that system and copy the file. Then name it:
 
 ```sh
 tanda build total.tanda -o total --target windows-x64 --runtime ./tanda.exe

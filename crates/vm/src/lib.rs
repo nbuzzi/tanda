@@ -1,5 +1,6 @@
 //! The machine that runs a checked program. `compile` turns the tree into a flat list of instructions with registers, which takes some
 //! microseconds, and `exec` runs them. `run` does both once. `Compiled` and `Machine` keep what they made for the next call.
+mod beside;
 mod bind;
 mod code;
 mod compile;
@@ -34,15 +35,30 @@ pub struct Limits {
     pub depth: usize,
     /// One text or data
     pub bytes: usize,
+    /// All that the process holds, in MB. None is no limit. It needs an allocator that counts, as the command `tanda` has one: see
+    /// `tanda_core::memory`.
+    pub memory: Option<usize>,
     /// SPEC.md, section 7, says what counts. `u64::MAX` is no limit. With one, `par_map` runs its items one after the other.
     pub steps: u64,
     /// Another thread sets it to true to end the program. It is looked at as often as the clock.
     pub stop: Option<Arc<AtomicBool>>,
+    /// Requests that `web_serve` may work on at once, each on a thread. 0 and 1 are one at a time. Only requests whose handlers change
+    /// nothing that another one could see run beside others (`beside.rs`). With a limit of `steps` it is one at a time.
+    pub workers: usize,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { seconds: Some(60), items: 10_000_000, depth: 1000, bytes: 256 << 20, steps: u64::MAX, stop: None }
+        Limits {
+            seconds: Some(60),
+            items: 10_000_000,
+            depth: 1000,
+            bytes: 256 << 20,
+            steps: u64::MAX,
+            stop: None,
+            memory: None,
+            workers: 0,
+        }
     }
 }
 

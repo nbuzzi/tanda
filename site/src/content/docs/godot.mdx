@@ -57,9 +57,9 @@ test "a slow frame gives more steps, and a very slow one stops at five" {
 | | Godot | Tanda |
 |---|---|---|
 | Shapes and lines | yes, also with a texture | rectangles, circles, lines, polygons, with smooth edges |
-| Sprites | files, animated ones, a sheet | from bytes. From PNG files, with parts of a sheet. No turning |
+| Sprites | files, animated ones, a sheet | from bytes. From PNG files, with parts of a sheet, turned by an angle |
 | Level of tiles | an editor to paint, layers, shapes to collide with | a text in the program, and about 20 lines. See [Lanterns](/games-2d/#lanterns) |
-| Camera | one that follows softly | a number that you take away, three lines |
+| Camera | one that follows softly | `w.camera` moves and zooms; following softly is a few lines |
 | Particles | on the card and on the processor | a list of dots, ten lines |
 | Light and shadows | yes, with normal maps | circles that let light through. No shadows |
 | Text | fonts from files, all alphabets | one font of its own, Latin letters only |
@@ -68,8 +68,8 @@ test "a slow frame gives more steps, and a very slow one stops at five" {
 
 | | Godot | Tanda |
 |---|---|---|
-| Shapes | models, boxes and more | cubes and triangles. Models made once by the program |
-| Models from files | glTF, Blender, FBX, Collada, OBJ | none |
+| Shapes | models, boxes and more | cubes and triangles. Models made once by the program, with colors or with a picture, or their shape read from an OBJ file |
+| Models from files | glTF, Blender, FBX, Collada, OBJ | OBJ: shape, names of materials and places in a picture |
 | Material | color, metal, roughness, normal maps and more | one color for each corner |
 | Light | sun, lamps, spots, areas, and light that bounces | one sun and fog. No shadows |
 | Shaders | a language of its own, and an editor for them | none. With `extern` you can call OpenGL yourself |
@@ -92,13 +92,13 @@ test "a slow frame gives more steps, and a very slow one stops at five" {
 
 The order is by what a small game gets for the work, and each line is useful without the next one.
 
-**There since 0.3.0**, in the main branch and in the next download: sprites from PNG files, meshes with light, fog and text in 3D, 3D on Linux, gamepads, the mouse in 3D, and `tanda build`, which makes one file to give away.
+**New in 0.4.0:** sprites from PNG files, meshes with light, fog and text in 3D, 3D on Linux, gamepads, the mouse in 3D, and `tanda build`, which makes one file to give away.
 
 **Next:**
 
 1. **A library for games, written in Tanda:** a camera, a clock with fixed steps, collisions of boxes and circles, movements with a soft start and end, animations and tiles. A game takes it in with `use`, and reads it like its own code.
 2. **Music from Ogg files.** A song as WAV is ten times as big.
-3. **Textures and smooth edges in 3D**, which need a newer OpenGL than the one that is used now.
+3. **Smooth edges and shaders in 3D**, which need a newer OpenGL than the one that is used now.
 4. **Models from glTF files**, first those that stand still.
 
 **Not soon, and perhaps never:** an editor for scenes, a physics engine with bodies that push each other, light that bounces, phones, and consoles. Each of them is the work of years for many people, and Godot has done it. A small copy would be worse than the original.

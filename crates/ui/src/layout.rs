@@ -82,6 +82,7 @@ impl Layout {
     }
 
     /// The place of the next control, which would like this size. `None` when the program said a place that is no rectangle.
+    /// A width that comes from the letters of a text is made whole, so that the borders of what follows stay sharp.
     pub fn place(&mut self, width: f64, height: f64) -> Option<Rect> {
         let (said_width, said_height) = (self.width.take(), self.height.take());
         if let Some(at) = self.at.take() {
@@ -89,7 +90,7 @@ impl Layout {
             return (good && length(at.width).is_some() && length(at.height).is_some()).then_some(at);
         }
         let (x, y, row, room) = self.next();
-        let width = said_width.unwrap_or(if row { width } else { room });
+        let width = said_width.unwrap_or(if row { width.ceil() } else { room });
         let height = said_height.unwrap_or(height);
         self.advance(width, height);
         Some(Rect::new(x, y, width, height))

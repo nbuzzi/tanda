@@ -5,6 +5,51 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Rules beside the fields of a struct: `struct NewUser { @filled name: Str, @email mail: Str, @min(10) password: Str }`. A body that breaks one is answered with 422 and what is wrong with each field, before the handler runs. `@min`, `@max`, `@pattern`, `@filled`, `@email`, `@url`, a text of your own for each, and
+  `@check("dates")` for rules about the whole value. `mistakes(value)` asks for them anywhere.
+- `openapi("Shop", "1.0")` describes the routes of the program in OpenAPI 3.1, with their types and rules, for clients and tools: `@get("/openapi.json") fn docs() -> Json { openapi("Shop", "1.0") }`.
+- `web_use(value)` in a `test` puts something else in the place of a service, such as a database in memory, for every `web_ask` after it.
+- The example `examples/shop/` is a whole API: accounts, tokens, products and orders in SQLite, with rules, its description, and tests without a port.
+- A service can be behind an interface: with `@singleton fn mail() -> Mail { ... }`, a handler asks for a `Mail`, and a test puts another one there.
+- Fixed: `@guard`, `@middleware` and the others could take a method with the name in their text instead of the function.
+
+## 0.5.1 (2026-12-30)
+
+- Faster with `--llvm`: programs that compute with floats take less time, without `--release` too, and `clang` needs less time for them. With `--release`, `clang` now tries harder (`-O3`, with vectors).
+- `--llvm-auto` starts `clang` only when a run has lasted 100 ms. Before, every shorter run started one and stopped it.
+
+## 0.5.0 (2026-12-30)
+
+- Faster: with `--native`, a sum such as `total += 1` in a loop is no longer checked for overflow when the turns of the loop are too few for one.
+- `tanda --llvm app.tanda` runs a program as machine code that `clang` 16 or newer optimizes, on Linux and Windows x86-64. It is off unless asked for, and does what `tanda --native` does, errors and limits included. The code is kept, so only the first run of a program pays for making it.
+- `tanda build --llvm` puts that code into the program, which runs without `clang`.
+- `--release`, with `--llvm`, does not count steps and does not say which bits a NaN has. Everything else is checked as before.
+- **Breaking**: no program may read or write `tanda/code` in the folder for caches, where `tanda` keeps the code of `--llvm`, nor move or remove a folder that it lies in, such as `~/.cache` or `%LOCALAPPDATA%`. To clear a cache, remove what is in it, and leave `tanda`.
+- Editors: completion and hover know the annotations, `@` then `get`, `guard`, `limit` and the others. Before, `@get` was described as the HTTP client `get`.
+- Fixed in editors: renaming a function that `@guard("...")`, `@middleware`, `@interceptor` or `@filter` names was refused. The name in the text is changed with it now, and go to definition and hover work there.
+- Editors: annotations, `use`, `trait` and `impl` have colors, and the IDE opens the list of annotations when `@` is typed.
+- Editors: inside of `@guard("`, `@middleware`, `@interceptor` and `@filter` the names of functions are proposed, and inside of `@limit("` what it limits.
+- Fixed in the IDE: a program that takes in other files with `use`, among them views, could not be planned, run, tested or debugged: "there are no other files here".
+- The IDE shows the mistakes of views, `.tanda.html`, and of programs with several files, as they are typed. It no longer says that there are no files where the language server cannot see them.
+- The IDE has a setting for how many requests a server answers at once, as `--workers`.
+- The extension of VS Code has the settings `tanda.native` and `tanda.workers`, and snippets for routes, guards and a database.
+
+## 0.4.0 (2026-12-30)
+
+- `tanda --workers 4 app.tanda` lets a server work on up to 4 requests at once, for the routes whose handlers change nothing: they compute, read files, or wait for another server. A request that writes, uses a `Shared` or a database, or counts with `rate_limit` still runs alone, and requests begin in the order in which they came. It is off unless asked for. [Decision 060](docs/decisions/060-handlers-side-by-side.md)
+- **Breaking** for programs in Rust that use `tanda-embed`: `Limits` has a new field, `workers`. A `Limits { ... }` that names all fields needs `..Limits::default()`.
+- `w.sprite` takes an angle as a last argument that may be left out, and turns the picture around the middle of its place.
+- `w.camera(x, y, zoom)` moves and zooms what a 2D window draws next.
+- **Breaking:** a function of the program with the name and the arguments of a new method is no longer called as one: `w.camera(x, y, zoom)`, `w.sprite(image, part, place, flip, angle)` and `text.obj()` are the builtins now. Write `camera(w, x, y, zoom)` for your own, or give it another name.
+- `text.obj()` reads the shape and the material names of a 3D model from an OBJ file, for `gl_mesh`.
+- 3D shapes can have a picture: `gl_textured_mesh(points, uvs, image)` makes one for `gl_draw`, with sides of the picture that are powers of two up to 1024. `text.obj()` gives the places in the picture as `uvs`.
+- Fixed: while a cursor was open, the next statement of a database in memory waited forever. Cursors that keep all connections are now an error.
+- Fixed: a WebSocket handler that died inside of a transaction left the database taken.
+- Fixed: `http_file` gave a hidden file when a link with another name led to it.
+- Fixed: many `if` words one after the other ended the parser with a stack overflow instead of a message.
+- A list that is over the limit of a host already can lose items in the interpreter, as with `--native`.
+- Fixed: a misspelled method of the program was answered with its name, but without the repair.
+- Fixed: `--native` gave R009 where the interpreter gives R004, for Json data nested deeper than 256 levels and for a list that is too long because of the text that was cut, so `try` did not catch it.
 - `web_serve` answers the requests that it has before it ends, after Ctrl+C or a signal such as the one of `docker stop` and systemd. It takes nobody new, and waits for up to 8 s (2 s on Windows). A second Ctrl+C ends it at once.
 - Fixed: SQL could open or write any file when the name was not a text in the SQL itself, as in `attach @path` or `vacuum into @path`, and `pragma temp_store_directory` chose a folder.
 - Fixed: a view wrote a refused address or style as it was when it had the same length as what replaces it, such as `javascript:alert(123)` in `href` or `</style` in a style.
@@ -18,16 +63,29 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
   `load::<Row>(text)`. The body is checked once, and the bounds `Ordered`, `Number`, `Key`, `Data` and `Row` say what it may do with a `T`. Section 3 of `SPEC.md` has the rules.
 - Methods and interfaces. `struct Memory: Store { rows: {Int: Str}, fn find(self, id: Int) -> Str { ... } }` has functions of its own, and `mut self` changes the variable that a method is called on. `interface Store { fn find(self, id: Int) -> Str; }` says what a type has to have. It is a bound, `<S: Store>`, and a type:
   `[Store]` holds values of several types. `trait`, `impl` and `&mut self` are read as the same. Section 3 of `SPEC.md` has the rules.
+- Shorter ways to write. Section 3 and 4 of `SPEC.md` have the rules, and [decision 031](docs/decisions/031-shorter-ways-to-write.md) the reasons.
+  - `prices.get("tea") ?? 0` is the value or another one, and `x ?? return` leaves the function. `Int?` is `Option<Int>`.
+  - `box(3, unit: "cm")`: an argument can have the name of its parameter, in any order, and any parameter with a value can be left out.
+  - `struct Job { name: Str, times: Int = 3 }`: a field can have a value for whoever leaves it out, also in JSON, YAML, TOML, CSV and the body of a request.
+  - `type Point = (Float, Float);` and `type Rows<T> = [T];` are other names for types.
+  - `if let Some(a) = x && a > 2 && let Some(b) = f(a) { }`, and the same after `while`.
+  - `Open` for `State::Open` wherever only one enum can be meant, `[..xs, 1]`, `print(a, b)`, `x => x + 1` beside `|x| x + 1`, and `fn double(x: Int) -> Int => x * 2;`.
 - Databases with SQL: `sqlite("shop.db")` opens one in a file, and `db.query::<User>("select * from users where age > @min", {min: 18})` gives the rows as structs. `db.one`, `db.run`, `db.many`, `db.cursor` for many rows, and `db.transaction(|tx| ...)`, which takes everything back after an error. The checker compares each `@name` in the SQL with the fields that are given. A plan and a test work on a copy. [Decision 040](docs/decisions/040-databases.md)
 - PostgreSQL: `postgres(env("DATABASE_URL").expect("..."))` with the same functions, and `db.call::<Move>("transfer", {source: 1, target: 2})` for stored procedures and functions. Up to 16 connections are shared, statements stay prepared, and a connection to another computer is encrypted and checked by itself. A plan only reads, and a test takes everything back.
 - Migrations: files with SQL in `migrations/`, with `-- up` and `-- down`. `tanda db new add_email` makes one, `state` says what has run, `plan` shows the SQL, `up` runs it and `down` takes it back. `db.migrate("migrations")` does it when a program starts.
 - `db.insert("users", user)` and `db.update("users", user, "id")` write a struct or a list of them without the SQL.
 - New error code R015: a database refused a statement.
 - **Breaking:** `Db` and `Cursor` are types now, so a `struct` or `enum` needs another name.
+- **Breaking:** all that a run holds in memory is at most 4096 MB, and more is R009. Before, a program that kept adding ended without a message, or took the server with it that it was a request of. A program that needs more says `--memory 8192`, or `--memory 0` for no limit. Built programs take the option of `tanda build`.
+- **Breaking:** a map that is written with the same key twice, as `{"a": 1, "a": 2}`, is C011. Before, one of the values was left out without a word. Write the key once.
+- Names from other languages are answered with what to write: `parse_int`, `substring`, `push_back`, `range(n)`, `console.log`, `Math.floor`, `exit` and many more. Repairs that were offered and then refused are gone, such as `.pairs()` for `m.contains(k)`, `"get"` for `.set`, `"edit"` for `exit` and `1.sleep()`. A method of another kind of value no longer finds a function that takes something else, so `xs.window(2)` does not speak of windows.
+- A word of the language where a name belongs, as in `fn match`, is said to be one.
+- A run that writes says when somebody else changed, during the run, a file that it had only read: `note: changed by someone else during the run, after it was read: config.json; ...`. It is a line of the output, also in `--json` and in the MCP server, and no error.
+- `--trace`, and `"trace": true` for the MCP tool, say what a run did: the files that it read and wrote, the programs that it started, the hosts that it reached, the variables that it asked for, and how long it took. Names only, never contents, values or more of an address than its host. With `--json` it is a field `trace`.
+
 - Views: files of HTML with values and logic, `use "views/shop.tanda.html";`. `@view shop(items: [Item])` makes a function that gives an `HtmlNode`, with `{values}`, `@if`, `@for`, `@match`, components as `<Card title="...">`, layouts and sections. The checker knows every type in them and says the line in the HTML. Values are
   escaped by their place: text, attributes, addresses, styles and JSON. New code P011. The example is `examples/tickets/`, an application with accounts and a database.
-- Forms that come back with their mistakes: a handler takes `Result<New, Form>`, and `Err` has what was typed and what is wrong with each field. `form(new)` makes a `Form` for rules of your own. An `@action` may answer 422 with the whole page or 303, and both work with JavaScript and without it. **Breaking:** `Form` is a type now, so a
-  `struct` or `enum` needs another name.
+- Forms that come back with their mistakes: a handler takes `Result<New, Form>`, and `Err` has what was typed and what is wrong with each field. `form(new)` makes a `Form` for rules of your own. An `@action` may answer 422 with the whole page or 303, and both work with JavaScript and without it.
 - `http_file("public", path)` answers with a file of a folder, and never with one outside of it.
 - **Breaking:** an `HtmlNode` can no longer be read from JSON or a form (C023), because its markup is sent as it stands. Read a Str, and show it with `text(...)`.
 - Gamepads and the mouse in 3D: `gamepad(0)` gives sticks, triggers and buttons. `gl_look(w, true)` holds the mouse in the window and gives how far it went, to look around; `gl_mouse`, `gl_clicked` and `gl_dragging` are for menus. The example is `examples/games/moon_garden.tanda`. **Breaking:** `Gamepad` is a type now, so a `struct` or
@@ -43,11 +101,6 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - A handler can give `Result<T, E>`. `Err(HttpError { status: 409, code: "taken", message: "..." })` is an answer with that status, and a type of your own goes to the `@filter` that takes it.
 - `@limit("body", "5 MB")` and `@limit("time", "2 s")` for a handler or for all below a path. Without them a body has at most 1 MB, and a request is worked on for 30 seconds at most, so a handler without an end no longer stops the server.
 - `web_ask("GET", "/orders/1", "", {:})` asks the routes of the program itself, without a port. So a `test` can try a whole API.
-- Rules beside the fields of a struct: `struct NewUser { @filled name: Str, @email mail: Str, @min(10) password: Str }`. A body that breaks one is answered with 422 and what is wrong with each field, before the handler runs. `@min`, `@max`, `@pattern`, `@filled`, `@email`, `@url`, a text of your own for each, and
-  `@check("dates")` for rules about the whole value. `mistakes(value)` asks for them anywhere.
-- `openapi("Shop", "1.0")` describes the routes of the program in OpenAPI 3.1, with their types and rules, for clients and tools: `@get("/openapi.json") fn docs() -> Json { openapi("Shop", "1.0") }`.
-- `web_use(value)` in a `test` puts something else in the place of a service, such as a database in memory, for every `web_ask` after it.
-- The example `examples/shop/` is a whole API: accounts, tokens, products and orders in SQLite, with rules, its description, and tests without a port.
 - Services: `@singleton fn db() -> Db { sqlite("shop.db") }` is made once, before the server listens, and every handler, guard, middleware or filter with a parameter of type `Db` gets it. `@scoped` is made once for each request and can refuse it, so `fn pay(user: User)` runs only for who is signed in. Circles, and a singleton that keeps something of one request, are found before the program runs.
 - `Shared<T>` is a value that requests change together: `hits.update(|n| n + 1)`. **Breaking:** `Shared` is a type of the language now, so a `struct` or `enum` needs another name.
 - The description of the MCP tool names the builtins for servers only when the user allows `listen`.
@@ -69,6 +122,19 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Cookies: `req.http_cookies()` reads them, and `res.http_set_cookie(name, value, seconds)` sets one, safe by default. An answer can set several.
 - Each answer of a server has `X-Content-Type-Options: nosniff`, a referrer policy, and a content policy when it is HTML. What the program sets itself stays. [What Tanda protects and what not](https://tandalang.dev/security/).
 - A `Dockerfile` for the command, 18 MB to download and without root, and guides with all their files for Docker, WSL, a server with Ubuntu, AWS, Azure and Google Cloud: `deploy/`.
+- Faster: a text that grows piece by piece, as every view does, is no longer made anew for each short piece. On Windows the command has an allocator of its own, because the one of the system made programs that build many values take about twice as long; a program starts a few milliseconds later there.
+- Faster: a view writes each value straight at the end of its page, without making a text for it first, and `render_html` gives the HTML of a node without copying it. Text with little to escape is escaped and written as JSON sixteen bytes at a time. The steps a program counts are the same as before, and so is what it gives, apart from the repair below.
+- Fixed in views: an address or a style that is refused was written as it stands when it was exactly as long as what replaces it, such as `javascript:alert(123)` in `href="{url}..."` or `</style` in a `<style>`.
+- `tanda --native` starts programs with loops sooner: it looks at each function in fewer rounds. A function with many loops one after the other, such as more than about 18 that count up to a number, got no checks removed at all before.
+- A 3D window on Linux: a key that is held is pressed once, and not again each time the system repeats it. A window that somebody destroys, or whose connection to the screen is cut, closes, and no longer ends the whole run.
+- The first `gl_show` gives 0, as the first `w.show()` does, and not the time that the program took until then.
+- Drawing takes less work: scenes of many triangles, and sprites in their own size.
+- `web_serve` holds up against clients that are slow, silent or many. One that does not read its answer or its messages no longer stops the server for all others (a handler that pours much into its own `ws.send` still waits for that client), and after 10 s of taking nothing it is closed. A request has to be whole 30 s after its first byte (408). At most 900 connections are open, 800 of them WebSockets: a new one takes the place of who kept silent longest.
+- `web_serve` does much less work for each request, and each idle connection costs much less.
+- Fixed: the time of a request (30 s, or `@limit("time", ...)`) did not count while a handler waited, in `wait`, a request of HTTP, a connection or a started program, so one such handler held up all visitors. Now the request is answered with 503 then, and a started program is stopped.
+- Fixed: when the time of a request ended inside of one operation in a `db.transaction`, the transaction stayed open and each later request that used the database failed.
+- Faster: `--native` begins sooner for a long program, because the pass that takes away checks no longer copies what it knows at every way between two blocks.
+- `--native` is faster where a program reads and then writes the same key of a map, as `count[word] = count.get(word).or(0) + 1;` does, and where long lists of texts or records are grouped or released.
 
 ## 0.3.0
 

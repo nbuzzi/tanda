@@ -39,7 +39,7 @@ pub use store::{CHANGED, NO_RUN, STILL_RUNNING};
 pub use tanda_window::on_session_end;
 
 use grants::{not_allowed, refused, undeclared, Grants, Scope};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -51,6 +51,20 @@ use tanda_core::open::{Table, Thing};
 use tanda_core::{Change, Effect, Error, Extern, Host, Need, Type, Value};
 use tanda_ffi::Library;
 use tree::{Bytes, Found, Part, Tree};
+
+/// So many names of one kind are kept for `Accesses`.
+const ACCESSES: usize = 10_000;
+
+/// What a run touched, when `Options::trace` asked for it: names, and never contents, values, headers or bodies.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Accesses {
+    /// Files whose contents were loaded
+    pub read: BTreeSet<String>,
+    /// Hosts with their ports, never the rest of an address
+    pub reached: BTreeSet<String>,
+    /// Variables of the environment that were asked for, allowed or not
+    pub env: BTreeSet<String>,
+}
 
 /// So many things may be open at once in one run.
 pub const MAX_OPEN: usize = 1000;
@@ -108,6 +122,8 @@ pub struct Options {
     pub programs: Option<Arc<Programs>>,
     /// The user has `tanda undo`. Without it no note speaks of that.
     pub undo: bool,
+    /// Keeps the names that `accesses` gives.
+    pub trace: bool,
 }
 
 impl Default for Options {
@@ -135,6 +151,7 @@ impl Default for Options {
             live: None,
             programs: None,
             undo: true,
+            trace: false,
         }
     }
 }
@@ -236,6 +253,9 @@ pub struct LocalHost {
     sounds: sound::Sounds,
     databases: db::Databases,
     visitors: secure::Visitors,
+    /// Until when the request may take that a server works on
+    request: RwLock<Option<Instant>>,
+    seen: Option<Mutex<Accesses>>,
 }
 
 impl LocalHost {
@@ -245,6 +265,7 @@ impl LocalHost {
         if !root.is_dir() {
             return Err(Error::new("R010", format!("{} is not a folder", options.root.display())));
         }
+        let seen = options.trace.then(Mutex::default);
         Ok(LocalHost {
             allowed: Grants::allowed(&root, &options)?,
             declared: RwLock::new(Grants::none()),
@@ -269,6 +290,8 @@ impl LocalHost {
             sounds: sound::Sounds::default(),
             databases: db::Databases::default(),
             visitors: secure::Visitors::default(),
+            request: RwLock::default(),
+            seen,
         })
     }
 
@@ -289,6 +312,26 @@ impl LocalHost {
     /// The programs that ran and the libraries that were called, each one once. What they did themselves stays done after an error.
     pub fn started(&self) -> Vec<String> {
         lock(&self.started).clone()
+    }
+
+    /// The names that the run touched so far. Empty without `Options::trace`.
+    pub fn accesses(&self) -> Accesses {
+        self.seen.as_ref().map(|seen| lock(seen).clone()).unwrap_or_default()
+    }
+
+    /// Keeps a name for `accesses`. It is not made when nobody asked.
+    fn traced(&self, kind: fn(&mut Accesses) -> &mut BTreeSet<String>, name: impl FnOnce() -> String) {
+        if let Some(seen) = &self.seen {
+            let mut seen = lock(seen);
+            let names = kind(&mut seen);
+            if names.len() < ACCESSES {
+                names.insert(name());
+            }
+        }
+    }
+
+    fn traced_read(&self, path: &Path) {
+        self.traced(|seen| &mut seen.read, || self.shown(path));
     }
 
     /// Where a value of this kind is kept
@@ -356,9 +399,43 @@ impl LocalHost {
     fn declared(&self) -> RwLockReadGuard<'_, Grants> {
         self.declared.read().unwrap_or_else(|e| e.into_inner())
     }
-    /// The time that is left for the run, or None when it has no limit. It is an error when the time is over and when the run was
-    /// stopped. Whoever waits for something asks here before, and again every now and then, at least 20 times a second.
+    /// The time that is left, or None when there is no limit: of the run, and of the request that a server works on, whichever ends
+    /// first. It is an error when the time is over and when the run was stopped. Whoever waits for something asks here before, and again
+    /// every now and then, at least 20 times a second.
+    /// Until when the request of this thread may take
+    fn request_end(&self) -> Option<Instant> {
+        tanda_core::host::own_request_time().unwrap_or_else(|| *self.request.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
     fn left(&self) -> Result<Option<Duration>, Error> {
+        let run = self.run_left()?;
+        let Some(end) = self.request_end() else { return Ok(run) };
+        if let Some(error) = self.late() {
+            return Err(error);
+        }
+        let mine = end.saturating_duration_since(Instant::now());
+        Ok(Some(run.map_or(mine, |run| run.min(mine))))
+    }
+
+    /// The error for a request whose time is over
+    fn late(&self) -> Option<Error> {
+        let end = self.request_end()?;
+        (Instant::now() >= end).then(|| Error::new("R009", "the request took too long"))
+    }
+
+    /// As `late`, for something that gave up: a system may end a wait a moment before the time that it was given.
+    fn gave_up_late(&self) -> Option<Error> {
+        let end = self.request_end()?;
+        let left = end.saturating_duration_since(Instant::now());
+        if left > Duration::from_millis(20) {
+            return None;
+        }
+        std::thread::sleep(left);
+        self.late()
+    }
+
+    /// As `left`, for the run alone: the end of a request is not the end of the program.
+    fn run_left(&self) -> Result<Option<Duration>, Error> {
         if lock(&self.halt.state).stopped {
             return Err(stopped());
         }
@@ -448,7 +525,11 @@ impl LocalHost {
 
     /// A line about the run, beside what the program prints
     fn say(&self, note: Option<String>) {
-        let note = note.filter(|note| self.options.undo || !note.contains("undo"));
+        self.tell(note.filter(|note| self.options.undo || !note.contains("undo")));
+    }
+
+    /// As `say`, for a note that names files of the project, whatever their names are.
+    fn tell(&self, note: Option<String>) {
         let mut printed = lock(&self.printed);
         // The same one may come after each `save()`.
         if let Some(note) = note.filter(|note| !printed.notes.contains(note)) {
@@ -479,7 +560,16 @@ impl LocalHost {
         }
     }
 
+    /// What `tanda` runs as it finds it: no program may touch it.
+    fn check_made_code(&self, path: &Path) -> Result<(), Error> {
+        match tanda_core::made_code::is_in(path) {
+            true => Err(refused(format!("{} holds code that tanda made, and no program may use it", self.shown(path)))),
+            false => Ok(()),
+        }
+    }
+
     fn check_read(&self, path: &Path) -> Result<(), Error> {
+        self.check_made_code(path)?;
         if paths::inside(path, &self.root) {
             return Ok(());
         }
@@ -487,6 +577,7 @@ impl LocalHost {
     }
 
     fn check_write(&self, path: &Path) -> Result<(), Error> {
+        self.check_made_code(path)?;
         let shown = self.shown(path);
         if self.options.read_only && paths::inside(path, &self.root) {
             let named = self.declared().write.names(|folder| paths::inside(path, folder));
@@ -532,6 +623,9 @@ impl LocalHost {
     fn removable(&self, tree: &Tree, text: &str) -> Result<PathBuf, Error> {
         let path = self.place(tree, text, false)?;
         self.check_write(&path)?;
+        if tanda_core::made_code::lies_in(&path) {
+            return Err(refused(format!("{} holds code that tanda made, and has to stay", self.shown(&path))));
+        }
         match self.allowed.write.has(|folder| paths::inside(folder, &path)) {
             true => Err(refused(format!("{} is a folder that the user named, and has to stay", self.shown(&path)))),
             false => Ok(path),
@@ -550,7 +644,9 @@ impl LocalHost {
                 Found::Missing => return Err(tree.missing(&path)),
                 Found::Link | Found::Other => return Err(Error::new("R010", format!("{} is not a file", self.shown(&path)))),
             };
-            tree.load(&path, &file)?
+            let loaded = tree.load(&path, &file)?;
+            self.traced_read(&path);
+            loaded
         };
         if let Some((source, seal)) = seen {
             self.change().saw(source, seal)?;
@@ -582,7 +678,10 @@ impl LocalHost {
             let tree = self.tree();
             // A link in the folder can lead out of it.
             match (self.found(&tree, folder, false), self.found(&tree, &full, false)) {
-                (Ok((folder, Found::Dir)), Ok((file, Found::File(_)))) => file.starts_with(folder),
+                // Also where it leads has no name with a dot: a link, or on Windows a short name, can stand for one.
+                (Ok((folder, Found::Dir)), Ok((file, Found::File(_)))) => {
+                    file.strip_prefix(folder).is_ok_and(|rest| rest.iter().all(|part| !part.as_encoded_bytes().starts_with(b".")))
+                }
                 _ => false,
             }
         };
@@ -626,6 +725,7 @@ impl LocalHost {
         if matches!(found, Found::Missing) {
             return Err(tree.missing(&path));
         }
+        self.traced_read(&path);
         let mut count = 0;
         self.rewrite(tree, &path, found, |shown, raw| {
             let (text, found) = text::replace(shown, raw.unwrap_or(""), old, new, all)?;
@@ -671,6 +771,9 @@ impl LocalHost {
         let path = self.writable(tree, name)?;
         if !file.hunks.is_empty() || file.from.is_none() {
             let found = tree.find(&path)?;
+            if file.from.is_some() {
+                self.traced_read(&path);
+            }
             self.rewrite(tree, &path, found, |shown, raw| patch::apply(shown, raw.unwrap_or(""), &file.hunks))?;
         }
         if file.to.is_none() {
@@ -790,7 +893,9 @@ impl LocalHost {
             }
             // The program does not know the proxy, so only the user is asked for it. A run starts without that, and there `try` catches the
             // error, so it is no use to note.
-            ways.to(url, |host, port| self.allowed.net.has(|r| r.allows(host, port)))
+            let way = ways.to(url, |host, port| self.allowed.net.has(|r| r.allows(host, port)))?;
+            self.traced(|seen| &mut seen.reached, || format!("{host}:{port}"));
+            Ok(way)
         };
         let time = self.left()?.map_or(most, |left| left.min(most));
         net::fetch(address, ask, &way, self.options.file_bytes, Some(time))
@@ -841,6 +946,7 @@ impl LocalHost {
     }
 
     fn env(&self, name: &str) -> Result<Value, Error> {
+        self.traced(|seen| &mut seen.env, || name.to_string());
         self.check_name(Effect::Env, name, &self.allowed.env, &self.declared().env)?;
         if name.is_empty() || name.contains(['=', '\0']) {
             return Ok(Value::None);
@@ -870,7 +976,13 @@ impl LocalHost {
             }
             "search" => {
                 let items = self.files(text(args, 0)?)?;
-                let hits = find::search(items, text(args, 1)?, self.options.file_bytes, &|| self.left().map(drop))?;
+                for item in &items {
+                    self.traced(|seen| &mut seen.read, || item.shown.clone());
+                }
+                let (hits, shown) = find::search(items, text(args, 1)?, self.options.file_bytes, &|| self.left().map(drop))?;
+                if !shown.is_empty() {
+                    self.change().searched(shown);
+                }
                 Ok(Value::list(
                     hits.into_iter().map(|h| record("Hit", vec![Value::str(h.path), count(h.line), Value::str(h.text)])).collect(),
                 ))
@@ -908,11 +1020,15 @@ impl LocalHost {
             "copy" => {
                 let mut tree = self.change();
                 let (from, to) = (self.readable(&tree, text(args, 0)?)?, self.writable(&tree, text(args, 1)?)?);
-                tree.copy(&from, &to).map(unit)
+                tree.copy(&from, &to)?;
+                self.traced_read(&from);
+                Ok(Value::Unit)
             }
             "save" => {
                 let note = self.change().save(self.options.plan || self.options.hold, &|| self.left().map(drop))?;
                 self.say(note);
+                let changed = self.change().changed_note();
+                self.tell(changed);
                 Ok(Value::Unit)
             }
             "exec" => self.exec(args, None, true),
@@ -969,7 +1085,19 @@ impl Host for LocalHost {
         // A stop closes what is open, and that is no error of the program, which could catch it and go on. An error of files stays as it is,
         // because it may say what could not be taken back.
         let network = ["connect", "listen", "tcp.", "udp"].iter().any(|start| name.starts_with(start));
-        done.map_err(|e| if network { self.going().err().unwrap_or(e) } else { e })
+        // What gave up because the time of the request was over is no error that `try` could catch, whatever the system calls it.
+        done.map_err(|e| {
+            let stopped = if network { self.going().err() } else { None };
+            stopped.or_else(|| self.gave_up_late()).unwrap_or(e)
+        })
+    }
+
+    fn request_until(&self, until: Option<Instant>) {
+        if tanda_core::host::own_request_time().is_some() {
+            tanda_core::host::set_own_request_time(Some(until));
+        } else {
+            *self.request.write().unwrap_or_else(|e| e.into_inner()) = until;
+        }
     }
 
     fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
@@ -999,6 +1127,8 @@ impl Host for LocalHost {
             let _patience = self.patience();
             let (changes, note) = self.change().commit(self.options.diffs, &|| self.left().map(drop))?;
             self.say(note);
+            let changed = self.change().changed_note();
+            self.tell(changed);
             changes
         };
         // Whoever is at the other end finds the files written.
@@ -1014,10 +1144,18 @@ impl Host for LocalHost {
         self.any(open, longest);
     }
 
+    fn readable(&self, open: &[Value]) -> Option<Vec<bool>> {
+        Some(self.which_readable(open))
+    }
+
+    fn write_now(&self, open: &Value, bytes: &[u8]) -> Option<Result<usize, Error>> {
+        Some(self.write_some(open, bytes))
+    }
+
     fn going(&self) -> Result<(), Error> {
         // The message of the end of the time is one of the host when there is a window.
         if self.has_window.load(Relaxed) {
-            return self.left().map(drop);
+            return self.run_left().map(drop);
         }
         match lock(&self.halt.state).stopped {
             true => Err(stopped()),

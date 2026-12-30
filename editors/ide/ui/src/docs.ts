@@ -224,6 +224,7 @@ export class Docs {
       const { version } = await this.app.host.files.write({ path: doc.path, text: this.text(doc, now), mark: doc.mark, version: doc.version });
       doc.version = version;
       doc.saved = now;
+      this.app.server.checkAll();
       if (this.changed(doc)) doc.draft();
       else {
         doc.draft.stop();

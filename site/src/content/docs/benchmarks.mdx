@@ -1,6 +1,6 @@
 ---
 title: Benchmarks
-description: How fast programs in Tanda run and how much memory they take, beside other languages. Where it wins, where it loses and why. And what is not measured yet.
+description: How fast programs in Tanda run and how much memory they take, beside other languages. Where it wins, where it loses and why. And whether an agent needs fewer tokens with it.
 ---
 import HttpBenchmark from "../../components/HttpBenchmark.astro";
 import State from "../../components/State.astro";
@@ -13,13 +13,13 @@ After this page you know how fast programs in Tanda run, where they are slower t
 - [HTTP JSON](#http-json): Tanda, Express, and FastAPI on the same route.
 - [Pages from the server](/ssr/#how-long-it-takes): **measured**, beside React, Vue, Angular and others.
 - [Speed](#speed): **measured**, on one Linux machine and one with Windows. Tanda has an interpreter today, and an experiment with [native code](#native-code-on-windows).
-- [Tokens](#tokens): **not measured yet.** Whether an agent needs fewer of them is a claim, and the test for it is written.
+- [Tokens](#tokens): **measured, and the claim does not hold.** An agent that is not told to use the language rarely does.
 
 ## HTTP JSON
 
 <HttpBenchmark lang="en" />
 
-To repeat the test, install [Tanda 0.3.0](/install/), Express 5.1.0, and FastAPI 0.115.12 with Uvicorn 0.34.2. <Repo path="tree/8da1c0a/site/tools/http-bench">Download the script and run instructions.</Repo>
+To repeat the test, install <Repo path="releases/tag/v0.3.0">Tanda 0.3.0</Repo>, Express 5.1.0, and FastAPI 0.115.12 with Uvicorn 0.34.2. <Repo path="tree/8da1c0a/site/tools/http-bench">Download the script and run instructions.</Repo>
 
 ## Speed
 
@@ -47,6 +47,10 @@ Programs that calculate become much faster. Programs that make many small texts 
 <Speed lang="en" of="windows" />
 
 </details>
+
+### With LLVM
+
+`tanda --llvm` lets an installed `clang` optimize the program. The tables above are older and do not have it. [Faster code with LLVM](/llvm/) says when it helps and when not, and leads to the measurement.
 
 ### How speed is measured
 

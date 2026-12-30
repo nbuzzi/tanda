@@ -11,7 +11,7 @@ use tanda_vm::{Compiled, Limits, Machine};
 
 /// Default deterministic limits inside the browser sandbox (no wall-clock `Instant` on wasm32).
 fn sandbox_limits() -> Limits {
-    Limits { seconds: None, items: 1_000_000, depth: 256, bytes: 16 << 20, steps: 10_000_000, stop: None }
+    Limits { seconds: None, items: 1_000_000, depth: 256, bytes: 16 << 20, steps: 10_000_000, stop: None, memory: None, workers: 0 }
 }
 
 /// In-memory host that blocks all external effects and captures `print` output.

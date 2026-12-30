@@ -138,10 +138,11 @@ pub const ALL: &[Builtin] = &[
     host("window.image", "(Window, Image, Float, Float)", Read, "w.image(image, x, y)"),
     host(
         "window.sprite",
-        "(Window, Image, (Float, Float, Float, Float), (Float, Float, Float, Float), Bool)",
+        "(Window, Image, (Float, Float, Float, Float), (Float, Float, Float, Float), Bool, Float)",
         Read,
-        "w.sprite(image, part, place, flip): a part of a picture in any size; both are (x, y, width, height)",
+        "w.sprite(image, part, place, flip, angle): a part of a picture in any size; both are (x, y, width, height). angle may be left out: radians, clockwise around the middle",
     ),
+    host("window.camera", "(Window, Float, Float, Float)", Read, "w.camera(x, y, zoom): what is drawn next is seen from there; (0.0, 0.0, 1.0) ends it"),
     host("image.size", "(Image) -> (Int, Int)", Read, "width and height in pixels"),
     host("window.view", "(Window) -> (Float, Float, Float)", Read, "left, top and scale of the canvas in the window"),
     host("window.handle", "(Window) -> Ptr", Lib, "its number in the system, for a library that draws into it"),
@@ -162,6 +163,12 @@ pub const ALL: &[Builtin] = &[
         "([(Float, Float, Float)], [(Float, Float, Float)]) -> Mesh",
         Read,
         "gl_mesh(points, colors): triangles made once and drawn often",
+    ),
+    host(
+        "gl_textured_mesh",
+        "([(Float, Float, Float)], [(Float, Float)], Image) -> Mesh",
+        Read,
+        "gl_textured_mesh(points, uvs, image): a mesh with a picture on it, sides 1, 2, 4... to 1024; (0.0, 0.0) is left below",
     ),
     host(
         "gl_draw",
@@ -336,6 +343,7 @@ pub const ALL: &[Builtin] = &[
     pure("str.jsonl", "(Str) -> [T]", "reads JSON, one value per line"),
     pure("str.yaml", "(Str) -> T", "reads YAML"),
     pure("str.toml", "(Str) -> T", "reads TOML"),
+    pure("str.obj", "(Str) -> Obj", "reads an OBJ model: Obj {points materials uvs}, 3 points and one material name for each triangle"),
     pure("str.csv", "(Str) -> [T]", "reads CSV with a header; without T every field is text"),
     pure("to_json", "(T) -> Str", "compact JSON"),
     pure("to_json_pretty", "(T) -> Str", "JSON with 2 spaces"),
@@ -680,7 +688,7 @@ pub const SAME: &[(&str, &str)] = &[
 
 /// Is the last argument of this builtin one that may be left out, as the parameters of SQL that has none?
 pub fn may_lack_last(name: &str) -> bool {
-    matches!(name, "db.query" | "db.one" | "db.run" | "db.many" | "db.cursor" | "db.call")
+    matches!(name, "db.query" | "db.one" | "db.run" | "db.many" | "db.cursor" | "db.call" | "window.sprite")
 }
 
 /// Methods of Rust that do nothing here, because values are copied when needed: `xs.iter().map(f).collect()` is `xs.map(f)`.

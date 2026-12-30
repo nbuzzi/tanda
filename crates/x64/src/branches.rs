@@ -8,8 +8,9 @@
 //! b3: jump b4(m)                                br o, FAIL(...), b3
 //! ```
 //!
-//! With 0 the addition never fails and gives n, so what can be seen stays the same.
-use tanda_ir::{End, Func, Inst, Kind, Op, OverOp, To, Val};
+//! With 0 the addition never fails and gives n, so what can be seen stays the same. The same for an addition that is not asked whether it
+//! fits, because `ir::counters` has proven it.
+use tanda_ir::{End, Func, Inst, IntOp, Kind, Op, OverOp, To, Val};
 
 /// The function without such jumps, or nothing when it has none
 pub fn without_jumps(func: &Func) -> Option<Func> {
@@ -37,7 +38,7 @@ pub fn without_jumps(func: &Func) -> Option<Func> {
             f.blocks[b].insts.push(Inst { op: Op::Int(n), out: vec![k] });
             f.blocks[b].insts.push(Inst { op: Op::Select(*c, yes, no), out: vec![by] });
             f.blocks[b].end = End::Jump(more.clone());
-            if let Op::Over(_, _, k) = &mut f.blocks[more.block as usize].insts[at].op {
+            if let Op::Over(_, _, k) | Op::Bin(_, _, k) = &mut f.blocks[more.block as usize].insts[at].op {
                 *k = by;
             }
             break;
@@ -65,17 +66,22 @@ fn addition(func: &Func, comes_from: &[u32], numbers: &[Option<i64>], more: &To,
     if code.cold || !code.params.is_empty() || comes_from[more.block as usize] != 1 {
         return None;
     }
-    let (Inst { op: Op::Over(OverOp::Add | OverOp::Sub, n, k), out }, before) = code.insts.split_last()? else { return None };
-    let (sum, over) = (out[0], out[1]);
-    let known = numbers[*k as usize]?;
-    let End::Branch(o, fail, on) = &code.end else { return None };
+    let (last, before) = code.insts.split_last()?;
     if !before.iter().all(|i| matches!(i.op, Op::Int(_))) {
         return None;
     }
-    if *o != over || !func.blocks[fail.block as usize].cold || i32::try_from(known).is_err() {
-        return None;
-    }
-    if on.block == more.block || more.block == none.block {
+    let (n, k, sum, on) = match (&last.op, &code.end) {
+        // With the question whether it fits, and the way to the error
+        (Op::Over(OverOp::Add | OverOp::Sub, n, k), End::Branch(o, fail, on))
+            if *o == last.out[1] && func.blocks[fail.block as usize].cold =>
+        {
+            (n, k, last.out[0], on)
+        }
+        (Op::Bin(IntOp::Add | IntOp::Sub, n, k), End::Jump(on)) => (n, k, last.out[0], on),
+        _ => return None,
+    };
+    let known = numbers[*k as usize]?;
+    if i32::try_from(known).is_err() || on.block == more.block || more.block == none.block {
         return None;
     }
     let (on, none) = (through(func, comes_from, on), through(func, comes_from, none));
@@ -115,5 +121,18 @@ b2 cold:\n  ret v9, v9\nb3:\n  jump b5(v4)\nb4:\n  jump b5({none})\nb5(v6: int):
         assert!(!changes("", "  v3 = int 1\n  v4, v5 = mul.over v1, v3", "v1"));
         assert!(!changes("", "  v4, v5 = add.over v1, v2", "v1"));
         assert!(!changes("", "  v3 = int 1\n  v7 = step 1\n  v4, v5 = add.over v1, v3", "v1"));
+        // Proven to fit, with nothing asked
+        let proven = |op: &str| {
+            let text = format!(
+                "func f0 \"f\" (bool, int) -> (int, int) {{\nb0(v0: bool, v1: int):\n  v2 = int 0\n  br v0, b1, b2\nb1:\n  v3 = int 1\n  v4 = {op} v1, v3\n  jump b3(v4)\nb2:\n  jump b3(v1)\nb3(v5: int):\n  ret v2, v5\n}}\n"
+            );
+            let mut module = tanda_ir::parse(&text).unwrap();
+            tanda_ir::verify(&module).unwrap();
+            without_jumps(&module.funcs[0]).map(|func| {
+                module.funcs[0] = func;
+                tanda_ir::verify(&module).unwrap();
+            })
+        };
+        assert!(proven("add").is_some() && proven("sub").is_some() && proven("mul").is_none());
     }
 }

@@ -6,6 +6,8 @@ pub mod diag;
 pub mod foreign;
 pub mod hir;
 pub mod host;
+pub mod made_code;
+pub mod memory;
 pub mod net;
 pub mod open;
 pub mod rules;

@@ -65,6 +65,11 @@ impl<'a> Sources<'a> {
         Sources { text: text.into(), files: vec![File { name: String::new(), base: 0, from: Span::default() }] }
     }
 
+    /// The same texts, on their own: for a thread that lives longer than what they came from.
+    pub fn owned(self) -> Sources<'static> {
+        Sources { text: Cow::Owned(self.text.into_owned()), files: self.files }
+    }
+
     /// All texts, with a line break between two of them. A `Span` is a place in this.
     pub fn text(&self) -> &str {
         &self.text

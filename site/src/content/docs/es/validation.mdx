@@ -8,7 +8,7 @@ Después de esta página tu API rechaza lo que no tiene sentido, les cuenta a ot
 
 <Features lang="es" only={["validation", "services"]} />
 
-**Más nuevo que la descarga 0.3.0:** todo lo de esta página está en la rama principal, así que [compilá Tanda](/es/install/) o esperá la próxima versión.
+**Más nuevo que la descarga 0.5.1:** todo lo de esta página está en la rama principal, así que [compilá Tanda](/es/install/) o esperá la próxima versión.
 
 ## Reglas junto a los campos
 
@@ -77,6 +77,7 @@ El handler no corrió. La respuesta trae cada error con su lugar, así una pági
 
 - **Un último texto es tu propio mensaje:** `@min(1, "order something")`.
 - **Un `Option` puede faltar.** Si está, sus reglas cuentan.
+- **Un campo con un valor también puede faltar:** `@min(1) units: Int = 1`.
 - **Una regla que no puede ser correcta es un error antes de que corra el programa:** `@email` antes de un Int, o un patrón que no es una regex.
 
 ## Reglas para el valor entero

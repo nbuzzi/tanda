@@ -6,15 +6,17 @@
 //! `GlWindow::without_screen` supports headless automated tests everywhere.
 use crate::canvas::{MAX_PIXELS, MAX_SIDE};
 use crate::input::{Button, Input};
-use crate::mesh::{letters, Fog, Light, Look, Mesh};
+use crate::mesh::{letters, Fog, Light, Look, Mesh, Texture};
 use crate::pointer::Pointer;
+use crate::window::Pace;
 use crate::{Color, Error, Key};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Instant;
 
 /// Maximum number of triangles drawn in a single frame.
 pub const MAX_TRIANGLES: usize = 100_000;
-/// Target frame time for `show()`.
-const FRAME_TIME: Duration = Duration::from_nanos(16_666_667);
+/// Frames in a second that `show` keeps to
+const RATE: u32 = 60;
 
 /// A 3D vector with single-precision components (matches OpenGL).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -230,6 +232,19 @@ pub fn unit_cube_shaded(base: [f32; 3]) -> ([[f32; 3]; 36], [[f32; 3]; 36]) {
     (verts, colors)
 }
 
+/// The triangles of a frame that have the same picture
+pub(crate) struct Batch {
+    pub texture: Arc<Texture>,
+    pub verts: Vec<[f32; 3]>,
+    /// What each corner of the picture is multiplied with
+    pub colors: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
+    /// What the fog adds afterwards, at each corner
+    pub haze: Vec<[f32; 3]>,
+    /// Whether any of it is more than nothing
+    pub hazy: bool,
+}
+
 /// Complete scene description submitted for one frame.
 pub(crate) struct Frame {
     pub clear_color: [f32; 3],
@@ -237,6 +252,8 @@ pub(crate) struct Frame {
     pub view: Mat4,
     pub verts: Vec<[f32; 3]>,
     pub colors: Vec<[f32; 3]>,
+    /// The triangles with pictures
+    pub textured: Vec<Batch>,
     /// Corners of triangles in front of everything, from -1 to 1 to the right and up, each with its color
     pub flat: Vec<([f32; 2], [f32; 3])>,
 }
@@ -265,6 +282,7 @@ pub struct GlWindow {
     view: Mat4,
     verts: Vec<[f32; 3]>,
     colors: Vec<[f32; 3]>,
+    textured: Vec<Batch>,
     /// The texts of this frame, in pixels of the size that the window was opened with
     flat: Vec<((f64, f64), [f32; 3])>,
     eye: Vec3,
@@ -274,7 +292,9 @@ pub struct GlWindow {
     pressed: u128,
     /// What the mouse did before the last `show`
     pointer: Pointer,
-    last_frame: Instant,
+    pace: Pace,
+    /// When the last frame was shown, once there was one
+    shown: Option<Instant>,
     last_gl_error: u32,
 }
 
@@ -302,13 +322,15 @@ impl GlWindow {
             view,
             verts: Vec::new(),
             colors: Vec::new(),
+            textured: Vec::new(),
             flat: Vec::new(),
             eye: Vec3::new(0.0, 0.0, 4.0),
             light: None,
             fog: None,
             pressed: 0,
             pointer: Pointer::default(),
-            last_frame: Instant::now(),
+            pace: Pace::new(RATE),
+            shown: None,
             last_gl_error: 0,
         })
     }
@@ -328,13 +350,15 @@ impl GlWindow {
             view,
             verts: Vec::new(),
             colors: Vec::new(),
+            textured: Vec::new(),
             flat: Vec::new(),
             eye: Vec3::new(0.0, 0.0, 4.0),
             light: None,
             fog: None,
             pressed: 0,
             pointer: Pointer::default(),
-            last_frame: Instant::now(),
+            pace: Pace::new(RATE),
+            shown: None,
             last_gl_error: 0,
         })
     }
@@ -352,6 +376,7 @@ impl GlWindow {
         self.clear_color = validate_color(r, g, b)?;
         self.verts.clear();
         self.colors.clear();
+        self.textured.clear();
         self.flat.clear();
         Ok(())
     }
@@ -414,7 +439,22 @@ impl GlWindow {
         }
         let turn = Mat4::rotate_y(ry).multiply(&Mat4::rotate_x(rx)).multiply(&Mat4::rotate_z(rz));
         let look = Look { light: self.light, fog: self.fog, eye: self.eye, sky: self.clear_color };
-        look.add(mesh, Vec3::new(x, y, z), &turn, size, &mut self.verts, &mut self.colors);
+        let at = Vec3::new(x, y, z);
+        let Some((texture, uvs)) = &mesh.skin else {
+            look.add(mesh, at, &turn, size, &mut self.verts, &mut self.colors);
+            return Ok(());
+        };
+        let found = self.textured.iter().position(|batch| batch.texture.id == texture.id);
+        let found = found.unwrap_or_else(|| {
+            let (texture, verts, colors, uvs, haze) = (texture.clone(), vec![], vec![], vec![], vec![]);
+            self.textured.push(Batch { texture, verts, colors, uvs, haze, hazy: false });
+            self.textured.len() - 1
+        });
+        let batch = &mut self.textured[found];
+        let first = batch.haze.len();
+        look.add_textured(mesh, at, &turn, size, &mut batch.verts, &mut batch.colors, &mut batch.haze);
+        batch.uvs.extend_from_slice(uvs);
+        batch.hazy |= batch.haze[first..].iter().flatten().any(|c| *c > 0.0);
         Ok(())
     }
 
@@ -465,7 +505,7 @@ impl GlWindow {
             return Err(Error::Limit("cube position and rotation must be finite and size must be positive".into()));
         }
         let color = validate_color(r, g, b)?;
-        let current = self.verts.len() / 3;
+        let current = self.pending_triangles();
         if current + 12 > MAX_TRIANGLES {
             return Err(Error::Limit(format!("at most {MAX_TRIANGLES} triangles per frame")));
         }
@@ -486,7 +526,7 @@ impl GlWindow {
     /// Appends raw colored triangles to the current frame.
     pub fn triangles(&mut self, verts: &[[f32; 3]], colors: &[[f32; 3]]) -> Result<(), Error> {
         let added = validate_triangles(verts, colors)?;
-        let current = self.verts.len() / 3;
+        let current = self.pending_triangles();
         if current + added > MAX_TRIANGLES {
             return Err(Error::Limit(format!("at most {MAX_TRIANGLES} triangles per frame, not {}", current + added)));
         }
@@ -495,34 +535,33 @@ impl GlWindow {
         Ok(())
     }
 
-    /// Renders and swaps the current frame, returning elapsed seconds since the previous frame.
+    /// Renders and swaps the current frame, returning elapsed seconds since the previous frame, 0 at the first one.
     pub fn show(&mut self) -> Result<f64, Error> {
+        // The next frame has about as much as this one: its place is made at once.
+        let (corners, size) = (self.verts.len(), self.size());
         let frame = Frame {
             clear_color: self.clear_color,
             projection: self.projection,
             view: self.view,
-            verts: std::mem::take(&mut self.verts),
-            colors: std::mem::take(&mut self.colors),
-            flat: self.glass(self.size()),
+            verts: std::mem::replace(&mut self.verts, Vec::with_capacity(corners)),
+            colors: std::mem::replace(&mut self.colors, Vec::with_capacity(corners)),
+            textured: std::mem::take(&mut self.textured),
+            flat: self.glass(size),
         };
         match &mut self.backend {
             #[cfg(any(windows, target_os = "linux"))]
             Backend::Native(native) => {
                 self.last_gl_error = native.present(frame)?;
-                let elapsed = self.last_frame.elapsed();
-                if elapsed < FRAME_TIME {
-                    std::thread::sleep(FRAME_TIME - elapsed);
-                }
-                let dt = self.last_frame.elapsed().as_secs_f64();
-                self.last_frame = Instant::now();
+                std::thread::sleep(self.pace.wait(Instant::now()));
                 self.pressed = native.take_pressed();
                 self.pointer = native.take_pointer();
-                Ok(dt)
+                let now = Instant::now();
+                Ok(self.shown.replace(now).map_or(0.0, |last| now.duration_since(last).as_secs_f64()))
             }
             Backend::Headless { .. } => {
                 let _ = frame;
                 self.last_gl_error = 0;
-                Ok(1.0 / 60.0)
+                Ok(self.shown.replace(Instant::now()).map_or(0.0, |_| 1.0 / f64::from(RATE)))
             }
         }
     }
@@ -577,7 +616,16 @@ impl GlWindow {
 
     /// Number of triangles currently queued for the next `show()`.
     pub fn pending_triangles(&self) -> usize {
-        self.verts.len() / 3
+        (self.verts.len() + self.textured.iter().map(|batch| batch.verts.len()).sum::<usize>()) / 3
+    }
+
+    /// The number of the window on the screen, by which a test finds it
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn number(&self) -> usize {
+        match &self.backend {
+            Backend::Native(native) => native.number(),
+            Backend::Headless { .. } => 0,
+        }
     }
 
     /// Closes the window and releases its OpenGL context.
@@ -668,9 +716,10 @@ mod tests {
         w.camera(0.0, 1.5, 4.0, 0.0, 0.0, 0.0, 60.0).unwrap();
         w.cube(0.0, 0.0, 0.0, 0.3, 0.6, 0.0, 1.0, 0.9, 0.4, 0.2).unwrap();
         assert_eq!(w.pending_triangles(), 12);
-        let dt = w.show().unwrap();
-        assert!(dt > 0.0);
+        // As a window in 2D: nothing has passed before the first frame, however long the program took to get there.
+        assert_eq!(w.show().unwrap(), 0.0);
         assert_eq!(w.pending_triangles(), 0);
+        assert!(w.show().unwrap() > 0.0);
         assert_eq!(w.last_error(), 0);
         assert!(!w.key_held(Key::Left));
         assert!(!w.key_pressed(Key::Left));
@@ -701,6 +750,37 @@ mod tests {
         let big = Mesh::new(vec![[0.0; 3]; MAX_TRIANGLES * 3], vec![[0.0; 3]; MAX_TRIANGLES * 3]).unwrap();
         w.draw(&big, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0).unwrap();
         assert!(w.draw(&mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0).is_err());
+    }
+
+    #[test]
+    fn shapes_with_the_same_picture_are_drawn_together() {
+        let mut w = GlWindow::without_screen("test", 200, 100).unwrap();
+        let image = crate::Image::from_rgba(1, 1, vec![255; 4]).unwrap();
+        let points = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let textured = |texture| Mesh::textured(points.clone(), vec![[0.0; 2]; 3], texture).unwrap();
+        let (one, other) = (Texture::new(&image).unwrap(), Texture::new(&image).unwrap());
+        let (a, b, c) = (textured(one.clone()), textured(other), textured(one));
+        for mesh in [&a, &b, &c] {
+            w.draw(mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0).unwrap();
+        }
+        assert_eq!(w.textured.iter().map(|batch| (batch.uvs.len(), batch.hazy)).collect::<Vec<_>>(), [(6, false), (3, false)]);
+        assert_eq!(w.pending_triangles(), 3);
+        // With fog there is something to add, and `clear` begins again.
+        w.fog(0.0, 100.0).unwrap();
+        w.clear(0.0, 0.0, 1.0).unwrap();
+        assert_eq!(w.pending_triangles(), 0);
+        w.draw(&a, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0).unwrap();
+        assert!(w.textured[0].hazy);
+        w.show().unwrap();
+        assert!(w.textured.is_empty());
+
+        // They count for the triangles of a frame, whatever else is in it.
+        let big = vec![[0.0; 3]; MAX_TRIANGLES * 3];
+        let big = Mesh::textured(big, vec![[0.0; 2]; MAX_TRIANGLES * 3], Texture::new(&image).unwrap()).unwrap();
+        w.draw(&big, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0).unwrap();
+        assert!(w.cube(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0).is_err());
+        assert!(w.triangles(&points, &[[0.0; 3]; 3]).is_err());
+        assert!(w.draw(&a, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0).is_err());
     }
 
     #[test]

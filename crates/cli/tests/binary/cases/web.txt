@@ -543,3 +543,24 @@ struct Fake: Store { list: [Str], fn all(self) -> [Str] { self.list } }
 test "another one" { let other: Store = Fake { list: ["f"] }; web_use(other); assert web_ask("GET", "/a", "", {:}).body == "[\"f\"]"; }
 --- 0
 1 passed, 0 failed
+
+=== a field that is left out has its value, and openapi says it
+struct Way { @min(1) steps: Int = 2 }
+struct A { @max(9) n: Int = 4, way: Way = Way { steps: 7 }, name: Str }
+interface Shape { fn sides(self) -> Int; }
+struct Box4: Shape { @min(1) a: Int, fn sides(self) -> Int { 4 } }
+@post("/a") fn a(a: A) -> A { a }
+@get("/s") fn s() -> [Shape] { [Box4 { a: 1 }] }
+let kind = {"content-type": "application/json"};
+print(web_ask("POST", "/a", """{"name": "q"}""", kind).body);
+print(web_ask("POST", "/a", """{"name": "q", "way": {"steps": 0}}""", kind).body);
+let shape: Shape = Box4 { a: 0 };
+print(mistakes([shape]));
+let all = openapi("a", "1")["components"]["schemas"];
+for name in ["A", "Shape"] { print(all[name]); }
+--- 0
+{"n":4,"way":{"steps":7},"name":"q"}
+{"error":"way.steps: it is less than 1","errors":{"way.steps":"it is less than 1"}}
+{"[0].a":"it is less than 1"}
+{"type":"object","properties":{"n":{"type":"integer","format":"int64","maximum":9,"default":4},"way":{"$ref":"#/components/schemas/Way","default":{"steps":7}},"name":{"type":"string"}},"required":["name"]}
+{"oneOf":[{"$ref":"#/components/schemas/Box4"}]}

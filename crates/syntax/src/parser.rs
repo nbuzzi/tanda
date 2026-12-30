@@ -25,6 +25,8 @@ pub(crate) struct Place {
     pub index: bool,
     /// After the `=>` of an arm, where a comma ends the expression
     pub arm: bool,
+    /// In the condition of an arm, where `x =>` ends it and begins no function
+    pub guard: bool,
 }
 
 pub(crate) struct Parser<'a> {
@@ -49,6 +51,8 @@ pub(crate) struct Parser<'a> {
     /// Names of all functions and enums of the program, in all of its files. A habit such as `x.into()` gives way to them.
     pub declared: HashSet<&'a str>,
     misplaced: Option<Diag>,
+    /// The names of types that mean something else: `{Id: Str}` is a map after `type Id = Int;`.
+    aliases: HashSet<&'a str>,
     /// The type parameters of the declaration that is read: `{K: Int}` is a map when K is one of them.
     pub type_names: Vec<String>,
     /// What `Self` means where a method of a struct or enum is read
@@ -62,6 +66,7 @@ impl<'a> Parser<'a> {
             src,
             from,
             declared: declared(&lexed.tokens).chain(others.iter().map(String::as_str)).collect(),
+            aliases: aliases(&lexed.tokens).chain(others.iter().filter_map(|n| n.strip_prefix(ALIAS))).collect(),
             close: brackets(&lexed.tokens),
             tokens: lexed.tokens,
             texts: lexed.texts,
@@ -120,6 +125,11 @@ impl<'a> Parser<'a> {
 
     pub fn span(&self) -> Span {
         self.token().span
+    }
+
+    /// Is this the name of a type that can stand for the keys of a map?
+    pub fn stands_for_a_type(&self, name: &str) -> bool {
+        self.type_names.iter().any(|n| n == name) || self.aliases.contains(name)
     }
 
     /// The token this many places further, or the end.
@@ -220,6 +230,21 @@ impl<'a> Parser<'a> {
 
     /// `expected ..., found ...` at this token, or what explains it better.
     pub fn unexpected(&mut self, expected: &str) -> Stop {
+        if expected == "a pattern" && matches!((self.tok(), self.peek(1)), (Tok::Word("else"), Tok::Word("=>"))) {
+            let msg = "the arm for all the rest is written `_ => ...`";
+            let at = self.span();
+            return self.error(Diag::new("P001", at, msg).fix(at, "_"));
+        }
+        // `let match = 1;`: it looks like a name, so what is wrong with it has to be said. A word that begins the next line is what comes
+        // after a name that is not written yet.
+        let here = !self.ahead(0).nl || matches!(self.peek(1), Tok::Word("=" | "=>"));
+        let naming = here && (expected == "a pattern" || expected.starts_with("the name of") && !expected.ends_with("in quotes"));
+        if let Tok::Word(word) = self.tok() {
+            if naming && word.starts_with(|c: char| c.is_ascii_lowercase()) {
+                let msg = format!("`{word}` is a word of the language: take another name");
+                return self.error(Diag::new("P001", self.span(), msg));
+            }
+        }
         let diag = self.hint(expected).unwrap_or_else(|| {
             let diag = Diag::new("P001", self.span(), format!("expected {expected}, found {}", self.found()));
             match expected {
@@ -546,8 +571,9 @@ impl<'a> Parser<'a> {
         }
         if self.is_name("pub") {
             let group = if self.is_ahead(1, "(") { 4 } else { 1 };
-            let declares =
-                |t| matches!(t, Tok::Word("fn" | "struct" | "enum" | "const") | Tok::Name("use" | "static" | "interface" | "trait"));
+            let declares = |t| {
+                matches!(t, Tok::Word("fn" | "struct" | "enum" | "const") | Tok::Name("use" | "static" | "interface" | "trait" | "type"))
+            };
             if declares(self.peek(group)) {
                 self.at += group;
             }
@@ -566,6 +592,10 @@ impl<'a> Parser<'a> {
         }
         match (self.tok(), self.peek(1)) {
             (Tok::Word("fn"), Tok::Name(_)) => self.nest(|p| p.function(vec![], None))?,
+            (Tok::Word("fn"), Tok::Word(word)) if !self.ahead(1).nl && word.starts_with(|c: char| c.is_ascii_lowercase()) => {
+                self.bump();
+                return Err(self.unexpected("the name of the function"));
+            }
             (Tok::Word("struct"), _) => self.structure(vec![])?,
             (Tok::Word("enum"), _) => self.enumeration(vec![])?,
             (Tok::Name("interface" | "trait"), Tok::Name(_)) => self.nest(|p| p.scoped(Self::interface))?,
@@ -576,6 +606,7 @@ impl<'a> Parser<'a> {
             (Tok::Name("impl"), Tok::Name(_) | Tok::Word("<")) => self.nest(|p| p.scoped(Self::implementation))?,
             (Tok::Word("const"), _) => self.constant()?,
             (Tok::Name("static"), Tok::Name(_)) => self.constant()?,
+            (Tok::Name("type"), Tok::Name(_)) if matches!(self.peek(2), Tok::Word("=" | "<")) => self.scoped(Self::alias)?,
             (Tok::Name("use"), Tok::Name(_) | Tok::Word("::")) => self.use_(),
             (Tok::Name("use"), Tok::Str(_)) if !self.ahead(1).nl => {
                 // `load` has already looked for the file.
@@ -814,6 +845,17 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// `type Rows<T> = [T];`
+    fn alias(&mut self) -> P<()> {
+        self.bump();
+        let name = self.name("a name for the type")?;
+        let generics = self.type_params()?;
+        self.expect("=")?;
+        let ty = self.type_()?;
+        self.program.aliases.push(AliasDecl { name, generics, ty });
+        Ok(())
+    }
+
     /// `<T, U: Ordered + Data>` after the name of a declaration
     fn type_params(&mut self) -> P<Vec<TypeParam>> {
         let mut params: Vec<TypeParam> = vec![];
@@ -948,7 +990,7 @@ impl<'a> Parser<'a> {
             let diag = Diag::new("P007", self.span(), "the fields of a struct need names: `struct A { x: Int }`");
             return Err(self.error(diag));
         }
-        let (mut fields, mut rules) = (vec![], vec![]);
+        let (mut fields, mut defaults, mut rules) = (vec![], vec![], vec![]);
         if !self.is(";") {
             let owner = self.owner(&name, &generics);
             let open = self.at;
@@ -970,13 +1012,14 @@ impl<'a> Parser<'a> {
                     return Err(self.error(diag));
                 }
                 fields.push(self.typed_field()?);
+                defaults.push(if self.eat("=") { Some(self.at_place(Place::default(), |p| p.expr())?) } else { None });
                 if !self.commas() && !self.eat(";") && !self.at_member() {
                     break;
                 }
             }
             self.close(open, "}", "`,`")?;
         }
-        self.program.structs.push(StructDecl { attrs, name, generics, interfaces, fields, rules });
+        self.program.structs.push(StructDecl { attrs, name, generics, interfaces, fields, defaults, rules });
         Ok(())
     }
 
@@ -1207,13 +1250,22 @@ impl<'a> Parser<'a> {
         }
         let mut bare = false;
         let body = match owner {
-            Some((of, _)) if of.interface && !self.is("{") => {
+            Some((of, _)) if of.interface && !self.is("{") && !self.is("=>") => {
                 bare = true;
                 let span = self.gap();
                 if !self.is("}") && !self.is("fn") && !self.eat(";") {
                     return Err(self.unexpected("`;`, or `{` and what it does for types that say nothing else"));
                 }
                 Block { span, ..Block::default() }
+            }
+            // `fn area(self) -> Float => self.w * self.h;`
+            of if self.is("=>") => {
+                self.bump();
+                let value = self.at_place(Place::default(), |p| p.expr())?;
+                if of.is_some() {
+                    self.eat(";");
+                }
+                Block { span: value.span, tail: Some(Box::new(value)), ..Block::default() }
             }
             _ => self.block()?,
         };
@@ -1231,6 +1283,17 @@ impl<'a> Parser<'a> {
 pub(crate) fn declared<'t, 'a: 't>(tokens: &'t [Token<'a>]) -> impl Iterator<Item = &'a str> + 't {
     tokens.windows(2).filter_map(|w| match (w[0].tok, w[1].tok) {
         (Tok::Word("fn" | "enum" | "struct"), Tok::Name(name)) => Some(name),
+        _ => None,
+    })
+}
+
+/// Before the name of an alias among the names that other files declare
+pub(crate) const ALIAS: &str = "type ";
+
+/// The names of `type Id = Int;`
+pub(crate) fn aliases<'t, 'a: 't>(tokens: &'t [Token<'a>]) -> impl Iterator<Item = &'a str> + 't {
+    tokens.windows(3).filter_map(|w| match (w[0].tok, w[1].tok, w[2].tok) {
+        (Tok::Name("type"), Tok::Name(name), Tok::Word("=" | "<")) => Some(name),
         _ => None,
     })
 }

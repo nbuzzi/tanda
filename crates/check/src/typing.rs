@@ -231,7 +231,7 @@ impl Cx<'_> {
             Type::Record(shape) => {
                 let args = shape.args.iter().map(&mut go).collect();
                 let fields = shape.fields.iter().map(|(n, t)| (n.clone(), go(t))).collect();
-                Type::Record(Arc::new(Shape { name: shape.name.clone(), args, fields }))
+                Type::Record(Arc::new(Shape { name: shape.name.clone(), args, fields, defaults: shape.defaults.clone() }))
             }
             Type::Enum(e) => {
                 let args = e.args.iter().map(&mut go).collect();

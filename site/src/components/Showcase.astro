@@ -7,8 +7,8 @@ import { repo } from "../brand.mjs";
 const { lang = "en", downloadOnly = false } = Astro.props;
 const es = lang === "es";
 const base = es ? "/es" : "";
-const release = `${repo}/releases/tag/v0.3.0`;
-const downloads = `${repo}/releases/download/v0.3.0`;
+const release = `${repo}/releases/tag/v0.5.1`;
+const downloads = `${repo}/releases/download/v0.5.1`;
 const paths = [
   {
     title: es ? "Creá una API REST" : "Build a REST API",
@@ -66,11 +66,11 @@ const newer = [
       <h2 id="get-ide">{es ? "Descargá Tanda IDE" : "Download Tanda IDE"}</h2>
       <p>{es ? "Editá, depurá y revisá los cambios en archivos antes de ejecutar. Incluye la CLI de Tanda." : "Edit, debug, and preview file changes before running. Includes the Tanda CLI."}</p>
       <div class="actions">
-        <a class="primary" href={`${downloads}/tanda-ide-0.3.0-windows-x64-setup.exe`}>{es ? "Instalador para Windows x64" : "Windows x64 installer"}</a>
-        <a href={`${downloads}/tanda-ide-0.3.0-windows-x64-portable.zip`}>{es ? "ZIP portátil" : "Portable ZIP"}</a>
+        <a class="primary" href={`${downloads}/tanda-ide-0.5.1-windows-x64-setup.exe`}>{es ? "Instalador para Windows x64" : "Windows x64 installer"}</a>
+        <a href={`${downloads}/tanda-ide-0.5.1-windows-x64-portable.zip`}>{es ? "ZIP portátil" : "Portable ZIP"}</a>
       </div>
       <div class="release-links">
-        <a href={release}>{es ? "Versión 0.3.0 en GitHub" : "Version 0.3.0 on GitHub"}</a>
+        <a href={release}>{es ? "Versión 0.5.1 en GitHub" : "Version 0.5.1 on GitHub"}</a>
         <a href={`${base}/install/`}>{es ? "Instalar solo la CLI" : "Install just the CLI"}</a>
       </div>
     </div>
@@ -98,7 +98,7 @@ const newer = [
         <h2>{es ? "Para aplicaciones enteras" : "For whole applications"}</h2>
         <a href={`${base}/status/`}>{es ? "Qué funciona hoy" : "What works today"}</a>
       </div>
-      <p>{es ? "Está en la versión principal y todavía no en la 0.3.0 que se descarga." : "In the main version, and not yet in the 0.3.0 that you can download."}</p>
+      <p>{es ? "Nuevo en la 0.4.0." : "New in 0.4.0."}</p>
       <ul>
         {newer.map(({ href, title, description }) => (
           <li><a href={href}><strong>{title}</strong><span>{description}</span><span class="arrow" aria-hidden="true">↗</span></a></li>

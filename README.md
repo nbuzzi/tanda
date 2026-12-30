@@ -5,8 +5,8 @@ A small typed language for programs that an AI agent writes, runs once and throw
 An agent that searches, reads, edits and tests through tools makes many calls, and reads every answer before the next one. In Tanda it writes one program for all of it.
 The program is checked before anything runs, files change all together or not at all, and it touches only what it declares and you allow.
 
-**Status: 0.3, early.** It works on the examples and tests of this repository, and no long use has tested it yet. Syntax, names and output can change until 1.0. Whether
-it saves tokens is [measured by a benchmark](bench/agents/README.md) that has no results yet, so nothing is claimed here.
+**Status: 0.5, early.** It works on the examples and tests of this repository, and no long use has tested it yet. Syntax, names and output can change until 1.0. Whether
+it saves tokens was [measured by a benchmark](bench/agents/README.md), and the answer so far is no: an agent that is not told to use it rarely does.
 
 ## A program
 
@@ -61,8 +61,8 @@ sales.map(|s| s.amuont).sum()
 
 ## Install
 
-[Release 0.3.0](https://github.com/nbuzzi/tanda/releases/tag/v0.3.0) has the desktop IDE for Windows x64 (installer and portable ZIP, with the command inside), the command alone for Windows x64 and Linux x64,
-the browser runtime, and `SHA256SUMS`. The Windows files are not signed. There is nothing to download for macOS. [How to install](https://tandalang.dev/install/).
+[Release 0.5.1](https://github.com/nbuzzi/tanda/releases/tag/v0.5.1) has the desktop IDE for Windows x64 (installer and portable ZIP, with the command inside), the command alone for Windows x64 and Linux x64,
+the browser runtime, and `SHA256SUMS`. The Windows files are not signed. There is nothing to download for macOS or for ARM. [How to install](https://tandalang.dev/install/).
 
 From the sources, with [Rust](https://rustup.rs) and a C compiler:
 
@@ -80,6 +80,10 @@ tanda undo                     # take back the last run that wrote files
 tanda db up --url shop.db      # run the migrations that a database does not have
 tanda build rename.tanda       # one file that runs without tanda, for Windows or Linux
 ```
+
+## Faster code
+
+`tanda --native` turns a program into machine code before it runs. With `clang` installed, `tanda --llvm` optimizes further, on Linux and Windows x86-64, and `tanda build --llvm` puts that code into the program. Both are off unless asked for. The first run has to make the code, and not every program gains: [what it needs and when it helps](https://tandalang.dev/llvm/).
 
 ## Web APIs and pages
 
@@ -102,7 +106,7 @@ else. A program that you allow, such as `git` or `python3`, is not limited by Ta
 
 - For one command or one small edit. The normal tools of the agent are shorter.
 - For programs that have to live for years. There is no package registry, and the language still changes.
-- For heavy computing, and for files over 100 MB, which it refuses to read. It is an interpreter and keeps a file in memory.
+- For heavy computing, and for files over 100 MB, which it refuses to read. Without `--native` or `--llvm` it is an interpreter, and it keeps a file in memory.
 
 ## More
 

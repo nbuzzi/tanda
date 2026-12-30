@@ -135,14 +135,22 @@ while w.is_open() {
 
 Make a picture **once, before the loop**, and draw it as often as you like. For a figure that looks to the left, make a second one with each row turned around with `rev()`.
 
-**From a PNG file** it is shorter, and `w.sprite` draws a part of it in any size. So one file holds all steps of a figure, and the time chooses one. Reading it needs `needs read("hero.png")`. This is newer than the download 0.3.0.
+**From a PNG file** it is shorter, and `w.sprite` draws a part of it in any size. So one file holds all steps of a figure, and the time chooses one. Reading it needs `needs read("hero.png")`.
 
 ```tanda fragment
 let sheet = picture(read_bytes("hero.png"));
-// One picture of 16 x 16 out of the sheet, four times as big. The last value turns it around.
+// One picture of 16 x 16 out of the sheet, four times as big. The last value mirrors it.
 let step = (time * 8.0).floor() % 4;
 w.sprite(sheet, (step * 16, 0, 16, 16), (x, y, 64, 64), looks_left);
 ```
+
+**To turn it**, give one value more: an angle in radians, clockwise around the middle of its place. `0` is as it is, and `3.14159` stands on its head. A picture of a ship that looks to the top needs a quarter more than the way it flies, because an angle of `0` in `cos` and `sin` is to the right:
+
+```tanda fragment
+w.sprite(ship_picture, (0, 0, 14, 13), (x - 21.0, y - 19.5, 42.0, 39.0), false, angle + 1.5708);
+```
+
+Only pictures are turned. For a shape that turns, work out the corners of a `polygon`.
 
 ## 5. A level that anybody can draw
 
@@ -175,14 +183,19 @@ In one step with both, a wall would also stop a fall. `/* ... */` stands for a f
 
 ## 6. A camera
 
-There is no camera in 2D, and none is needed. It is a number that is taken away from every place when it is drawn:
+A camera says from where the world is seen. `w.camera(x, y, zoom)` puts the point `x`, `y` of the world at the left upper corner, and makes all that is drawn after it `zoom` times as big: shapes, pictures and text. `w.camera(0.0, 0.0, 1.0)` ends it, for what stays on the screen, such as the score.
 
 ```tanda fragment
 let goal = min(max(hero.x - WIDE * 0.42, 0.0), ends);
 camera += (goal - camera) * min(dt * 5.0, 1.0);
-let cam = camera.round().float();
-w.image(picture, hero.x - cam, hero.y);
+w.clear("#141828");
+w.camera(camera.round().float(), 0.0, 1.0);
+w.image(picture, hero.x, hero.y);
+w.camera(0.0, 0.0, 1.0);
+w.text(20.0, 14.0, 24.0, f"{score}", "white");
 ```
+
+To have a point `px`, `py` in the middle, take half of what is seen away from it: `w.camera(px - WIDE / 2.0 / zoom, py - HIGH / 2.0 / zoom, zoom)`. `w.mouse()` stays in pixels of the canvas, so in the world it is at `camera_x + mouse_x / zoom`. `w.clear` fills all of the canvas, whatever the camera is. It does not turn.
 
 - **It goes a part of the way in each frame**, so it follows softly.
 - **It is rounded**, or a line of light would stand between two tiles.
@@ -229,6 +242,19 @@ The arrows walk, space jumps. What makes it feel right:
 - **Light is circles** that let a lot through, one on top of the other, with a little `sin` so that they flicker.
 
 <Game name="lanterns" lang="en" />
+
+## Star run
+
+A ship in a sky that is bigger than the window. It is the shortest of the games that show a camera that moves and zooms, and a picture that turns. Lanterns was written before there was `w.camera`, and takes the place of the camera away by hand.
+
+```sh
+tanda --seconds 0 --allow-window --allow-sound examples/games/star_run.tanda
+```
+
+- **`wanted` and `follow`** are the camera: where it wants to be, and how it gets there softly. Both are plain values, so tests ask them.
+- **First the world, then the screen:** all of the sky between `w.camera(view.x, view.y, view.zoom)` and `w.camera(0.0, 0.0, 1.0)`, then the score and the map.
+
+<Game name="star_run" lang="en" />
 
 ## Go on
 

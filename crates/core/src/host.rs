@@ -1,4 +1,5 @@
 //! Errors while running, and the only door to files, programs and the network.
+use crate::clock::Instant;
 use crate::{Extern, Span, Type, Value};
 use std::cell::{Cell, RefCell};
 use std::fmt;
@@ -138,6 +139,10 @@ pub trait Host: Send + Sync {
     fn going(&self) -> Result<(), Error> {
         Ok(())
     }
+    /// A server says until when the request that it works on may take, or None when it works on none. What waits inside of `call` gives up
+    /// then with R009, as at the end of the time of the run, and the run goes on. A host where nothing waits can leave this out.
+    /// Several threads may work on requests at once: one that has `own_request_time` sets and reads that one.
+    fn request_until(&self, _until: Option<Instant>) {}
     /// Waits until one of these connections and listeners may have something to read, or for a moment. Too early is no harm, because the
     /// caller looks at each of them. A host that cannot wait for many together lets a little time pass.
     fn wait_any(&self, _open: &[Value], longest: std::time::Duration) {
@@ -145,6 +150,16 @@ pub trait Host: Send + Sync {
     }
     /// Is somebody working on this program, with `tanda --watch`? Then its pages follow what is saved.
     fn watched(&self) -> Option<&Watched> {
+        None
+    }
+    /// Which of these connections a `tcp.read` would not wait for now, asked for all of them at once. A server of many connections asks
+    /// this and not `tcp.wait` for each one. None: this host cannot.
+    fn readable(&self, _open: &[Value]) -> Option<Vec<bool>> {
+        None
+    }
+    /// Writes as much of `bytes` to this connection as it takes without waiting, and says how many bytes that was. A server of many
+    /// connections uses it, so that one that does not read holds up nobody else. None: this host cannot, and `tcp.write` has to do it.
+    fn write_now(&self, _open: &Value, _bytes: &[u8]) -> Option<Result<usize, Error>> {
         None
     }
     /// A server begins to answer others (true), or it is done (false). After `true`, whoever stops the program asks it with `closing` first,
@@ -166,6 +181,20 @@ thread_local! {
     static FAILED: RefCell<Option<Arc<AtomicUsize>>> = const { RefCell::new(None) };
     /// It was told so by `given_up`.
     static GAVE_UP: Cell<bool> = const { Cell::new(false) };
+}
+
+thread_local! {
+    /// For a thread that answers a request beside others: the time of its own request. None: the thread shares the one of the host.
+    static OWN_TIME: Cell<Option<Option<Instant>>> = const { Cell::new(None) };
+}
+
+/// Has this thread a time of its own for its request? Then `Host::request_until` on it changes only that one.
+pub fn own_request_time() -> Option<Option<Instant>> {
+    OWN_TIME.get()
+}
+/// Gives this thread a time of its own for its request, or takes it away. A thread that another one starts to do its work gets the same.
+pub fn set_own_request_time(time: Option<Option<Instant>>) {
+    OWN_TIME.set(time);
 }
 
 /// For `par_map`: this thread works for a list whose first failed item is in `failed`, or no longer.

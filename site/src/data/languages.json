@@ -383,8 +383,8 @@
    "cells": {
     "tanda": {
      "mark": "part",
-     "en": "2D canvas and input on Windows and X11 (`needs window`), plus OpenGL 3D on Windows.",
-     "es": "Canvas 2D y entrada en Windows y X11 (`needs window`), además de OpenGL 3D en Windows."
+     "en": "2D canvas and input on Windows and X11 (`needs window`), plus OpenGL 3D on Windows and Linux.",
+     "es": "Canvas 2D y entrada en Windows y X11 (`needs window`), además de OpenGL 3D en Windows y Linux."
     },
     "python": {
      "mark": "part",
@@ -467,8 +467,8 @@
    "cells": {
     "tanda": {
      "mark": "part",
-     "until": "classes", "en": "Methods, interfaces, generics. No classes. Newer than 0.3.0.",
-     "es": "Métodos, interfaces, genéricos. Sin clases. Más nuevo que 0.3.0."
+     "until": "classes", "en": "Methods, interfaces, generics. No classes.",
+     "es": "Métodos, interfaces, genéricos. Sin clases."
     },
     "python": {
      "mark": "yes",

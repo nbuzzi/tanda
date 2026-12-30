@@ -1,5 +1,6 @@
 //! Interactive debugger session for the IDE, driven by `tanda_vm::debug` and `Watch`.
 use crate::engine::{Going, Local, Open};
+use crate::load::{compile, failed, refused, STACK};
 use crate::needs;
 use crate::protocol::{limit, Fault};
 use crate::runs::tag;
@@ -10,11 +11,9 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
-use tanda_core::{Change, Diag, Error, Host, Need, Span, Type, Value};
+use tanda_core::{Change, Error, Host, Need, Type, Value};
 use tanda_host::{LocalHost, Programs};
 use tanda_vm::{DebugState, Limits, Next, Watch};
-
-const STACK: usize = 256 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -151,6 +150,9 @@ impl Host for DebugDoor<'_> {
     fn commit(&self) -> Result<Vec<Change>, Error> {
         self.host.commit()
     }
+    fn request_until(&self, until: Option<std::time::Instant>) {
+        self.host.request_until(until);
+    }
     fn print(&self, line: &str) {
         lock(self.paper).line(line);
         self.events.send("program.printed", json!({"tag": self.tag, "lines": [line]}));
@@ -264,19 +266,6 @@ impl Watch for IdeWatch {
     }
 }
 
-fn problem(code: &str, msg: &str, span: Option<Span>, fix: Option<&str>, source: &str) -> Json {
-    let place = span.map(|s| s.place(source));
-    json!({"code": code, "message": msg, "line": place.map(|p| p.0), "column": place.map(|p| p.1), "fix": fix})
-}
-
-fn refused(diags: &[Diag], source: &str) -> Vec<Json> {
-    diags.iter().map(|d| problem(d.code, &d.msg, Some(d.span), d.fix.as_ref().map(|f| &*f.text), source)).collect()
-}
-
-fn failed(error: &Error, source: &str) -> Json {
-    problem(error.code, &error.msg, error.span, None, source)
-}
-
 fn parse_lines(input: &Json) -> Result<Vec<usize>, Fault> {
     let Some(arr) = input.get("lines").or_else(|| input.get("breakpoints")) else {
         return Ok(vec![]);
@@ -314,10 +303,20 @@ impl Local {
             return Err(Fault::new("E_TRUST", "this folder is not trusted any more"));
         }
 
-        let program = match tanda_syntax::parse(&source).and_then(|tree| tanda_check::check(&tree, &source)) {
+        let check = || {
+            let (compiled, sources) = compile(&open.work, &path, &source);
+            (compiled.map(|c| c.0), sources)
+        };
+        // A thread of its own: a deeply nested program needs more than a worker has.
+        let (compiled, sources) = std::thread::scope(|scope| {
+            let thread = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, check);
+            thread.ok().and_then(|t| t.join().ok())
+        })
+        .ok_or_else(|| Fault::new("E_INTERNAL", "error inside of tanda: the program cannot be checked"))?;
+        let program = match compiled {
             Ok(p) => p,
             Err(diags) => {
-                let problems = refused(&diags, &source);
+                let problems = refused(&diags, &sources);
                 going.call.events.send(
                     "debug.ended",
                     json!({"tag": tag, "path": path, "ok": false, "value": "", "printed": "", "problems": problems, "milliseconds": 0}),
@@ -329,7 +328,7 @@ impl Local {
         let wanted = match needs::wanted(&open.work, &program.needs, false) {
             Ok(w) => w,
             Err(err) => {
-                let problems = vec![failed(&err, &source)];
+                let problems = vec![failed(&err, &sources)];
                 going.call.events.send(
                     "debug.ended",
                     json!({"tag": tag, "path": path, "ok": false, "value": "", "printed": "", "problems": problems, "milliseconds": 0}),
@@ -352,6 +351,7 @@ impl Local {
         let events = going.call.events.clone();
         let open_bg = open.clone();
         let tag_bg = tag.clone();
+        let sources = sources.owned();
         let path_bg = path.clone();
         std::thread::Builder::new()
             .name("tanda-debug".into())
@@ -386,7 +386,7 @@ impl Local {
                     };
                     let end = door
                         .declare(&program.needs)
-                        .and_then(|()| tanda_vm::debug(&program, &source, &door, &limits, &mut watch))
+                        .and_then(|()| tanda_vm::debug(&program, sources.main(), &door, &limits, &mut watch))
                         .and_then(|val| {
                             let shown = if matches!(val, Value::Unit) { String::new() } else { tanda_std::text(&val) };
                             if open_bg.debugger.stop_flag.load(SeqCst) {
@@ -422,7 +422,7 @@ impl Local {
                     Err(error) => {
                         events.send(
                             "debug.ended",
-                            json!({"tag": tag_bg, "path": path_bg, "ok": false, "value": "", "printed": printed, "problems": [failed(&error, &source)], "milliseconds": ms}),
+                            json!({"tag": tag_bg, "path": path_bg, "ok": false, "value": "", "printed": printed, "problems": [failed(&error, &sources)], "milliseconds": ms}),
                         );
                     }
                 }

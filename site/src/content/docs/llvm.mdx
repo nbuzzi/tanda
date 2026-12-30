@@ -1,0 +1,76 @@
+---
+title: Faster code with LLVM
+description: "The options --llvm, --release and --llvm-auto: what each needs, what is kept between runs, what --release gives up, and when the code is faster and when not."
+---
+
+After this page you can let `clang` optimize a program, and decide whether that is worth it for yours. It is new in 0.5.0, and **off unless you ask for it**.
+
+```sh
+tanda --llvm sim.tanda                # run it as code that clang optimizes
+tanda test --llvm sim.tanda           # its tests, the same way
+tanda build --llvm sim.tanda -o sim   # a program that needs no clang to run
+tanda --llvm --release sim.tanda      # also without counting steps
+```
+
+Without these options `tanda` runs programs as before. [`--native`](/benchmarks/#speed) is the other way to machine code: it is part of `tanda` and needs nothing else.
+
+## What it needs
+
+- **Linux or Windows on x86-64.** On other systems `tanda` says so and runs without it.
+- **`clang` installed.** Tanda does not bring one. Its message asks for version 16 or newer, but `tanda` does not check the version, and the mode was tried with `clang` 23.1. With an older one you may get an error, R009.
+- **Where `clang` is looked for:** the full path in the variable `TANDA_CLANG`, or else the first `clang` in `PATH`. Folders that the program may write into are left out, so that a program cannot plant a compiler of its own. Without a `clang`, `--llvm` is an error.
+- **On Linux**, `clang` also needs the linker of the system, `ld`.
+- **On Windows**, `clang` with its own linker, `lld`, as in the installer of LLVM. No Visual Studio, no Windows SDK and no library of C is needed: `tanda` links against nothing, and reads the code out of the file itself instead of having Windows load it.
+
+`clang` gets 120 seconds. The memory and processors that it takes are not counted by the [limits](/limits/) of the program.
+
+Programs with routes, or with a `Shared`, cannot be turned into code yet. `tanda` says so and runs them in the interpreter.
+
+## What holds
+
+Without `--release` a program gives the same values, output and errors as before, and the [limits](/limits/) of steps, memory, time and depth and the permissions hold. No check is removed that the program needs.
+
+## The kept code
+
+The code is kept, so only the first run of a program pays for making it. A changed program, another `clang` or other options make new code. `clang` has to be there also for a run that finds its code.
+
+| System | Folder |
+|---|---|
+| Linux | `$XDG_CACHE_HOME/tanda/code`, or `~/.cache/tanda/code` |
+| Windows | `%LOCALAPPDATA%\tanda\code` |
+
+What lies there is run as it is, so the folder is protected, with or without `--llvm`:
+
+- No program may read or write in it, whatever it is allowed.
+- No program may move or remove a folder that it lies in, such as your home folder, `~/.cache` or `%LOCALAPPDATA%`.
+- To clear the cache, remove what is in the folder, and leave the folders called `tanda` and `code`.
+
+The kept code takes at most 256 MB together, and the oldest goes first. On Linux a file is only run when its mode shows that not even you were meant to write it. On Windows it is read-only in your own folder, which is a weaker check: whoever can write as you can change it.
+
+## A program that needs no clang
+
+`tanda build --llvm` puts the code into the file, and whoever runs it needs no `clang`. It builds only for the system that it runs on, and the file is larger. See [A program to give away](/build/#optimized-with-clang).
+
+## `--release`
+
+With `--llvm`, to run a program or with `tanda build`, `--release` gives up two things for speed:
+
+- **Steps are not counted.** `--steps` cannot be given with it, and the number of steps that a run reports says nothing. `--seconds` still holds, but a run that takes too long is stopped with exit code 1 and a line on the error output, and not with an R009 that names a place in the program.
+- **Which bits a NaN has is not said.** A NaN behaves and is written as always, but `Bytes` made from the bits of such a number may differ from those of the interpreter, and from one build to the next.
+
+Overflow, division by zero, bounds, depth of calls, the limits of memory and of values, and the permissions are checked as without it. It goes with one run, so not with `--watch`, and not with `tanda test`.
+
+## `--llvm-auto`
+
+It runs the kept code when there is some. Otherwise it runs as with `--native`, while `clang` makes the code beside it for the next time, starting once the run has lasted 100 ms. Without a `clang` it is `--native`, and says nothing.
+
+A program that ends before `clang` does keeps nothing, so a short program may never get its code. It needs at least two processors, and does not go with `tanda build`. It is not listed in `tanda --help`: it is being tried as a possible default, and may change.
+
+## What is fast, and what is not
+
+- **The first run is slower**, for a short program much slower, because `clang` has to make the code. It takes longer on Windows than on Linux.
+- **With the code kept**, programs that spend their time in loops, calls and arithmetic can gain much, and some come close to the same program in Rust.
+- **Others gain little or nothing, or are slower than with `--native`.** A program that mostly reads files, or works on texts and JSON, spends its time elsewhere.
+- **It is not as fast as Rust.** Some programs, such as those that change float fields of records in a list over and over, stay behind, also with `--release`.
+
+The times were taken on a Linux machine that was not quiet, and hardly on Windows. They are in <Repo path="blob/main/docs/decisions/061-llvm.md">decision 061</Repo>, with what stands in the way of making this the default. <Repo path="tree/main/bench/speed">`bench/speed`</Repo> measures `tanda --llvm` too: try your own program before you count on it.

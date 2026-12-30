@@ -8,6 +8,7 @@ mod dap;
 mod db;
 mod fix;
 mod mcp;
+mod memory;
 mod output;
 mod pack;
 mod report;
@@ -198,27 +199,41 @@ fn job(name: &str, how: Cut) -> Arc<Job> {
     let name = name.to_string();
     let job = Arc::new(Job::default());
     let ours = job.clone();
-    on_stop(move || {
-        ours.finish();
-        let back = ours.stop();
-        // After the last step only the output is missing.
-        if !ours.finished() {
-            let stays = ours.stays();
-            let mut text = match back {
-                Err(error) => format!("{name}: stopped; {error}"),
-                Ok(()) if stays.saved.is_empty() => format!("{name}: stopped, no file was changed"),
-                Ok(()) => format!("{name}: stopped"),
-            };
-            let more = output::stays(&stays, how);
-            if !more.is_empty() {
-                text.push('\n');
-                text.push_str(&more);
-            }
-            write(std::io::stderr(), &text);
-            std::process::exit(130);
-        }
-    });
+    on_stop(move || stop(&ours, &name, how, "stopped", 130));
     job
+}
+
+/// Ends the run and the process, and says what it leaves behind. Nothing when the run is over already.
+fn stop(ours: &Job, name: &str, how: Cut, why: &str, code: i32) {
+    ours.finish();
+    let back = ours.stop();
+    // After the last step only the output is missing.
+    if !ours.finished() {
+        let stays = ours.stays();
+        let mut text = match back {
+            Err(error) => format!("{name}: {why}; {error}"),
+            Ok(()) if stays.saved.is_empty() => format!("{name}: {why}, no file was changed"),
+            Ok(()) => format!("{name}: {why}"),
+        };
+        let more = output::stays(&stays, how);
+        if !more.is_empty() {
+            text.push('\n');
+            text.push_str(&more);
+        }
+        write(std::io::stderr(), &text);
+        std::process::exit(code);
+    }
+}
+
+/// Code of `--release` does not count steps, and it is while counting them that the clock is looked at. So a thread looks at it here,
+/// and ends the run as a stop does.
+fn time_limit(job: &Arc<Job>, name: &str, set: &Settings) {
+    let Some(seconds) = set.seconds.filter(|_| set.release) else { return };
+    let (ours, name) = (job.clone(), name.to_string());
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(seconds));
+        stop(&ours, &name, Cut::Command, &format!("R009 it took more than {seconds} s"), 1);
+    });
 }
 
 fn source(from: &Source) -> Result<Script, Stop> {
@@ -280,6 +295,7 @@ fn live(line: &str) {
 fn run(script: &Script, set: &Settings, stdin: bool) -> Result<i32, Stop> {
     let how = if set.all { Cut::No } else { Cut::Command };
     let job = job("tanda", how);
+    time_limit(&job, "tanda", set);
     let end = if set.json {
         let report = run::run(script, set, run::Mode { plan: set.plan, stdin, live: None, late: false, built: false }, &job, output::data);
         unless_stopped(&job);
@@ -292,6 +308,10 @@ fn run(script: &Script, set: &Settings, stdin: bool) -> Result<i32, Stop> {
         let (text, error) = output::text(&report, set.plan, how);
         show(&text);
         write(std::io::stderr(), &error);
+        // Beside the result, so that stdout stays what the program gave.
+        if let Some(trace) = &report.trace {
+            write(std::io::stderr(), &output::trace(trace, how));
+        }
         report.end.map(|_| ())
     };
     Ok(end.as_ref().err().map_or(0, exit_code))

@@ -20,7 +20,7 @@ struct Product { id: Int, name: Str, cents: Int, stock: Int }
 struct NewProduct {
   @filled @max(80) name: Str,
   @min(0) @max(100000000) cents: Int,
-  @min(0) stock: Int,
+  @min(0) stock: Int = 0,
 }
 
 /// One line of an order

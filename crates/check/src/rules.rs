@@ -33,6 +33,15 @@ impl Cx<'_> {
                     None => rules.fields.push((name.clone(), vec![rule])),
                 }
             }
+            // Whoever leaves the field out would hear about a value that they did not send.
+            for (at, (name, _)) in shape.fields.iter().enumerate() {
+                let Some(asked) = rules.fields.iter().find(|(n, _)| n == name).map(|(_, all)| all) else { continue };
+                let Some(value) = shape.defaults.of(at) else { continue };
+                if let Ok(Some(why)) = tanda_std::rules::field(asked, value) {
+                    let span = s.fields[at].0.span;
+                    self.error("C022", span, format!("the value that {name} has when it is left out breaks its own rule: {why}"));
+                }
+            }
             for attr in checks {
                 let [(name, span)] = attr.args.as_slice() else {
                     self.error("C022", attr.span, "@check takes the name of 1 function");

@@ -5,13 +5,14 @@ description: 3D in Tanda with OpenGL, step by step, from a cube to a landscape w
 import { Image } from "astro:assets";
 import Game from "../../components/Game.astro";
 import cube from "../../assets/games/cube.png";
+import crates from "../../assets/games/crates.png";
 import road from "../../assets/games/snow-road.png";
 import garden from "../../assets/games/moon-garden.png";
 import flight from "../../assets/games/island-flight.png";
 
 After this page you can put shapes into a space, look at them with a camera, and give them light. You know the loop of a game already: if not, read [Games in 2D](/games-2d/) first.
 
-**On which system:** Windows, and Linux with X11 or Xwayland, where the pictures of this page were made. Linux came after the download 0.3.0. macOS has no 3D.
+**On which system:** Windows, and Linux with X11 or Xwayland, where the pictures of this page were made. Linux is new in 0.4.0. macOS has no 3D.
 
 ## 1. A cube
 
@@ -55,6 +56,23 @@ gl_triangles(w,
 Between the corners the colors flow into each other. That alone makes a sky: one big wall far away, light below and dark above.
 
 Give the corners **against the clock**, seen from the side that shall be looked at. Then the next step knows where the front is.
+
+### A shape from a file
+
+Programs for 3D such as Blender write a model as an OBJ file, which is a text. `.obj()` reads it: `points` has three corners for each triangle, and `materials` the name of the material of each triangle, which is `""` when the file names none. The colors are yours:
+
+```tanda title="ship.tanda" check
+needs read("ship.obj"), window
+
+fn paint(material: Str) -> (Float, Float, Float) {
+  if material == "wings" { (0.25, 0.55, 0.95) } else { (0.85, 0.88, 0.95) }
+}
+
+let model = read("ship.obj").obj();
+let ship = gl_mesh(model.points, model.materials.flat_map(|m| [paint(m), paint(m), paint(m)]));
+```
+
+Only the shape, the names of the materials and the places in a picture are read: not the file of materials (`.mtl`) and no directions for light. [A picture on a shape](#a-picture-on-a-shape) says what the places are for. A face with more than three corners is cut into triangles around its first one, so a face with a dent comes out wrong: let the program that exports it make triangles. A mesh has at most 100,000 of them. The example `examples/model_view.tanda` shows one turning.
 
 ## 3. Light
 
@@ -108,7 +126,7 @@ Left and right steer. Collect the golden parcels, and stay away from the rest. W
   <figcaption>Island flight: ten rings, over an island that the program makes itself. The running program, on Linux with a card in software.</figcaption>
 </figure>
 
-This part is newer than the download 0.3.0. In Snow road the program gives every triangle again in each frame, and works out light and fog by itself. With meshes it does that once, and the host does the rest:
+In Snow road the program gives every triangle again in each frame, and works out light and fog by itself. With meshes it does that once, and the host does the rest:
 
 ```tanda fragment
 let tree = gl_mesh(points, colors);
@@ -131,6 +149,38 @@ tanda --seconds 0 --allow-window --allow-sound examples/games/island_flight.tand
 
 <Game name="island_flight" lang="en" />
 
+## A picture on a shape
+
+<figure class="shot">
+  <Image src={crates} alt="Three wooden crates, one on top of another, on a floor that is covered with the same picture of a crate, many times. Far squares fade into the blue sky." />
+  <figcaption>`examples/texture_view.tanda`. The running program, on Linux with a card in software.</figcaption>
+</figure>
+
+`gl_textured_mesh(points, uvs, image)` is a mesh that wears a picture instead of colors. `uvs` says for each point where in the picture it lies: `(0.0, 0.0)` is left and below, `(1.0, 1.0)` right and above. The picture is an image, as for `w.sprite` in 2D. An OBJ file that has these places gives them as `uvs`:
+
+```tanda title="crate.tanda" check
+needs read("crate.png"), read("crate.obj"), window
+
+let wood = picture(read_bytes("crate.png"));
+let model = read("crate.obj").obj();
+let crate = gl_textured_mesh(model.points, model.uvs, wood);
+
+let w = gl_open("A crate", 640, 480);
+let mut turn = 0.0;
+while gl_is_open(w) && !gl_key_pressed(w, "escape") {
+  gl_clear(w, 0.55, 0.66, 0.8);
+  gl_camera(w, 0.0, 1.5, 3.0, 0.0, 0.0, 0.0, 50.0);
+  gl_draw(w, crate, 0.0, 0.0, 0.0, 0.0, turn, 0.0, 1.0);
+  turn += gl_show(w);
+}
+```
+
+- **The sides of the picture are powers of two**, up to 1024: 64 by 64, 256 by 128. Other sizes are an error, and nothing is resized for you. An old OpenGL takes no others.
+- **Places beyond 1.0 repeat the picture.** A floor whose places go to 12 shows it 12 times in each direction.
+- **`gl_draw`, light and fog** are those of any mesh. Fog is worked out at the corners, so cut a big floor into squares.
+- **The pixels are not smoothed**, and there are no smaller copies for what is far: a fine picture flickers in the distance. Transparency is not used.
+- **`uvs` is empty** when the file has no `vt` lines, or when a corner of any face names none. Then `gl_textured_mesh` says that the lists do not fit.
+
 ## Mouse and gamepad
 
 <figure class="shot">
@@ -138,7 +188,7 @@ tanda --seconds 0 --allow-window --allow-sound examples/games/island_flight.tand
   <figcaption>Moon garden: find the crystals between the hedges, and then the gate. The running program, on Linux with a card in software.</figcaption>
 </figure>
 
-This part is newer than the download 0.3.0. To look around, the mouse must not stop at the edge of the screen. `gl_look(w, true)` holds it in the window, where nobody sees it, and gives how far it went since the last frame:
+To look around, the mouse must not stop at the edge of the screen. `gl_look(w, true)` holds it in the window, where nobody sees it, and gives how far it went since the last frame:
 
 ```tanda fragment
 let (right, down) = gl_look(w, true);
@@ -173,7 +223,7 @@ What is worth a look in it: `walk` goes first along one side and then along the 
 
 ## Call OpenGL yourself
 
-A window of `gl_open` has what is above and no more: no textures, no shaders. Who needs those can call the library of the system with `extern`, as in C. This program declares some of it, and `tanda check` looks at the types:
+A window of `gl_open` has what is above and no more: no shaders. Who needs those can call the library of the system with `extern`, as in C. This program declares some of it, and `tanda check` looks at the types:
 
 ```tanda title="opengl.tanda" on="windows" check
 needs lib("opengl32")
@@ -198,4 +248,4 @@ It is more work than it looks. You make the context yourself, in a child of a wi
 
 ## What 3D does not have
 
-No textures, no transparency, no shadows, no smooth edges, and no models from files. [Tanda and Godot](/godot/) says what comes first.
+No transparency, no shadows, no shaders and no smooth edges. A model from a file brings its shape and its places in a picture, not the picture, and nothing of it moves by itself. [Tanda and Godot](/godot/) says what comes first.

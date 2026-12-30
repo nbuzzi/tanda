@@ -33,13 +33,9 @@ In the browser it is the other way round: WebAssembly is what lets Tanda run the
 
 The guides use the same sample API, and all of its files are in the folder <Repo path="tree/main/deploy">`deploy`</Repo> of the repository.
 
-:::note[Not in the download yet]
-The guides use the main branch of the repository, and not version 0.3.0, which can be downloaded: the sample API needs things that were added later. Each guide says how to build it.
-:::
-
 ## Before you put it on the internet
 
 - **Tanda does not encrypt.** In front of it goes a server such as Caddy or nginx, or the one of the cloud, which adds HTTPS.
-- **It answers one request at a time.** Many connections can be open, but a slow handler makes the others wait.
+- **It answers one request at a time, unless you ask for more.** Many connections can be open, but a slow handler makes the others wait. [`--workers`](/web-api/) runs several at once, only for handlers that change nothing.
 - **What has to last goes into a file, with `save()`.** The memory of the program is gone when it ends.
-- **It is version 0.3, and nobody from outside has reviewed it.** Use it for something that may be down for a while, and not for what must not fail. The permissions of `tanda` limit mistakes. That is why the guides add the limits of the system: a user without rights, a container, or the options of systemd.
+- **It is version 0.5, and nobody from outside has reviewed it.** Use it for something that may be down for a while, and not for what must not fail. The permissions of `tanda` limit mistakes. That is why the guides add the limits of the system: a user without rights, a container, or the options of systemd.

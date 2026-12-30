@@ -8,8 +8,6 @@ After this page you can write once what a server does for every request: a log, 
 
 <Features lang="en" only={["pipeline", "server"]} />
 
-**Newer than the download 0.3.0:** all of this page is in the main branch, so [build Tanda yourself](/install/) or wait for the next version.
-
 ## The order
 
 ```text
@@ -227,7 +225,7 @@ Content-Type: application/json
 |---|---|---|
 | Body | 1 MB, at most 64 MB with `@limit` | 413, before the body is read |
 | Headers | 32 KB and 100 lines | 431 |
-| Time of the program for one request | 30 s | 503, and the next visitor is served |
+| Time of the program for one request | 30 s | 503, also when the program waits for something; transactions are rolled back and the next visitor is served |
 
 ## Test the whole way without a port
 

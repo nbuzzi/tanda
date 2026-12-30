@@ -72,13 +72,19 @@ impl Pack {
             "read": folders(&set.read)?, "write": folders(&set.write)?, "read_only": set.read_only,
             "exec": grant(&set.exec), "net": grant(&set.net), "listen": grant(&set.listen),
             "env": grant(&set.env), "lib": grant(&set.lib), "window": set.window, "sound": set.sound,
-            "seconds": set.seconds, "steps": set.steps,
+            "seconds": set.seconds, "steps": set.steps, "memory": set.memory,
         });
         let files = self.files.iter().map(|f| json!({"path": f.path, "name": f.name, "text": f.text}));
         let all = json!({
             "name": self.name, "version": self.version, "console": self.console, "own_folder": self.own_folder,
             "may": may, "main": self.main, "text": self.text, "files": files.collect::<Vec<_>>(),
         });
+        // Only in a program of `tanda build --llvm`
+        let mut all = all;
+        if let Some(code) = &set.code {
+            all["code"] = code.iter().map(|byte| format!("{byte:02x}")).collect::<String>().into();
+            all["release"] = set.release.into();
+        }
         Ok(format!("{all:#}\n").into_bytes())
     }
 
@@ -89,7 +95,14 @@ impl Pack {
         let flag = |map: &Map<String, Json>, key: &str| map.get(key)?.as_bool();
         let may = all.get("may")?.as_object()?;
         let folders = |key: &str| Some(texts(may.get(key)?)?.into_iter().map(Into::into).collect());
+        let code = match all.get("code") {
+            None => None,
+            Some(code) => Some(bytes_of(code.as_str()?)?.into()),
+        };
+        let release = if code.is_some() { flag(&all, "release")? } else { false };
         let set = Settings {
+            code,
+            release,
             read: folders("read")?,
             write: folders("write")?,
             read_only: flag(may, "read_only")?,
@@ -102,6 +115,7 @@ impl Pack {
             sound: flag(may, "sound")?,
             seconds: limit(may.get("seconds")?)?,
             steps: limit(may.get("steps")?)?,
+            memory: limit(may.get("memory")?)?,
             ..Settings::default()
         };
         let file = |file: &Json| {
@@ -119,6 +133,12 @@ impl Pack {
             files: all.get("files")?.as_array()?.iter().map(file).collect::<Option<_>>()?,
         })
     }
+}
+
+fn bytes_of(hex: &str) -> Option<Vec<u8>> {
+    let digit = |d: u8| (d as char).to_digit(16);
+    let pairs = hex.as_bytes().chunks(2);
+    pairs.map(|pair| Some((digit(pair[0])? * 16 + digit(*pair.get(1)?)?) as u8)).collect()
 }
 
 /// The files of a built program, for the parser
@@ -196,7 +216,7 @@ mod tests {
             less.as_object_mut().unwrap().remove(part);
             assert_eq!(Pack::read(less.to_string().as_bytes()), None, "{part}");
         }
-        for part in ["read", "write", "read_only", "exec", "net", "listen", "env", "lib", "window", "sound", "seconds", "steps"] {
+        for part in ["read", "write", "read_only", "exec", "net", "listen", "env", "lib", "window", "sound", "seconds", "steps", "memory"] {
             let mut less = all.clone();
             less["may"].as_object_mut().unwrap().remove(part);
             assert_eq!(Pack::read(less.to_string().as_bytes()), None, "{part}");

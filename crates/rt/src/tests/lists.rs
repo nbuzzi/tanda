@@ -220,7 +220,8 @@ fn what_they_cost_and_their_limits() {
         call(kit, take, &[numbers.clone(), Value::Int(32)]).0.unwrap();
         assert_eq!(kit.steps(), 16);
         let error = |text: &str| Err(format!("R009 {text}"));
-        assert_eq!(call(kit, words, &[Value::str("a ".repeat(101))]).0, error("a list of more than 100 values"));
+        // What is too long because of the text that was cut is a mistake of the text.
+        assert_eq!(call(kit, words, &[Value::str("a ".repeat(101))]).0, Err("R004 a list of more than 100 values".into()));
         let thousand = Value::str("x".repeat(1000));
         assert_eq!(call(kit, join, &[Value::list(vec![thousand; 3]), Value::str(",")]).0, error("a text of more than 3000 bytes"));
         assert_eq!(call(kit, flatten, &[Value::list(vec![numbers.clone(); 2])]).0, error("a list of more than 100 values"));
@@ -264,7 +265,7 @@ fn keys_are_not_converted() {
 
 fn record(fields: &[(&str, &str)]) -> Type {
     let fields = fields.iter().map(|(name, ty)| ((*name).into(), parse(ty))).collect();
-    Type::Record(Arc::new(Shape { name: Some("Row".into()), args: vec![], fields }))
+    Type::Record(Arc::new(Shape { name: Some("Row".into()), args: vec![], fields, defaults: Default::default() }))
 }
 
 #[test]
@@ -320,7 +321,7 @@ fn csv_and_the_limit() {
         let text = "a,b\nsome text,1\nsome text,2\n";
         assert!(call(kit, 0, &[Value::str(text)]).0.is_ok());
         let over = format!("{text}more text,3\n");
-        assert_eq!(call(kit, 0, &[Value::str(&over)]).0, Err("R009 a list of more than 2 values".into()));
+        assert_eq!(call(kit, 0, &[Value::str(&over)]).0, Err("R004 a list of more than 2 values".into()));
         let wrong = format!("{over}more text,x\n");
         assert_eq!(call(kit, 0, &[Value::str(wrong)]).0, Err("R004 [3].b: expected Int, found \"x\" (line 5)".into()));
     });

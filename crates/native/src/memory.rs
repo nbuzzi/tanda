@@ -28,6 +28,36 @@ impl Code {
         Ok(memory)
     }
 
+    /// Pieces that go so far behind the beginning: true is code, false can only be read. No page can be both. What no piece has is zero.
+    /// Each of `fix` writes at its first place the address of its second one.
+    pub fn pieces<'a>(pieces: impl Iterator<Item = (usize, &'a [u8], bool)> + Clone, fix: &[(usize, usize)]) -> Result<Code> {
+        let end = pieces.clone().map(|(at, bytes, _)| at + bytes.len()).max().unwrap_or(0);
+        let len = end.next_multiple_of(PAGE).max(PAGE);
+        let mut code: Vec<Option<bool>> = vec![None; len / PAGE];
+        for (at, bytes, exec) in pieces.clone() {
+            for page in &mut code[at / PAGE..(at + bytes.len()).div_ceil(PAGE)] {
+                if page.replace(exec).is_some_and(|other| other != exec) {
+                    return Err(Error::other("a page would be code and not code"));
+                }
+            }
+        }
+        let memory = Code { at: system::get(len)?, len };
+        for (at, bytes, _) in pieces {
+            // SAFETY: it ends before `len`, and nobody else knows the memory yet.
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), memory.at.add(at), bytes.len()) };
+        }
+        for &(at, to) in fix {
+            assert!(at + 8 <= len && to <= len);
+            // SAFETY: eight bytes inside of the memory, which can still be written.
+            unsafe { memory.at.add(at).cast::<u64>().write_unaligned(memory.at.add(to) as u64) };
+        }
+        for (page, exec) in code.into_iter().enumerate() {
+            // SAFETY: a page of the memory.
+            unsafe { system::protect(memory.at.add(page * PAGE), PAGE, exec == Some(true))? };
+        }
+        Ok(memory)
+    }
+
     /// The address of a place in the code
     pub fn at(&self, offset: usize) -> *const u8 {
         assert!(offset < self.len);

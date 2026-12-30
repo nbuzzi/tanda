@@ -577,7 +577,8 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn output_is_whole_on_windows() {
-        let cmd = |script: &str| run(&std::env::temp_dir(), "cmd", &["/d", "/c", script], None, within(60), || {}).unwrap();
+        // What is promised is that nothing is lost. A busy computer takes more than a minute for the 20,000 lines of `cmd`.
+        let cmd = |script: &str| run(&std::env::temp_dir(), "cmd", &["/d", "/c", script], None, within(300), || {}).unwrap();
         LATE.set(Duration::from_secs(2));
         let done = cmd("echo a& echo b>&2& exit 3");
         assert_eq!((done.code, done.out.trim(), done.err.trim()), (3, "a", "b"));

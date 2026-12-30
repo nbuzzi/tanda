@@ -513,3 +513,49 @@ fn methods_and_interfaces() {
     assert!(parse("let interface = 1; let impl = interface; let trait = impl; trait").is_ok());
     assert!(parse("struct A { fn: Int, interface: Int } A { fn: 1, interface: 2 }.fn").is_ok());
 }
+
+#[test]
+fn shorter_ways() {
+    check(&[
+        ("a ?? b ?? c", "(a ?? (b ?? c))"),
+        ("a ?? b + 1 == 2 || c", "(a ?? (((b + 1) == 2) || c))"),
+        ("x = a ?? 1", "(x = (a ?? 1))"),
+        ("a.b()?? c", "(a.b() ?? c)"),
+        ("a??.b()", "a??.b()"),
+        ("a??[0]", "a??[0]"),
+        ("a ?? [0]", "(a ?? [0])"),
+        ("a ?? -1", "(a ?? (-1))"),
+        ("f(1, size: 2 + 3, last = b)", "f(1, size: (2 + 3), last: b)"),
+        ("x.f(a: 1)", "x.f(a: 1)"),
+        ("x => x + 1", "|x| (x + 1)"),
+        ("(a, b) => a + b", "|a, b| (a + b)"),
+        ("(a: Int) => a", "|a: Int| a"),
+        ("() => 1", "|| 1"),
+        ("((a, b)) => a", "|(a, b,)| a"),
+        ("[..a, 1, 2, ...b]", "((a + [1, 2]) + b)"),
+        ("[..a]", "(a + [])"),
+        ("[1, ..0..3]", "([1] + (0..3))"),
+    ]);
+}
+
+#[test]
+fn a_type_has_another_name() {
+    let p = program("type Id = Int;\ntype Rows<T: Data> = [(Id, T?)];\nlet type = 1;\nlet m: {Id: Str} = {};");
+    let names: Vec<(&str, String)> = p.aliases.iter().map(|a| (a.name.text.as_str(), show::ty(&a.ty))).collect();
+    assert_eq!(names, [("Id", "Int".to_string()), ("Rows", "[(Id, Option<T>)]".to_string())]);
+    assert_eq!(p.main.stmts.len(), 2);
+}
+
+#[test]
+fn a_body_can_be_one_value() {
+    let p = program("fn f(x: Int) -> Int => x * 2;\nstruct A { n: Int fn g(self) -> Int => self.n; fn h(self) -> Int => 1 }\nf(1)");
+    let bodies: Vec<String> = p.funcs.iter().map(|f| show::expr(f.body.tail.as_ref().unwrap())).collect();
+    assert_eq!(bodies, ["(x * 2)", "self.n", "1"]);
+}
+
+#[test]
+fn an_arm_is_no_function() {
+    let p = program("match a { n if ok => n, (a, b) if (ok) => a, _ => 0 }");
+    let ExprKind::Match { arms, .. } = &p.main.tail.as_ref().unwrap().kind else { panic!() };
+    assert_eq!(arms.iter().filter(|a| a.guard.is_some()).count(), 2);
+}

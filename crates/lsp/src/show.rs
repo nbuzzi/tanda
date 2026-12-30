@@ -217,6 +217,11 @@ pub fn def_text(p: &Program, def: &Def, ty: Option<&Type>) -> String {
             let of = def.owner.as_ref().map_or(String::new(), |o| format!("{o}::"));
             format!("fn {of}{}", p.funcs.get(i).map_or(String::new(), func_text))
         }
+        Kind::Alias(i) => {
+            let a = p.aliases.get(i);
+            let name = with_params(&def.name, a.map_or(&[], |a| &a.generics));
+            format!("type {name} = {}", a.map_or("_".into(), |a| type_text(&a.ty)))
+        }
         Kind::Interface(i) => {
             let of = |f: &&FnDecl| f.owner.as_ref().is_some_and(|o| o.name.text == def.name);
             let heads = p.funcs.iter().filter(of).map(|f| format!("fn {}", func_text(f))).collect();
@@ -233,8 +238,11 @@ pub fn def_text(p: &Program, def: &Def, ty: Option<&Type>) -> String {
             format!("const {}{written}{value}", def.name)
         }
         Kind::Struct(i) => {
-            let fields =
-                p.structs.get(i).map_or(vec![], |s| s.fields.iter().map(|(n, t)| format!("{}: {}", n.text, type_text(t))).collect());
+            let fields = p.structs.get(i).map_or(vec![], |s| {
+                let value = |e: &Option<Expr>| e.as_ref().map_or(String::new(), |e| format!(" = {}", default_text(e)));
+                let fields = s.fields.iter().zip(&s.defaults);
+                fields.map(|((n, t), e)| format!("{}: {}{}", n.text, type_text(t), value(e))).collect()
+            });
             braces("struct", &with_params(&def.name, p.structs.get(i).map_or(&[], |s| &s.generics)), fields)
         }
         Kind::Enum(i) => {
@@ -289,6 +297,69 @@ fn literal(e: &Expr) -> Option<String> {
     })
 }
 
+/// The annotations that the checker knows: the name, what an editor writes, and what it does.
+pub const ANNOTATIONS: &[(&str, &str, &str)] = &[
+    (
+        "get",
+        "get(\"${1:/path}\")$0",
+        "A route: the function below answers GET requests for this path. `:id` in the path is the parameter `id`.",
+    ),
+    ("post", "post(\"${1:/path}\")$0", "A route for POST requests. A struct among the parameters is the body, as JSON or as a form."),
+    ("put", "put(\"${1:/path}\")$0", "A route for PUT requests."),
+    ("patch", "patch(\"${1:/path}\")$0", "A route for PATCH requests."),
+    ("delete", "delete(\"${1:/path}\")$0", "A route for DELETE requests."),
+    ("head", "head(\"${1:/path}\")$0", "A route for HEAD requests."),
+    ("options", "options(\"${1:/path}\")$0", "A route for OPTIONS requests."),
+    ("ws", "ws(\"${1:/path}\")$0", "A WebSocket: the function below takes a `WebSocket`."),
+    ("page", "page(\"${1:/path}\", \"${2:Title}\")$0", "A page: a GET route that gives an `HtmlNode`. The title may be left out."),
+    ("action", "action(\"${1:/path}\")$0", "A POST route that a form of a page calls. It gives an `HtmlNode` or a response."),
+    (
+        "guard",
+        "guard(\"${1:signed_in}\")$0",
+        "Asks a function before the handler. None goes on, and a response is sent instead. More texts are given to the function.",
+    ),
+    ("middleware", "middleware(\"${1:log}\")$0", "A function that runs around the handler and calls what is further inside."),
+    ("interceptor", "interceptor(\"${1:envelope}\")$0", "A function that changes what the handler gave."),
+    ("filter", "filter(\"${1:problem}\")$0", "A function that makes the answer for an error."),
+    ("limit", "limit(\"${1:body}\", \"${2:5 MB}\")$0", "The most bytes of a `body`, or the `time` for a request, such as \"2 s\"."),
+    ("status", "status(${1:201})$0", "The status of the answer, when the handler gives data."),
+    (
+        "controller",
+        "controller(\"${1:/api}\")$0",
+        "A prefix of paths. On a struct, its guards, filters and limits hold for every path below.",
+    ),
+    ("singleton", "singleton", "A service that is made once: whoever has a parameter of its type gets it."),
+    ("scoped", "scoped", "A service that is made once for each request."),
+    (
+        "check",
+        "check(\"${1:rules}\")$0",
+        "On a struct: a function that looks at the whole value of a body, after the rules of its fields, and says what is wrong.",
+    ),
+    ("min", "min(${1:1})$0", "Before a field: the least value of a number, or the fewest characters or items. A last text is the message."),
+    ("max", "max(${1:100})$0", "Before a field: the most, as `@min` is the least."),
+    ("pattern", "pattern(\"${1:[A-Z]+}\")$0", "Before a field: a regex that all of the text fits."),
+    ("filled", "filled", "Before a field: a text with something other than spaces."),
+    ("email", "email", "Before a field: the form of an e-mail address."),
+    ("url", "url", "Before a field: an address with `http://` or `https://`."),
+    ("component", "component", "A part of a page: the checker insists that the function gives an `HtmlNode`."),
+    ("api", "api", "A mark for readers and tools. It changes nothing."),
+    ("service", "service(\"${1:Name}\")$0", "A mark with a name. It takes one text."),
+];
+
+/// The snippet of an annotation as it is read: `@get("/path")`.
+pub fn annotation_text(written: &str) -> String {
+    let mut out = String::from("@");
+    let mut rest = written.strip_suffix("$0").unwrap_or(written);
+    while let Some(at) = rest.find("${") {
+        out.push_str(&rest[..at]);
+        let inside = &rest[at + 2..];
+        let end = inside.find('}').unwrap_or(inside.len());
+        out.push_str(inside[..end].split_once(':').map_or("", |(_, label)| label));
+        rest = inside.get(end + 1..).unwrap_or("");
+    }
+    out + rest
+}
+
 /// What a word of the language does, in one line
 pub fn word_help(word: &str) -> Option<&'static str> {
     Some(match word {
@@ -296,6 +367,7 @@ pub fn word_help(word: &str) -> Option<&'static str> {
         "const" => "A value that never changes. Functions see it too.",
         "struct" => "A record with a name.",
         "enum" => "A value that is one of several cases.",
+        "type" => "Another name for a type: `type Point = (Float, Float);`.",
         "interface" => "The methods that a type says it has: `struct Memory: Store`. It is a bound, `<S: Store>`, and a type, `[Store]`.",
         "impl" => "Methods of a type, outside of it: `impl Store for Memory { }`. They can stand in the type as well.",
         "fn" => "A function. Its types are written, and its last parameters may have a value: `n: Int = 2`. It sees constants and other functions, and no variable of the top level.",
@@ -499,6 +571,43 @@ mod tests {
         assert!(items("struct X: St { n: Int }", "struct X: St").contains("\"Store\""));
         assert!(items("fn g<T: St>(t: T) { }", "<T: St").contains("\"Store\""));
         assert!(!items("", "= Memory::open();\n").contains("\"find\""));
+    }
+
+    #[test]
+    fn shorter_ways() {
+        let source = "type Rows<T> = [T];\nenum State { Open, Waiting(Str) }\nstruct Job { name: Str, times: Int = 3\n\
+            fn run(self, speed: Int = 1) -> Int => self.times * speed; }\n\
+            fn show(state: State, size: Int = 2) -> Str => match state { Open => \"-\", Waiting(who) => who.repeat(size) };\n\
+            let jobs: Rows<Job> = [Job { name: \"a\" }];\n\
+            let last: Int? = jobs.map(j => j.run(speed: 4)).last();\n\
+            show(size: last ?? 1, state: Open) + show(State.Waiting(\"b\"), size: 3)";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(doc.errors().is_empty(), "{:?}", doc.errors());
+        let hover = |at: usize| crate::help::hover(&doc, at).map(|h| h.to_string()).unwrap_or_default();
+        let (first, last) = (|what: &str| source.find(what).unwrap(), |what: &str| source.rfind(what).unwrap());
+        assert!(hover(last("Rows<Job")).contains("type Rows<T> = [T]"), "{}", hover(last("Rows<Job")));
+        assert!(hover(last("Job {")).contains("times: Int = 3"), "{}", hover(last("Job {")));
+        assert!(hover(last("size: 3")).contains("size: Int"), "{}", hover(last("size: 3")));
+        assert!(hover(last("j.run")).contains("j: Job"), "{}", hover(last("j.run")));
+        // Where it is declared, in the body and before two arguments
+        let renamed = doc.rename(last("size: 3"), "count").unwrap();
+        assert_eq!(renamed.len(), 4, "{renamed:?}");
+        assert_eq!(doc.rename(first("size: Int"), "count").unwrap(), renamed);
+        assert_eq!(doc.rename(first("speed"), "pace").unwrap().len(), 3);
+        // Where it is declared, in the pattern, alone and after the dot
+        assert_eq!(doc.rename(first("Open"), "Free").unwrap().len(), 3);
+        assert_eq!(doc.rename(first("Waiting"), "Busy").unwrap().len(), 3);
+        assert_eq!(doc.rename(first("Rows"), "All").unwrap().len(), 2);
+        assert!(doc.symbols().to_string().contains("Rows"));
+        let items = |text: &str| {
+            let doc = crate::doc::Doc::new(format!("{source};\n{text}"), 1.into());
+            crate::complete::complete(&doc, doc.text.len(), None, true).to_string()
+        };
+        assert!(items("let x: Ro").contains("\"Rows\""));
+        let case = items("State.");
+        assert!(case.contains("Waiting"), "{case}");
+        let named = items("show(st");
+        assert!(named.contains("\"state:\""), "{named}");
     }
 
     #[test]

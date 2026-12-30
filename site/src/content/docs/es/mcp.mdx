@@ -34,6 +34,7 @@ Verifica un programa y lo ejecuta.
 |---|---|---|
 | `code` | texto, obligatorio | el programa |
 | `plan` | true o false | muestra los cambios como diffs y no escribe nada |
+| `trace` | true o false | agrega qué hizo la ejecución, ver [la traza](/es/output/#traza) |
 
 La respuesta es un solo texto, el mismo que [imprime el comando](/es/output/): líneas de `print`, valor, cambios, o los errores con `isError`. Un resultado demasiado largo se corta a las 200 líneas o 16 KB, con la cantidad de líneas que faltan.
 
@@ -56,7 +57,7 @@ printf '%s\n' \
 ```
 
 ```text
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"tanda","version":"0.3.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"tanda","version":"0.5.1"}}}
 {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"2\n+ a.txt +1"}]}}
 ```
 

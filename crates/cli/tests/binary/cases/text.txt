@@ -128,3 +128,30 @@ match ready { true => 1, false => 0 }
 --- 0
 yes
 1
+
+=== a model from the text of an OBJ file
+let ship = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nusemtl hull\nf 1 2 3 4";
+let model = ship.obj();
+(model.points.len(), model.points[2], model.materials)
+--- 0
+[6,[1.0,1.0,0.0],["hull","hull"]]
+
+=== a face with a point that is not there
+"v 0 0 0\nf 1 2 3".obj().materials
+--- 1
+R004 1:1 OBJ line 2: there is no point "2" among the 1 before this face
+"v 0 0 0\nf 1 2 3".obj().materials
+
+=== counting words of every length
+let mut count: {Str: Int} = {:};
+let mut other: {Str: Int} = {:};
+for i in 0..600 {
+  let word = "abcdefghijklmnopqrstu"[0..i % 20 + 1] + f"{i % 3}";
+  count[word] = count.get(word).or(0) + 1;
+  other[word] = other.get(word).or(0) + count[word];
+}
+let gone = count.remove("ab1");
+count["ab1"] = count.get("ab1").or(100) + 1;
+(gone, count.len(), count["ab1"], count["a0"], other["abcdefghijklmnopqrst1"], count.keys()[59])
+--- 0
+[10,60,101,10,55,"ab1"]

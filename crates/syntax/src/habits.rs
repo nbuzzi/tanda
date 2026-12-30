@@ -39,6 +39,26 @@ pub(crate) fn repeated(item: Expr, count: Expr) -> ExprKind {
     block(vec![let_name(made_up(0), None, item)], Some(expr(kind, span)), span)
 }
 
+/// The names of several patterns as one. A later one hides an earlier one with the same name.
+pub(crate) fn names_of_all<'p>(pats: impl Iterator<Item = &'p Pat>, span: Span) -> Pat {
+    let mut names = vec![];
+    pats.for_each(|pat| bound(pat, &mut names));
+    names.sort_unstable();
+    names.dedup();
+    let pats = names.iter().map(|n| Pat { kind: PatKind::Bind(n.to_string()), span }).collect();
+    names_of(&Pat { kind: PatKind::Tuple(pats), span })
+}
+
+/// The values of such names: `x`, `(x, y)`, or nothing
+pub(crate) fn as_value(names: &Pat) -> Expr {
+    let kind = match &names.kind {
+        PatKind::Bind(name) => ExprKind::Name(name.clone()),
+        PatKind::Tuple(pats) => ExprKind::Tuple(pats.iter().map(as_value).collect()),
+        _ => ExprKind::Unit,
+    };
+    expr(kind, names.span)
+}
+
 /// `|x| -> Int { ... }`
 pub(crate) fn with_type(body: Expr, ty: TypeExpr) -> Expr {
     let span = body.span;
@@ -89,7 +109,6 @@ pub(crate) fn foreign_word(word: &str) -> Option<&'static str> {
         "var" => "a variable that can change is written `let mut`",
         "class" => "there are no classes yet: write a `struct` with its fields, and `fn area(self) -> Float { ... }` after them",
         "mod" | "namespace" | "module" => "the files of a program share their names: `use \"lib/shapes.tanda\";`",
-        "type" => "types have no second name, use a `struct`",
         "from" => "there is nothing to import, everything is built in",
         _ => return None,
     })
@@ -428,10 +447,7 @@ impl<'a> Parser<'a> {
         let own = |msg: &str| Some(Diag::new("P007", now.span, msg));
         match (before.tok, now.tok) {
             (Tok::Str(_) | Tok::Close, Tok::Name(_)) if touches => own("a quote inside of a text is written `\\\"`"),
-            (Tok::Word("?"), _) if self.starts_expr() && !value => match first {
-                Some(Token { tok: Tok::Word("?"), .. }) => own("there is no `??`, use `x.or(other)`"),
-                _ => own("there is no `c ? a : b`, use `if c { a } else { b }`"),
-            },
+            (Tok::Word("?"), _) if self.starts_expr() && !value => own("there is no `c ? a : b`, use `if c { a } else { b }`"),
             (Tok::Word("+"), Tok::Word("+")) if value && touches => {
                 let span = before.span.to(now.span);
                 Some(Diag::new("P007", span, "there is no `++`, use `+= 1`").fix(span, " += 1"))

@@ -22,6 +22,7 @@ python3 bench/speed/report.py > table.md
 | Option | |
 | :-- | :-- |
 | `--only fib,start`, `--languages tanda,python` | a part of it |
+| `--languages python,tanda-native,tanda-llvm,rust` | also `tanda --native` and `tanda --llvm`, which needs a `clang` (`TANDA_CLANG` or on `PATH`). `tanda-llvm` also has `compile_ms`, what of `wall_ms` went into making the code, and `run_ms`, the rest |
 | `--runs 10` | counted runs of each program in each language |
 | `--minutes 8` | for all counted runs together. When it is not enough, the slowest ones run less often, down to 3 times. Each result says how many runs it had |
 | `--allow-busy` | measures on a busy machine too, and marks the results |

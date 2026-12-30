@@ -8,7 +8,7 @@ import { Changes } from "./changes.ts";
 import { Commands } from "./commands.ts";
 import { Debugger } from "./debug.ts";
 import { Docs, type Tab } from "./docs.ts";
-import { arrows, fill, h, icon, isTanda, mark, nameOf } from "./dom.ts";
+import { arrows, fill, h, icon, isTanda, isView, mark, nameOf } from "./dom.ts";
 import { format, rename, showMistakes } from "./editor.ts";
 import { OPACITY_PRESETS, codeFontStack, uiFontStack } from "./fonts.ts";
 import type { Folder, Mount } from "./host";
@@ -71,7 +71,7 @@ export const mount: Mount = (element, host, options = {}) => {
 
   docs.view = new EditorView({ root, parent: code, state: EditorState.create() });
   server.found = (doc) => {
-    if (isTanda(doc.path)) showMistakes(app, doc);
+    if (isTanda(doc.path) || isView(doc.path)) showMistakes(app, doc);
   };
   arrows(tabs, ".tab-name", "across", (tab) => tab.click());
 

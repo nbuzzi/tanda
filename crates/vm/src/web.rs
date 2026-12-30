@@ -8,7 +8,8 @@
 //! Incoming HTTP and WebSocket connections are multiplexed in a single non-blocking polling loop. Each upgraded `@ws` handler runs
 //! as a cooperative fiber that yields on `ws.recv()` when no frame is ready, so multiple clients stay connected concurrently and
 //! receive broadcasts only for rooms they have joined.
-use crate::code::{Closure, CompiledRoute};
+use crate::beside::{Job, Pool, Setup};
+use crate::code::{Closure, CompiledRoute, Op};
 use crate::exec::{too_deep, RunOutcome, Suspended, Vm};
 use crate::parts::{self, Waiting};
 use crate::shield;
@@ -17,7 +18,7 @@ use crate::watch;
 use crate::way::Table;
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tanda_core::net::{file_mark, FILE_HEADER};
 use tanda_core::open::Kind;
@@ -27,15 +28,78 @@ use tanda_web::conn::{Connection, Event, Out, NO_KEY};
 use tanda_web::cookie::SET_COOKIE;
 use tanda_web::frame::{Role, MAX_MESSAGE};
 use tanda_web::handshake;
-use tanda_web::request::{BodyLimit, Limits as HttpLimits, Method, Parser, Refusal, Request, Step};
+use tanda_web::request::{BodyLimit, Limits as HttpLimits, Method, Parser, Request, Step};
 use tanda_web::response::{Context, Response, Stream, CONTINUE};
 use tanda_web::route::Found;
 
 const READ_CHUNK: i64 = 64 * 1024;
 const WAIT_SLICE: f64 = 0.05;
+/// While threads work, so long the server sleeps at most before it looks at the connections again.
+const BUSY_SLICE: Duration = Duration::from_micros(500);
 const REQ_WAIT: Duration = Duration::from_secs(5);
 /// So long nobody looks whether the program has to stop, or whether a connection was silent for too long.
 const IDLE: Duration = Duration::from_millis(50);
+/// A request has to be here as a whole so long after its first byte. `REQ_WAIT` alone lets one byte now and then keep a connection forever.
+const REQ_TOTAL: Duration = Duration::from_secs(30);
+/// So long a connection may take nothing of what is to be sent to it.
+const WRITE_WAIT: Duration = Duration::from_secs(10);
+/// So long it may take for the whole of it, and a second more for each 16 KiB.
+const WRITE_TOTAL: Duration = Duration::from_secs(60);
+/// Answers that wait for slow connections are kept up to this many bytes. After that the one that waited longest is closed.
+const BACKLOG: usize = 64 << 20;
+/// The same for WebSockets, open or closing. It is larger, because one message to a room waits once for each member.
+const WS_BACKLOG: usize = 256 << 20;
+/// Connections of one server. The rest of what may be open at once is for the program.
+const MAX_CONNECTIONS: usize = 900;
+const MAX_WEBSOCKETS: usize = 800;
+/// So much waits for one WebSocket before `ws.send` waits for it, or `ws.broadcast` gives it up.
+const WS_HIGH: usize = 1 << 20;
+const WS_MOST: usize = 4 << 20;
+/// So long the program waits for a WebSocket that takes nothing: nobody else is served meanwhile.
+const WS_WAIT: Duration = Duration::from_secs(5);
+
+/// What is to be sent to one connection and was not taken yet.
+pub(crate) struct Outbox {
+    bytes: Vec<u8>,
+    sent: usize,
+    /// When something was taken last, or when it began to wait
+    moved: Instant,
+    end: Instant,
+}
+
+impl Default for Outbox {
+    fn default() -> Outbox {
+        let now = Instant::now();
+        Outbox { bytes: Vec::new(), sent: 0, moved: now, end: now }
+    }
+}
+
+impl Outbox {
+    fn len(&self) -> usize {
+        self.bytes.len() - self.sent
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn push(&mut self, bytes: Vec<u8>) {
+        // A second for each 16 KiB that is new: what waited already has its time.
+        let more = Duration::from_micros(bytes.len() as u64 * 1_000_000 / (16 * 1024));
+        if self.is_empty() {
+            (self.moved, self.sent, self.bytes) = (Instant::now(), 0, bytes);
+            self.end = self.moved + WRITE_TOTAL;
+        } else {
+            self.bytes.drain(..std::mem::take(&mut self.sent));
+            self.bytes.extend_from_slice(&bytes);
+        }
+        self.end += more;
+    }
+
+    fn stalled(&self) -> bool {
+        !self.is_empty() && (self.moved.elapsed() >= WRITE_WAIT || Instant::now() >= self.end)
+    }
+}
 /// When the server has to end, a connection that is open gets this long to send one more request: a proxy may be sending it just now.
 const LINGER: Duration = Duration::from_millis(500);
 
@@ -47,6 +111,9 @@ pub(crate) struct WsState {
     pending_error: Option<Fault>,
     rooms: HashSet<Arc<str>>,
     closed: bool,
+    out: Outbox,
+    /// `ws.close` has given the connection to `leave`, which closes it when all is out.
+    handed: bool,
 }
 
 pub(crate) enum WsRecvOutcome {
@@ -55,13 +122,24 @@ pub(crate) enum WsRecvOutcome {
 }
 
 struct PendingHttp {
+    /// Its own, for an answer that another thread makes
+    id: u64,
+    /// Its request is with a thread, or waits for one. Nothing more of it is read until that one is answered.
+    busy: bool,
     tcp: Value,
     parser: Parser,
     pending: Vec<u8>,
     deadline: Instant,
+    /// When it came, or when its last request was whole
+    since: Instant,
+    /// Set by the first byte of a request, until it is whole
+    request_end: Option<Instant>,
+    out: Outbox,
+    /// Nothing more is read, and it is closed when `out` is empty.
+    last: bool,
+    /// Nothing has come, as far as `Host::readable` could tell
+    quiet: bool,
     closed: bool,
-    /// A part of a request came, and not all of it.
-    partial: bool,
     /// The rest of a page whose parts come later. Until it is sent, no other request of this connection is answered.
     rest: Option<Rest>,
 }
@@ -72,6 +150,31 @@ struct Rest {
     /// From `</body>` on
     end: Vec<u8>,
     keep_alive: bool,
+}
+
+impl PendingHttp {
+    fn new(id: u64, tcp: Value, body_limit: BodyLimit) -> PendingHttp {
+        PendingHttp {
+            id,
+            busy: false,
+            tcp,
+            parser: Parser::with_body_limit(HttpLimits::default(), body_limit),
+            pending: Vec::new(),
+            deadline: Instant::now() + REQ_WAIT,
+            since: Instant::now(),
+            request_end: None,
+            out: Outbox::default(),
+            last: false,
+            quiet: false,
+            closed: false,
+            rest: None,
+        }
+    }
+
+    /// For a server that ends since then: whether nothing is under way on this connection, after a moment for one more request.
+    fn done(&self, since: Instant) -> bool {
+        !self.busy && self.request_end.is_none() && self.out.is_empty() && self.rest.is_none() && since.elapsed() >= LINGER
+    }
 }
 
 enum FiberState {
@@ -128,17 +231,190 @@ impl Vm<'_> {
         clock::paused(|| self.host.print(&format!("listening http://{display_host}:{port}")));
 
         self.host.serves(true);
-        let result = self.serve_loop(stack, base, &listener, &table);
+        let result = self.serve_all(stack, base, &listener, &table);
         let _ = clock::paused(|| self.host.call("open.close", &[listener], &[]));
         clock::paused(|| self.host.serves(false));
         result
     }
 
-    fn serve_loop(&mut self, stack: &mut Vec<Value>, base: usize, listener: &Value, table: &Arc<Table>) -> Result<Value, Fault> {
+    /// Why `workers` cannot be used for this run, or nothing
+    fn one_at_a_time(&self) -> Option<&'static str> {
+        if cfg!(all(target_family = "wasm", target_os = "unknown")) {
+            Some("there are no threads here")
+        } else if self.limits.steps != u64::MAX {
+            Some("with a limit of steps, requests are answered one at a time")
+        } else if self.code.debug || self.watch.is_some() || self.host.watched().is_some() {
+            Some("a program that is watched or debugged answers one at a time")
+        } else if self.code.routes.iter().any(|route| route.method == "WS") {
+            Some("the program has @ws routes")
+        } else if self.code.ops.iter().any(|op| matches!(op, Op::Later { .. })) {
+            Some("the program has pages with parts that come later")
+        } else if self.is_alone() {
+            Some("web_serve is inside of a par_map")
+        } else {
+            None
+        }
+    }
+
+    /// Serves with the threads that `workers` asks for, when they can be used.
+    fn serve_all(&mut self, stack: &mut Vec<Value>, base: usize, listener: &Value, table: &Arc<Table>) -> Result<Value, Fault> {
+        if self.limits.workers < 2 {
+            return self.serve_loop(stack, base, listener, table, None);
+        }
+        if let Some(why) = self.one_at_a_time() {
+            clock::paused(|| self.host.print(&format!("workers are not used: {why}")));
+            return self.serve_loop(stack, base, listener, table, None);
+        }
+        let setup = Setup {
+            code: self.code,
+            host: self.host,
+            limits: self.limits,
+            until: self.until,
+            depth: self.depth,
+            maps: self.maps,
+            way: self.way.for_thread(),
+            table: table.clone(),
+        };
+        let jobs = Mutex::new(None);
+        std::thread::scope(|scope| {
+            // It goes when this is left, and with it the threads end.
+            let mut pool = Pool::start(scope, &setup, &jobs);
+            if let Some(pool) = &pool {
+                let routes = self.code.routes.iter();
+                let beside =
+                    routes.filter(|r| Method::from_name(&r.method).is_some_and(|m| table.beside(self.code, &pool.beside, m, &r.path)));
+                let line =
+                    format!("{} workers: {} of {} routes can run beside others", pool.threads, beside.count(), self.code.routes.len());
+                clock::paused(|| self.host.print(&line));
+            }
+            self.serve_loop(stack, base, listener, table, pool.as_mut())
+        })
+    }
+
+    /// Takes the answers of the threads, and begins what waits, as far as the order allows. True when something happened, and the second
+    /// is whether the server has to stop.
+    fn turn(&mut self, stack: &mut Vec<Value>, base: usize, table: &Table, pool: &mut Pool, pending: &mut [PendingHttp]) -> (bool, bool) {
+        let mut progressed = false;
+        while let Some(done) = pool.take() {
+            progressed = true;
+            self.told_origin |= done.told_origin;
+            let answer = done.answer.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            // A connection that is busy is not taken away.
+            let Some(conn) = pending.iter_mut().find(|conn| conn.id == done.conn) else { continue };
+            conn.busy = false;
+            let Ok(response) = answer else { return (true, true) };
+            self.answer(conn, &done.request, response, VecDeque::new());
+        }
+        while let Some(&(id, _, beside)) = pool.waiting.front() {
+            if !beside && pool.running > 0 {
+                break;
+            }
+            if self.host.going().is_err() {
+                return (progressed, true);
+            }
+            progressed = true;
+            let Some((_, request, _)) = pool.waiting.pop_front() else { break };
+            let Some(conn) = pending.iter_mut().find(|conn| conn.id == id) else { continue };
+            if beside {
+                pool.give(Job { conn: id, request, origins: self.origins.clone(), told_origin: self.told_origin });
+            } else {
+                conn.busy = false;
+                if self.handle(stack, base, table, conn, request) {
+                    return (true, true);
+                }
+            }
+        }
+        (progressed, false)
+    }
+
+    /// Gives a request to a thread or puts it in line, or gives it back for this thread to answer now.
+    fn hand_on(&self, table: &Table, pool: &mut Pool, conn: &mut PendingHttp, request: Request) -> Option<Request> {
+        let changes = !matches!(request.method, Method::Get | Method::Head | Method::Options);
+        // A refused one is said only once, which this thread knows.
+        let welcome = !changes || shield::stranger(&request, &self.origins).is_none();
+        let beside = welcome && table.beside(self.code, &pool.beside, request.method, &request.path);
+        if beside && pool.waiting.is_empty() {
+            pool.give(Job { conn: conn.id, request, origins: self.origins.clone(), told_origin: self.told_origin });
+        } else if !beside && pool.waiting.is_empty() && pool.running == 0 {
+            return Some(request);
+        } else {
+            pool.waiting.push_back((conn.id, request, beside));
+        }
+        conn.busy = true;
+        None
+    }
+
+    /// Answers a request on this thread. True when the server has to stop.
+    fn handle(&mut self, stack: &mut Vec<Value>, base: usize, table: &Table, conn: &mut PendingHttp, request: Request) -> bool {
+        let watched = self.host.watched();
+        self.later.open(request.method == Method::Get);
+        let served = match watched.filter(|_| request.path.starts_with(watch::HERE)) {
+            Some(watched) => Ok(watch::news(watched, &request, self.host)),
+            None => self.serve(stack, base, table, request.clone()),
+        };
+        let mut waiting = self.later.close();
+        let Ok(mut response) = served else {
+            conn.closed = true;
+            return true;
+        };
+        if !waiting.is_empty() {
+            // The handler may have made parts that it did not use.
+            let page = String::from_utf8_lossy(&response.body);
+            waiting.retain(|one| parts::find(&page, one.number).is_some());
+            if !parts::may_wait(&request) || !parts::fits(&response) {
+                self.fill(stack, base, &mut response, &mut waiting);
+            }
+        }
+        let response = if watched.is_some() { watch::with_script(response, &request) } else { response };
+        self.answer(conn, &request, response, waiting);
+        false
+    }
+
+    /// Sends the answer of a handler, with what every answer gets.
+    fn answer(&mut self, conn: &mut PendingHttp, request: &Request, response: Response, waiting: VecDeque<Waiting>) {
+        let response = shield::finish(response, request, &self.origins);
+        let mut ctx = Context::of(request).at(now());
+        // The other side learns with the answer that no other request can follow.
+        ctx.keep_alive &= !self.host.closing();
+        if !waiting.is_empty() {
+            match Vm::begin(request, response, &ctx, waiting) {
+                Some((first, rest)) => {
+                    conn.rest = Some(rest);
+                    self.queue(conn, first);
+                }
+                None => conn.closed = true,
+            }
+            return;
+        }
+        match response.to_bytes(&ctx) {
+            Ok(written) => {
+                conn.last = !written.keep_alive;
+                self.queue(conn, written.bytes);
+                conn.deadline = Instant::now() + REQ_WAIT;
+            }
+            Err(err) => {
+                let fallback = Response::text(500, &format!("Internal Server Error: {err}\n"));
+                if let Ok(written) = fallback.to_bytes(&Context::closing().at(now())) {
+                    self.queue(conn, written.bytes);
+                }
+                conn.last = true;
+            }
+        }
+    }
+
+    fn serve_loop(
+        &mut self,
+        stack: &mut Vec<Value>,
+        base: usize,
+        listener: &Value,
+        table: &Arc<Table>,
+        mut pool: Option<&mut Pool>,
+    ) -> Result<Value, Fault> {
         let bodies = table.clone();
         let body_limit = BodyLimit(Arc::new(move |method, path| bodies.body(method, path)));
         let mut pending_http: Vec<PendingHttp> = Vec::new();
         let mut fibers: Vec<WsFiber> = Vec::new();
+        let mut connections = 0u64;
         // Since when it takes nobody new, because it has to end
         let mut ending: Option<Instant> = None;
 
@@ -151,8 +427,14 @@ impl Vm<'_> {
 
                 // 1. Accept any waiting TCP connections (block briefly only when completely idle).
                 let last = ending.is_none() && self.host.closing();
-                let wait_slice = if pending_http.is_empty() && fibers.is_empty() && !last { WAIT_SLICE } else { 0.0 };
-                while ending.is_none() {
+                let wait_slice =
+                    if pending_http.is_empty() && fibers.is_empty() && self.ws_leaving.is_empty() && !last { WAIT_SLICE } else { 0.0 };
+                // When all places are taken, one that only waits makes room: who is new is served, and not who keeps silent.
+                let mut full = false;
+                for _ in 0..MAX_CONNECTIONS {
+                    if ending.is_some() {
+                        break;
+                    }
                     let ready = match clock::paused(|| self.host.call("listener.wait", &[listener.clone(), Value::Float(wait_slice)], &[]))
                     {
                         Ok(Value::Bool(ready)) => ready,
@@ -163,18 +445,23 @@ impl Vm<'_> {
                     if !ready {
                         break;
                     }
+                    if pending_http.len() + fibers.len() >= MAX_CONNECTIONS {
+                        match longest_waiting(&pending_http) {
+                            Some(at) => {
+                                let gone = pending_http.swap_remove(at);
+                                let _ = clock::paused(|| self.host.call("open.close", &[gone.tcp], &[]));
+                            }
+                            None => {
+                                full = true;
+                                break;
+                            }
+                        }
+                    }
                     progressed = true;
                     match clock::paused(|| self.host.call("listener.accept", std::slice::from_ref(listener), &[])) {
                         Ok(tcp) => {
-                            pending_http.push(PendingHttp {
-                                tcp,
-                                parser: Parser::with_body_limit(HttpLimits::default(), body_limit.clone()),
-                                pending: Vec::new(),
-                                deadline: Instant::now() + REQ_WAIT,
-                                closed: false,
-                                partial: false,
-                                rest: None,
-                            });
+                            connections += 1;
+                            pending_http.push(PendingHttp::new(connections, tcp, body_limit.clone()));
                         }
                         Err(_) if self.host.going().is_err() => return Ok(Value::Unit),
                         Err(e) => {
@@ -194,37 +481,43 @@ impl Vm<'_> {
                     ending = Some(Instant::now());
                 }
 
+                if let Some(pool) = pool.as_deref_mut() {
+                    let (worked, stop) = self.turn(stack, base, table, pool, &mut pending_http);
+                    if stop {
+                        return Ok(Value::Unit);
+                    }
+                    progressed |= worked;
+                }
+
                 // 2. Poll pending HTTP / upgrade connections non-blockingly.
+                // One question for all of them: asking each one costs a call to the system each time round.
+                let open: Vec<Value> = pending_http.iter().map(|conn| conn.tcp.clone()).collect();
+                if let Some(ready) = clock::paused(|| self.host.readable(&open)) {
+                    for (conn, ready) in pending_http.iter_mut().zip(ready) {
+                        conn.quiet = !ready;
+                    }
+                }
                 let mut i = 0;
                 while i < pending_http.len() {
                     if self.host.going().is_err() {
                         return Ok(Value::Unit);
                     }
-                    let mut conn = pending_http.swap_remove(i);
-                    let (did_work, upgraded, stop) = self.poll_http(stack, base, &mut conn, table, &mut fibers);
+                    let (did_work, upgraded, stop) =
+                        self.poll_http(stack, base, &mut pending_http[i], table, &mut fibers, pool.as_deref_mut());
                     if stop {
-                        let _ = clock::paused(|| self.host.call("open.close", &[conn.tcp], &[]));
                         return Ok(Value::Unit);
                     }
-                    if did_work {
-                        progressed = true;
-                    }
+                    progressed |= did_work;
+                    // In place: a connection is too big to be moved each time round.
                     if upgraded {
                         // TCP handle ownership moved into `self.websockets` / `WsFiber`.
-                        continue;
+                        pending_http.swap_remove(i);
+                    } else if pending_http[i].closed || ending.is_some_and(|since| !did_work && pending_http[i].done(since)) {
+                        let gone = pending_http.swap_remove(i);
+                        let _ = clock::paused(|| self.host.call("open.close", &[gone.tcp], &[]));
+                    } else {
+                        i += 1;
                     }
-                    let over = ending.is_some_and(|since| !did_work && !conn.partial && since.elapsed() >= LINGER);
-                    if conn.closed || over {
-                        let _ = clock::paused(|| self.host.call("open.close", &[conn.tcp], &[]));
-                        continue;
-                    }
-                    pending_http.push(conn);
-                    // Preserve swap_remove order cleanly by only advancing if we put it back at the end.
-                    let last = pending_http.len() - 1;
-                    if i < last {
-                        pending_http.swap(i, last);
-                    }
-                    i += 1;
                 }
 
                 // 3. Poll every active WebSocket socket non-blockingly (Ping/Pong, Close, incoming text frames).
@@ -273,15 +566,40 @@ impl Vm<'_> {
                     f += 1;
                 }
 
-                if ending.is_some() && pending_http.is_empty() {
+                self.drain_leaving();
+                self.bound_backlog(&mut pending_http);
+                self.bound_ws_backlog();
+
+                // What it has is answered, and taken: then it ends.
+                if ending.is_some()
+                    && pending_http.is_empty()
+                    && self.ws_leaving.is_empty()
+                    && self.websockets.values().all(|ws| ws.out.is_empty())
+                {
                     return Ok(Value::Unit);
                 }
 
-                if !progressed && (!pending_http.is_empty() || !fibers.is_empty()) {
-                    let mut open = if ending.is_none() { vec![listener.clone()] } else { vec![] };
-                    open.extend(pending_http.iter().map(|conn| conn.tcp.clone()));
-                    open.extend(fibers.iter().filter_map(|fiber| self.websockets.get(&fiber.id)).map(|ws| ws.tcp.clone()));
-                    clock::paused(|| self.host.wait_any(&open, IDLE));
+                if !progressed && (!pending_http.is_empty() || !fibers.is_empty() || !self.ws_leaving.is_empty()) {
+                    // What waits to be sent is looked at again soon: nothing tells when there is room.
+                    let mut waits = !self.ws_leaving.is_empty();
+                    let mut open = if full || ending.is_some() { Vec::new() } else { vec![listener.clone()] };
+                    for conn in pending_http.iter().filter(|conn| !conn.busy) {
+                        match conn.out.is_empty() {
+                            true => open.push(conn.tcp.clone()),
+                            false => waits = true,
+                        }
+                    }
+                    for ws in fibers.iter().filter_map(|fiber| self.websockets.get(&fiber.id)) {
+                        match ws.out.is_empty() {
+                            true => open.push(ws.tcp.clone()),
+                            false => waits = true,
+                        }
+                    }
+                    match pool.as_deref_mut().filter(|pool| pool.running > 0) {
+                        // A thread that is done wakes this one. A connection is looked at again soon.
+                        Some(pool) => pool.sleep(BUSY_SLICE),
+                        None => clock::paused(|| self.host.wait_any(&open, if waits { Duration::from_millis(2) } else { IDLE })),
+                    }
                 }
             }
         })();
@@ -292,6 +610,9 @@ impl Vm<'_> {
         }
         for fiber in fibers {
             self.finish_ws(fiber.id, 1000);
+        }
+        for (tcp, _) in std::mem::take(&mut self.ws_leaving) {
+            let _ = clock::paused(|| self.host.call("open.close", &[tcp], &[]));
         }
         self.ws_rooms.clear();
         result
@@ -306,14 +627,49 @@ impl Vm<'_> {
         conn: &mut PendingHttp,
         table: &Arc<Table>,
         fibers: &mut Vec<WsFiber>,
+        mut pool: Option<&mut Pool>,
     ) -> (bool, bool, bool) {
+        if conn.busy {
+            return (false, false, self.host.going().is_err());
+        }
+        let mut progressed = false;
+        // An answer goes out before the next request is looked at, so a connection that does not read has one answer here and no more.
+        if !conn.out.is_empty() {
+            match self.flush(&conn.tcp, &mut conn.out) {
+                Ok(moved) => progressed = moved,
+                Err(()) => conn.closed = true,
+            }
+            if !conn.out.is_empty() {
+                conn.closed |= conn.out.stalled();
+                return (progressed, false, self.host.going().is_err());
+            }
+            conn.deadline = Instant::now() + REQ_WAIT;
+        }
+        if conn.last {
+            conn.closed = true;
+        }
+        if conn.closed {
+            return (progressed, false, self.host.going().is_err());
+        }
+        // The next part of a page is made when the one before it is out.
         if conn.rest.is_some() {
             self.send_rest(stack, base, conn);
             return (true, false, self.host.going().is_err());
         }
-        let mut progressed = false;
+        if conn.request_end.is_some_and(|end| Instant::now() >= end) {
+            let late = Response::text(408, "Request Timeout\n");
+            if let Ok(written) = late.to_bytes(&Context::closing().at(now())) {
+                self.queue(conn, written.bytes);
+                conn.last = true;
+                return (true, false, self.host.going().is_err());
+            }
+        }
         if conn.pending.is_empty() {
-            match clock::paused(|| self.host.call("tcp.wait", &[conn.tcp.clone(), Value::Float(0.0)], &[])) {
+            let ready = match conn.quiet {
+                true => Ok(Value::Bool(false)),
+                false => clock::paused(|| self.host.call("tcp.wait", &[conn.tcp.clone(), Value::Float(0.0)], &[])),
+            };
+            match ready {
                 Ok(Value::Bool(true)) => {
                     progressed = true;
                     match clock::paused(|| self.host.call("tcp.read", &[conn.tcp.clone(), Value::Int(READ_CHUNK)], &[])) {
@@ -331,7 +687,7 @@ impl Vm<'_> {
                     if Instant::now() >= conn.deadline {
                         conn.closed = true;
                     }
-                    return (false, false, false);
+                    return (progressed, false, false);
                 }
                 _ => {
                     conn.closed = true;
@@ -341,34 +697,40 @@ impl Vm<'_> {
         }
 
         let mut offset = 0usize;
-        while !conn.closed && offset < conn.pending.len() {
+        while !conn.closed && !conn.last && !conn.busy && conn.out.is_empty() && offset < conn.pending.len() {
             match conn.parser.feed(&conn.pending[offset..]) {
                 Ok(Step::More) => {
                     offset = conn.pending.len();
-                    conn.partial = true;
                 }
                 Ok(Step::Expects) => {
                     offset = conn.pending.len();
-                    conn.partial = true;
                     progressed = true;
-                    if !self.send_bytes(&conn.tcp, CONTINUE) {
-                        conn.closed = true;
-                        return (progressed, false, self.host.going().is_err());
-                    }
+                    self.queue(conn, CONTINUE.to_vec());
                 }
                 Ok(Step::Done { request, used }) => {
                     progressed = true;
                     offset += used;
-                    conn.partial = false;
+                    conn.request_end = None;
+                    conn.since = Instant::now();
                     if handshake::is_upgrade(&request) {
                         if let Found::Match { value: &ws_idx, params } = table.ws.find(request.method, &request.path) {
+                            if fibers.len() >= MAX_WEBSOCKETS {
+                                let busy = Response::text(503, "Service Unavailable\n");
+                                if let Ok(written) = busy.to_bytes(&Context::closing().at(now())) {
+                                    self.queue(conn, written.bytes);
+                                }
+                                conn.last = true;
+                                continue;
+                            }
                             let remaining = conn.pending[offset..].to_vec();
                             let opened = match self.opens(stack, base, table, &request, params, ws_idx) {
                                 Ok(Ok(opened)) => opened,
                                 Ok(Err(answer)) => {
-                                    self.send_last(&conn.tcp, &answer);
-                                    conn.closed = true;
-                                    return (progressed, false, false);
+                                    if let Ok(written) = answer.to_bytes(&Context::closing().at(now())) {
+                                        self.queue(conn, written.bytes);
+                                    }
+                                    conn.last = true;
+                                    continue;
                                 }
                                 Err(_) => {
                                     conn.closed = true;
@@ -382,71 +744,132 @@ impl Vm<'_> {
                             return (progressed, upgraded, stop);
                         }
                     }
-                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                    let watched = self.host.watched();
-                    self.later.open(request.method == Method::Get);
-                    let served = match watched.filter(|_| request.path.starts_with(watch::HERE)) {
-                        Some(watched) => Ok(watch::news(watched, &request, self.host)),
-                        None => self.serve(stack, base, table, request.clone()),
+                    let request = match pool.as_deref_mut() {
+                        Some(pool) => match self.hand_on(table, pool, conn, request) {
+                            Some(request) => request,
+                            None => continue,
+                        },
+                        None => request,
                     };
-                    let mut waiting = self.later.close();
-                    let Ok(mut response) = served else {
-                        conn.closed = true;
+                    if self.handle(stack, base, table, conn, request) {
                         return (progressed, false, true);
-                    };
-                    if !waiting.is_empty() {
-                        // The handler may have made parts that it did not use.
-                        let page = String::from_utf8_lossy(&response.body);
-                        waiting.retain(|one| parts::find(&page, one.number).is_some());
-                        if !parts::may_wait(&request) || !parts::fits(&response) {
-                            self.fill(stack, base, &mut response, &mut waiting);
-                        }
                     }
-                    let response = if watched.is_some() { watch::with_script(response, &request) } else { response };
-                    let response = shield::finish(response, &request, &self.origins);
-                    let mut ctx = Context::of(&request).at(now);
-                    // The other side learns with the answer that no other request can follow.
-                    ctx.keep_alive &= !self.host.closing();
-                    if !waiting.is_empty() {
-                        match self.begin(&conn.tcp, &request, response, &ctx, waiting) {
-                            Some(rest) => conn.rest = Some(rest),
-                            None => conn.closed = true,
-                        }
+                    if conn.rest.is_some() {
                         break;
-                    }
-                    match response.to_bytes(&ctx) {
-                        Ok(written) => {
-                            if !self.send_bytes(&conn.tcp, &written.bytes) {
-                                conn.closed = true;
-                                return (progressed, false, self.host.going().is_err());
-                            }
-                            if written.keep_alive {
-                                conn.deadline = Instant::now() + REQ_WAIT;
-                            } else {
-                                conn.closed = true;
-                            }
-                        }
-                        Err(err) => {
-                            let fallback = Response::text(500, &format!("Internal Server Error: {err}\n"));
-                            if let Ok(written) = fallback.to_bytes(&Context::closing().at(now)) {
-                                let _ = self.send_bytes(&conn.tcp, &written.bytes);
-                            }
-                            conn.closed = true;
-                        }
                     }
                 }
                 Err(refusal) => {
                     progressed = true;
-                    self.refuse(&conn.tcp, &refusal);
-                    conn.closed = true;
-                    return (progressed, false, self.host.going().is_err());
+                    if let Ok(written) = refusal.response().to_bytes(&Context::closing().at(now())) {
+                        self.queue(conn, written.bytes);
+                    }
+                    conn.last = true;
                 }
             }
         }
-        if offset > 0 {
-            conn.pending.drain(..offset);
+        conn.pending.drain(..offset);
+        if !conn.parser.is_idle() {
+            conn.request_end.get_or_insert_with(|| Instant::now() + REQ_TOTAL);
         }
-        (progressed, false, false)
+        if conn.last && conn.out.is_empty() {
+            conn.closed = true;
+        }
+        (progressed, false, self.host.going().is_err())
+    }
+
+    /// Sends what the connection takes now and keeps the rest.
+    fn queue(&mut self, conn: &mut PendingHttp, bytes: Vec<u8>) {
+        conn.out.push(bytes);
+        if self.flush(&conn.tcp, &mut conn.out).is_err() {
+            conn.closed = true;
+        }
+    }
+
+    /// Writes as much as the connection takes without waiting. Says if something went out. An error means that the connection is gone.
+    fn flush(&self, tcp: &Value, out: &mut Outbox) -> Result<bool, ()> {
+        if out.is_empty() {
+            return Ok(false);
+        }
+        match clock::paused(|| self.host.write_now(tcp, &out.bytes[out.sent..])) {
+            Some(Ok(0)) => return Ok(false),
+            Some(Ok(n)) => {
+                out.sent += n;
+                out.moved = Instant::now();
+            }
+            Some(Err(_)) => return Err(()),
+            None => {
+                let rest = out.bytes.split_off(out.sent);
+                if !self.send_bytes(tcp, rest) {
+                    return Err(());
+                }
+                out.sent = out.bytes.len();
+            }
+        }
+        if out.is_empty() {
+            (out.bytes, out.sent) = (Vec::new(), 0);
+        }
+        Ok(true)
+    }
+
+    /// Sends to a connection that nobody reads from anymore, and closes it when all is out or it takes nothing.
+    fn drain_leaving(&mut self) {
+        let mut i = 0;
+        while i < self.ws_leaving.len() {
+            let (tcp, mut out) = self.ws_leaving.swap_remove(i);
+            if self.flush(&tcp, &mut out).is_err() || out.is_empty() || out.stalled() {
+                let _ = clock::paused(|| self.host.call("open.close", &[tcp], &[]));
+                continue;
+            }
+            self.ws_leaving.push((tcp, out));
+            let last = self.ws_leaving.len() - 1;
+            self.ws_leaving.swap(i, last);
+            i += 1;
+        }
+    }
+
+    /// Many connections that do not read must not make the program keep answers without end.
+    fn bound_backlog(&mut self, pending: &mut Vec<PendingHttp>) {
+        let mut held: usize = pending.iter().map(|conn| conn.out.len()).sum();
+        while held > BACKLOG {
+            // The only one stays, however large it is: else an answer of more than the limit could never arrive.
+            let mut waiting = pending.iter().enumerate().filter(|(_, conn)| !conn.out.is_empty());
+            if waiting.clone().nth(1).is_none() {
+                return;
+            }
+            let Some((at, _)) = waiting.by_ref().min_by_key(|(_, conn)| conn.out.moved) else { return };
+            let gone = pending.swap_remove(at);
+            held -= gone.out.len();
+            let _ = clock::paused(|| self.host.call("open.close", &[gone.tcp], &[]));
+        }
+    }
+
+    /// Who does not read its messages is let go, the one that took nothing for the longest first, until the rest fits.
+    fn bound_ws_backlog(&mut self) {
+        loop {
+            let open = self.websockets.iter().map(|(id, ws)| (&ws.out, Ok(*id)));
+            let leaving = self.ws_leaving.iter().enumerate().map(|(at, (_, out))| (out, Err(at)));
+            let (mut held, mut waiting, mut oldest) = (0, 0, None);
+            for (out, who) in open.chain(leaving).filter(|(out, _)| !out.is_empty()) {
+                held += out.len();
+                waiting += 1;
+                if oldest.is_none_or(|(moved, _)| out.moved < moved) {
+                    oldest = Some((out.moved, who));
+                }
+            }
+            match oldest {
+                Some((_, Ok(id))) if held > WS_BACKLOG && waiting > 1 => {
+                    self.ws_remove_from_all_rooms(id);
+                    if let Some(state) = self.websockets.get_mut(&id) {
+                        (state.closed, state.out) = (true, Outbox::default());
+                    }
+                }
+                Some((_, Err(at))) if held > WS_BACKLOG && waiting > 1 => {
+                    let (tcp, _) = self.ws_leaving.swap_remove(at);
+                    let _ = clock::paused(|| self.host.call("open.close", &[tcp], &[]));
+                }
+                _ => return,
+            }
+        }
     }
 
     /// Makes one part of a page that was left for later. None when it failed, which the output says.
@@ -477,29 +900,22 @@ impl Vm<'_> {
         response.body = page.into_bytes();
     }
 
-    /// Sends a page without its last parts. None when the connection is over.
-    fn begin(
-        &mut self,
-        tcp: &Value,
-        request: &Request,
-        mut response: Response,
-        context: &Context,
-        waiting: VecDeque<Waiting>,
-    ) -> Option<Rest> {
+    /// The start of a page without its last parts, and what is left of it. None when it cannot be cut.
+    fn begin(request: &Request, mut response: Response, context: &Context, waiting: VecDeque<Waiting>) -> Option<(Vec<u8>, Rest)> {
         let mut page = std::mem::take(&mut response.body);
         let end = page.split_off(parts::end_of_body(&page)?);
         page.extend_from_slice(parts::without_script(&request.target).as_bytes());
         let (head, stream) = response.stream(context).ok()?;
         let first = [head.bytes, stream.chunk(&page)].concat();
-        self.send_bytes(tcp, &first).then_some(Rest { waiting, stream, end, keep_alive: head.keep_alive })
+        Some((first, Rest { waiting, stream, end, keep_alive: head.keep_alive }))
     }
 
     /// Makes and sends the next part, or the end of the page. Others are served between two parts.
     fn send_rest(&mut self, stack: &mut Vec<Value>, base: usize, conn: &mut PendingHttp) {
         let Some(mut rest) = conn.rest.take() else { return };
         let Some(one) = rest.waiting.pop_front() else {
-            let last = [rest.stream.chunk(&rest.end), rest.stream.end()].concat();
-            conn.closed = !self.send_bytes(&conn.tcp, &last) || !rest.keep_alive;
+            conn.last = !rest.keep_alive;
+            self.queue(conn, [rest.stream.chunk(&rest.end), rest.stream.end()].concat());
             conn.deadline = Instant::now() + REQ_WAIT;
             return;
         };
@@ -507,11 +923,9 @@ impl Vm<'_> {
         let part = self.part(stack, base, &one);
         // A part can have parts that come even later.
         rest.waiting.extend(self.later.close());
-        let bytes = rest.stream.chunk(parts::template(one.number, part.as_deref()).as_bytes());
-        if self.send_bytes(&conn.tcp, &bytes) {
+        self.queue(conn, rest.stream.chunk(parts::template(one.number, part.as_deref()).as_bytes()));
+        if !conn.closed {
             conn.rest = Some(rest);
-        } else {
-            conn.closed = true;
         }
     }
 
@@ -525,12 +939,12 @@ impl Vm<'_> {
         remaining: Vec<u8>,
         fibers: &mut Vec<WsFiber>,
     ) -> (bool, bool) {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let now = now();
         let answer = match handshake::accept(request, None) {
             Ok(resp) => resp,
             Err(refusal) => {
                 if let Ok(written) = refusal.response().to_bytes(&Context::closing().at(now)) {
-                    let _ = self.send_bytes(tcp, &written.bytes);
+                    let _ = self.send_bytes(tcp, written.bytes);
                 }
                 return (false, self.host.going().is_err());
             }
@@ -540,12 +954,13 @@ impl Vm<'_> {
             Err(err) => {
                 let fallback = Response::text(500, &format!("Internal Server Error: {err}\n"));
                 if let Ok(written) = fallback.to_bytes(&Context::closing().at(now)) {
-                    let _ = self.send_bytes(tcp, &written.bytes);
+                    let _ = self.send_bytes(tcp, written.bytes);
                 }
                 return (false, self.host.going().is_err());
             }
         };
-        if !self.send_bytes(tcp, &written.bytes) {
+        // A few hundred bytes on a new connection: they always fit.
+        if !self.send_bytes(tcp, written.bytes) {
             return (false, self.host.going().is_err());
         }
 
@@ -563,6 +978,8 @@ impl Vm<'_> {
                 pending_error: None,
                 rooms: HashSet::new(),
                 closed: false,
+                out: Outbox::default(),
+                handed: false,
             },
         );
         let regs = self.code.protos[func as usize].regs.max(1 + services.len());
@@ -581,7 +998,20 @@ impl Vm<'_> {
         let Some(mut state) = self.websockets.remove(&id) else { return false };
         let mut progressed = false;
 
-        if !state.closed && !state.conn.is_closed() {
+        match self.flush(&state.tcp, &mut state.out) {
+            Ok(moved) => progressed = moved,
+            Err(()) => state.closed = true,
+        }
+        if state.out.stalled() {
+            state.closed = true;
+        }
+        if state.closed {
+            state.out = Outbox::default();
+        }
+        // One that does not read is not read from either: its pings would be answered without end.
+        let held = state.out.len() > WS_HIGH;
+
+        if !held && !state.closed && !state.conn.is_closed() {
             match clock::paused(|| self.host.call("tcp.wait", &[state.tcp.clone(), Value::Float(0.0)], &[])) {
                 Ok(Value::Bool(true)) => {
                     progressed = true;
@@ -599,15 +1029,18 @@ impl Vm<'_> {
             }
         }
 
-        while !state.closed && !state.pending.is_empty() {
+        while !state.closed && !state.pending.is_empty() && state.out.len() <= WS_HIGH {
             let outcome = state.conn.read(&state.pending, NO_KEY);
             if outcome.used > 0 {
                 state.pending.drain(..outcome.used);
                 progressed = true;
             }
-            if !outcome.send.is_empty() && !self.send_bytes(&state.tcp, &outcome.send) {
-                state.closed = true;
-                break;
+            if !outcome.send.is_empty() {
+                state.out.push(outcome.send);
+                if self.flush(&state.tcp, &mut state.out).is_err() {
+                    state.closed = true;
+                    break;
+                }
             }
             if outcome.close {
                 state.closed = true;
@@ -667,7 +1100,11 @@ impl Vm<'_> {
                 };
                 match next_val {
                     Ok(val) => self.timed(time, |vm| vm.run_inner(&mut fiber.stack, 0, 0, Some((saved, val)), true)),
-                    Err(err) => Err(err),
+                    Err(err) => {
+                        // It does not go on, so nothing else would end the transactions that it has open.
+                        self.abandon(saved);
+                        Err(err)
+                    }
                 }
             }
             FiberState::Finished => return false,
@@ -720,10 +1157,20 @@ impl Vm<'_> {
         if let Some(mut state) = self.websockets.remove(&id) {
             if !state.closed && !state.conn.is_closed() {
                 if let Ok(frame) = state.conn.send(Out::Close(Some(close_code), ""), NO_KEY) {
-                    let _ = self.send_bytes(&state.tcp, &frame);
+                    state.out.push(frame);
                 }
             }
-            let _ = clock::paused(|| self.host.call("open.close", &[state.tcp], &[]));
+            if !state.handed {
+                self.leave(state.tcp, state.out);
+            }
+        }
+    }
+
+    /// Closes a connection after what is still to be sent to it.
+    fn leave(&mut self, tcp: Value, mut out: Outbox) {
+        match self.flush(&tcp, &mut out) {
+            Ok(_) if !out.is_empty() => self.ws_leaving.push((tcp, out)),
+            _ => drop(clock::paused(|| self.host.call("open.close", &[tcp], &[]))),
         }
     }
 
@@ -786,7 +1233,7 @@ impl Vm<'_> {
                 if outcome.used > 0 {
                     state.pending.drain(..outcome.used);
                 }
-                if !outcome.send.is_empty() && !self.send_bytes(&state.tcp, &outcome.send) {
+                if !outcome.send.is_empty() && !self.send_bytes(&state.tcp, outcome.send.clone()) {
                     state.closed = true;
                     let gone = self.host.going();
                     self.websockets.insert(id, state);
@@ -822,6 +1269,9 @@ impl Vm<'_> {
                     None if outcome.used == 0 => break,
                     None => {}
                 }
+            }
+            if self.flush(&state.tcp, &mut state.out).is_err() {
+                state.closed = true;
             }
             if !state.inbox.is_empty() || state.closed || state.conn.is_closed() {
                 let is_closed = state.closed;
@@ -879,18 +1329,26 @@ impl Vm<'_> {
             return Err(ws_closed().into());
         }
         let frame = state.conn.send(Out::Text(&text), NO_KEY).map_err(|e| error("R013", format!("WebSocket send failed: {e}")))?;
-        let tcp = state.tcp.clone();
-        if !self.send_bytes(&tcp, &frame) {
-            if let Some(state) = self.websockets.get_mut(&id) {
-                state.closed = true;
+        state.out.push(frame);
+        // A program that sends much waits for who takes it, but not for who takes nothing.
+        loop {
+            let Some(mut state) = self.websockets.remove(&id) else { return Err(ws_closed().into()) };
+            let sent = self.flush(&state.tcp, &mut state.out);
+            let over = state.out.len() > WS_HIGH;
+            let gone = sent.is_err() || over && state.out.moved.elapsed() >= WS_WAIT;
+            state.closed |= gone;
+            self.websockets.insert(id, state);
+            if gone {
+                self.ws_remove_from_all_rooms(id);
+                self.host.going()?;
+                return Err(error("R013", "WebSocket connection closed while sending"));
             }
-            self.ws_remove_from_all_rooms(id);
-            return match self.host.going() {
-                Err(e) => Err(e.into()),
-                Ok(()) => Err(error("R013", "WebSocket connection closed while sending")),
-            };
+            if !over {
+                return Ok(Value::Unit);
+            }
+            self.look()?;
+            std::thread::sleep(Duration::from_millis(1));
         }
-        Ok(Value::Unit)
     }
 
     pub(crate) fn ws_join(&mut self, ws: Value, room: Value) -> Result<Value, Fault> {
@@ -940,29 +1398,22 @@ impl Vm<'_> {
         };
         targets.sort_unstable();
         for target_id in targets {
-            let (tcp, frame) = {
-                let Some(target) = self.websockets.get_mut(&target_id) else {
-                    continue;
-                };
-                if target.closed || target.conn.is_closed() {
-                    continue;
-                }
+            let Some(mut target) = self.websockets.remove(&target_id) else { continue };
+            if !target.closed && !target.conn.is_closed() {
+                // Nobody waits here: who does not keep up is let go.
                 match target.conn.send(Out::Text(&text), NO_KEY) {
-                    Ok(frame) => (target.tcp.clone(), frame),
-                    Err(_) => {
-                        target.closed = true;
-                        continue;
+                    Ok(frame) if target.out.len() <= WS_MOST => {
+                        target.out.push(frame);
+                        target.closed = self.flush(&target.tcp, &mut target.out).is_err();
                     }
+                    _ => target.closed = true,
                 }
-            };
-            if !self.send_bytes(&tcp, &frame) {
-                if let Some(target) = self.websockets.get_mut(&target_id) {
-                    target.closed = true;
-                }
+            }
+            let closed = target.closed;
+            self.websockets.insert(target_id, target);
+            if closed {
                 self.ws_remove_from_all_rooms(target_id);
-                if let Err(e) = self.host.going() {
-                    return Err(e.into());
-                }
+                self.host.going()?;
             }
         }
         Ok(Value::Unit)
@@ -975,26 +1426,14 @@ impl Vm<'_> {
         if !state.closed {
             if !state.conn.is_closed() {
                 if let Ok(frame) = state.conn.send(Out::Close(Some(1000), ""), NO_KEY) {
-                    let _ = self.send_bytes(&state.tcp, &frame);
+                    state.out.push(frame);
                 }
             }
-            state.closed = true;
-            let _ = clock::paused(|| self.host.call("open.close", &[state.tcp.clone()], &[]));
+            (state.closed, state.handed) = (true, true);
+            self.leave(state.tcp.clone(), std::mem::take(&mut state.out));
         }
         self.websockets.insert(id, state);
         Ok(Value::Unit)
-    }
-
-    fn refuse(&self, tcp: &Value, refusal: &Refusal) {
-        self.send_last(tcp, &refusal.response());
-    }
-
-    /// An answer after which the connection closes
-    fn send_last(&self, tcp: &Value, answer: &Response) {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        if let Ok(written) = answer.to_bytes(&Context::closing().at(now)) {
-            let _ = self.send_bytes(tcp, &written.bytes);
-        }
     }
 
     /// May the page that sent this change something here? The first time that one may not, the output says how to let it in.
@@ -1016,8 +1455,8 @@ impl Vm<'_> {
         Ok(Value::Unit)
     }
 
-    fn send_bytes(&self, tcp: &Value, bytes: &[u8]) -> bool {
-        clock::paused(|| self.host.call("tcp.write", &[tcp.clone(), Value::Bytes(Arc::new(bytes.to_vec()))], &[])).is_ok()
+    fn send_bytes(&self, tcp: &Value, bytes: Vec<u8>) -> bool {
+        clock::paused(|| self.host.call("tcp.write", &[tcp.clone(), Value::Bytes(Arc::new(bytes))], &[])).is_ok()
     }
 
     pub(crate) fn service_run(&mut self, stack: &mut Vec<Value>, base: usize, name: Value, tick: Value) -> Result<Value, Fault> {
@@ -1204,5 +1643,31 @@ fn clear_slice(regs: &mut [Value]) {
         if owns(reg) {
             *reg = Value::Unit;
         }
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Which connection makes room for a new one: one that has no answer under way, and waited longest for a request.
+fn longest_waiting(pending: &[PendingHttp]) -> Option<usize> {
+    let waiting = pending.iter().enumerate().filter(|(_, conn)| !conn.busy && conn.out.is_empty() && conn.rest.is_none());
+    waiting.min_by_key(|(_, conn)| conn.since).map(|(at, _)| at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_messages_do_not_push_the_end_far_away() {
+        let mut out = Outbox::default();
+        out.push(vec![0; WS_MOST]);
+        for _ in 0..1000 {
+            out.push(vec![0; 10]);
+        }
+        let allowed = WRITE_TOTAL + Duration::from_secs((out.len() >> 14) as u64 + 1);
+        assert!(out.end - Instant::now() <= allowed, "{:?} for {} bytes", out.end - Instant::now(), out.len());
     }
 }
