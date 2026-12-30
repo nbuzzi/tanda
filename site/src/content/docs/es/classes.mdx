@@ -110,6 +110,7 @@ Una `abstract class` puede tener métodos sin cuerpo, que las clases de abajo ti
 
 ## Lo que una clase no puede hacer
 
+- **No lleva [reglas](/es/validation/) antes de sus campos.** Una clase comprueba con `requires`; `@email` y las demás van en el `struct` que se lee.
 - **No se lee de datos.** `json::<T>()`, CSV, filas de una base, formularios y cuerpos de pedidos crean structs. Leé un struct y creá el objeto a partir de él, así se comprueban sus reglas.
 - **Con campos privados tampoco se escribe como datos:** escribí un método que devuelva lo que otros pueden ver. `print` muestra todos los campos.
 - **Una clase con parámetros de tipo** (`class Stack<T>(...)`) no extiende ni se extiende. Dale una interfaz.

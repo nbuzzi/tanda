@@ -110,6 +110,7 @@ An `abstract class` may have methods without a body, which the classes below hav
 
 ## What a class cannot do
 
+- **It has no [rules](/validation/) before its fields.** `requires` is what a class checks; `@email` and the others belong to the `struct` that is read.
 - **It is not read from data.** `json::<T>()`, CSV, database rows, forms and request bodies make structs. Read a struct and make the object from it, so its rules are checked.
 - **With private fields it is not written as data** either: write a method that gives back what others may see. `print` shows every field.
 - **A class with type parameters** (`class Stack<T>(...)`) neither extends nor is extended. Give it an interface.
