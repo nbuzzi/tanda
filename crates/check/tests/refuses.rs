@@ -912,3 +912,66 @@ fn only_data_is_shared() {
     let program = common::ok("let s = shared([]); s.push(2); s");
     assert_eq!(program.main.body.ty.to_string(), "Shared<[Int]>");
 }
+
+#[test]
+fn rules_of_fields() {
+    let field = |text: &str, says: &[&str]| has(&format!("struct A {{ {text} }}"), says);
+    field("@min(\"x\") a: Int", &["C022", "@min of a says a whole number"]);
+    field("@min(1.5) a: Int", &["C022", "a whole number"]);
+    field("@min a: Int", &["C022"]);
+    field("@max(-1) a: Str", &["C022"]);
+    field("@max(1) a: Bool", &["C023", "@max is for a number, a text, a list or a map"]);
+    field("@email a: Int", &["C023", "@email is for a text"]);
+    field("@filled a: [Str]", &["C023", "@filled is for a text"]);
+    field("@pattern(\"(\") a: Str", &["C022", "unclosed group"]);
+    field("@pattern a: Str", &["C022"]);
+    field("@min(3) @max(2) a: Int", &["C022", "no value fits"]);
+    field("@min(1) @min(2) a: Int", &["C011"]);
+    field("@min(3) a: Int = 1", &["C022", "the value that a has when it is left out breaks its own rule: it is less than 3"]);
+    field("@mail a: Str", &["C010", "no rule @mail"]);
+    has("@min(1) struct A { a: Int }", &["C023"]);
+    has("@email fn a() { }", &["C023"]);
+    let program = common::ok("struct A { @min(-1.5, \"more\") @max(2) a: Option<Float>, b: Int, @max(3) c: {Str: Int} }\n1");
+    assert_eq!(program.rules[0].fields.len(), 2);
+}
+
+#[test]
+fn rules_beside_methods() {
+    let program = common::ok(
+        "@check(\"c\") struct A { @min(1) a: Int, @max(2) b: Str, fn c(self) -> Int { self.a } }\n\
+         fn c(a: A) -> {Str: Str} { if a.c() > 9 { {\"a\": \"big\"} } else { {:} } }\n1",
+    );
+    assert_eq!((program.rules[0].fields.len(), program.rules[0].checks.len()), (2, 1));
+    has("@check(\"c\") struct A { a: Int, fn c(self) -> Int { self.a } }", &["C010", "no function \"c\" for @check"]);
+}
+
+#[test]
+fn rules_of_the_whole_value() {
+    has("@check(\"no\") struct A { a: Int }", &["C010", "no function \"no\" for @check"]);
+    has("@check struct A { a: Int }", &["C022"]);
+    has("@check(\"c\") struct A { a: Int }\nfn c(a: A) -> Bool { true }", &["C023", "must be a fn(A) -> {Str: Str}"]);
+    has("@check(\"c\") struct A { a: Int }\nfn c(a: A, b: Int) -> {Str: Str} { {:} }", &["C023", "it only gets the value"]);
+    has("@check(\"c\") fn c() { }", &["C023"]);
+    has("@check(\"c\") struct A<T> { a: T }\nfn c(a: A<Int>) -> {Str: Str} { {:} }", &["C0"]);
+    // What it touches is asked for.
+    has(
+        "needs listen(\"0\")\n@check(\"c\") struct A { a: Str }\nfn c(a: A) -> {Str: Str} { if env(\"B\").is_some() { {:} } else { {\"a\": \"no\"} } }\nweb_serve(\"0\")",
+        &["C060"],
+    );
+}
+
+#[test]
+fn services_are_replaced_in_tests_only() {
+    has(&(SERVICES.to_string() + "web_use(User { name: \"a\" });"), &["C023", "so only a `test` calls it"]);
+    has(
+        &(SERVICES.to_string() + "fn f() { web_use(User { name: \"a\" }) }\nfn g() { f() }\n@get(\"/a\") fn a() { g() }"),
+        &["C023", "so only a `test` calls it"],
+    );
+    has(&(SERVICES.to_string() + "test \"a\" { web_use(1); }"), &["C023", "no function with @singleton or @scoped gives a Int"]);
+    let behind = "interface I { fn a(self) -> Int; }\nstruct R: I { fn a(self) -> Int { 1 } }\n@singleton\nfn i() -> I { R { } }\n";
+    has(
+        &format!("{behind}test \"a\" {{ web_use(R {{ }}); }}"),
+        &["C023", "the service is a I, so give it one: let other: I = ...; web_use(other)"],
+    );
+    common::ok(&format!("{SERVICES}test \"a\" {{ web_use(User {{ name: \"a\" }}); let f = || web_use(User {{ name: \"b\" }}); f(); g() }}\nfn g() {{ web_use(User {{ name: \"c\" }}) }}\n1"));
+}

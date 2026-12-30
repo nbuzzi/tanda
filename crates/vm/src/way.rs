@@ -17,8 +17,9 @@ use tanda_core::clock::{self, Instant};
 use tanda_core::hir::{Asks, Hook, RouteFails, RouteFrom, RouteGives};
 use tanda_core::net::{file_mark, FILE_HEADER};
 use tanda_core::types::alike;
-use tanda_core::value::Record;
+use tanda_core::value::{Map, Record};
 use tanda_core::{Type, Value};
+use tanda_std::rules;
 use tanda_web::request::{Limits, Method, Parser, Request, Step, MAX_BODY};
 use tanda_web::response::Response;
 use tanda_web::route::{Found, Routes};
@@ -87,6 +88,13 @@ impl Table {
         let places = self.around(path).into_iter().map(|i| &code.places[i].around);
         let arounds: Vec<_> = places.chain(route.map(|route| &route.around)).collect();
         if !arounds.iter().flat_map(|around| around.funcs()).chain(route.map(|route| route.func)).all(|func| beside[func as usize]) {
+            return false;
+        }
+        // The functions of `@check` look at the body.
+        let bodies = route.into_iter().flat_map(|route| &route.params).filter(|param| param.from == RouteFrom::Body);
+        let checked =
+            |of: &Arc<str>| bodies.clone().any(|param| param.ty.any(&|ty| matches!(ty, Type::Record(s) if s.name.as_ref() == Some(of))));
+        if !code.rules.iter().all(|rules| rules.checks.iter().all(|func| beside[*func as usize]) || !checked(&rules.of)) {
             return false;
         }
         let params = route.into_iter().flat_map(|route| &route.params).filter_map(|param| match param.from {
@@ -260,6 +268,8 @@ enum Wrong {
     Answer(Value),
     /// The handler gave `Err(e)`, and a filter takes its type
     Typed(Value),
+    /// The body does not fit the rules of its struct: a `Form` that says why
+    Rules(Value),
     /// The visitor did something wrong, or the handler gave None or `Err(HttpError)`
     Http { status: i64, code: String, message: String },
     /// The program worked on it for longer than this
@@ -276,6 +286,8 @@ pub(crate) struct Way {
     last: u64,
     /// The services with `@singleton`, by their position in `Code::services`
     services: HashMap<u32, Value>,
+    /// What `web_use` put in the place of some
+    fixed: HashMap<u32, Value>,
     /// All of them are there.
     ready: bool,
     /// One of them is being made.
@@ -291,7 +303,8 @@ pub(crate) struct Way {
 impl Way {
     /// For a thread of `par_map`: the same services, and no request of its own yet
     pub fn for_thread(&self) -> Way {
-        Way { table: self.table.clone(), services: self.services.clone(), ready: self.ready, asks: self.asks, ..Way::default() }
+        let (services, fixed) = (self.services.clone(), self.fixed.clone());
+        Way { table: self.table.clone(), services, fixed, ready: self.ready, asks: self.asks, ..Way::default() }
     }
 }
 
@@ -352,6 +365,9 @@ impl Vm<'_> {
         let service = &self.code.services[at as usize];
         if !service.scoped {
             return self.way.services.get(&at).cloned().ok_or_else(|| fault("a service"));
+        }
+        if let Some(value) = self.way.fixed.get(&at) {
+            return Ok(value.clone());
         }
         let made = |served: &Served| served.made.lock().unwrap_or_else(PoisonError::into_inner).get(&at).cloned();
         if let Some(value) = made(served) {
@@ -486,7 +502,8 @@ impl Vm<'_> {
             Goes::Route(at) => *at,
             Goes::Nowhere(answer) => return self.nowhere(stack, base, served, answer),
         };
-        let route = &self.code.routes[at];
+        let code = self.code;
+        let route = &code.routes[at];
         self.guarded(stack, base, served, |vm, stack| {
             vm.timed(served.time, |vm| {
                 // A page of any site can send a request here, and the browser adds the cookies of the visitor to it.
@@ -504,11 +521,91 @@ impl Vm<'_> {
                         services.push(vm.service(stack, base, served, at)?);
                     }
                 }
-                let args = bind::arguments(route, &served.request, &served.params, &services, || served.whole.clone());
-                let args = args.map_err(|(status, why)| vm.refused(status.into(), why))?;
+                let args = bind::arguments(route, &served.request, &served.params, &services, &code.rules, || served.whole.clone());
+                let mut args = args.map_err(|no| match no {
+                    bind::No::Says(status, why) => vm.refused(status.into(), why),
+                    bind::No::Rules(form) => vm.raise(Wrong::Rules(form), "the body does not fit the rules"),
+                })?;
+                vm.checked(stack, base, route, &served.request, &mut args)?;
                 vm.answers(stack, base, served, route, &Arc::new(args), 0)
             })
         })
+    }
+
+    /// Asks the functions of `@check` about the body. What they say goes into the `Form`, for a handler that takes one.
+    fn checked(
+        &mut self,
+        stack: &mut Vec<Value>,
+        base: usize,
+        route: &CompiledRoute,
+        request: &Request,
+        args: &mut [Value],
+    ) -> Result<(), Fault> {
+        for (arg, param) in args.iter_mut().zip(&route.params) {
+            let inner = bind::of_form(&param.ty);
+            let value = match (param.from, &*arg) {
+                (RouteFrom::Body, Value::Err(_)) if inner.is_some() => continue,
+                (RouteFrom::Body, Value::Ok(value)) if inner.is_some() => (**value).clone(),
+                (RouteFrom::Body, value) => value.clone(),
+                _ => continue,
+            };
+            let mut errors = Map::default();
+            self.checks(stack, base, &value, 0, &mut String::new(), &mut errors)?;
+            if errors.is_empty() {
+                continue;
+            }
+            let form = bind::form(route, request, inner.unwrap_or(&param.ty), errors);
+            if inner.is_none() {
+                return Err(self.raise(Wrong::Rules(form), "the body does not fit the rules"));
+            }
+            *arg = Value::Err(Arc::new(form));
+        }
+        Ok(())
+    }
+
+    /// What the functions of `@check` say about this value and what is inside of it
+    fn checks(
+        &mut self,
+        stack: &mut Vec<Value>,
+        base: usize,
+        value: &Value,
+        deep: usize,
+        at: &mut String,
+        out: &mut Map,
+    ) -> Result<(), Fault> {
+        let code = self.code;
+        if rules::full(out) || rules::simple(value, deep) || code.rules.iter().all(|rules| rules.checks.is_empty()) {
+            return Ok(());
+        }
+        for func in rules::of(&code.rules, value).into_iter().flat_map(|rules| &rules.checks) {
+            let said = self.invoke_func(stack, base, *func, std::slice::from_ref(value))?;
+            let Value::Map(said) = said else { return Err(fault("a map")) };
+            rules::add(out, at, &said);
+        }
+        rules::inside(value, at, &mut |value, at| self.checks(stack, base, value, deep + 1, at, out))
+    }
+
+    /// `mistakes(value)`: the rules of fields first, and what `@check` says about a value whose fields are right.
+    pub(crate) fn mistakes(&mut self, stack: &mut Vec<Value>, base: usize, value: &Value) -> Result<Value, Fault> {
+        let mut out = rules::mistakes(&self.code.rules, value)?;
+        if out.is_empty() {
+            self.checks(stack, base, value, 0, &mut String::new(), &mut out)?;
+        }
+        Ok(Value::Map(Arc::new(out)))
+    }
+
+    /// `web_use(value)`: a test puts something in the place of a service.
+    pub(crate) fn web_use(&mut self, at: u32, value: Value) -> Result<Value, Fault> {
+        let service = &self.code.services[at as usize];
+        if !service.scoped {
+            if self.way.services.contains_key(&at) && !self.way.fixed.contains_key(&at) {
+                let name = &self.code.protos[service.func as usize].name;
+                return Err(error("R010", format!("{name} has made its service already: web_use stands before the first web_ask")));
+            }
+            self.way.services.insert(at, value.clone());
+        }
+        self.way.fixed.insert(at, value);
+        Ok(Value::Unit)
     }
 
     /// The answer of the first guard that has one.
@@ -623,7 +720,7 @@ impl Vm<'_> {
         };
         let wrong = match wrong {
             // These are values of the program, so what it did before stays.
-            Some(wrong @ (Wrong::Answer(_) | Wrong::Typed(_) | Wrong::Http { .. })) => wrong,
+            Some(wrong @ (Wrong::Answer(_) | Wrong::Typed(_) | Wrong::Rules(_) | Wrong::Http { .. })) => wrong,
             other => {
                 clock::paused(|| self.host.rollback(save))?;
                 if self.ends() {
@@ -657,6 +754,13 @@ impl Vm<'_> {
                     Some(hook) => self.filtered(stack, base, served, &hook, value),
                     None => Ok(self.internal(served, "no filter takes this Err")),
                 };
+            }
+            Wrong::Rules(form) => {
+                if let Some(hook) = self.filter(served, tanda_core::types::record("Form").as_ref()) {
+                    return self.filtered(stack, base, served, &hook, form);
+                }
+                let (message, usual) = bind::invalid(&form);
+                (422, "invalid".into(), message, Some(usual))
             }
             Wrong::Http { status, code, message } => {
                 let usual = bind::refusal(status as u16, &message, &code);

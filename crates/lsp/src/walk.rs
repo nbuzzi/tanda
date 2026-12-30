@@ -132,6 +132,12 @@ pub fn move_spans(p: &mut Program, to: &dyn Fn(Span) -> Span) {
             name.span = to(name.span);
             move_node(Node::Type(ty), to);
         }
+        s.defaults.iter_mut().flatten().for_each(|e| move_node(Node::Expr(e), to));
+    }
+    for a in &mut p.aliases {
+        a.name.span = to(a.name.span);
+        move_params(&mut a.generics, to);
+        move_node(Node::Type(&mut a.ty), to);
     }
     for e in &mut p.enums {
         e.name.span = to(e.name.span);

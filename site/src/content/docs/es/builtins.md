@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 342 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 345 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 342. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 345. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -92,6 +92,9 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-shared"><b>shared</b>(T) <i>-&#62;</i> Shared&#60;T&#62;</code> | Crea un lugar que todos los que lo tienen leen y cambian juntos. Cualquier otro valor del lenguaje se copia, así que esto es lo que un servidor guarda entre pedidos: `let hits = shared(0);`. Adentro puede haber cualquier dato, pero ninguna función y ningún otro `Shared` (C023). [Services y estado](/es/services/) lo muestra. |
 | <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | Escucha en una dirección como `"127.0.0.1:8080"` y llama a la función cuya annotation corresponde a cada pedido: `@get`, `@post`, `@page`, `@ws` y las demás. Muestra `listening http://...` cuando está listo, y termina cuando se detiene el programa. Necesita `listen`, y `--seconds 0` para seguir más de un minuto. Puede haber muchas conexiones abiertas a la vez, y corre un handler por vez. [Hacer una API web](/es/web-api/) lo muestra. |
 | <code id="fn-web_ask"><b>web_ask</b>(Str, Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> HttpResponse</code> | Manda un pedido a las rutas del mismo programa y da la respuesta, sin abrir un puerto: `web_ask("GET", "/hello/Ana", "", {:}).status`. También corre todo lo que está alrededor del handler, así que un `test` puede probar una API entera. Los nombres de los encabezados van en minúsculas. Error R004 para un método que no existe o una dirección que no empieza con `/`. [Alrededor de tus handlers](/es/middleware/) lo muestra. |
+| <code id="fn-web_use"><b>web_use</b>(T)</code> | En un `test`: este valor ocupa el lugar del service con su tipo, para cada `web_ask` que sigue. Así un test tiene una base de datos en memoria, o alguien con la sesión iniciada. Fuera de los tests es C023. [Reglas, OpenAPI y tests](/es/validation/) lo muestra. |
+| <code id="fn-openapi"><b>openapi</b>(Str, Str) <i>-&#62;</i> Json</code> | Describe las rutas del programa en OpenAPI 3.1, con sus tipos y las reglas de sus campos: `@get("/openapi.json") fn docs() -> Json { openapi("Shop", "1.0") }`. Los textos son el título y la versión de tu API. [Reglas, OpenAPI y tests](/es/validation/) lo muestra. |
+| <code id="fn-mistakes"><b>mistakes</b>(T) <i>-&#62;</i> &#123;Str: Str&#125;</code> | Lo que no cumple las reglas de un struct, como `@min(1)` antes de un campo, por el nombre del campo: `{"units": "it is less than 1"}`. Un mapa vacío dice que está todo bien. El cuerpo de un pedido se revisa solo, así que esto es para valores de archivos, de bases de datos y para tests. [Reglas, OpenAPI y tests](/es/validation/) lo muestra. |
 | <code id="fn-http_json"><b>http_json</b>(Int, T) <i>-&#62;</i> HttpResponse</code> | Una respuesta con un valor como JSON, y su `Content-Type`. `http_json(404, {error: "no such order"})`. El estado es un número de 100 a 599. |
 | <code id="fn-http_text"><b>http_text</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | Una respuesta con texto simple en UTF-8. |
 | <code id="fn-http_html"><b>http_html</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | Una respuesta con un texto que ya es HTML. Lo que viene de un visitante se tiene que escapar antes: eso hacen `text` y `render_html`. |

@@ -1,0 +1,184 @@
+// A whole API: accounts, products and orders in SQLite, with rules for what comes in, its own description, and tests without a port.
+// TOKEN_KEY=$(openssl rand -hex 32) SELLER=ana@example.com tanda --allow-listen=8080 --allow-env=TOKEN_KEY,SELLER --seconds 0 examples/shop/app.tanda -- 127.0.0.1:8080
+//
+//   curl localhost:8080/openapi.json
+//   curl -d '{"name":"Ana","mail":"ana@example.com","password":"open sesame"}' -H 'Content-Type: application/json' localhost:8080/users
+needs listen, write("shop.db"), env("TOKEN_KEY", "SELLER")
+import web;
+use "models.tanda";
+use "services.tanda";
+
+// What stands around every request
+
+@controller("/")
+@middleware("numbered")
+@filter("invalid")
+@filter("problem")
+struct Everywhere {}
+
+/// Each answer has a number, to find it again in a log.
+fn numbered(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse {
+  let mut res = next(req);
+  res.headers["X-Request-Id"] = random_token();
+  res
+}
+
+/// Errors have one form, whoever makes them.
+fn problem(e: HttpError, req: HttpRequest) -> HttpResponse {
+  http_json(e.status, {status: e.status, code: e.code, message: e.message})
+}
+
+fn invalid(form: Form, req: HttpRequest) -> HttpResponse {
+  http_json(422, {status: 422, code: "invalid", message: "Some fields do not fit", errors: form.errors})
+}
+
+fn is_seller(req: HttpRequest, user: User) -> Option<HttpResponse> {
+  if user.seller { None } else { Some(problem(refused(403, "no_seller", "only the seller may do this"), req)) }
+}
+
+// Accounts
+
+/// Opens an account
+@post("/users")
+@status(201)
+fn sign_up(new: NewUser, db: Db, settings: Settings) -> Result<Token, HttpError> {
+  let id = db.one::<Int>("insert into users (name, mail, hash) values (@name, @mail, @hash) on conflict do nothing returning id",
+    {name: new.name.trim(), mail: new.mail.lower(), hash: password_hash(new.password)});
+  match id {
+    Some(id) => Ok(token_for(id, settings)),
+    None => Err(refused(409, "taken", "there is an account with this address")),
+  }
+}
+
+/// Gives a token for an hour
+@post("/tokens")
+fn sign_in(login: Login, db: Db, settings: Settings) -> Result<Token, HttpError> {
+  if !rate_limit("sign in " + login.mail.lower(), 5, 60) { return Err(refused(429, "slow_down", "too many tries, wait a minute")); }
+  let (id, hash) = db.one::<(Int, Str)>("select id, hash from users where mail = @mail", login.mail.lower()).or((0, ""));
+  // It takes as long for an account that is not there.
+  if password_check(login.password, hash) { Ok(token_for(id, settings)) } else { Err(refused(401, "wrong", "wrong address or password")) }
+}
+
+// Products
+
+/// The products, 20 at a time
+@get("/products")
+fn products(db: Db, find: Str = "", after: Int = 0) -> Page<Product> {
+  let items = db.query::<Product>("select id, name, cents, stock from products where id > @after and instr(lower(name), lower(@find)) > 0
+    order by id limit 20", {after, find});
+  Page { next: if items.len() == 20 { items.last().map(|p| p.id) } else { None }, items }
+}
+
+/// One product
+@get("/products/:id")
+fn product(id: Int, db: Db) -> Option<Product> {
+  db.one("select id, name, cents, stock from products where id = @id", id)
+}
+
+/// Adds a product
+///
+/// Only for the seller.
+@post("/products")
+@status(201)
+@guard("is_seller")
+fn add_product(new: NewProduct, db: Db) -> Option<Product> {
+  db.one("insert into products (name, cents, stock) values (@name, @cents, @stock) returning id, name, cents, stock", new)
+}
+
+// Orders
+
+/// Orders something
+///
+/// All lines or none: when one product is not there in this number, nothing is ordered.
+@post("/orders")
+@status(201)
+fn order(new: NewOrder, user: User, db: Db) -> Result<Order, HttpError> {
+  db.transaction(|tx| {
+    let mut cents = 0;
+    for line in new.lines {
+      let price = tx.one::<Int>("update products set stock = stock - @units where id = @product and stock >= @units returning cents", line);
+      cents += price.ok_or(refused(409, "sold_out", f"there are no {line.units} of product {line.product}"))? * line.units;
+    }
+    let id = tx.one::<Int>("insert into orders (user, cents, note) values (@user, @cents, @note) returning id", {user: user.id, cents, note: new.note})
+      .expect("an id");
+    tx.run("insert into lines (ord, product, units) values (@id, @product, @units)", new.lines.map(|l| {id, product: l.product, units: l.units}));
+    Ok(Order { id, cents, note: new.note, lines: new.lines })
+  })
+}
+
+/// My orders, the newest first
+@get("/orders")
+fn orders(user: User, db: Db) -> [Order] {
+  db.query("select o.id, o.cents, o.note, json_group_array(json_object('product', l.product, 'units', l.units)) as lines
+    from orders o join lines l on l.ord = o.id where o.user = @id group by o.id order by o.id desc limit 100", user.id)
+}
+
+/// This description
+@get("/openapi.json")
+fn description() -> Json { openapi("Shop", "1.0") }
+
+web_serve(args().first().or("127.0.0.1:0"));
+
+// Tests send requests to the same handlers, with others in the place of the services that reach outside.
+
+fn begin() {
+  web_use(Settings { key: "0123456789abcdef0123456789abcdef", seller: "ana@example.com" });
+  web_use(with_tables(sqlite(":memory:")));
+}
+
+fn send(method: Str, path: Str, body: Str = "", token: Str = "") -> HttpResponse {
+  web_ask(method, path, body, {"content-type": "application/json", "authorization": f"Bearer {token}"})
+}
+
+fn account(name: Str) -> Str {
+  let new = NewUser { name, mail: f"{name.lower()}@example.com", password: "open sesame" };
+  let res = send("POST", "/users", new.to_json());
+  assert res.status == 201;
+  res.body.json::<Token>().token
+}
+
+test "ordering" {
+  begin();
+  let ana = account("Ana");
+  let leo = account("Leo");
+  let lamp = NewProduct { name: "Lamp", cents: 2500, stock: 3 }.to_json();
+  assert send("POST", "/products", lamp).status == 401;
+  assert send("POST", "/products", lamp, leo).status == 403;
+  assert send("POST", "/products", lamp, ana).body.json::<Product>() == Product { id: 1, name: "Lamp", cents: 2500, stock: 3 };
+
+  let order = send("POST", "/orders", NewOrder { lines: [Line { product: 1, units: 2 }], note: None }.to_json(), leo);
+  assert order.status == 201;
+  assert order.body.json::<Order>().cents == 5000;
+  // One is left, so nothing of this order stays.
+  assert send("POST", "/orders", NewOrder { lines: [Line { product: 1, units: 2 }], note: None }.to_json(), leo).status == 409;
+  assert send("GET", "/products/1").body.json::<Product>().stock == 1;
+  assert send("GET", "/orders", "", leo).body.json::<[Order]>().len() == 1;
+  assert send("GET", "/orders", "", ana).body == "[]";
+}
+
+test "signing in" {
+  begin();
+  account("Ana");
+  let taken = send("POST", "/users", NewUser { name: "Eve", mail: "ANA@example.com", password: "another one" }.to_json());
+  assert taken.status == 409;
+  let wrong = send("POST", "/tokens", Login { mail: "ana@example.com", password: "sesame" }.to_json());
+  assert wrong.status == 401;
+  let right = send("POST", "/tokens", Login { mail: "Ana@Example.com", password: "open sesame" }.to_json());
+  assert send("GET", "/orders", "", right.body.json::<Token>().token).status == 200;
+  assert send("GET", "/orders", "", "nonsense").status == 401;
+}
+
+test "what does not fit" {
+  begin();
+  let res = send("POST", "/users", NewUser { name: " ", mail: "ana", password: "short" }.to_json());
+  assert res.status == 422;
+  assert res.body.json::<Json>()["errors"].to::<{Str: Str}>()
+    == {"name": "it is empty", "mail": "it is no e-mail address", "password": "at least 10 characters"};
+  assert send("GET", "/products/x").body.json::<Json>()["status"].to::<Int>() == 400;
+  assert send("GET", "/nothing").status == 404;
+}
+
+test "the description" {
+  let all = send("GET", "/openapi.json").body.json::<Json>();
+  assert all["paths"]["/products/{id}"]["get"]["summary"].to::<Str>() == "One product";
+}
