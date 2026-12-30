@@ -10,6 +10,7 @@
       "patterns": [
         { "include": "#comments" },
         { "include": "#needs" },
+        { "include": "#annotations" },
         { "include": "#declarations" },
         { "include": "#labels" },
         { "include": "#strings" },
@@ -44,6 +45,7 @@
         { "name": "punctuation.separator.tanda", "match": "[(),]" }
       ]
     },
+    "annotations": { "name": "support.function.effect.annotation.tanda", "match": "@[A-Za-z_]\\w*" },
     "declarations": {
       "patterns": [
         {
@@ -55,9 +57,10 @@
           "captures": { "1": { "name": "storage.type.tanda" }, "2": { "name": "entity.name.type.tanda" } }
         },
         {
-          "match": "^\\s*(interface|type)\\s+([A-Z]\\w*)",
+          "match": "^\\s*(interface|trait|impl|type)\\s+([A-Z]\\w*)",
           "captures": { "1": { "name": "storage.type.tanda" }, "2": { "name": "entity.name.type.tanda" } }
         },
+        { "match": "^\\s*(use)(?=\\s+[\"A-Za-z_])", "captures": { "1": { "name": "keyword.other.use.tanda" } } },
         { "match": "\\b(test)(?=\\s+\")", "name": "storage.type.test.tanda" },
         { "match": "\\b(extern)(?=\\s+\")", "name": "storage.type.extern.tanda" },
         { "match": "^\\s*(requires|ensures)\\b", "captures": { "1": { "name": "keyword.control.contract.tanda" } } }

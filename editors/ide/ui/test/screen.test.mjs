@@ -454,6 +454,18 @@ test("autocomplete triggers cleanly while typing dot completions with real lsp",
   assert.deepEqual(complaints, []);
 });
 
+test("an at sign opens the list of annotations of the real language server", { skip: skip || noTanda }, async () => {
+  const { page, run, complaints } = await browser.open({ files: { "a.tanda": "let x = 1;\n" }, trusted: true, server: true });
+  await run(`await screen.open({ path: "a.tanda" }); screen.focus()`);
+  await page.waitForTimeout(300);
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("@");
+  await page.locator(".cm-tooltip-autocomplete .cm-completionKind").first().waitFor({ timeout: 5000 });
+  const options = await page.getByRole("option").allTextContents();
+  assert.ok(options.some((text) => text.includes("guard")), `expected annotations, got: ${options.slice(0, 10)}`);
+  assert.deepEqual(complaints, []);
+});
+
 test("defaults to dark and English with 1-click theme and language toggles and breakpoint gutter", { skip }, async () => {
   const { page, run, complaints } = await browser.open({ files: { "a.tanda": "let a = 1;\nlet b = 2;\nb\n" }, trusted: true });
   // Defaults
