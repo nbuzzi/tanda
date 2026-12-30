@@ -9,7 +9,8 @@
 //! - Calls inside of each other are counted in a number that goes along, and every `enter` also looks at the stack, whose frames LLVM
 //!   makes as large as it wants.
 //!
-//! The functions of the program call each other with `fastcc`: the context, how many calls are still allowed, and the arguments. The
+//! The functions of the program call each other with `fastcc`: the context, how many calls are still allowed, what is left of the steps,
+//! and the arguments. They give the steps back after their results, and put them into the context only around a call of the runtime. The
 //! runtime is reached through the table of the context. For each of `Module::exports` there is a `tanda_export_N` with the form that
 //! docs/ir.md describes under "From outside to inside".
 //!
@@ -85,8 +86,9 @@ fn ty(kind: Kind) -> &'static str {
     }
 }
 
+/// The results of a function, and last what is left of the steps
 fn returns(kinds: &[Kind]) -> String {
-    let all: Vec<&str> = kinds.iter().map(|k| ty(*k)).collect();
+    let all: Vec<&str> = kinds.iter().map(|k| ty(*k)).chain(["i64"]).collect();
     format!("{{ {} }}", all.join(", "))
 }
 
@@ -194,7 +196,7 @@ impl<'m> Writer<'m> {
         }
         let params: String = func.params.iter().enumerate().map(|(i, k)| format!(", {} %a{i}", ty(*k))).collect();
         let results = returns(&func.results);
-        writeln!(out, "define internal fastcc {results} @f{at}(ptr %ctx, i64 %depth{params}) #0 {{").unwrap();
+        writeln!(out, "define internal fastcc {results} @f{at}(ptr %ctx, i64 %depth, i64 %steps{params}) #0 {{").unwrap();
         for (b, code) in func.blocks.iter().enumerate() {
             if open[b].is_none() {
                 continue;
@@ -207,6 +209,10 @@ impl<'m> Writer<'m> {
                     let kind = ty(func.kinds[*param as usize]);
                     writeln!(out, "  {} = phi {kind} {}", self.names[*param as usize], from.join(", ")).unwrap();
                 }
+            }
+            // Nobody goes back to the first block. `clang` keeps what is here in registers.
+            if b == 0 {
+                out.push_str("  %left = alloca i64\n  store i64 %steps, ptr %left\n");
             }
             out.push_str(&bodies[b]);
         }
@@ -256,6 +262,15 @@ impl<'m> Writer<'m> {
         self.give(format_args!("getelementptr i8, ptr {from}, i64 {bytes}"))
     }
 
+    /// Where a load or a store goes. The steps of the context are kept in `%left` while this code runs, also for `ir::steps`, which gives
+    /// some of them back with a load and a store of its own.
+    fn place(&mut self, from: &str, bytes: i32) -> String {
+        if from == "%ctx" && bytes == abi::LEFT {
+            return "%left".to_string();
+        }
+        self.further(from, i64::from(bytes))
+    }
+
     /// A value as a word of 64 bits, as the runtime takes it
     fn word(&mut self, v: Val) -> String {
         let name = self.seen(v);
@@ -289,7 +304,14 @@ impl<'m> Writer<'m> {
     fn call_runtime(&mut self, n: usize, words: [String; abi::RT_ARGS]) -> String {
         let function = self.runtime(n);
         let args: String = words.iter().map(|w| format!(", i64 {w}")).collect();
-        self.give(format_args!("call {{ i64, i64 }} {function}(ptr %ctx{args}) nounwind"))
+        // The runtime reads and changes the steps where they lie in the context.
+        let at = self.further("%ctx", i64::from(abi::LEFT));
+        let left = self.give(format_args!("load i64, ptr %left"));
+        self.line(format_args!("store i64 {left}, ptr {at}, align 8"));
+        let result = self.give(format_args!("call {{ i64, i64 }} {function}(ptr %ctx{args}) nounwind"));
+        let left = self.give(format_args!("load i64, ptr {at}, align 8"));
+        self.line(format_args!("store i64 {left}, ptr %left"));
+        result
     }
 
     // Numbers
@@ -454,7 +476,7 @@ impl<'m> Writer<'m> {
             }
             Op::Load(mem, p, n) => {
                 let p = self.v(*p);
-                let at = self.further(&p, i64::from(*n));
+                let at = self.place(&p, *n);
                 let (kind, align) = stored(*mem);
                 match mem {
                     Mem::Tag | Mem::Bool => {
@@ -468,7 +490,7 @@ impl<'m> Writer<'m> {
             }
             Op::Store(mem, p, n, a) => {
                 let p = self.v(*p);
-                let at = self.further(&p, i64::from(*n));
+                let at = self.place(&p, *n);
                 let (kind, align) = stored(*mem);
                 let mut a = self.seen(*a);
                 match mem {
@@ -550,10 +572,9 @@ impl<'m> Writer<'m> {
     }
 
     fn step(&mut self, out: &str, n: &str) {
-        let at = self.further("%ctx", i64::from(abi::LEFT));
-        let left = self.give(format_args!("load i64, ptr {at}, align 8"));
+        let left = self.give(format_args!("load i64, ptr %left"));
         let now = self.give(format_args!("sub i64 {left}, {n}"));
-        self.line(format_args!("store i64 {now}, ptr {at}, align 8"));
+        self.line(format_args!("store i64 {now}, ptr %left"));
         self.line(format_args!("{out} = icmp slt i64 {now}, 0"));
     }
 
@@ -564,11 +585,14 @@ impl<'m> Writer<'m> {
         };
         let args: String = args.iter().map(|a| format!(", {} {}", ty(self.kind(*a)), self.seen(*a))).collect();
         let returns = returns(results);
-        let all = self.give(format_args!("call fastcc {returns} {code}(ptr %ctx, i64 {depth}{args}) nounwind"));
+        let steps = self.give(format_args!("load i64, ptr %left"));
+        let all = self.give(format_args!("call fastcc {returns} {code}(ptr %ctx, i64 {depth}, i64 {steps}{args}) nounwind"));
         for (i, v) in out.iter().enumerate() {
             let name = self.v(*v);
             self.line(format_args!("{name} = extractvalue {returns} {all}, {i}"));
         }
+        let left = self.give(format_args!("extractvalue {returns} {all}, {}", results.len()));
+        self.line(format_args!("store i64 {left}, ptr %left"));
     }
 
     fn rt(&mut self, n: usize, args: &[Val], out: &[Val]) {
@@ -663,6 +687,8 @@ impl<'m> Writer<'m> {
                     let (kind, value) = (ty(self.kind(*v)), self.seen(*v));
                     all = self.give(format_args!("insertvalue {returns} {all}, {kind} {value}, {i}"));
                 }
+                let left = self.give(format_args!("load i64, ptr %left"));
+                all = self.give(format_args!("insertvalue {returns} {all}, i64 {left}, {}", values.len()));
                 self.line(format_args!("ret {returns} {all}"));
             }
             End::Trap => {
@@ -699,7 +725,9 @@ fn export(position: usize, f: u32, func: &Func, out: &mut String) {
         write!(args, ", {} {value}", ty(*kind)).unwrap();
     }
     let returns = returns(&func.results);
-    writeln!(out, "  %all = call fastcc {returns} @f{f}(ptr %ctx, i64 %depth{args})").unwrap();
+    writeln!(out, "  %la = getelementptr i8, ptr %ctx, i64 {}\n  %steps = load i64, ptr %la, align 8", abi::LEFT).unwrap();
+    writeln!(out, "  %all = call fastcc {returns} @f{f}(ptr %ctx, i64 %depth, i64 %steps{args})").unwrap();
+    writeln!(out, "  %left = extractvalue {returns} %all, {}\n  store i64 %left, ptr %la, align 8", func.results.len()).unwrap();
     writeln!(out, "  %status = extractvalue {returns} %all, 0").unwrap();
     for (i, kind) in func.results.iter().enumerate().skip(1) {
         writeln!(out, "  %r{i} = extractvalue {returns} %all, {i}").unwrap();
