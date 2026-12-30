@@ -315,3 +315,118 @@ fn large_changes_have_no_diff() {
     assert_eq!((&of("big.txt")["diff"], &of("big.txt")["added"]), (&Json::Null, &json!(300_000)));
     assert!(of("small.txt")["diff"].as_str().unwrap().contains("+s"));
 }
+
+// ---- programs of several files ----
+
+const VIEW: &str = "@view hello(name: Str)\n<p>{name}</p>\n";
+
+fn of(path: &str, text: &str) -> Json {
+    json!({"tag": "m", "path": path, "text": text})
+}
+
+#[test]
+fn a_program_runs_and_is_tested_with_the_files_that_it_uses() {
+    let place = Place::with(&[("lib/twice.tanda", "fn twice(n: Int) -> Int { n * 2 }\n"), ("views/hello.tanda.html", VIEW)]);
+    let window = place.trusted();
+    // The paths begin at the file that has the `use`.
+    let text = "use \"../lib/twice.tanda\";\nuse \"../views/hello.tanda.html\";\ntest \"it\" { assert twice(2) == 4; }\nrender_html(hello(\"a\")) + str(twice(21))\n";
+    let ended = window.ok("program.run", of("app/main.tanda", text));
+    assert_eq!((&ended["ok"], &ended["value"]), (&json!(true), &json!("<p>a</p>42")), "{ended}");
+    let tested = window.ok("program.test", of("app/main.tanda", text));
+    assert_eq!((&tested["tests"][0]["ok"], &tested["tests"][0]["line"]), (&json!(true), &json!(3)), "{tested}");
+    // A mistake in a used file says which file, and the line there.
+    place.put("lib/twice.tanda", "// wrong\nfn twice(n: Int) -> Int { nope }\n");
+    let problem = window.ok("program.run", of("app/main.tanda", text))["problems"][0].clone();
+    assert_eq!((&problem["code"], &problem["file"], &problem["line"]), (&json!("C010"), &json!("lib/twice.tanda"), &json!(2)), "{problem}");
+    // So does one that happens while it runs.
+    place.put("lib/twice.tanda", "fn twice(n: Int) -> Int {\n  n / 0\n}\n");
+    let problem = window.ok("program.run", of("app/main.tanda", text))["problems"][0].clone();
+    assert_eq!((&problem["file"], &problem["line"]), (&json!("lib/twice.tanda"), &json!(2)), "{problem}");
+}
+
+#[test]
+fn a_file_is_checked_with_the_files_that_it_uses_before_anybody_trusts_the_folder() {
+    let place = Place::with(&[("item.tanda", "struct Item { name: Str }\n"), ("views/list.tanda.html", "saved text, not looked at")]);
+    let window = place.window();
+    let check = |path: &str, text: &str| window.ok("language.check", json!({"path": path, "text": text}))["problems"].clone();
+    let view = "@use \"../item.tanda\"\n@view row(item: Item)\n<li>{item.name}</li>\n";
+    assert_eq!(check("views/list.tanda.html", view), json!([]));
+    // The text of the editor counts.
+    let wrong = check("views/list.tanda.html", &view.replace("item.name", "item.nme"));
+    assert_eq!(
+        (&wrong[0]["code"], &wrong[0]["line"], &wrong[0]["column"], &wrong[0]["file"]),
+        (&json!("C020"), &json!(3), &json!(11), &Json::Null),
+        "{wrong}"
+    );
+    let main = "use \"item.tanda\";\nprint(Item { name: \"a\" }.name);\n";
+    assert_eq!(check("main.tanda", main), json!([]));
+    assert_eq!(check("new/unsaved.tanda", "use \"../item.tanda\";\nItem { name: \"a\" }\n"), json!([]));
+    place.put("item.tanda", "struct Item { name: Nope }\n");
+    let other = check("views/list.tanda.html", view);
+    assert_eq!((&other[0]["file"], &other[0]["line"]), (&json!("item.tanda"), &json!(1)), "{other}");
+    // Nothing outside of the folder is read, and only programs and views are checked.
+    let out = check("main.tanda", "use \"../secret.tanda\";\n1\n");
+    assert_eq!(out[0]["code"], json!("P010"), "{out}");
+    for (path, text) in [("notes.txt", "1"), ("", "1"), ("../main.tanda", "1")] {
+        let code = window.no("language.check", json!({"path": path, "text": text}));
+        assert!(["E_INPUT", "E_OUTSIDE", "E_PATH"].contains(&&*code), "{path}: {code}");
+    }
+}
+
+#[test]
+fn the_debugger_steps_over_the_files_that_are_used() {
+    let lib = "fn twice(n: Int) -> Int {\n  let m = n * 2;\n  m\n}\n\n\n\n\n\n";
+    let place = Place::with(&[("twice.tanda", lib)]);
+    let window = place.trusted();
+    let text = "use \"twice.tanda\";\nlet a = twice(1);\nprint(a);\n";
+    // Line 3 is the last line of the program, where the stops of the other file would have landed.
+    window.ok("debug.start", json!({"tag": "d", "path": "main.tanda", "text": text, "breakpoints": [3]}));
+    let stopped = window.event("debug.stopped");
+    assert_eq!(stopped["line"], json!(3), "{stopped}");
+    // It did not stop inside of `twice`, and the variable of line 2 is there.
+    assert!(stopped["frames"].as_array().unwrap().len() == 1 && stopped["frames"].to_string().contains("\"a\""), "{stopped}");
+    window.ok("debug.continue", json!({}));
+    let ended = window.event("debug.ended");
+    assert_eq!((&ended["ok"], &ended["printed"]), (&json!(true), &json!("2\n")), "{ended}");
+}
+
+#[test]
+fn a_server_of_the_ide_answers_side_by_side_when_the_setting_says_so() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::time::{Duration, Instant};
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let place = Place::new();
+    let window = place.trusted();
+    let text = format!("needs listen(\"{port}\")\n@get(\"/slow\")\nfn slow() -> Str {{ wait(1.0); \"done\" }}\nweb_serve(\"{port}\");\n");
+    let both = |workers: u64| {
+        window.ok("settings.set", json!({"settings": {"workers": workers}}));
+        let id = window.send("program.run", of("server.tanda", &text));
+        if let Some(question) = window.event_that("permissions.asked", 2.0, |_| true) {
+            window.ok("permissions.answer", json!({"token": question["token"], "answer": "folder"}));
+        }
+        soon("the server listens", || TcpStream::connect(("127.0.0.1", port)).is_ok());
+        std::thread::sleep(Duration::from_millis(100));
+        let ask = move || {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream.write_all(b"GET /slow HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).unwrap();
+            assert!(answer.ends_with("\"done\""), "{answer}");
+        };
+        let began = Instant::now();
+        let other = std::thread::spawn(ask);
+        ask();
+        other.join().unwrap();
+        let took = began.elapsed();
+        window.cancel(id);
+        let _ = window.answer(id);
+        soon("the server is gone", || TcpStream::connect(("127.0.0.1", port)).is_err());
+        took
+    };
+    let one = both(1);
+    assert!(one >= Duration::from_millis(1900), "{one:?}");
+    let four = both(4);
+    assert!(four < Duration::from_millis(1800), "{four:?}");
+    assert_eq!(window.no("settings.set", json!({"settings": {"workers": 65}})), "E_INPUT");
+}

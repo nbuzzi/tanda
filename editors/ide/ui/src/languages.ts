@@ -103,6 +103,7 @@ function code(stream: StringStream, state: State, mode: Mode & { in: "code" }): 
   if (raw) return push(`"${raw[1]}`, false, false);
   if (stream.match('"')) return push('"', true, false);
   if (stream.match("'")) return push("'", true, false);
+  if (stream.match(/^@[A-Za-z_]\w*/)) return "annotation";
   // `{price:.2}`: what comes after the colon says how the number is written.
   if (inside && mode.braces === 0 && stream.match(/^:[^{}"]*(?=\})/)) return "escape";
   if (stream.match(/^(0x[0-9A-Fa-f_]+|0b[01_]+|\d[\d_]*(\.\d[\d_]*)?([eE][+-]?\d+)?)\b/)) return "number";
@@ -120,10 +121,11 @@ function code(stream: StringStream, state: State, mode: Mode & { in: "code" }): 
       if (name === "struct" || name === "enum") state.names = "type";
       return "modifier";
     }
-    if (first && (name === "interface" || name === "impl" || name === "type") && /^\s+[A-Z]/.test(stream.string.slice(stream.pos))) {
+    if (first && /^(interface|trait|impl|type)$/.test(name) && /^\s+[A-Z]/.test(stream.string.slice(stream.pos))) {
       state.names = "type";
       return "modifier";
     }
+    if (first && name === "use" && /^\s+["A-Za-z_]/.test(stream.string.slice(stream.pos))) return "keyword";
     if (wanted) return wanted === "type" ? "typeName" : "variableName";
     if (CONTROL.test(name)) return "keyword";
     if (name === "true" || name === "false") return "bool";

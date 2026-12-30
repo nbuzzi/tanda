@@ -35,12 +35,16 @@ fn read(text: &str) -> Vec<Case<'_>> {
 fn answer(case: &Case, native: bool) -> String {
     let dir = project();
     let mut args = case.options.clone();
+    // `TANDA_CASES=llvm` with `TANDA_CLANG` gives the answers of the code that LLVM makes.
+    let llvm = native && std::env::var_os("TANDA_CASES").is_some_and(|which| which == "llvm");
     if native {
-        args.push("--native");
+        args.push(if llvm { "--llvm" } else { "--native" });
     }
     args.extend(["-e", case.code.trim_end()]);
     let out = tanda(dir.path(), &args);
-    format!("--- {}\n{}{}", out.code, out.out, out.err).trim_end_matches('\n').to_string()
+    // That it runs in another way is no part of the answer.
+    let err: String = out.err.split_inclusive('\n').filter(|line| !(llvm && line.starts_with("note: --llvm "))).collect();
+    format!("--- {}\n{}{}", out.code, out.out, err).trim_end_matches('\n').to_string()
 }
 
 fn run(file: &str) {

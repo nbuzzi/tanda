@@ -16,5 +16,25 @@
   "If let": { "prefix": "iflet", "body": ["if let Some(${1:x}) = ${2:[1].first()} {", "\t${0:print(x)}", "}"], "description": "Only when there is a value" },
   "Let else": { "prefix": "letelse", "body": "let Some(${1:x}) = ${2:[1].first()} else { ${3:return} };$0", "description": "A value, or leave" },
   "For": { "prefix": "for", "body": ["for ${1:x} in ${2:1..=10} {", "\t${0:print(x)}", "}"], "description": "Goes over a list or a range" },
+  "Route": {
+    "prefix": "route",
+    "body": ["@get(\"${1:/items/:id}\")", "fn ${2:one}(${3:id: Int}) -> ${4:Str} {", "\t${0:str(id)}", "}"],
+    "description": "Answers GET requests"
+  },
+  "Route with a body": {
+    "prefix": "routepost",
+    "body": ["struct ${1:NewItem} { name: Str }", "", "@post(\"${2:/items}\")", "@status(201)", "fn ${3:add}(${4:item: NewItem}) -> ${5:Str} {", "\t${0:item.name}", "}"],
+    "description": "Takes a body as JSON or as a form"
+  },
+  "Guard": {
+    "prefix": "guard",
+    "body": ["fn ${1:signed_in}(req: HttpRequest) -> Option<HttpResponse> {", "\t${0:None}", "}"],
+    "description": "Is asked before a handler with @guard"
+  },
+  "Database": {
+    "prefix": "sqlite",
+    "body": ["let db = sqlite(\"${1::memory:}\");", "db.run(\"${2:create table items (name text)}\");", "let ${3:names} = db.query::<${4:Str}>(\"${5:select name from items}\");$0"],
+    "description": "A table of SQLite, and its rows"
+  },
   "Test": { "prefix": "test", "body": ["test \"${1:name}\" {", "\tassert ${0:1 + 1 == 2};", "}"], "description": "Runs with `tanda test`" }
 }

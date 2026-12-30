@@ -32,7 +32,7 @@ SECONDS = 120  # for one run
 BUILDS = 3  # timed builds of each program, with --from-source
 BUILD_SECONDS = 600  # for one build
 QUIET = 0.10  # other work may use this share of the processors
-SOURCES = {"tanda": "tanda/{}.tanda", "tanda-native": "tanda/{}.tanda", "python": "python/{}.py", "node": "node/{}.mjs", "rust": "rust/src/bin/{}.rs", "go": "go/{}/main.go"}
+SOURCES = {"tanda": "tanda/{}.tanda", "tanda-native": "tanda/{}.tanda", "tanda-llvm": "tanda/{}.tanda", "python": "python/{}.py", "node": "node/{}.mjs", "rust": "rust/src/bin/{}.rs", "go": "go/{}/main.go"}
 # Go builds what is here with the Go that is here: it downloads no other version of itself, and the programs need no module.
 GO = {"GOTOOLCHAIN": "local", "GOPROXY": "off", "GOWORK": "off", "GOFLAGS": ""}
 
@@ -210,8 +210,9 @@ def tanda_output(text: str, writes: bool) -> str:
     return "\n".join(lines)
 
 
-def measured(measure: str, command: list[str], out: Path, folder: Path, env: dict, seconds: int) -> list[int]:
-    """Runs a command under `measure`. Wall, user and system time in microseconds, and peak memory in KiB. What it printed is in `out`."""
+def measured(measure: str, command: list[str], out: Path, folder: Path, env: dict, seconds: int) -> list:
+    """Runs a command under `measure`. Wall, user and system time in microseconds, peak memory in KiB, and what it wrote to the error
+    output. What it printed is in `out`."""
     process = subprocess.Popen(
         [measure, str(out), *command], cwd=folder, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     try:
@@ -225,7 +226,7 @@ def measured(measure: str, command: list[str], out: Path, folder: Path, env: dic
     wall, user, kernel, peak, code = map(int, line.split())
     if code:
         raise Failed(f"exit code {code}: {errors.strip()[:300]}")
-    return [wall, user, kernel, peak]
+    return [wall, user, kernel, peak, errors]
 
 
 def build_time(name: str, language: str, work: Path, measure: str) -> float:
@@ -278,9 +279,11 @@ class Bench:
         self.reset(name)
         out = self.work / "output"
         env = {"PATH": os.environ["PATH"], "HOME": str(self.work), "LANG": "C.UTF-8"}
-        wall, user, kernel, peak = measured(self.commands["measure"], self.commands[language](name), out, self.data, env, SECONDS)
+        if language == "tanda-llvm":
+            env |= {"TANDA_LLVM_TIMES": "1", **{k: os.environ[k] for k in ("TANDA_CLANG",) if k in os.environ}}
+        wall, user, kernel, peak, errors = measured(self.commands["measure"], self.commands[language](name), out, self.data, env, SECONDS)
         text = out.read_text(encoding="utf-8")
-        if language in ("tanda", "tanda-native"):
+        if language in ("tanda", "tanda-native", "tanda-llvm"):
             text = tanda_output(text, name in WRITES)
         got = {"output": text.rstrip("\n")}
         if name in WRITES:
@@ -290,7 +293,11 @@ class Bench:
             if got["output"] == first["output"]:
                 raise Failed("it left other files than the first program")
             raise Failed(f"the output is {got['output'][:80]!r}, and that of the first program {first['output'][:80]!r}")
-        return {"wall_ms": wall / 1000, "cpu_ms": (user + kernel) / 1000, "peak_mb": peak / 1024}
+        run = {"wall_ms": wall / 1000, "cpu_ms": (user + kernel) / 1000, "peak_mb": peak / 1024}
+        if compile_ms := re.search(r"^llvm: compile ([0-9.]+) ms$", errors, re.M):
+            run["compile_ms"] = float(compile_ms[1])
+            run["run_ms"] = run["wall_ms"] - run["compile_ms"]
+        return run
 
 
 def plan_runs(times: dict, runs: int, seconds: float) -> dict:
@@ -335,7 +342,7 @@ def arguments():
     p.add_argument("tanda", type=Path, help="the binary of the language")
     p.add_argument("--ending", default=".tanda", help="ending that the binary wants for its programs (default .tanda)")
     p.add_argument("--only", help="only these programs: fib,start")
-    p.add_argument("--languages", help="only these: tanda,python,node,rust,go")
+    p.add_argument("--languages", help="only these: tanda,python,node,rust,go; tanda-native and tanda-llvm are measured apart too")
     p.add_argument("--runs", type=int, default=10, help="counted runs of each program in each language (default 10)")
     p.add_argument("--minutes", type=float, default=8, help="for all counted runs together; slow programs run less often to fit (default 8)")
     p.add_argument("--out", type=Path, default=HERE / "results.json")
@@ -391,6 +398,7 @@ def measure_all(args, work: Path, native: Path, load: dict):
         "python": lambda name: [sys.executable, str(HERE / "python" / f"{name}.py")],
         "tanda": lambda name: [binary, str(work / "tanda" / (name + args.ending))],
         "tanda-native": lambda name: [binary, "--native", str(work / "tanda" / (name + args.ending))],
+        "tanda-llvm": lambda name: [binary, "--llvm", str(work / "tanda" / (name + args.ending))],
         "node": lambda name: [node, str(HERE / "node" / f"{name}.mjs")],
         "rust": lambda name: [str(native / name)],
         "go": lambda name: [str(HERE / "go/bin" / name)],
@@ -398,12 +406,16 @@ def measure_all(args, work: Path, native: Path, load: dict):
     }
     tanda_ver = version(binary, "--version").split()[-1]
     versions = {"tanda": tanda_ver, "tanda-native": tanda_ver, "python": platform.python_version(), "rust": version("rustc", "--version").split()[1]}
+    # Only when it is asked for: it needs a `clang`, and is not in the report.
+    if args.languages and "tanda-llvm" in args.languages.split(","):
+        versions["tanda-llvm"] = tanda_ver
+        versions["clang"] = version(os.environ.get("TANDA_CLANG") or "clang", "--version").split("version ")[1].split()[0]
     if node:
         versions["node"] = version(node, "--version").lstrip("v")
     if go:
         versions["go"] = version(go, "env", "GOVERSION", **GO).removeprefix("go")
     # The first one gives the expected output, so Python comes first.
-    languages = [k for k in ("python", "tanda", "tanda-native", "node", "rust", "go") if k in versions]
+    languages = [k for k in ("python", "tanda", "tanda-native", "tanda-llvm", "node", "rust", "go") if k in versions]
     if args.languages:
         languages = [k for k in languages if k in args.languages.split(",")]
     if "go" in languages:
@@ -472,7 +484,7 @@ def measure_all(args, work: Path, native: Path, load: dict):
         if (name, language) in broken:
             return {"error": broken[name, language], **size}
         runs = counted[name, language]
-        times = {what: spread([r[what] for r in runs]) for what in ("wall_ms", "cpu_ms")}
+        times = {what: spread([r[what] for r in runs]) for what in ("wall_ms", "cpu_ms", "compile_ms", "run_ms") if what in runs[0]}
         if (name, language) in unbuilt:
             times["build_error"] = unbuilt[name, language]
         elif (name, language) in builds:

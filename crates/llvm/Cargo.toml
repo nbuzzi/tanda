@@ -1,0 +1,10 @@
+[package]
+name = "tanda-llvm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "From the IR of Tanda to the text form of LLVM, for x86-64 Linux"
+
+[dependencies]
+tanda-ir.workspace = true

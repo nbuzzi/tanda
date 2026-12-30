@@ -560,7 +560,16 @@ impl LocalHost {
         }
     }
 
+    /// What `tanda` runs as it finds it: no program may touch it.
+    fn check_made_code(&self, path: &Path) -> Result<(), Error> {
+        match tanda_core::made_code::is_in(path) {
+            true => Err(refused(format!("{} holds code that tanda made, and no program may use it", self.shown(path)))),
+            false => Ok(()),
+        }
+    }
+
     fn check_read(&self, path: &Path) -> Result<(), Error> {
+        self.check_made_code(path)?;
         if paths::inside(path, &self.root) {
             return Ok(());
         }
@@ -568,6 +577,7 @@ impl LocalHost {
     }
 
     fn check_write(&self, path: &Path) -> Result<(), Error> {
+        self.check_made_code(path)?;
         let shown = self.shown(path);
         if self.options.read_only && paths::inside(path, &self.root) {
             let named = self.declared().write.names(|folder| paths::inside(path, folder));
@@ -613,6 +623,9 @@ impl LocalHost {
     fn removable(&self, tree: &Tree, text: &str) -> Result<PathBuf, Error> {
         let path = self.place(tree, text, false)?;
         self.check_write(&path)?;
+        if tanda_core::made_code::lies_in(&path) {
+            return Err(refused(format!("{} holds code that tanda made, and has to stay", self.shown(&path))));
+        }
         match self.allowed.write.has(|folder| paths::inside(folder, &path)) {
             true => Err(refused(format!("{} is a folder that the user named, and has to stay", self.shown(&path)))),
             false => Ok(path),

@@ -1385,6 +1385,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tanda-llvm"
+version = "0.4.0"
+dependencies = [
+ "tanda-ir",
+]
+
+[[package]]
 name = "tanda-lower"
 version = "0.4.0"
 dependencies = [
@@ -1415,11 +1422,13 @@ name = "tanda-native"
 version = "0.4.0"
 dependencies = [
  "libc",
+ "sha2",
  "tanda-check",
  "tanda-core",
  "tanda-host",
  "tanda-ir",
  "tanda-layout",
+ "tanda-llvm",
  "tanda-lower",
  "tanda-rt",
  "tanda-syntax",

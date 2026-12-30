@@ -31,8 +31,12 @@ fn runs(text: &str, result: &Type, limits: &Limits, options: &Options) -> (Resul
     for ty in [Type::Str, Type::List(Box::new(Type::Int)), Type::Int] {
         tables.types.id(&ty);
     }
-    let compiled = Compiled::of(Lowered { module, tables }, result, options.engine, limits).unwrap();
+    let compiled = Compiled::of(Lowered { module, tables }, result, options, limits).unwrap();
     stack::with_enough(|end| compiled.run(end, &Nobody, limits, options)).unwrap()
+}
+
+fn llvm_too() -> bool {
+    crate::llvm::SUPPORTED && std::env::var_os(crate::llvm::CLANG).is_some()
 }
 
 /// In both ways, which have to agree
@@ -40,6 +44,9 @@ fn both(text: &str, result: Type, limits: &Limits) -> (Result<Value, Error>, u64
     let slow = runs(text, &result, limits, &Options { engine: Engine::Interpreter, ..Options::default() });
     if cfg!(target_arch = "x86_64") {
         assert_eq!(runs(text, &result, limits, &Options::default()), slow);
+    }
+    if llvm_too() {
+        assert_eq!(runs(text, &result, limits, &Options { engine: Engine::Llvm, ..Options::default() }), slow);
     }
     slow
 }
@@ -141,11 +148,11 @@ b1:
   release v2
   jump b1
 }"#;
-    for engine in [Engine::Interpreter, Engine::Machine] {
+    for engine in [Engine::Interpreter, Engine::Machine].into_iter().chain(llvm_too().then_some(Engine::Llvm)) {
         if engine == Engine::Machine && cfg!(not(target_arch = "x86_64")) {
             continue;
         }
-        let options = Options { engine, checks: Checks { keep: true, fail_at: Some(9) } };
+        let options = Options { engine, checks: Checks { keep: true, fail_at: Some(9) }, ..Options::default() };
         let end = runs(text, &Type::Int, &Limits::default(), &options);
         assert_eq!(end.0.unwrap_err().to_string(), "R009 there is no more memory");
     }

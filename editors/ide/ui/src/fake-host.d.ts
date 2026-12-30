@@ -17,6 +17,8 @@ export interface Script {
 }
 
 export interface FakeOptions {
+  /** What `language.check` finds in a file of this path, while its text has `if` in it */
+  checks?: Record<string, (Problem & { if: string })[]>;
   /** Texts by path; bytes are a file that is not text. Folders come from the paths. */
   files?: Record<string, string | Uint8Array>;
   /** Links by path: a path in the folder, or null for a place outside of it */

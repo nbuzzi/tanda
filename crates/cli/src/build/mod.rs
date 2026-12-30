@@ -44,7 +44,8 @@ pub fn build(script: &Script, set: &Settings) -> Result<Made, Wrong> {
         tanda_check::check_all(&tree, &sources)
     });
     let checked = checked.unwrap_or_else(|panic| Err(vec![Diag::new("P000", Span::default(), format!("error inside of tanda: {panic}"))]));
-    let needs = checked.map_err(|diags| Wrong::Program(run::problems(diags, &sources)))?.needs;
+    let program = checked.map_err(|diags| Wrong::Program(run::problems(diags, &sources)))?;
+    let needs = program.needs.clone();
     let too_much = |error: Error| Wrong::Program(Problem::error(error, &sources).into());
     run::fits(&needs, set).map_err(too_much)?;
 
@@ -68,8 +69,25 @@ pub fn build(script: &Script, set: &Settings) -> Result<Made, Wrong> {
     let used = files.found.iter().map(|f| set.root.join(&f.name));
     not_over(&out, keep.chain(used).chain(std::env::current_exe()))?;
 
+    let mut notes = vec![];
+    let code = match set.llvm {
+        false => None,
+        true if !tanda_native::can_run(&program) => {
+            notes.push("--llvm cannot compile this program yet (it has routes or Shared): the built one runs in the interpreter".into());
+            None
+        }
+        true if Some(target) != Target::here() => {
+            return Err(format!("--llvm builds only for this system: build for {} on one", target.name()).into());
+        }
+        true => {
+            let (options, limits) = (run::native_options(set), run::limits(set));
+            let limits = tanda_native::Limits { depth: limits.depth, ..Default::default() };
+            let made = run::guarded(|| tanda_native::make(&program, &options, &limits)).map_err(Wrong::Other)?;
+            Some(made.map_err(|e| Wrong::Other(e.msg))?.into())
+        }
+    };
     let folders = |list: &[PathBuf]| list.iter().map(|folder| folder_there(folder, target)).collect::<Result<Vec<_>, _>>();
-    let may = Settings { read: folders(&set.read)?, write: folders(&set.write)?, ..set.clone() };
+    let may = Settings { read: folders(&set.read)?, write: folders(&set.write)?, code, ..set.clone() };
     let pack = Pack {
         name: name.into(),
         version: set.build.version.clone().unwrap_or_default(),
@@ -85,7 +103,7 @@ pub fn build(script: &Script, set: &Settings) -> Result<Made, Wrong> {
     let image = join(runtime, target, pack.bytes()?, &about, pack.console).map_err(|why| format!("this runtime cannot be used: {why}"))?;
     write(&out, &image).map_err(|why| format!("{}{why}", out.display()))?;
 
-    let mut notes = without_permission(&needs, set);
+    notes.extend(without_permission(&needs, set));
     if cfg!(windows) && !target.is_windows() {
         notes.push(format!("on Linux, allow it to run first: chmod +x {file}"));
     }

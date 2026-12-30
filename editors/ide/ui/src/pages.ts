@@ -259,8 +259,8 @@ export class SettingsPage {
       select.value = (settings[name] as string | undefined) ?? fallback;
       return h("div", { class: "setting" }, h("label", { for: `set-${name}` }, label), select);
     };
-    const number = (name: "textSize" | "runSeconds", label: string, min: number, max: number, step: number, note: string) => {
-      const input = h("input", { type: "number", id: `set-${name}`, "data-key": name, min, max, step, value: settings[name], disabled: off, "aria-describedby": note ? `note-${name}` : null });
+    const number = (name: "textSize" | "runSeconds" | "workers", label: string, min: number, max: number, step: number, note: string) => {
+      const input = h("input", { type: "number", id: `set-${name}`, "data-key": name, min, max, step, value: settings[name] ?? 1, disabled: off, "aria-describedby": note ? `note-${name}` : null });
       const set = () => {
         const value = Math.min(max, Math.max(min, Math.round(input.valueAsNumber)));
         if (Number.isNaN(value)) input.value = String(settings[name]);
@@ -417,6 +417,7 @@ export class SettingsPage {
           : null,
         app.shells.length ? choice("shell", t.shell, app.shells.map(({ id, name }) => [id, name])) : null,
         number("runSeconds", t.runSeconds, 1, 3600, 1, t.runSecondsNote),
+        number("workers", t.workers, 1, 64, 1, t.workersNote),
         folder && app.can("trust.ask", "trust.forget")
           ? h(
               "section",

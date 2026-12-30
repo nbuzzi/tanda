@@ -321,7 +321,7 @@ fn options(set: &Settings, mode: Mode) -> Options {
     }
 }
 
-fn limits(set: &Settings) -> Limits {
+pub(crate) fn limits(set: &Settings) -> Limits {
     Limits {
         seconds: set.seconds,
         steps: set.steps.unwrap_or(u64::MAX),
@@ -338,7 +338,10 @@ fn execute(program: &hir::Program, test: Option<usize>, host: &dyn Host, set: &S
         use tanda_native::Start;
         let Limits { seconds, items, depth, bytes, steps, .. } = limits;
         let limits = tanda_native::Limits { seconds: seconds.unwrap_or(u64::MAX), items, depth, bytes, steps };
-        return tanda_native::run(program, test.map_or(Start::Main, Start::Test), host, &limits, &native_options()).0;
+        return tanda_native::run(program, test.map_or(Start::Main, Start::Test), host, &limits, &native_options(set)).0;
+    }
+    if set.llvm {
+        note("--llvm cannot run this program yet (it has routes or Shared): it runs in the interpreter");
     }
     match test {
         None => tanda_vm::run(program, host, &limits),
@@ -348,8 +351,28 @@ fn execute(program: &hir::Program, test: Option<usize>, host: &dyn Host, set: &S
 
 /// In a debug build `TANDA_NATIVE` can ask for the interpreter of the IR, or for no memory from the n-th request on: `interpreter`,
 /// `memory=17`, or both with a comma.
-fn native_options() -> tanda_native::Options {
+pub(crate) fn native_options(set: &Settings) -> tanda_native::Options {
     let mut options = tanda_native::Options::default();
+    // What the program may write into must not have a part in making its code.
+    options.keep_out.push(set.root.clone());
+    options.keep_out.extend(set.write.iter().cloned());
+    if set.llvm || set.llvm_auto {
+        options.cache = tanda_core::made_code::folder();
+        options.release = set.release;
+    }
+    // It falls back by itself, and says nothing.
+    if set.llvm_auto {
+        options.engine = tanda_native::Engine::Auto;
+    }
+    if set.code.is_some() {
+        (options.engine, options.built, options.release) = (tanda_native::Engine::Built, set.code.clone(), set.release);
+    } else if set.llvm {
+        if tanda_native::llvm::SUPPORTED {
+            options.engine = tanda_native::Engine::Llvm;
+        } else {
+            note("--llvm is only for Linux and Windows on x86-64: it runs as with --native");
+        }
+    }
     if cfg!(debug_assertions) {
         for word in std::env::var("TANDA_NATIVE").unwrap_or_default().split(',') {
             match word.strip_prefix("memory=") {
@@ -360,6 +383,14 @@ fn native_options() -> tanda_native::Options {
         }
     }
     options
+}
+
+/// Says once on the error output that the run is not what was asked for.
+fn note(text: &str) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, SeqCst) {
+        eprintln!("note: {text}");
+    }
 }
 
 /// Runs a program. `view` turns its value into what is shown, before anything is written: a value that cannot be shown changes nothing.

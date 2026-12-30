@@ -8,6 +8,7 @@ For programs in [Tanda](https://tandalang.dev), files that end in `.tanda`, and 
 - Views: colors, snippets, a link to each used file, and their mistakes when they are opened and saved. For those it starts `tanda check`, because the
   language server reads no other files.
 - **Tanda: Run This File Again After Each Change** starts `tanda --watch`.
+- The settings `tanda.native` and `tanda.workers` run with `--native` and, for a server, `--workers N`. The terminal shows both.
 - Agents in VS Code can use `tanda mcp`, one server for each open folder.
 
 It needs the program `tanda`: [how to install it](https://tandalang.dev/install/). When it is not in `PATH`, set `tanda.path` in your user settings.

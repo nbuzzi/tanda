@@ -50,7 +50,11 @@ export async function openBrowser() {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(null)));
   const address = `http://127.0.0.1:${/** @type {any} */ (server.address()).port}`;
-  const browser = await chromium.launch({ executablePath: CHROMIUM });
+  // A server that goes on listening would keep the run of the tests from ending.
+  const browser = await chromium.launch({ executablePath: CHROMIUM }).catch((error) => {
+    server.close();
+    throw error;
+  });
   /** @type {(() => void)[]} */
   const ends = [];
 

@@ -35,6 +35,9 @@ test("colors", () => {
   const inks = (/** @type {string} */ text, /** @type {string} */ path) => colors(text, path).map(([from, to, ink]) => [text.slice(from, to), ink]);
   const tanda = inks('needs write("a")\nlet x = f"{y} b"; // c', "a.tanda");
   for (const one of [["let", "ink-key"], ["// c", "ink-quiet"]]) assert.ok(tanda.some(([text, ink]) => text === one[0] && ink === one[1]), JSON.stringify(tanda));
+  const marked = inks('use "b.tanda";\n@get("/a")\ntrait Store {}\nlet use = "@x";', "a.tanda");
+  for (const one of [["use", "ink-key"], ["@get", "ink-touch"], ["trait", "ink-key"]]) assert.ok(marked.some(([text, ink]) => text === one[0] && ink === one[1]), JSON.stringify(marked));
+  assert.equal(marked.filter(([text, ink]) => ink === "ink-touch" || (text === "use" && ink === "ink-key")).length, 2, JSON.stringify(marked));
   assert.ok(inks('{"a": 1}', "a.json").length > 1);
   assert.equal(languageOf("a.unknown"), null);
   assert.deepEqual(colors("a", "a.unknown"), []);

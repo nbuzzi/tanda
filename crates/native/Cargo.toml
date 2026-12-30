@@ -12,6 +12,8 @@ tanda-ir.workspace = true
 tanda-lower.workspace = true
 tanda-rt.workspace = true
 tanda-x64.workspace = true
+tanda-llvm.workspace = true
+sha2 = "0.10"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

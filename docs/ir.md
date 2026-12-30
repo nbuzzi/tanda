@@ -268,6 +268,10 @@ How `enter` and `step` count is exact, because errors depend on it: `depth` of 1
 `ir::fake` is a small runtime for tests: blocks, lists, limits. It never uses freed memory again, fills it with 0xd5, and counts what is left. `fake::PROGRAMS` are the files `crates/ir/tests/*.ir` with what each call gives, in lines
 such as `;= f0(5, 1.5) -> (0, 8) steps 15`. `ir::random` makes modules that keep every rule here, for comparing whoever runs them.
 
+## A sum that a loop bounds
+
+`even += 1` in `for i in 0..n` cannot go out of an `Int`, because it happens at most `n` times. `ir::counters` takes the check of overflow away where it proves this: the loop has a counter that goes up by one and is below a bound on every turn, the sum begins with a known number, and what one turn adds has known limits. Every value on the way of one turn has to fit for the largest number of turns. A sum that an outer loop carries on through an inner one is not followed. The rules are at the top of `crates/ir/src/counters.rs`, and `crates/native/tests/counters.rs` runs loops that begin right at the edge.
+
 ## Calling back
 
 Nothing in the runtime does this yet: builtins that get a function are loops that `lower` makes. When one needs it, this is the smallest thing that works for the interpreter and for machine code:

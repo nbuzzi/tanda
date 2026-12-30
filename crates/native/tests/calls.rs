@@ -23,7 +23,7 @@ fn seen(program: &hir::Program, engine: Option<Engine>, steps: u64, depth: usize
     format!("{end:?} {:?}", host.printed())
 }
 
-const PROGRAMS: [&str; 10] = [
+const PROGRAMS: [&str; 11] = [
     "fn fib(n: Int) -> Int { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }\nfib(9)",
     "fn add(a: Int, b: Int) -> Int { a + b }\nfn twice(a: Int) -> Int { add(a, a) }\nlet mut n = 1;\nfor i in 0..70 { n = twice(n); print(n); }\nn",
     "fn even(n: Int) -> Bool { if n == 0 { true } else { odd(n - 1) } }\nfn odd(n: Int) -> Bool { if n == 0 { false } else { even(n - 1) } }\neven(9)",
@@ -34,6 +34,8 @@ const PROGRAMS: [&str; 10] = [
     "fn at(ns: [Int], i: Int) -> Int { ns[i] }\nlet ns = [3, 4, 5];\nlet mut n = 0;\nfor i in 0..4 { n += at(ns, i); }\nn",
     "fn down(n: Int) -> Int { if n <= 0 { return 0; } 1 + down(n - 1) }\ndown(30)",
     "let more = 3;\nlet add = |n: Int| n + more;\nfn use_it(f: fn(Int) -> Int, n: Int) -> Int { f(f(n)) }\nuse_it(add, 4) + add(1)",
+    // Work of the runtime between turns, and calls through a value around it
+    "fn twice(f: fn(Int) -> Int, n: Int) -> Int { f(f(n)) }\nlet mut xs: [Int] = [];\nfor i in 0..9 { xs.push(9 - i); }\nlet up = |n: Int| n + 1;\nlet s = xs.sort().map(|n| f\"{twice(up, n)}\").join(\",\");\nlet mut t = 0;\nfor c in s { t += c.len(); }\nprint(s);\nt",
 ];
 
 #[test]
@@ -42,7 +44,10 @@ fn every_limit_ends_at_the_same_place() {
         let program = compiled(source);
         let all = |steps, depth| {
             let want = seen(&program, None, steps, depth);
-            for engine in [Engine::Interpreter, Engine::Machine] {
+            // Each run with LLVM calls `clang`, so it gets only some of the limits, unless `TANDA_EVERY_LIMIT` is set.
+            let llvm = std::env::var_os(tanda_native::llvm::CLANG).is_some()
+                && (steps % 11 == 0 || steps < 5 || depth < 8 || std::env::var_os("TANDA_EVERY_LIMIT").is_some());
+            for engine in [Engine::Interpreter, Engine::Machine].into_iter().chain(llvm.then_some(Engine::Llvm)) {
                 assert_eq!(seen(&program, Some(engine), steps, depth), want, "{engine:?}, {steps} steps, {depth} deep\n{source}");
             }
         };

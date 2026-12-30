@@ -26,6 +26,7 @@ mod disk;
 mod engine;
 mod files;
 mod language;
+mod load;
 mod needs;
 pub mod paths;
 pub mod protocol;

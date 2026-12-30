@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
-const { find, flags } = createRequire(import.meta.url)("../dist/program.js");
+const { find, flags, speed } = createRequire(import.meta.url)("../dist/program.js");
 const { place, read } = createRequire(import.meta.url)("../dist/mistakes.js");
 const dir = mkdtempSync(join(tmpdir(), "tanda-"));
 try {
@@ -33,6 +33,26 @@ assert.deepEqual(flags({ ...none, exec: ["git", "cargo"], env: ["*"], read: ["..
 ]);
 for (const wrong of ["", " ", "a,b", 5]) assert.throws(() => flags({ ...none, exec: [wrong] }), /not one name/);
 assert.throws(() => flags({ ...none, write: [""] }), /empty folder/);
+
+// Each option only where `tanda` takes it: it refuses the others.
+const fast = { native: true, workers: 4 };
+assert.deepEqual(speed("run", fast), ["--native", "--workers=4"]);
+assert.deepEqual(speed("watch", fast), ["--native"]);
+assert.deepEqual(speed("test", fast), ["--native"]);
+assert.deepEqual(speed("plan", fast), []);
+assert.deepEqual(speed("run", { native: false, workers: 0 }), []);
+for (const wrong of [-1, 1.5, 65, "4"]) assert.throws(() => speed("run", { native: false, workers: wrong }), /from 1 to 64/);
+if (process.env.TANDA) {
+  const project = mkdtempSync(join(tmpdir(), "tanda-"));
+  try {
+    const file = join(project, "a.tanda");
+    writeFileSync(file, 'test "one" { assert true; }\nprint(1);\n');
+    const words = { run: [], plan: ["plan"], test: ["test"] };
+    for (const [how, before] of Object.entries(words)) execFileSync(process.env.TANDA, [...speed(how, fast), `--root=${project}`, ...before, file], { stdio: "pipe" });
+  } finally {
+    rmSync(project, { recursive: true });
+  }
+}
 
 assert.deepEqual(read('{"ok":true}'), []);
 for (const none of ["", "tanda: no such file", "null", "{}", "[1]"]) assert.equal(read(none), undefined, none);
