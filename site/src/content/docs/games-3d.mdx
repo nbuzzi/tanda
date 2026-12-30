@@ -12,7 +12,7 @@ import flight from "../../assets/games/island-flight.png";
 
 After this page you can put shapes into a space, look at them with a camera, and give them light. You know the loop of a game already: if not, read [Games in 2D](/games-2d/) first.
 
-**On which system:** Windows, and Linux with X11 or Xwayland, where the pictures of this page were made. Linux came after the download 0.3.0. macOS has no 3D.
+**On which system:** Windows, and Linux with X11 or Xwayland, where the pictures of this page were made. Linux is new in 0.4.0. macOS has no 3D.
 
 ## 1. A cube
 
@@ -72,7 +72,7 @@ let model = read("ship.obj").obj();
 let ship = gl_mesh(model.points, model.materials.flat_map(|m| [paint(m), paint(m), paint(m)]));
 ```
 
-Only the shape, the names of the materials and the places in a picture are read: not the file of materials (`.mtl`) and no directions for light. [A picture on a shape](#a-picture-on-a-shape) says what the places are for. A face with more than three corners is cut into triangles around its first one, so a face with a dent comes out wrong: let the program that exports it make triangles. A mesh has at most 100,000 of them. The example `examples/model_view.tanda` shows one turning. This is newer than the download 0.3.0.
+Only the shape, the names of the materials and the places in a picture are read: not the file of materials (`.mtl`) and no directions for light. [A picture on a shape](#a-picture-on-a-shape) says what the places are for. A face with more than three corners is cut into triangles around its first one, so a face with a dent comes out wrong: let the program that exports it make triangles. A mesh has at most 100,000 of them. The example `examples/model_view.tanda` shows one turning.
 
 ## 3. Light
 
@@ -126,7 +126,7 @@ Left and right steer. Collect the golden parcels, and stay away from the rest. W
   <figcaption>Island flight: ten rings, over an island that the program makes itself. The running program, on Linux with a card in software.</figcaption>
 </figure>
 
-This part is newer than the download 0.3.0. In Snow road the program gives every triangle again in each frame, and works out light and fog by itself. With meshes it does that once, and the host does the rest:
+In Snow road the program gives every triangle again in each frame, and works out light and fog by itself. With meshes it does that once, and the host does the rest:
 
 ```tanda fragment
 let tree = gl_mesh(points, colors);
@@ -156,7 +156,7 @@ tanda --seconds 0 --allow-window --allow-sound examples/games/island_flight.tand
   <figcaption>`examples/texture_view.tanda`. The running program, on Linux with a card in software.</figcaption>
 </figure>
 
-`gl_textured_mesh(points, uvs, image)` is a mesh that wears a picture instead of colors. `uvs` says for each point where in the picture it lies: `(0.0, 0.0)` is left and below, `(1.0, 1.0)` right and above. The picture is an image, as for `w.sprite` in 2D. An OBJ file that has these places gives them as `uvs`. This is newer than the download 0.3.0:
+`gl_textured_mesh(points, uvs, image)` is a mesh that wears a picture instead of colors. `uvs` says for each point where in the picture it lies: `(0.0, 0.0)` is left and below, `(1.0, 1.0)` right and above. The picture is an image, as for `w.sprite` in 2D. An OBJ file that has these places gives them as `uvs`:
 
 ```tanda title="crate.tanda" check
 needs read("crate.png"), read("crate.obj"), window
@@ -188,7 +188,7 @@ while gl_is_open(w) && !gl_key_pressed(w, "escape") {
   <figcaption>Moon garden: find the crystals between the hedges, and then the gate. The running program, on Linux with a card in software.</figcaption>
 </figure>
 
-This part is newer than the download 0.3.0. To look around, the mouse must not stop at the edge of the screen. `gl_look(w, true)` holds it in the window, where nobody sees it, and gives how far it went since the last frame:
+To look around, the mouse must not stop at the edge of the screen. `gl_look(w, true)` holds it in the window, where nobody sees it, and gives how far it went since the last frame:
 
 ```tanda fragment
 let (right, down) = gl_look(w, true);

@@ -12,7 +12,7 @@ import flight from "../../../assets/games/island-flight.png";
 
 Al terminar esta página podés poner formas en un espacio, mirarlas con una cámara y darles luz. Ya conocés el bucle de un juego: si no, leé antes [Juegos en 2D](/es/games-2d/).
 
-**En qué sistema:** Windows, y Linux con X11 o Xwayland, donde se hicieron las imágenes de esta página. Linux llegó después de la descarga 0.3.0. macOS no tiene 3D.
+**En qué sistema:** Windows, y Linux con X11 o Xwayland, donde se hicieron las imágenes de esta página. Linux es nuevo en la 0.4.0. macOS no tiene 3D.
 
 ## 1. Un cubo
 
@@ -72,7 +72,7 @@ let model = read("ship.obj").obj();
 let ship = gl_mesh(model.points, model.materials.flat_map(|m| [paint(m), paint(m), paint(m)]));
 ```
 
-Solo se leen la forma, los nombres de los materiales y los lugares en una imagen: no el archivo de materiales (`.mtl`) ni las direcciones para la luz. [Una imagen sobre una forma](#una-imagen-sobre-una-forma) dice para qué son los lugares. Una cara con más de tres puntas se corta en triángulos alrededor de la primera, así que una cara con un hueco hacia adentro sale mal: pedile al programa que la exporta que haga triángulos. Una malla tiene como máximo 100.000. El ejemplo `examples/model_view.tanda` muestra una girando. Es más nuevo que la descarga 0.3.0.
+Solo se leen la forma, los nombres de los materiales y los lugares en una imagen: no el archivo de materiales (`.mtl`) ni las direcciones para la luz. [Una imagen sobre una forma](#una-imagen-sobre-una-forma) dice para qué son los lugares. Una cara con más de tres puntas se corta en triángulos alrededor de la primera, así que una cara con un hueco hacia adentro sale mal: pedile al programa que la exporta que haga triángulos. Una malla tiene como máximo 100.000. El ejemplo `examples/model_view.tanda` muestra una girando.
 
 ## 3. Luz
 
@@ -126,7 +126,7 @@ Izquierda y derecha manejan. Juntá los paquetes dorados, y alejate de lo demás
   <figcaption>Island flight: diez aros, sobre una isla que arma el mismo programa. El programa corriendo, en Linux con una placa de video por software.</figcaption>
 </figure>
 
-Esta parte es más nueva que la descarga 0.3.0. En Snow road el programa da cada triángulo de nuevo en cada cuadro, y calcula la luz y la niebla por su cuenta. Con mallas eso lo hace una vez, y del resto se ocupa el anfitrión:
+En Snow road el programa da cada triángulo de nuevo en cada cuadro, y calcula la luz y la niebla por su cuenta. Con mallas eso lo hace una vez, y del resto se ocupa el anfitrión:
 
 ```tanda fragment
 let tree = gl_mesh(points, colors);
@@ -156,7 +156,7 @@ tanda --seconds 0 --allow-window --allow-sound examples/games/island_flight.tand
   <figcaption>`examples/texture_view.tanda`. El programa corriendo, en Linux con una placa por software.</figcaption>
 </figure>
 
-`gl_textured_mesh(points, uvs, image)` es un mesh que lleva una imagen en vez de colores. `uvs` dice para cada punto en qué lugar de la imagen cae: `(0.0, 0.0)` es abajo a la izquierda y `(1.0, 1.0)` arriba a la derecha. La imagen es una imagen como las de `w.sprite` en 2D. Un archivo OBJ que tiene esos lugares los da como `uvs`. Es más nuevo que la descarga 0.3.0:
+`gl_textured_mesh(points, uvs, image)` es un mesh que lleva una imagen en vez de colores. `uvs` dice para cada punto en qué lugar de la imagen cae: `(0.0, 0.0)` es abajo a la izquierda y `(1.0, 1.0)` arriba a la derecha. La imagen es una imagen como las de `w.sprite` en 2D. Un archivo OBJ que tiene esos lugares los da como `uvs`:
 
 ```tanda title="crate.tanda" check
 needs read("crate.png"), read("crate.obj"), window
@@ -188,7 +188,7 @@ while gl_is_open(w) && !gl_key_pressed(w, "escape") {
   <figcaption>Moon garden: encontrá los cristales entre los setos, y después la salida. El programa corriendo, en Linux con una placa de video por software.</figcaption>
 </figure>
 
-Esta parte es más nueva que la descarga 0.3.0. Para mirar alrededor, el mouse no puede frenarse en el borde de la pantalla. `gl_look(w, true)` lo retiene en la ventana, sin que se vea, y da cuánto se movió desde el último cuadro:
+Para mirar alrededor, el mouse no puede frenarse en el borde de la pantalla. `gl_look(w, true)` lo retiene en la ventana, sin que se vea, y da cuánto se movió desde el último cuadro:
 
 ```tanda fragment
 let (right, down) = gl_look(w, true);

@@ -5,6 +5,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+## 0.4.0 (2026-12-30)
+
 - `tanda --workers 4 app.tanda` lets a server work on up to 4 requests at once, for the routes whose handlers change nothing: they compute, read files, or wait for another server. A request that writes, uses a `Shared` or a database, or counts with `rate_limit` still runs alone, and requests begin in the order in which they came. It is off unless asked for. [Decision 060](docs/decisions/060-handlers-side-by-side.md)
 - **Breaking** for programs in Rust that use `tanda-embed`: `Limits` has a new field, `workers`. A `Limits { ... }` that names all fields needs `..Limits::default()`.
 - `w.sprite` takes an angle as a last argument that may be left out, and turns the picture around the middle of its place.
