@@ -5,6 +5,10 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- `w.sprite` takes an angle as a last argument that may be left out, and turns the picture around the middle of its place.
+- `w.camera(x, y, zoom)` moves and zooms what a 2D window draws next.
+- **Breaking:** a function of the program with the name and the arguments of a new method is no longer called as one: `w.camera(x, y, zoom)`, `w.sprite(image, part, place, flip, angle)` and `text.obj()` are the builtins now. Write `camera(w, x, y, zoom)` for your own, or give it another name.
+- `text.obj()` reads the shape and the material names of a 3D model from an OBJ file, for `gl_mesh`.
 - Fixed: while a cursor was open, the next statement of a database in memory waited forever. Cursors that keep all connections are now an error.
 - Fixed: a WebSocket handler that died inside of a transaction left the database taken.
 - Fixed: `http_file` gave a hidden file when a link with another name led to it.

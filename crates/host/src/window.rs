@@ -309,10 +309,20 @@ impl LocalHost {
                 let [x, y] = floats(args, 2)?;
                 canvas.image(&picture.image, x, y);
             }
+            "window.camera" => {
+                let [x, y, zoom] = floats(args, 1)?;
+                if !(x.is_finite() && y.is_finite() && zoom.is_finite() && zoom > 0.0) {
+                    let msg = format!("a camera has a place and a zoom above 0, and not x {x}, y {y}, zoom {zoom}");
+                    return Err(Error::new("R001", msg));
+                }
+                canvas.camera(x, y, zoom);
+            }
             "window.sprite" => {
                 let picture = args.get(1).and_then(|value| self.open.get::<Picture>(value)).ok_or_else(wrong)??;
                 let (Some(Value::Bool(flip)), part, place) = (args.get(4), area(args, 2)?, area(args, 3)?) else { return Err(wrong()) };
-                canvas.image_part(&picture.image, part, place, *flip);
+                // Left out, it is 0: the checker puts it in. A host that is called by hand may leave it out too.
+                let angle = if args.len() > 5 { float(args, 5)? } else { 0.0 };
+                canvas.image_turned(&picture.image, part, place, *flip, angle);
             }
             _ => return Err(wrong()),
         }

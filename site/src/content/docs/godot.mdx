@@ -57,9 +57,9 @@ test "a slow frame gives more steps, and a very slow one stops at five" {
 | | Godot | Tanda |
 |---|---|---|
 | Shapes and lines | yes, also with a texture | rectangles, circles, lines, polygons, with smooth edges |
-| Sprites | files, animated ones, a sheet | from bytes. From PNG files, with parts of a sheet. No turning |
+| Sprites | files, animated ones, a sheet | from bytes. From PNG files, with parts of a sheet, turned by an angle |
 | Level of tiles | an editor to paint, layers, shapes to collide with | a text in the program, and about 20 lines. See [Lanterns](/games-2d/#lanterns) |
-| Camera | one that follows softly | a number that you take away, three lines |
+| Camera | one that follows softly | `w.camera` moves and zooms; following softly is a few lines |
 | Particles | on the card and on the processor | a list of dots, ten lines |
 | Light and shadows | yes, with normal maps | circles that let light through. No shadows |
 | Text | fonts from files, all alphabets | one font of its own, Latin letters only |
@@ -68,8 +68,8 @@ test "a slow frame gives more steps, and a very slow one stops at five" {
 
 | | Godot | Tanda |
 |---|---|---|
-| Shapes | models, boxes and more | cubes and triangles. Models made once by the program |
-| Models from files | glTF, Blender, FBX, Collada, OBJ | none |
+| Shapes | models, boxes and more | cubes and triangles. Models made once by the program, or their shape read from an OBJ file |
+| Models from files | glTF, Blender, FBX, Collada, OBJ | OBJ: shape and names of materials |
 | Material | color, metal, roughness, normal maps and more | one color for each corner |
 | Light | sun, lamps, spots, areas, and light that bounces | one sun and fog. No shadows |
 | Shaders | a language of its own, and an editor for them | none. With `extern` you can call OpenGL yourself |

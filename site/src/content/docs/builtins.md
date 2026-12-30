@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 339 builtin functions and methods, with their types and what they touch.
+description: All 341 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 339. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 341. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -176,6 +176,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-str-jsonl">Str.<b>jsonl</b>() <i>-&#62;</i> [T]</code> | Reads one JSON value from each line, and skips empty lines. `"1\n\n2\n".jsonl::<Int>()` is `[1, 2]`. Error R004 with the number of the line. An empty text gives an empty list. |
 | <code id="fn-str-yaml">Str.<b>yaml</b>() <i>-&#62;</i> T</code> | Reads one YAML 1.2 document, as a type or as Json. `no`, `007` and dates are text there, and not other values. Anchors and `<<` work; a second document, more than 256 levels and more than 10 million values are error R004. An empty text is null. |
 | <code id="fn-str-toml">Str.<b>toml</b>() <i>-&#62;</i> T</code> | Reads TOML, as a type or as Json. Dates become text. `"port = 80".toml().port.int()` is `80`. To change one value and keep the comments of a file, use `edit`. |
+| <code id="fn-str-obj">Str.<b>obj</b>() <i>-&#62;</i> Obj</code> | Reads the shape of a 3D model from the text of an OBJ file: `read("ship.obj").obj()` is `Obj {points, materials}`, with three points and one material name for each triangle, ready for `gl_mesh`. The file of materials, places in a picture and directions for light are passed over. A face with more corners is cut around its first one. Error R004 with the number of the line. |
 | <code id="fn-str-csv">Str.<b>csv</b>() <i>-&#62;</i> [T]</code> | Reads CSV with commas and a header. Without a type, each row is a map of texts: `"a,b\n1,2\n".csv()[0]["b"]` is `"2"`. With `csv::<Row>()`, each field is read as the type of the field with its name, and an empty one is None or `""`. Error R004 for a row with another number of fields, a missing column or a value that does not fit. An empty text gives an empty list. |
 
 ## Int
@@ -423,7 +424,8 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-window-text">Window.<b>text</b>(Float, Float, Float, Str, Str)</code> | `read` | Writes a text: `w.text(x, y, size, text, color)`, with x and y at its left upper corner. `size` is the height of a line in pixels. |
 | <code id="fn-window-text_width">Window.<b>text_width</b>(Float, Str) <i>-&#62;</i> Float</code> | `read` | How wide a text will be: `w.text_width(size, text)`. In the middle of the canvas it begins at `(width - w.text_width(size, text)) / 2.0`. Of several lines the widest counts. |
 | <code id="fn-window-image">Window.<b>image</b>(Image, Float, Float)</code> | `read` | Draws a picture that `picture` or `image` made, with its left upper corner here. |
-| <code id="fn-window-sprite">Window.<b>sprite</b>(Image, (Float, Float, Float, Float), (Float, Float, Float, Float), Bool)</code> | `read` | Draws a part of a picture in any size: `w.sprite(sheet, (16, 0, 16, 16), (x, y, 48, 48), false)`. Both are x, y, width and height, first in pixels of the picture and then in those of the canvas. The last one mirrors it from left to right. Pixels stay sharp. |
+| <code id="fn-window-sprite">Window.<b>sprite</b>(Image, (Float, Float, Float, Float), (Float, Float, Float, Float), Bool, Float)</code> | `read` | Draws a part of a picture in any size: `w.sprite(sheet, (16, 0, 16, 16), (x, y, 48, 48), false)`. Both are x, y, width and height, first in pixels of the picture and then in those of the canvas. The fourth mirrors it from left to right. A fifth, which may be left out, turns it around the middle of its place: an angle in radians, clockwise. Pixels stay sharp. |
+| <code id="fn-window-camera">Window.<b>camera</b>(Float, Float, Float)</code> | `read` | Sees what is drawn next from another place: `w.camera(x, y, zoom)` puts the point x, y at the left upper corner and makes everything `zoom` times as big. `w.camera(0.0, 0.0, 1.0)` ends it. It moves shapes, pictures and text, and not `clear` or `mouse`. Error R001 if the zoom is not above 0 or a number is not finite. |
 | <code id="fn-image-size">Image.<b>size</b>() <i>-&#62;</i> (Int, Int)</code> | `read` | The width and height of a picture, in pixels. |
 | <code id="fn-window-view">Window.<b>view</b>() <i>-&#62;</i> (Float, Float, Float)</code> | `read` | Where the canvas stands in the window: left, top and scale, in pixels of the window. For a library that draws into the window; it changes with the size of the window. |
 | <code id="fn-window-handle">Window.<b>handle</b>() <i>-&#62;</i> Ptr</code> | `lib` | The number of the window in the system, for a library that draws into it: the HWND on Windows. It is `Ptr::NULL` in a test. |
@@ -476,6 +478,7 @@ These are ordinary records with a name.
 | <span id="record-httpresponse">`HttpResponse`</span> | `status: Int, body: Str, headers: {Str: Str}` |
 | <span id="record-httperror">`HttpError`</span> | `status: Int, code: Str, message: Str` |
 | <span id="record-htmlnode">`HtmlNode`</span> | `node: Json` |
+| <span id="record-obj">`Obj`</span> | `points: [(Float, Float, Float)], materials: [Str]` |
 | <span id="record-form">`Form`</span> | `values: {Str: Str}, errors: {Str: Str}` |
 
 ## Names from other languages

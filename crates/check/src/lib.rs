@@ -513,6 +513,7 @@ impl<'a> Cx<'a> {
                             "HttpResponse",
                             "HtmlNode",
                             "Form",
+                            "Obj",
                         ];
                         let open = tanda_core::open::KINDS.iter().map(|k| k.name);
                         let scope: Vec<Arc<str>> = self.own.iter().map(|o| o.name.clone()).collect();

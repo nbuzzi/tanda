@@ -1626,3 +1626,34 @@ fn http_response_helpers() {
     assert_eq!(call("mime_type", &[s("noext")]), s("application/octet-stream"));
     assert_eq!(call("mime_type", &[s("dir.with.dots/README")]), s("application/octet-stream"));
 }
+
+#[test]
+fn a_model_is_read_from_the_text_of_an_obj_file() {
+    let triangles = |text: &str| crate::obj::read(text).unwrap();
+    let square = "\u{feff}# a square\r\nmtllib a.mtl\r\no square\r\nv 0 0 0\r\nv 1 0 0 1.0\r\nv 1 1 0\r\nv 0 1 0\r\nvt 0 0\r\nvn 0 0 1\r\nusemtl red paint\r\ns off\r\nf 1/1/1 2//1 3/1 4 # four\r\n";
+    let (points, materials) = triangles(square);
+    assert_eq!(points, [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]]);
+    assert_eq!(materials.iter().map(|m| &**m).collect::<Vec<_>>(), ["red paint", "red paint"]);
+    // Negative numbers count back from the last point before the face.
+    let (points, materials) = triangles("v 9 9 9\nv 1 0 0\nv 0 1.5 0\nv 0 0 -2e0\nf -3 -2 -1\nv 5 5 5\n");
+    assert_eq!(points, [[1.0, 0.0, 0.0], [0.0, 1.5, 0.0], [0.0, 0.0, -2.0]]);
+    assert_eq!(&*materials[0], "");
+    assert_eq!(triangles(""), (vec![], vec![]));
+
+    let wrong = |text: &str| error("str.obj", &[s(text)]);
+    assert_eq!(wrong("v 1 2"), "R004 OBJ line 1: a point has 3 numbers");
+    assert_eq!(wrong("\nv 1 x 3"), "R004 OBJ line 2: \"x\" is no number");
+    assert_eq!(wrong("v 1 nan 3"), "R004 OBJ line 1: \"nan\" is no number");
+    assert_eq!(wrong("v 0 0 0\nf 1 1"), "R004 OBJ line 2: a face has 3 corners or more, and not 2");
+    for number in ["0", "2", "-2", "ñ"] {
+        let wants = format!("R004 OBJ line 2: there is no point \"{number}\" among the 1 before this face");
+        assert_eq!(wrong(&format!("v 0 0 0\nf 1 1 {number}")), wants);
+    }
+    assert!(wrong("{\"a\": 1}").contains("is not read here"));
+    assert_eq!(wrong("curv 0 1 2"), "R004 OBJ line 1: \"curv\" is not read here: only points, faces and materials");
+    assert!(wrong(&"q".repeat(50)).contains("\"qqqqqqqqqqqqqqqqqqqq...\""));
+
+    let Value::Record(model) = call("str.obj", &[s("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3")]) else { panic!("a record") };
+    assert_eq!(model.name.as_deref(), Some("Obj"));
+    assert_eq!(model.names.iter().map(|n| &**n).collect::<Vec<_>>(), ["points", "materials"]);
+}

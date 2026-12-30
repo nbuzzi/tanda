@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 339 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 341 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 339. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 341. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -176,6 +176,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-str-jsonl">Str.<b>jsonl</b>() <i>-&#62;</i> [T]</code> | Lee un valor JSON de cada línea y saltea las vacías. `"1\n\n2\n".jsonl::<Int>()` da `[1, 2]`. Error R004 con el número de la línea. Un texto vacío da una lista vacía. |
 | <code id="fn-str-yaml">Str.<b>yaml</b>() <i>-&#62;</i> T</code> | Lee un documento YAML 1.2, como un tipo o como Json. Ahí `no`, `007` y las fechas son texto, y no otros valores. Funcionan las anclas y `<<`; un segundo documento, más de 256 niveles y más de 10 millones de valores son error R004. Un texto vacío es null. |
 | <code id="fn-str-toml">Str.<b>toml</b>() <i>-&#62;</i> T</code> | Lee TOML, como un tipo o como Json. Las fechas pasan a texto. `"port = 80".toml().port.int()` da `80`. Para cambiar un valor y conservar los comentarios del archivo, usá `edit`. |
+| <code id="fn-str-obj">Str.<b>obj</b>() <i>-&#62;</i> Obj</code> | Lee la forma de un modelo 3D desde el texto de un archivo OBJ: `read("ship.obj").obj()` es `Obj {points, materials}`, con tres puntos y un nombre de material por triángulo, listo para `gl_mesh`. El archivo de materiales, los lugares en una imagen y las direcciones para la luz se pasan por alto. Una cara con más puntas se corta alrededor de la primera. Error R004 con el número de línea. |
 | <code id="fn-str-csv">Str.<b>csv</b>() <i>-&#62;</i> [T]</code> | Lee CSV con comas y encabezado. Sin un tipo, cada fila es un mapa de textos: `"a,b\n1,2\n".csv()[0]["b"]` da `"2"`. Con `csv::<Row>()`, cada campo se lee como el tipo del campo de ese nombre, y uno vacío es None o `""`. Error R004 si una fila tiene otra cantidad de campos, falta una columna o un valor no corresponde. Un texto vacío da una lista vacía. |
 
 ## Int
@@ -423,7 +424,8 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-window-text">Window.<b>text</b>(Float, Float, Float, Str, Str)</code> | `read` | Escribe un texto: `w.text(x, y, size, text, color)`, con x e y en su esquina superior izquierda. `size` es el alto de una línea en píxeles. |
 | <code id="fn-window-text_width">Window.<b>text_width</b>(Float, Str) <i>-&#62;</i> Float</code> | `read` | Cuánto va a medir de ancho un texto: `w.text_width(size, text)`. En el medio del lienzo empieza en `(width - w.text_width(size, text)) / 2.0`. De varias líneas cuenta la más ancha. |
 | <code id="fn-window-image">Window.<b>image</b>(Image, Float, Float)</code> | `read` | Dibuja una imagen que hizo `picture` o `image`, con su esquina superior izquierda acá. |
-| <code id="fn-window-sprite">Window.<b>sprite</b>(Image, (Float, Float, Float, Float), (Float, Float, Float, Float), Bool)</code> | `read` | Dibuja una parte de una imagen en cualquier tamaño: `w.sprite(sheet, (16, 0, 16, 16), (x, y, 48, 48), false)`. Las dos son x, y, ancho y alto, primero en píxeles de la imagen y después en los del lienzo. El último la espeja de izquierda a derecha. Los píxeles quedan nítidos. |
+| <code id="fn-window-sprite">Window.<b>sprite</b>(Image, (Float, Float, Float, Float), (Float, Float, Float, Float), Bool, Float)</code> | `read` | Dibuja una parte de una imagen en cualquier tamaño: `w.sprite(sheet, (16, 0, 16, 16), (x, y, 48, 48), false)`. Las dos son x, y, ancho y alto, primero en píxeles de la imagen y después en los del lienzo. El cuarto la espeja de izquierda a derecha. Un quinto, que se puede omitir, la gira alrededor del centro de su lugar: un ángulo en radianes, en el sentido de las agujas del reloj. Los píxeles quedan nítidos. |
+| <code id="fn-window-camera">Window.<b>camera</b>(Float, Float, Float)</code> | `read` | Ve desde otro lugar lo que se dibuja después: `w.camera(x, y, zoom)` pone el punto x, y en la esquina de arriba a la izquierda y agranda todo `zoom` veces. `w.camera(0.0, 0.0, 1.0)` la termina. Mueve formas, imágenes y texto, y no `clear` ni `mouse`. Error R001 si el zoom no es mayor que 0 o un número no es finito. |
 | <code id="fn-image-size">Image.<b>size</b>() <i>-&#62;</i> (Int, Int)</code> | `read` | El ancho y el alto de una imagen, en píxeles. |
 | <code id="fn-window-view">Window.<b>view</b>() <i>-&#62;</i> (Float, Float, Float)</code> | `read` | Dónde está el lienzo en la ventana: izquierda, arriba y escala, en píxeles de la ventana. Es para una biblioteca que dibuja en la ventana; cambia con el tamaño de la ventana. |
 | <code id="fn-window-handle">Window.<b>handle</b>() <i>-&#62;</i> Ptr</code> | `lib` | El número de la ventana en el sistema, para una biblioteca que dibuja en ella: el HWND en Windows. En un test es `Ptr::NULL`. |
@@ -476,6 +478,7 @@ Son registros comunes, con nombre.
 | <span id="record-httpresponse">`HttpResponse`</span> | `status: Int, body: Str, headers: {Str: Str}` |
 | <span id="record-httperror">`HttpError`</span> | `status: Int, code: Str, message: Str` |
 | <span id="record-htmlnode">`HtmlNode`</span> | `node: Json` |
+| <span id="record-obj">`Obj`</span> | `points: [(Float, Float, Float)], materials: [Str]` |
 | <span id="record-form">`Form`</span> | `values: {Str: Str}, errors: {Str: Str}` |
 
 ## Nombres de otros lenguajes
