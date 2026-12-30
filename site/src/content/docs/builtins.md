@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 338 builtin functions and methods, with their types and what they touch.
+description: All 342 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 338. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 342. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -47,6 +47,9 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-db-run">Db.<b>run</b>(Str, P) <i>-&#62;</i> Int</code> | `read` | Runs SQL that changes something, and says how many rows were inserted, updated or deleted. Given a list of records, it runs the statement once for each, all of them or none. Without parameters the text may have several statements, such as those that make the tables. |
 | <code id="fn-db-many">Db.<b>many</b>(Str, P) <i>-&#62;</i> T</code> | `read` | Several statements in one turn, with a tuple for their results: a list takes every row, and an `Option` the only one. `db.many::<([User], Option<Int>)>("select * from users; select count(*) from users")`. Statements that give no rows are run and have no place in the tuple. |
 | <code id="fn-db-call">Db.<b>call</b>(Str, P) <i>-&#62;</i> [T]</code> | `read` | Calls a stored procedure or a function of PostgreSQL by its name, with its arguments by their names, and gives its rows: `db.call::<Move>("bank.transfer", {source: 1, target: 2})`. SQLite has none, and says so with error R015. |
+| <code id="fn-db-insert">Db.<b>insert</b>(Str, P) <i>-&#62;</i> Int</code> | `read` | Writes one struct, record or map as a new row, or a list of them, and says how many: `db.insert("users", User { id: None, name: "Ana" })`. The names of the fields are the columns. A field that is None in all of them is left out, so the database gives an `id` or what the table says. A list is written whole or not at all. |
+| <code id="fn-db-update">Db.<b>update</b>(Str, P, Str) <i>-&#62;</i> Int</code> | `read` | Changes the row whose key has the value of that field, and says how many rows there were: `db.update("users", {id: 7, name: "Ana"}, "id")`. The other fields are the columns that change, and None writes null. It takes a list too, all of them or none. |
+| <code id="fn-db-migrate">Db.<b>migrate</b>(Str) <i>-&#62;</i> [Str]</code> | `read` | Runs the files with SQL of a folder that this database does not have yet, in their order, and gives their names: `db.migrate("migrations")`. Each is a transaction of its own. A folder outside of the project needs `read`, as with `read(...)`. Error R015 when one fails or has changed after it ran, and R010 when the folder is not there. See [Migrations](/migrations/). |
 | <code id="fn-db-cursor">Db.<b>cursor</b>(Str, P) <i>-&#62;</i> Cursor</code> | `read` | The rows of a statement one by one, for more of them than should be in memory: `let rows = db.cursor("select * from log"); while let Some(r) = rows.next::<Entry>() { }`. It keeps a connection for itself until its last row, or until `close()`. |
 | <code id="fn-db-transaction">Db.<b>transaction</b>(fn(Db) <i>-&#62;</i> T) <i>-&#62;</i> T</code> | `undefined` | All or nothing. The function gets the transaction, which is a `Db` too, and everything that it does with it is written when it ends. An error, or an `Err` as its value, takes all of it back. The value of the function is the value of the call. One inside of another can be taken back alone. Using `db` itself inside of its own transaction is error R015. |
 | <code id="fn-db-limit">Db.<b>limit</b>(Float)</code> | `read` | The most seconds that one statement of this database may take from now on. After that it is stopped, with error R015. Without it only the end of the run stops a statement. |
@@ -170,6 +173,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-str-sha256">Str.<b>sha256</b>() <i>-&#62;</i> Str</code> | The SHA-256 of the text in UTF-8, in hexadecimal with small letters. `"a".sha256()[..8]` is `"ca978112"`. |
 | <code id="fn-str-base64">Str.<b>base64</b>() <i>-&#62;</i> Str</code> | The text in UTF-8 as Base64. `"hi".base64()` is `"aGk="`. |
 | <code id="fn-str-unbase64">Str.<b>unbase64</b>() <i>-&#62;</i> Bytes</code> | The bytes behind a Base64 text. It also reads the form for addresses, with `-` and `_`, and a text without `=` at the end. Anything else is error R004. `"aGk=".unbase64().text()` is `"hi"`. |
+| <code id="fn-str-url_encode">Str.<b>url_encode</b>() <i>-&#62;</i> Str</code> | The text as one part of a path or a query, so it cannot add a second one: only letters, digits and `- _ . ~` stay, and the other bytes of its UTF-8 are written as `%` and 2 digits. `"a b&c".url_encode()` is `"a%20b%26c"`. In a [view](/views/) this happens by itself. |
 | <code id="fn-str-unhex">Str.<b>unhex</b>() <i>-&#62;</i> Bytes</code> | The bytes behind a text in hexadecimal, with 2 digits for each, small or capital. Spaces and line breaks between bytes are skipped. `"6869".unhex().text()` is `"hi"`. Anything else is error R004, also `0x` at the start. |
 | <code id="fn-str-json">Str.<b>json</b>() <i>-&#62;</i> T</code> | Reads JSON as the type that is asked for, or as Json. `"[1, 2]".json::<[Int]>()` is `[1, 2]`. A missing field, a value of another kind and text that is not JSON are error R004, with the path or the line. Fields that the type does not have are ignored. Comments, a comma at the end and a key that is there twice are refused. |
 | <code id="fn-str-jsonl">Str.<b>jsonl</b>() <i>-&#62;</i> [T]</code> | Reads one JSON value from each line, and skips empty lines. `"1\n\n2\n".jsonl::<Int>()` is `[1, 2]`. Error R004 with the number of the line. An empty text gives an empty list. |

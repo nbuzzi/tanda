@@ -26,6 +26,38 @@ const paths = [
     href: `${base}/web/#websocket`,
   },
 ];
+const newer = [
+  {
+    title: es ? "Bases de datos" : "Databases",
+    description: es ? "SQLite y PostgreSQL, con filas que llegan como structs." : "SQLite and PostgreSQL, with rows that arrive as structs.",
+    href: `${base}/databases/`,
+  },
+  {
+    title: es ? "Vistas en HTML" : "Views in HTML",
+    description: es ? "Archivos de HTML con valores y lógica, verificados con el programa." : "HTML files with values and logic, checked with the program.",
+    href: `${base}/views/`,
+  },
+  {
+    title: es ? "Formularios" : "Forms",
+    description: es ? "Vuelven con sus errores, y con lo que se había escrito." : "They come back with their mistakes, and with what was typed.",
+    href: `${base}/forms/`,
+  },
+  {
+    title: es ? "Sesiones y seguridad" : "Sessions and security",
+    description: es ? "Contraseñas, sesiones, tokens firmados y permisos." : "Passwords, sessions, signed tokens and permissions.",
+    href: `${base}/security/`,
+  },
+  {
+    title: es ? "Genéricos" : "Generics",
+    description: es ? "Funciones, structs y enums con parámetros de tipo." : "Functions, structs and enums with type parameters.",
+    href: `${base}/generics/`,
+  },
+  {
+    title: es ? "Desplegar" : "Deploy",
+    description: es ? "Docker, WSL, un servidor propio y las nubes grandes." : "Docker, WSL, your own server and the large clouds.",
+    href: `${base}/deploy/`,
+  },
+];
 ---
 
 <section class="showcase" aria-labelledby="get-ide">
@@ -55,6 +87,20 @@ const paths = [
       </div>
       <ul>
         {paths.map(({ href, title, description }) => (
+          <li><a href={href}><strong>{title}</strong><span>{description}</span><span class="arrow" aria-hidden="true">↗</span></a></li>
+        ))}
+      </ul>
+    </div>
+  )}
+  {!downloadOnly && (
+    <div class="web-examples">
+      <div class="section-heading">
+        <h2>{es ? "Para aplicaciones enteras" : "For whole applications"}</h2>
+        <a href={`${base}/status/`}>{es ? "Qué funciona hoy" : "What works today"}</a>
+      </div>
+      <p>{es ? "Está en la versión principal y todavía no en la 0.3.0 que se descarga." : "In the main version, and not yet in the 0.3.0 that you can download."}</p>
+      <ul>
+        {newer.map(({ href, title, description }) => (
           <li><a href={href}><strong>{title}</strong><span>{description}</span><span class="arrow" aria-hidden="true">↗</span></a></li>
         ))}
       </ul>

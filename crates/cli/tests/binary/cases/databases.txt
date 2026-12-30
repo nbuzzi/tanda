@@ -170,3 +170,42 @@ sqlite(":memory:").call::<Int>("transfer", {source: 1})
 --- 1
 R015 1:1 SQLite has no stored procedures: write the SQL in the program, and use db.query, db.run or db.many
 sqlite(":memory:").call::<Int>("transfer", {source: 1})
+
+=== structs are written by their fields
+struct User { id: Option<Int>, name: Str, email: Option<Str> }
+let db = sqlite(":memory:");
+db.run("create table users (id integer primary key, name text not null, email text)");
+print(db.insert("users", [User { id: None, name: "Ana", email: Some("a@x") }, User { id: None, name: "Leo", email: None }]));
+print(db.update("users", {id: 2, name: "Leo M."}, "id"));
+db.query::<User>("select * from users")
+--- 0
+2
+1
+id	name	email
+1	Ana	a@x
+2	Leo M.	
+
+=== R015 only names become SQL
+let db = sqlite(":memory:");
+db.insert("users; drop table users", {id: 1})
+--- 1
+R015 2:1 "users; drop table users" is not the name of a table
+db.insert("users; drop table users", {id: 1})
+
+=== C023 a number is no row
+sqlite(":memory:").insert("users", print)
+--- 2
+C023 1:1 fn(_) -> () cannot be the parameters of SQL: they are a record such as {id: 7}, a map from Str, or one simple value
+sqlite(":memory:").insert("users", print)
+
+=== R010 migrations need their folder
+sqlite(":memory:").migrate("migrations")
+--- 1
+R010 1:1 the folder migrations is not there
+sqlite(":memory:").migrate("migrations")
+
+=== R011 migrations outside of the project
+sqlite(":memory:").migrate("/etc")
+--- 1
+R011 1:1 cannot read /etc: it is outside of what the user allowed
+sqlite(":memory:").migrate("/etc")

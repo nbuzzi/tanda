@@ -162,6 +162,7 @@ impl<'e> Lower<'e> {
         match &e.kind {
             ExprKind::Const(value) => Some(self.constant(value, &e.ty)),
             ExprKind::Local(slot) => Some(if self.scope.info.takes(e, *slot) { self.take(*slot) } else { self.copy(*slot) }),
+            ExprKind::Take(place) => self.take_place(place),
             ExprKind::FuncRef(index) => {
                 let code = self.wrapper(*index);
                 Some(vec![self.function_value(code, &[])])

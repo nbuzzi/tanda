@@ -201,12 +201,21 @@ pub fn signature(doc: &Doc, at: usize) -> Option<Value> {
     let (word, span) = (name.text(src), Span::new(name.start, name.end));
     let sign = |back: usize| i.checked_sub(back).map_or("", |i| bits[i].text(src));
     let p = &doc.read().program;
-    let func = || p.funcs.iter().find(|f| f.name.text == word);
+    let func = || p.funcs.iter().find(|f| f.name.text == word && f.owner.is_none());
+    let method = |def: Option<usize>| match doc.names().defs[def?].kind {
+        Kind::Func(i) => p.funcs.get(i),
+        _ => None,
+    };
     let mut help = String::new();
     let (label, places) = if sign(1) == "fn" {
         return None;
     } else if sign(1) == "." {
         let m = member(doc, span);
+        let own = m.and_then(|m| method(doc.names().method(doc.types(m.piece).of(m.of)?, word)));
+        if let Some(f) = own {
+            let (params, result) = show::func_parts(f);
+            return Some(shown(show::call_text(word, params.get(1..).unwrap_or(&[]), &result), help, argument));
+        }
         match (m.and_then(|m| builtin_of(doc, m)), func()) {
             (Some((b, of)), None) => {
                 help = show::builtin_help(b);
@@ -222,6 +231,9 @@ pub fn signature(doc: &Doc, at: usize) -> Option<Value> {
             }
             _ => return None,
         }
+    } else if let (true, Some(f)) = (sign(1) == "::", method(doc.names().kin.method(sign(2), word))) {
+        let (params, result) = show::func_parts(f);
+        show::call_text(&format!("{}::{word}", sign(2)), &params, &result)
     } else if sign(1) == "::" {
         let e = p.enums.iter().find(|e| e.name.text == sign(2))?;
         let (_, types) = e.variants.iter().find(|(n, _)| n.text == word)?;
@@ -241,11 +253,15 @@ pub fn signature(doc: &Doc, at: usize) -> Option<Value> {
         help = show::builtin_help(b);
         show::builtin_text(b, None, false)
     };
+    Some(shown((label, places), help, argument))
+}
+
+fn shown((label, places): (String, Vec<(usize, usize)>), help: String, argument: usize) -> Value {
     let units = |at: usize| label[..at].encode_utf16().count();
     let params: Vec<Value> = places.iter().map(|(a, b)| json!({"label": [units(*a), units(*b)]})).collect();
     let mut one = json!({"label": label, "parameters": params});
     if !help.is_empty() {
         one["documentation"] = json!({"kind": "markdown", "value": help});
     }
-    Some(json!({"signatures": [one], "activeSignature": 0, "activeParameter": argument}))
+    json!({"signatures": [one], "activeSignature": 0, "activeParameter": argument})
 }

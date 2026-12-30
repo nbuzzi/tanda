@@ -521,3 +521,25 @@ FAILED too late
 R010 18:26 mail has made its service already: web_use stands before the first web_ask
 test "too late" { ask(); web_use(Mail { to: shared([]), real: false }); }
 2 passed, 1 failed
+
+=== rules inside of an enum have the place that JSON has
+struct Card { @pattern("[0-9]{4}") last: Str }
+enum Pay { Cash, With(Card), Split(Card, Int) }
+struct Order { pay: Pay }
+@post("/a") fn a(order: Order) -> Int { 1 }
+let kind = {"content-type": "application/json"};
+for pay in [Pay::Cash, Pay::With(Card { last: "x" }), Pay::Split(Card { last: "1" }, 1)] { print(web_ask("POST", "/a", Order { pay }.to_json(), kind).body); }
+--- 0
+1
+{"error":"pay.With.last: it does not have the right form","errors":{"pay.With.last":"it does not have the right form"}}
+{"error":"pay.Split[0].last: it does not have the right form","errors":{"pay.Split[0].last":"it does not have the right form"}}
+
+=== a service behind an interface | test
+interface Store { fn all(self) -> [Str]; }
+struct Real: Store { file: Str, fn all(self) -> [Str] { read(self.file).lines() } }
+struct Fake: Store { list: [Str], fn all(self) -> [Str] { self.list } }
+@singleton fn store() -> Store { Real { file: "names.txt" } }
+@get("/a") fn a(store: Store) -> [Str] { store.all() }
+test "another one" { let other: Store = Fake { list: ["f"] }; web_use(other); assert web_ask("GET", "/a", "", {:}).body == "[\"f\"]"; }
+--- 0
+1 passed, 0 failed

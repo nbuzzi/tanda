@@ -17,7 +17,12 @@ fn memory() -> Database {
 fn values_go_in_and_come_out_the_same() {
     let db = memory();
     db.r("create table t (n, i integer, f real, s text, b blob, y integer, j text)", Value::Unit).unwrap();
-    let kind = Arc::new(EnumType { name: "Kind".into(), args: vec![], variants: vec![("Admin".into(), vec![]), ("Guest".into(), vec![])] });
+    let kind = Arc::new(EnumType {
+        name: "Kind".into(),
+        args: vec![],
+        interface: false,
+        variants: vec![("Admin".into(), vec![]), ("Guest".into(), vec![])],
+    });
     let guest = Value::Enum(Arc::new(tanda_core::value::EnumValue { of: kind.clone(), variant: 1, args: vec![] }));
     let list = Value::list(vec![Value::Int(1), Value::Int(2)]);
     let long = "ñ€🎈\0x".repeat(5000);
@@ -366,4 +371,24 @@ fn a_copy_changes_nothing() {
     copy.r("delete from t", Value::Unit).unwrap();
     assert_eq!(again.q("select count(*) from t", Value::Unit, Type::Int).unwrap(), "[0]");
     assert_eq!(db.q("select count(*) from t", Value::Unit, Type::Int).unwrap(), "[1]");
+}
+
+#[test]
+fn more_of_a_file_stays_in_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::sqlite(dir.path().join("a.db").to_str().unwrap()).unwrap();
+    assert_eq!(db.q("pragma cache_size", Value::Unit, Type::Int).unwrap(), "[-16000]");
+}
+
+#[test]
+fn migrations_run_once_and_in_order() {
+    migrations::migrations(&memory());
+    migrations::files_that_are_wrong();
+    let dir = tempfile::tempdir().unwrap();
+    migrations::several_at_once(&Database::sqlite(dir.path().join("a.db").to_str().unwrap()).unwrap());
+}
+
+#[test]
+fn structs_are_written_by_their_fields() {
+    migrations::insert_and_update(&memory(), "integer primary key");
 }

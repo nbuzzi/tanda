@@ -43,12 +43,14 @@ pub fn load(sources: &mut Sources, files: &mut dyn Files) -> Result<Program, Vec
             Ok(program) => {
                 errors.extend(statement(&program));
                 // Every part by its name, so that a new kind of declaration cannot be forgotten here.
-                let Program { needs, imports, consts, structs, enums, funcs, externs, tests: _, main: _ } = program;
+                let Program { needs, imports, consts, structs, enums, interfaces, impls, funcs, externs, tests: _, main: _ } = program;
                 whole.needs.extend(needs);
                 whole.imports.extend(imports);
                 whole.consts.extend(consts);
                 whole.structs.extend(structs);
                 whole.enums.extend(enums);
+                whole.interfaces.extend(interfaces);
+                whole.impls.extend(impls);
                 whole.funcs.extend(funcs);
                 whole.externs.extend(externs);
             }

@@ -1,6 +1,6 @@
 # 036: Services and state
 
-**Status: accepted.** Builds on [027](027-handlers-with-types.md), [035](035-the-way-of-a-request.md) and [040](040-databases.md). Waits for interfaces, [030](030-generics-interfaces-and-classes.md), to grow.
+**Status: accepted.** Builds on [027](027-handlers-with-types.md), [035](035-the-way-of-a-request.md) and [040](040-databases.md). With the interfaces of [030](030-generics-interfaces-and-classes.md).
 
 **Question.** A handler of a real server needs more than the request: the database, the settings, who the visitor is, a cache. Statements of the program make their variables before `web_serve`, but a handler is a function and does not see them. And because every value in Tanda is copied, two requests could not count together even if it did. What makes such things, how long do they live, and how do requests share a value?
 
@@ -34,7 +34,7 @@
 - **It is memory of one process.** It is empty after a restart, and two servers have two. For more than that there is the database.
 - **Whoever chooses the key fills the map.** Counting by address or by name grows with the visitors. A map ends at the limit for values of the program and the change is an error then, but the memory is used. `rate_limit` forgets by itself.
 - **Taking `@scoped` away changes what a parameter means.** `fn pay(user: User, order: Order)` without a service for `User` has two bodies and is C023. `fn pay(user: User)` alone would read `User` from the body, which the visitor writes. A type for who is signed in should hold something that JSON cannot, or its service should be in the same file. A stricter rule was looked at: a mark on each parameter, as `[FromServices]`. It costs a word in every handler and is forgotten in the same way.
-- **No service by a name,** and none by an interface yet. When interfaces are there, a service that gives a type with the interface `Mail` will be what `Mail` asks for, and two of them will be C011 as two of one type are now.
+- **No service by a name.** One that gives an interface, as in `@singleton fn mail() -> Mail`, is what `Mail` asks for, and two of them are C011 as two of one type are.
 - **A test has others** with `web_use`, from [037](037-rules-openapi-and-tests.md).
 
 ## Tried

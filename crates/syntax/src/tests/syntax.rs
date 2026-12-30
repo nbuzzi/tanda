@@ -1,5 +1,5 @@
 //! Sections 1, 2 and 4 of the SPEC.
-use super::{errors, program, show, shown};
+use super::{errors, parse, program, show, shown};
 use tanda_core::ast::*;
 
 fn check(cases: &[(&str, &str)]) {
@@ -454,7 +454,13 @@ fn type_parameters() {
         "fn f<T: Ordered + Data, U>(m: {T: U}, r: {name: T}) -> {T: Int} where U: Key { }\nstruct Page<T> { items: [T], by: {T: Int} }\nenum Found<K, V> { One({K: V}) }\nfn g(r: {T: Int}) { }",
     );
     let shown = |params: &[TypeParam]| {
-        let bounds = |p: &TypeParam| p.bounds.iter().map(|b| b.text.clone()).collect::<Vec<_>>().join("+");
+        let bounds = |p: &TypeParam| {
+            p.bounds
+                .iter()
+                .map(|b| if let TypeKind::Name(n, _) = &b.kind { n.clone() } else { String::new() })
+                .collect::<Vec<_>>()
+                .join("+")
+        };
         params.iter().map(|p| format!("{}:{}", p.name.text, bounds(p))).collect::<Vec<_>>().join(" ")
     };
     assert_eq!(shown(&p.funcs[0].generics), "T:Ordered+Data U:Key");
@@ -469,4 +475,41 @@ fn type_parameters() {
     // What programs in Rust, C# and TypeScript write
     let p = program("fn f<T: std::cmp::Ord + Clone + std::fmt::Debug, U: Hash + Eq, V extends Data>(x: T) { }");
     assert_eq!(shown(&p.funcs[0].generics), "T:Ordered U:Key V:Data");
+}
+
+#[test]
+fn methods_and_interfaces() {
+    let p = parse(
+        "interface Store<T>: Reader<T>, Closer { fn find(self, id: Int) -> T; fn has(&self) -> Bool { true } fn put(&mut self) }\n\
+         struct Memory<T: Data>: Store<T> { rows: [T], n: Int pub fn find(self, id: Int) -> T { self.rows[id] } fn new() -> Self { Self { rows: [], n: 0 } } }\n\
+         enum E { A, B(Int) fn f(mut self) { } }\n\
+         impl<T: Data> Closer for Memory<T> { fn close(&mut self) { } }\n\
+         trait Closer { fn close(mut self); }",
+    )
+    .unwrap();
+    let of = |f: &FnDecl| {
+        let o = f.owner.as_ref().unwrap();
+        format!("{}::{} {:?} {}{}", o.name.text, f.name.text, o.receiver, o.generics, if o.bare { " bare" } else { "" })
+    };
+    let all: Vec<String> = p.funcs.iter().map(of).collect();
+    let want = [
+        "Store::find Read 2 bare",
+        "Store::has Read 2",
+        "Store::put Change 2 bare",
+        "Memory::find Read 1",
+        "Memory::new None 1",
+        "E::f Change 0",
+        "Memory::close Change 1",
+        "Closer::close Change 1 bare",
+    ];
+    assert_eq!(all, want);
+    assert_eq!(p.interfaces[0].parents.len(), 2);
+    assert_eq!(p.structs[0].fields.len(), 2);
+    assert_eq!(p.impls[0].0.text, "Memory");
+    // `Self` is the type itself, with its type parameters.
+    let Some(TypeExpr { kind: TypeKind::Name(name, args), .. }) = &p.funcs[4].result else { panic!() };
+    assert_eq!((name.as_str(), args.len()), ("Memory", 1));
+    // The words are names everywhere else.
+    assert!(parse("let interface = 1; let impl = interface; let trait = impl; trait").is_ok());
+    assert!(parse("struct A { fn: Int, interface: Int } A { fn: 1, interface: 2 }.fn").is_ok());
 }

@@ -1,5 +1,6 @@
 //! What has to be known about a function before its instructions are written: which reads of a variable are the last ones, so that the
 //! value can be handed over instead of shared, and which variables are changed.
+use std::mem::replace;
 use std::ptr::null;
 use tanda_core::ast::BinOp;
 use tanda_core::hir::{Arg, Expr, ExprKind, Func, Lambda, Part, Pat, Place, Step};
@@ -20,6 +21,8 @@ pub struct Info<'e> {
     pub last: Vec<*const Expr>,
     /// Reads of `x` in `x = f(x)`, whose value may be taken because it is replaced right after
     pub replaced: Vec<*const Expr>,
+    /// What `Take` reads of variables that are older than the `try` around it. An error may come back to them, so they keep their value.
+    pub kept: Vec<*const Place>,
     pub changed: Vec<bool>,
     /// Texts that grow with `+=`, which are held as a buffer
     pub grows: Vec<bool>,
@@ -40,6 +43,10 @@ pub struct Info<'e> {
     now: u32,
     loops: u32,
     trys: u32,
+    /// The `try` in which the slot gets its value, and the one around what is looked at now. Each has a number, and 0 is none.
+    since: Vec<u32>,
+    within: u32,
+    all_trys: u32,
 }
 
 const NEVER: u32 = u32::MAX;
@@ -56,6 +63,7 @@ impl<'e> Info<'e> {
             binds: vec![0; n],
             types: vec![None; n],
             home: vec![0; n],
+            since: vec![0; n],
             ..Info::default()
         }
     }
@@ -98,7 +106,7 @@ impl<'e> Info<'e> {
     pub fn disturbs(&self, e: &Expr, slot: u32) -> bool {
         let found = match &e.kind {
             ExprKind::Local(s) => *s == slot && (std::ptr::eq(self.last[slot as usize], e) || self.replaced.contains(&(e as *const _))),
-            ExprKind::Assign { place, .. } | ExprKind::Builtin { change: Some(place), .. } => place.slot == slot,
+            ExprKind::Take(place) | ExprKind::Assign { place, .. } | ExprKind::Builtin { change: Some(place), .. } => place.slot == slot,
             ExprKind::Extern(_, args) => args.iter().any(|a| matches!(a, Arg::Place(place) if place.slot == slot)),
             _ => false,
         };
@@ -128,6 +136,13 @@ impl<'e> Info<'e> {
                 if let (Pat::Bind(slot), Type::Record(_)) = (pat, &value.ty) {
                     self.fields[*slot as usize] = Some(vec![]);
                 }
+            }
+            ExprKind::Take(place) => {
+                self.steps(place);
+                if self.since[place.slot as usize] != self.within {
+                    self.kept.push(place);
+                }
+                self.change(place.slot as usize);
             }
             ExprKind::Assign { place, op, value } => {
                 self.steps(place);
@@ -188,7 +203,10 @@ impl<'e> Info<'e> {
             }
             ExprKind::Try(body) => {
                 self.trys += 1;
+                self.all_trys += 1;
+                let outer = replace(&mut self.within, self.all_trys);
                 self.walk(body);
+                self.within = outer;
                 self.trys -= 1;
             }
             kind => {
@@ -264,6 +282,7 @@ impl<'e> Info<'e> {
         match pat {
             Pat::Bind(slot) => {
                 self.home[*slot as usize] = self.now;
+                self.since[*slot as usize] = self.within;
                 self.binds[*slot as usize] += 1;
             }
             Pat::Tuple(pats) | Pat::Variant(_, pats) | Pat::Or(pats) => pats.iter().for_each(|p| self.bind(p)),
@@ -341,6 +360,7 @@ fn any<'e>(e: &'e Expr, ask: &mut dyn FnMut(&'e Expr) -> bool) -> bool {
             ask(a) || ask(b)
         }
         Block { items, .. } | Call(_, items) | List(items) | Tuple(items) | Record(items) | Variant(_, items) => items.iter().any(ask),
+        Take(place) => indexes(place).any(ask),
         Assign { place, value, .. } => indexes(place).any(&mut *ask) || ask(value),
         CallValue(f, args) => ask(f) || args.iter().any(ask),
         Builtin { change, args, .. } => change.iter().flat_map(indexes).any(&mut *ask) || args.iter().any(ask),

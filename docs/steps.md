@@ -19,6 +19,8 @@ The count belongs to the longer form. In the tree nothing else is left.
 | `x.iter()` for everything else, `x.clone()`, `x.into()` | `x` |
 | `xs.collect()`, where a Str or a map is expected | `xs.join("")`, `xs.to_map()` |
 | `while let P = e { body }` | `loop { match e { P => { body }, _ => break } }`, and `loop` is `while true` |
+| `x.f(a)`, where `f` is a method of the type of `x` | `f(x, a)`, and with `mut self` `{ let v = a; let (r, s) = f(take x, v); x = s; r }`. `f` gives its result and `self` as a tuple |
+| `x.f(a)`, where the type of `x` is an interface | The same with a function that has one `match`, with a call of the method of each type. So it is one `Call` more |
 | `f(a)`, where `f` has more parameters with a value | `f(a, v)`. `v` is a `Const` |
 | `[x; n]` | `(0..n).map(\|_\| x)`. When `x` is not a literal, it is evaluated once, before |
 | `(e)`, `{ e }` | `e` |
@@ -37,6 +39,7 @@ The count belongs to the longer form. In the tree nothing else is left.
 | `RangeToList` | The weight of the list. 0 when the node stands itself where `For` or a builtin with a function goes over it, and not when it is inside of an `If` or `Block` there |
 | `ToJson(a)` | The weight of the result. 0 when `a` is a `Const` |
 | `Binary(Add)` of Str, Bytes or lists | The weights of all parts but the first. The parts are what is left when every `Binary(Add)` directly inside of it is opened, on both sides. All are evaluated, then all are counted together, then they are joined. So a text that gets too long has counted all of its parts |
+| `Take` | Nothing. It reads a place for a method with `mut self`, after the other arguments were evaluated. The place gets its new value by the `Assign` that follows |
 | `Assign` with `Add`, of Str, Bytes or a list | The same with the value, and here the first part counts too. After the indexes of the place and the parts were evaluated, and before the place is looked for |
 | `Binary` with a comparison | The smaller weight of the two. Also in the condition of `If`, `While` and `Assert` |
 | `Slice`, `Interp` | The weight of the result |

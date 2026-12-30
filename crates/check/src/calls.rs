@@ -6,8 +6,8 @@ use crate::settle::Job;
 use crate::typing::{bad, cst, ex, is_postfix, list, option, Kind};
 use crate::wants::Want;
 use crate::{builtin, signature, Cx};
-use tanda_core::ast::{self, ExprKind as A, Name, TypeExpr};
-use tanda_core::hir::{self, Expr, ExprKind};
+use tanda_core::ast::{self, ExprKind as A, Name, Receiver, TypeExpr};
+use tanda_core::hir::{self, Expr, ExprKind, Part};
 use tanda_core::window::Word;
 use tanda_core::{builtins, closest, open, CType, Diag, Effect, Fix, Span, Type, Value};
 
@@ -30,7 +30,7 @@ impl Recv {
             Recv::Place(spot) => &spot.ty,
         }
     }
-    fn read(self) -> Expr {
+    pub fn read(self) -> Expr {
         match self {
             Recv::Value(e) => e,
             Recv::Place(spot) => spot.read(),
@@ -126,7 +126,7 @@ impl Cx<'_> {
     }
 
     /// Looks at the arguments of a call that is wrong, so that mistakes in them are reported too.
-    fn visit(&mut self, args: Vec<Arg>, span: Span) -> Expr {
+    pub fn visit(&mut self, args: Vec<Arg>, span: Span) -> Expr {
         args.into_iter().for_each(|a| drop(self.value(a)));
         bad(span)
     }
@@ -204,9 +204,9 @@ impl Cx<'_> {
         }
     }
 
-    fn call_func(&mut self, index: u32, args: Vec<Arg>, written: Vec<Type>, hint: Option<&Type>, span: Span) -> Expr {
+    pub fn call_func(&mut self, index: u32, args: Vec<Arg>, written: Vec<Type>, hint: Option<&Type>, span: Span) -> Expr {
         let sig = &self.sigs[index as usize];
-        let (params, result) = (sig.params.clone(), sig.result.clone());
+        let (params, result) = (sig.params.clone(), sig.gives());
         let needed = params.len() - sig.defaults.len();
         // `f(size = 2)` would be an assignment, whose value is nothing.
         let named = args.iter().find_map(|arg| match arg {
@@ -222,10 +222,13 @@ impl Cx<'_> {
         }
         if args.len() < needed || args.len() > params.len() {
             let value = |i: usize| i.checked_sub(needed).map_or(String::new(), |i| format!(" = {}", sig.defaults[i].1));
-            let list: Vec<String> = params.iter().enumerate().map(|(i, (n, t))| format!("{n}: {t}{}", value(i))).collect();
-            let takes = if needed < params.len() { format!("{needed} to ") } else { String::new() };
-            let takes = takes + &count(params.len(), "argument");
-            let msg = format!("{} takes {takes} ({}), found {}", sig.name, list.join(", "), args.len());
+            // `self` stands before the dot.
+            let own = usize::from(sig.receiver != Receiver::None);
+            let list: Vec<String> = params.iter().enumerate().skip(own).map(|(i, (n, t))| format!("{n}: {t}{}", value(i))).collect();
+            let takes = if needed < params.len() { format!("{} to ", needed - own) } else { String::new() };
+            let takes = takes + &count(params.len() - own, "argument");
+            let list = if list.is_empty() { String::new() } else { format!(" ({})", list.join(", ")) };
+            let msg = format!("{} takes {takes}{list}, found {}", sig.name, args.len().saturating_sub(own));
             self.error("C022", span, msg);
             return self.visit(args, span);
         }
@@ -237,7 +240,10 @@ impl Cx<'_> {
             params.iter_mut().zip(types).for_each(|(p, t)| p.1 = t);
             // What the place expects helps, but not Json, which holds any value.
             if let Some(hint) = hint.filter(|t| **t != Type::Json) {
-                self.suggest(&result, hint);
+                match &result {
+                    Type::Tuple(both) if self.sigs[index as usize].receiver == Receiver::Change => self.suggest(&both[0].clone(), hint),
+                    _ => self.suggest(&result, hint),
+                }
             }
             self.f.retype |= args.len() < params.len();
         }
@@ -255,8 +261,12 @@ impl Cx<'_> {
         let mut done: Vec<Option<Expr>> = args.iter().map(|_| None).collect();
         let (values, functions): (Vec<_>, Vec<_>) = args.into_iter().enumerate().partition(|(i, _)| !matches!(params[*i].1, Type::Fn(..)));
         for (i, arg) in values.into_iter().chain(functions) {
+            if matches!(params[i].1, Type::Fn(..)) {
+                self.solve_faces();
+            }
             done[i] = Some(self.arg(arg, &params[i].1));
         }
+        self.solve_faces();
         let args = done.into_iter().flatten().chain(left).collect();
         ex(ExprKind::Call(number, args), result, span)
     }
@@ -326,6 +336,9 @@ impl Cx<'_> {
             ("Option", "Some") | ("Result", "Ok" | "Err") => return Some(1),
             _ => {}
         }
+        if let Some(index) = self.table.methods.get(&(of.text.clone(), name.text.clone())) {
+            return Some(self.sigs[*index as usize].params.len());
+        }
         if let Some(Type::Enum(e)) = self.named(&of.text, of.span) {
             return e.variants.iter().find(|(n, _)| **n == *name.text).map(|(_, args)| args.len());
         }
@@ -343,6 +356,15 @@ impl Cx<'_> {
             ("Option", "None") if args.is_empty() => return ex(ExprKind::Variant(0, vec![]), option(self.fresh()), span),
             ("Option", "Some") | ("Result", "Ok" | "Err") => return self.wrap(&name.text, args, hint, span),
             _ => {}
+        }
+        if let Some(&index) = self.table.methods.get(&(of.text.clone(), name.text.clone())) {
+            let sig = &self.sigs[index as usize];
+            if sig.receiver == Receiver::Change {
+                let msg = format!("{} changes its variable: call it as x.{}(...)", sig.name, name.text);
+                self.error("C030", span, msg);
+                return self.visit(args, span);
+            }
+            return self.call_func(index, args, vec![], hint, span);
         }
         let ty = self.opened_named(&of.text, of.span);
         if let Some(Type::Enum(e)) = &ty {
@@ -438,7 +460,8 @@ impl Cx<'_> {
                 _ => return String::new(),
             }
         };
-        let place = is_changing(&name.text) && is_place(recv) && self.peek(&root(recv)).is_some();
+        let changes = is_changing(&name.text) || self.table.changing.contains(&name.text);
+        let place = changes && is_place(recv) && self.peek(&root(recv)).is_some();
         let spot = if place { self.spot(recv) } else { None };
         let recv = match spot {
             Some(spot) => Recv::Place(spot),
@@ -467,11 +490,14 @@ impl Cx<'_> {
                 || builtins::SAME.iter().any(|(o, _)| *o == word)
                 || matches!(word, "unwrap" | "expect")
                 || builtins::NOTHING.contains(&word);
-            if known || own.is_none() && builtin(word).is_none() {
+            if known || self.table.words.contains(word) || own.is_none() && builtin(word).is_none() {
                 let args = args.into_iter().map(|a| self.value(a)).collect();
                 let ty = self.fresh();
                 return self.later(Job::Method { recv, name: name.clone(), types, args }, ty, span);
             }
+        }
+        if let Some(method) = self.method_of(&ty, word) {
+            return self.call_method(method, recv, args, types, hint, span);
         }
         if let Some(id) = method_of(prefix(&ty), word, args.len()) {
             let mut args = args;
@@ -488,6 +514,12 @@ impl Cx<'_> {
             ("unwrap", 0) | ("expect", 1) if own.is_none() => {
                 self.visit(args, span);
                 return self.propagate(recv.read(), false, span);
+            }
+            // The parser leaves these to the checker when some type of the program has a method with that name.
+            ("into", 0) if own.is_none() => return recv.read(),
+            ("to_string", 0) if own.is_none() => {
+                self.want(Want::Show, &ty, span);
+                return ex(ExprKind::Interp(vec![Part::Value(recv.read(), None)]), Type::Str, span);
             }
             _ => {}
         }
@@ -651,6 +683,8 @@ impl Cx<'_> {
             let bits = word == "bit_count" || word.starts_with("wrapping_");
             let known = matches!(ty, Type::Int | Type::Float) && (bits || is_mathematics(word));
             let mut names: Vec<&str> = own.filter(|_| !known).collect();
+            let methods = self.method_names(ty);
+            names.extend(methods.iter().map(String::as_str));
             names.extend(
                 self.funcs
                     .iter()
@@ -811,7 +845,7 @@ impl Cx<'_> {
                 arg => self.arg(arg, &params[i]),
             });
         }
-        let args: Vec<Expr> = done.into_iter().flatten().collect();
+        let mut args: Vec<Expr> = done.into_iter().flatten().collect();
         if b.name == "list.par_map" {
             if let Some(at) = self.f.touch.uses[uses..].iter().find(|u| u.effect == Effect::Lib).map(|u| u.span) {
                 self.no_library(at, "this calls a library inside of par_map");
@@ -823,6 +857,10 @@ impl Cx<'_> {
         if builtins::may_lack_last(b.name) {
             // The second argument of `db.call` is a name.
             if b.name != "db.call" {
+                // `COLUMNS + " where id = @id"` is as sure as one text, and costs nothing when the program runs.
+                if let Some(text) = args.get(1).filter(|a| matches!(a.kind, ExprKind::Binary(..))).and_then(crate::sql::constant) {
+                    args[1].kind = ExprKind::Const(Value::str(text));
+                }
                 self.sql(b.name, &args);
             }
             let want = if b.name == "db.run" { Want::ManyParams } else { Want::Params };
@@ -931,6 +969,7 @@ impl Cx<'_> {
             "str.json" | "str.jsonl" | "str.yaml" | "str.toml" | "json.to" => (Want::Read, 'T'),
             "db.query" | "db.one" | "db.call" | "cursor.next" => (Want::DbRow, 'T'),
             "db.many" => (Want::DbRows, 'T'),
+            "db.insert" | "db.update" => (Want::ManyParams, 'P'),
             _ => return,
         };
         self.want(want.0, &letter(want.1), span);

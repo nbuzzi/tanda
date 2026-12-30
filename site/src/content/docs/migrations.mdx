@@ -1,0 +1,144 @@
+---
+title: Migrations
+description: Change the tables of a database step by step with files of SQL. tanda db shows what would run, runs it once on each database, and takes it back.
+---
+import Features from "../../components/Features.astro";
+
+After this page the tables of your database change with your program: on your computer, on those of your team and on the server, in the same order and once.
+
+<Features lang="en" only={["migrations"]} />
+
+:::note
+This is in the main version of Tanda and not yet in 0.3.0, the one to download. To try it today, [build it from the source](/install/).
+:::
+
+## The first one
+
+A migration is a file with SQL in the folder `migrations`. This makes an empty one with the next number:
+
+```sh
+tanda db new create_users
+```
+
+Write below `-- up` what changes, and below `-- down` what takes it back:
+
+```sql title="migrations/0001_create_users.sql"
+-- up
+create table users (id integer primary key, name text not null);
+
+-- down
+drop table users;
+```
+
+Look at what would run, and then run it:
+
+```sh
+tanda db plan --url shop.db
+tanda db up --url shop.db
+```
+
+```text
+ran  0001_create_users
+shop.db: 1 migration ran
+```
+
+The next `up` says `nothing to do`: the database keeps a list of what it has, in the table `tanda_migrations`.
+
+## All commands
+
+| Command | Does |
+|---|---|
+| `tanda db new NAME` | Makes the next file |
+| `tanda db state` | Says what has run and what has not. With `--json` for other programs |
+| `tanda db plan` | Shows the SQL that `up` would run, and changes nothing |
+| `tanda db up` | Runs all that has not run yet. `up 1` only the next one |
+| `tanda db down` | Takes back the last one. `down 3` the last three. With `--plan` it shows the SQL |
+
+- **`--url`** says which database: the path of a file for SQLite, or `postgres://user:password@host/database`, as on the page about [PostgreSQL](/postgres/). Without it, the variable `DATABASE_URL` counts. For a password it is the better place, because commands are kept in the history of your terminal.
+- **`--folder`** takes another folder than `migrations`.
+
+`plan` with SQLite also runs the SQL on a copy in memory, so a mistake is found there. With PostgreSQL it was not tried, and it says so: trying would lock tables that others are using.
+
+## When the program starts
+
+A small service can bring its database up to date by itself. Say you have this second file:
+
+```sql title="migrations/0002_add_email.sql"
+-- up
+alter table users add column email text;
+
+-- down
+alter table users drop column email;
+```
+
+`db.migrate` runs what is missing, and gives the names of what ran:
+
+```tanda
+struct User { id: Option<Int>, name: Str, email: Option<Str> }
+
+let db = sqlite(":memory:");
+print(db.migrate("migrations"));
+print(db.migrate("migrations"));
+
+db.insert("users", User { id: None, name: "Ana", email: Some("ana@example.com") });
+db.query::<User>("select * from users")
+```
+
+```text output
+["0001_create_users","0002_add_email"]
+[]
+id	name	email
+1	Ana	ana@example.com
+```
+
+Several servers may start at once: one runs the migrations, and the others wait for it. A program can only go forward. Going back can delete data, so that is for a person with `tanda db down`.
+
+In a test this gives each one the tables as they are in truth, in memory:
+
+```tanda test
+fn db() -> Db {
+  let db = sqlite(":memory:");
+  db.migrate("migrations");
+  db
+}
+
+test "a name has to be there" {
+  assert (try { db().run("insert into users (email) values ('a@example.com')") }).is_err();
+}
+```
+
+## What keeps you from accidents
+
+- **Each migration is a transaction.** When one fails, nothing of it stays, and the ones before it do. That is so in SQLite and in PostgreSQL.
+- **A file that has run does not change.** Your database has the old version already, so an edit is an error: `0001_create_users.sql was changed after it ran here`. Write a new migration, or take it back first.
+- **Two files with the same number are an error,** before anything runs. That happens when two people make the next one at the same time.
+- **A file with a lower number that comes later runs too.** That is what a merge brings.
+- **Without `-- down` there is no way back,** and `down` says so. Some changes have none: a column that was dropped is gone.
+
+Before a change that deletes something, make a copy of the database. `-- down` brings back the column, and not what was in it.
+
+## What cannot be in a transaction
+
+A few statements of PostgreSQL refuse it, such as the one that makes an index while others go on writing. For those there is another first line:
+
+```sql
+-- up without transaction
+create index concurrently users_email on users (email);
+
+-- down
+drop index concurrently users_email;
+```
+
+Put only one statement into such a file. When it fails, what it has done stays, and you clean up by hand.
+
+## Coming from others
+
+| Elsewhere | Tanda |
+|---|---|
+| `dotnet ef migrations add Name` | `tanda db new name`, and you write the SQL |
+| `dotnet ef database update` | `tanda db up` |
+| `dotnet ef migrations script` | `tanda db plan` |
+| `drizzle-kit migrate`, `sqlx migrate run` | `tanda db up` |
+| `Database.Migrate()` | `db.migrate("migrations")` |
+
+Tanda does not compare your structs with the tables and does not write the SQL for you. A tool that does so takes a renamed field for one that is gone and a new one, and the data goes with it.

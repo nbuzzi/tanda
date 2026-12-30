@@ -61,6 +61,7 @@ fn uses_vm_only(program: &hir::Program) -> bool {
             Block { items, .. } | Call(_, items) | List(items) | Tuple(items) | Record(items) | Variant(_, items) => {
                 items.iter().any(expr_vm)
             }
+            Take(_) => false,
             Assign { value, .. } => expr_vm(value),
             CallValue(f, args) => expr_vm(f) || args.iter().any(expr_vm),
             Map(pairs) => pairs.iter().any(|(k, v)| expr_vm(k) || expr_vm(v)),

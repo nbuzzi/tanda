@@ -51,6 +51,8 @@ pub(crate) struct Parser<'a> {
     misplaced: Option<Diag>,
     /// The type parameters of the declaration that is read: `{K: Int}` is a map when K is one of them.
     pub type_names: Vec<String>,
+    /// What `Self` means where a method of a struct or enum is read
+    pub this: Option<TypeExpr>,
 }
 
 impl<'a> Parser<'a> {
@@ -73,6 +75,7 @@ impl<'a> Parser<'a> {
             program: Program::default(),
             misplaced: None,
             type_names: vec![],
+            this: None,
         }
     }
 
@@ -543,7 +546,8 @@ impl<'a> Parser<'a> {
         }
         if self.is_name("pub") {
             let group = if self.is_ahead(1, "(") { 4 } else { 1 };
-            let declares = |t| matches!(t, Tok::Word("fn" | "struct" | "enum" | "const") | Tok::Name("use" | "static"));
+            let declares =
+                |t| matches!(t, Tok::Word("fn" | "struct" | "enum" | "const") | Tok::Name("use" | "static" | "interface" | "trait"));
             if declares(self.peek(group)) {
                 self.at += group;
             }
@@ -551,7 +555,7 @@ impl<'a> Parser<'a> {
         let start = self.span();
         if !attrs.is_empty() {
             match (self.tok(), self.peek(1)) {
-                (Tok::Word("fn"), Tok::Name(_)) => self.nest(|p| p.function(attrs))?,
+                (Tok::Word("fn"), Tok::Name(_)) => self.nest(|p| p.function(attrs, None))?,
                 (Tok::Word("struct"), _) => self.structure(attrs)?,
                 (Tok::Word("enum"), _) => self.enumeration(attrs)?,
                 _ => {
@@ -561,9 +565,15 @@ impl<'a> Parser<'a> {
             return Ok(true);
         }
         match (self.tok(), self.peek(1)) {
-            (Tok::Word("fn"), Tok::Name(_)) => self.nest(|p| p.function(vec![]))?,
+            (Tok::Word("fn"), Tok::Name(_)) => self.nest(|p| p.function(vec![], None))?,
             (Tok::Word("struct"), _) => self.structure(vec![])?,
             (Tok::Word("enum"), _) => self.enumeration(vec![])?,
+            (Tok::Name("interface" | "trait"), Tok::Name(_)) => self.nest(|p| p.scoped(Self::interface))?,
+            // `impl[0]` is a variable.
+            (Tok::Name("impl"), Tok::Word("[")) if self.peek(3) == Tok::Word("]") && self.peek(4) == Tok::Word("{") => {
+                self.nest(|p| p.scoped(Self::implementation))?
+            }
+            (Tok::Name("impl"), Tok::Name(_) | Tok::Word("<")) => self.nest(|p| p.scoped(Self::implementation))?,
             (Tok::Word("const"), _) => self.constant()?,
             (Tok::Name("static"), Tok::Name(_)) => self.constant()?,
             (Tok::Name("use"), Tok::Name(_) | Tok::Word("::")) => self.use_(),
@@ -840,23 +850,21 @@ impl<'a> Parser<'a> {
     }
 
     /// `Ordered + Data`, after the `:`
-    fn bounds(&mut self) -> P<Vec<Name>> {
+    fn bounds(&mut self) -> P<Vec<TypeExpr>> {
         if self.is_name("extends") {
             self.bump();
         }
-        let mut bounds: Vec<Name> = vec![];
+        let mut bounds: Vec<TypeExpr> = vec![];
         loop {
             let mut name = self.name("what the type has to be able to do, such as `Ordered`")?;
             while self.eat("::") {
                 name = self.name("the name of a bound")?;
             }
-            if let Some(word) = crate::habits::bound_word(&name.text) {
-                name.text = word.into();
-                if !word.is_empty() && bounds.iter().all(|b| b.text != word) {
-                    bounds.push(name);
-                }
-            } else {
-                bounds.push(name);
+            let args = if self.is("<") { self.type_args()? } else { vec![] };
+            let word = crate::habits::bound_word(&name.text).unwrap_or(&name.text);
+            let bound = TypeExpr { kind: TypeKind::Name(word.into(), args), span: self.since(name.span) };
+            if !word.is_empty() && bounds.iter().all(|b| b.kind != bound.kind) {
+                bounds.push(bound);
             }
             if !self.eat("+") {
                 return Ok(bounds);
@@ -887,29 +895,15 @@ impl<'a> Parser<'a> {
     }
 
     /// `name: Type` with commas or `;` between them, from the `{` on
-    /// Before the fields of a struct there may be rules: `@min(1) seats: Int`.
-    pub fn typed_fields(&mut self, mut rules: Option<&mut Vec<(usize, Attr)>>) -> P<Vec<(Name, TypeExpr)>> {
+    pub fn typed_fields(&mut self) -> P<Vec<(Name, TypeExpr)>> {
         let open = self.at;
         self.expect("{")?;
         let mut fields = vec![];
         while !self.is("}") {
-            if self.is_name("pub") && !self.is_ahead(1, ":") {
-                self.at += if self.is_ahead(1, "(") { 4 } else { 1 };
+            if self.tok() == Tok::At {
+                return Err(self.error(Diag::new("P009", self.span(), "rules stand before the fields of a `struct` with a name")));
             }
-            while self.tok() == Tok::At {
-                let Some(rules) = &mut rules else {
-                    let msg = "rules stand before the fields of a `struct` with a name";
-                    return Err(self.error(Diag::new("P009", self.span(), msg)));
-                };
-                let rule = self.attr()?;
-                rules.push((fields.len(), rule));
-            }
-            let name = self.field_name()?;
-            if !self.is(":") {
-                return Err(self.unexpected(&format!("`:` and the type of `{}`", name.text)));
-            }
-            self.bump();
-            fields.push((name, self.type_()?));
+            fields.push(self.typed_field()?);
             if !self.commas() && !self.eat(";") {
                 break;
             }
@@ -918,67 +912,246 @@ impl<'a> Parser<'a> {
         Ok(fields)
     }
 
-    fn structure(&mut self, attrs: Vec<Attr>) -> P<()> {
+    fn typed_field(&mut self) -> P<(Name, TypeExpr)> {
+        if self.is_name("pub") && !self.is_ahead(1, ":") {
+            self.at += if self.is_ahead(1, "(") { 4 } else { 1 };
+        }
+        let name = self.field_name()?;
+        if !self.is(":") {
+            return Err(self.unexpected(&format!("`:` and the type of `{}`", name.text)));
+        }
+        self.bump();
+        Ok((name, self.type_()?))
+    }
+
+    /// Reads a declaration whose type parameters mean nothing after it.
+    fn scoped(&mut self, read: impl FnOnce(&mut Self) -> P<()>) -> P<()> {
         let known = self.type_names.len();
-        let done = self.structure_parts(attrs);
+        let this = self.this.take();
+        let done = read(self);
         self.type_names.truncate(known);
+        self.this = this;
         done
+    }
+
+    fn structure(&mut self, attrs: Vec<Attr>) -> P<()> {
+        self.scoped(|p| p.structure_parts(attrs))
     }
 
     fn structure_parts(&mut self, attrs: Vec<Attr>) -> P<()> {
         self.bump();
         let name = self.name("the name of the struct")?;
         let mut generics = self.type_params()?;
+        let interfaces = self.interfaces()?;
         self.where_(&mut generics)?;
         if self.is("(") {
             let diag = Diag::new("P007", self.span(), "the fields of a struct need names: `struct A { x: Int }`");
             return Err(self.error(diag));
         }
-        let mut rules = vec![];
-        let fields = if self.is(";") { vec![] } else { self.typed_fields(Some(&mut rules))? };
-        self.program.structs.push(StructDecl { attrs, name, generics, fields, rules });
+        let (mut fields, mut rules) = (vec![], vec![]);
+        if !self.is(";") {
+            let owner = self.owner(&name, &generics);
+            let open = self.at;
+            self.expect("{")?;
+            while !self.is("}") {
+                let first = self.span();
+                while self.tok() == Tok::At {
+                    rules.push((fields.len(), self.attr()?));
+                }
+                if first != self.span() && self.at_member() {
+                    let diag = Diag::new("P009", first, "annotations go before functions that stand outside of a type");
+                    return Err(self.error(diag));
+                }
+                if self.member(&owner, &generics)? {
+                    continue;
+                }
+                if !fields.is_empty() && self.program.funcs.last().is_some_and(|f| f.span.start > name.span.start) {
+                    let diag = Diag::new("P009", self.span(), "the fields of a struct stand before its functions");
+                    return Err(self.error(diag));
+                }
+                fields.push(self.typed_field()?);
+                if !self.commas() && !self.eat(";") && !self.at_member() {
+                    break;
+                }
+            }
+            self.close(open, "}", "`,`")?;
+        }
+        self.program.structs.push(StructDecl { attrs, name, generics, interfaces, fields, rules });
         Ok(())
     }
 
     fn enumeration(&mut self, attrs: Vec<Attr>) -> P<()> {
-        let known = self.type_names.len();
-        let done = self.enumeration_parts(attrs);
-        self.type_names.truncate(known);
-        done
+        self.scoped(|p| p.enumeration_parts(attrs))
     }
 
     fn enumeration_parts(&mut self, attrs: Vec<Attr>) -> P<()> {
         self.bump();
         let name = self.name("the name of the enum")?;
         let mut generics = self.type_params()?;
+        let interfaces = self.interfaces()?;
         self.where_(&mut generics)?;
         if !self.is("{") {
             return Err(self.unexpected("`{`"));
         }
-        let (variants, _) = self.list("}", |p| {
-            let name = p.name("the name of a variant")?;
-            if p.is("{") {
-                let msg = format!("variants carry values without names: `{}(Int, Str)`, or one struct", name.text);
-                let diag = Diag::new("P007", p.span(), msg);
-                return Err(p.error(diag));
+        let owner = self.owner(&name, &generics);
+        let open = self.at;
+        self.bump();
+        let mut variants = vec![];
+        while !self.is("}") {
+            if self.member(&owner, &generics)? {
+                continue;
             }
-            let types = if p.is("(") { p.list(")", |p| p.type_())?.0 } else { vec![] };
-            Ok((name, types))
-        })?;
-        self.program.enums.push(EnumDecl { attrs, name, generics, variants });
+            let name = self.name("the name of a variant")?;
+            if self.is("{") {
+                let msg = format!("variants carry values without names: `{}(Int, Str)`, or one struct", name.text);
+                let diag = Diag::new("P007", self.span(), msg);
+                return Err(self.error(diag));
+            }
+            let types = if self.is("(") { self.list(")", |p| p.type_())?.0 } else { vec![] };
+            variants.push((name, types));
+            if !self.commas() && !self.eat(";") && !self.at_member() {
+                break;
+            }
+        }
+        self.close(open, "}", "`,`")?;
+        self.program.enums.push(EnumDecl { attrs, name, generics, interfaces, variants });
         Ok(())
+    }
+
+    /// `: Store, Closer` after the name of a type
+    fn interfaces(&mut self) -> P<Vec<TypeExpr>> {
+        let mut all = vec![];
+        if !self.is_name("implements") && !self.is_name("extends") && !self.is(":") {
+            return Ok(all);
+        }
+        self.bump();
+        loop {
+            all.push(self.type_()?);
+            if !self.eat("+") && !self.commas() {
+                return Ok(all);
+            }
+        }
+    }
+
+    /// The type that the methods here belong to. From now on `Self` means it.
+    fn owner(&mut self, name: &Name, generics: &[TypeParam]) -> Owner {
+        let args = generics.iter().map(|p| TypeExpr { kind: TypeKind::Name(p.name.text.clone(), vec![]), span: p.name.span });
+        self.this = Some(TypeExpr { kind: TypeKind::Name(name.text.clone(), args.collect()), span: name.span });
+        Owner { name: name.clone(), interface: false, generics: generics.len(), receiver: Receiver::None, bare: false }
+    }
+
+    /// Does a method begin here? `fn` can also be the name of a field.
+    fn at_member(&self) -> bool {
+        let at = usize::from(self.is_name("pub") || self.is_name("override"));
+        self.is_ahead(at, "fn") && !self.is_ahead(at + 1, ":")
+    }
+
+    /// Reads a method when one begins here.
+    fn member(&mut self, owner: &Owner, generics: &[TypeParam]) -> P<bool> {
+        if self.tok() == Tok::At {
+            let diag = Diag::new("P009", self.span(), "annotations go before functions that stand outside of a type");
+            return Err(self.error(diag));
+        }
+        if !self.at_member() {
+            return Ok(false);
+        }
+        if !self.is("fn") {
+            self.bump();
+        }
+        self.nest(|p| p.function(vec![], Some((owner, generics))))?;
+        Ok(true)
+    }
+
+    fn interface(&mut self) -> P<()> {
+        self.bump();
+        let name = self.name("the name of the interface")?;
+        let mut generics = self.type_params()?;
+        let parents = self.interfaces()?;
+        self.where_(&mut generics)?;
+        let mut owner = self.owner(&name, &generics);
+        // `Self` is the type that has the interface: a type parameter of every method.
+        let this = TypeParam { name: Name { text: "Self".into(), span: name.span }, bounds: self.this.take().into_iter().collect() };
+        let all: Vec<TypeParam> = [this].into_iter().chain(generics.iter().cloned()).collect();
+        (owner.interface, owner.generics) = (true, all.len());
+        self.methods(&owner, &all, "interface")?;
+        self.program.interfaces.push(InterfaceDecl { name, generics, parents });
+        Ok(())
+    }
+
+    /// `impl Store for Memory { }`, or `impl Memory { }`
+    fn implementation(&mut self) -> P<()> {
+        self.bump();
+        let mut generics = self.type_params()?;
+        let mut ty = self.type_()?;
+        let mut interface = None;
+        if self.eat("for") {
+            interface = Some(std::mem::replace(&mut ty, self.type_()?));
+        }
+        self.where_(&mut generics)?;
+        let known = |t: &TypeExpr, i: usize| matches!(&t.kind, TypeKind::Name(n, args) if args.is_empty() && *n == generics[i].name.text);
+        let name = match &ty.kind {
+            TypeKind::Name(name, args) if args.len() == generics.len() && args.iter().enumerate().all(|(i, t)| known(t, i)) => {
+                Name { text: name.clone(), span: Span { end: ty.span.start + name.len() as u32, ..ty.span } }
+            }
+            _ => {
+                let msg = "methods belong to a struct or an enum of the program, with its type parameters as they are: `impl Cache`, or `impl<T> Page<T>`";
+                return Err(self.error(Diag::new("P007", ty.span, msg)));
+            }
+        };
+        let owner = self.owner(&name, &generics);
+        self.methods(&owner, &generics, "impl")?;
+        self.program.impls.extend(interface.map(|i| (name, i)));
+        Ok(())
+    }
+
+    fn methods(&mut self, owner: &Owner, generics: &[TypeParam], what: &str) -> P<()> {
+        if self.is(";") {
+            return Ok(());
+        }
+        let open = self.at;
+        self.expect("{")?;
+        while !self.is("}") {
+            if !self.member(owner, generics)? {
+                let msg = format!("an `{what}` has functions only, as in `fn area(self) -> Float`");
+                return Err(self.error(Diag::new("P009", self.span(), msg)));
+            }
+            self.eat(";");
+        }
+        self.close(open, "}", "")
     }
 
     /// `(a: Int, b: Int = 2)`, with the values of the last ones
     pub fn params(&mut self) -> P<Params> {
+        self.params_of(None)
+    }
+
+    /// `receiver` is there when `self` may be the first one, and says how it was written.
+    fn params_of(&mut self, mut receiver: Option<&mut Receiver>) -> P<Params> {
         let mut defaults = vec![];
+        let mut first = true;
         let (params, _) = self.list(")", |p| {
+            let first = std::mem::replace(&mut first, false);
+            let mut changes = false;
             while p.is("&") || p.is("mut") {
+                changes |= p.is("mut");
                 p.bump();
             }
             if p.is_name("self") {
-                let diag = Diag::new("P007", p.span(), "there is no `self`, write a parameter with its type: `row: Row`");
-                return Err(p.error(diag));
+                let span = p.span();
+                let Some(receiver) = receiver.as_deref_mut() else {
+                    let msg = "`self` is for functions that stand inside of a type. Here, write a parameter with its type: `row: Row`";
+                    return Err(p.error(Diag::new("P007", span, msg)));
+                };
+                if !first {
+                    return Err(p.error(Diag::new("P001", span, "`self` is the first parameter")));
+                }
+                *receiver = if changes { Receiver::Change } else { Receiver::Read };
+                p.bump();
+                if p.eat(":") {
+                    p.type_()?;
+                }
+                let ty = p.this.clone().map_or(TypeKind::Name("Self".into(), vec![]), |t| t.kind);
+                return Ok((Name { text: "self".into(), span }, TypeExpr { kind: ty, span }));
             }
             let name = p.name("the name of a parameter")?;
             if !p.is(":") {
@@ -996,21 +1169,25 @@ impl<'a> Parser<'a> {
         Ok((params, defaults))
     }
 
-    fn function(&mut self, attrs: Vec<Attr>) -> P<()> {
+    fn function(&mut self, attrs: Vec<Attr>, owner: Option<(&Owner, &[TypeParam])>) -> P<()> {
         let known = self.type_names.len();
-        let done = self.function_parts(attrs);
+        // A function inside of a method knows nothing of its type.
+        let this = if owner.is_none() { self.this.take() } else { None };
+        let done = self.function_parts(attrs, owner);
         self.type_names.truncate(known);
+        self.this = this.or(self.this.take());
         done
     }
 
-    fn function_parts(&mut self, attrs: Vec<Attr>) -> P<()> {
+    fn function_parts(&mut self, attrs: Vec<Attr>, owner: Option<(&Owner, &[TypeParam])>) -> P<()> {
         let start = self.bump().span;
         let name = self.name("the name of the function")?;
         let mut generics = self.type_params()?;
         if !self.is("(") {
             return Err(self.unexpected("`(`"));
         }
-        let (params, defaults) = self.params()?;
+        let mut receiver = Receiver::None;
+        let (params, defaults) = self.params_of(owner.is_some().then_some(&mut receiver))?;
         if self.is(":") {
             let diag = Diag::new("P001", self.span(), "expected `->` before the type of the result").fix(self.span(), " ->");
             return Err(self.error(diag));
@@ -1028,17 +1205,32 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        let body = self.block()?;
+        let mut bare = false;
+        let body = match owner {
+            Some((of, _)) if of.interface && !self.is("{") => {
+                bare = true;
+                let span = self.gap();
+                if !self.is("}") && !self.is("fn") && !self.eat(";") {
+                    return Err(self.unexpected("`;`, or `{` and what it does for types that say nothing else"));
+                }
+                Block { span, ..Block::default() }
+            }
+            _ => self.block()?,
+        };
         let span = self.since(start);
-        self.program.funcs.push(FnDecl { attrs, name, generics, params, defaults, result, requires, ensures, body, span });
+        let owner = owner.map(|(of, outer)| {
+            generics.splice(0..0, outer.iter().cloned());
+            Owner { receiver, bare, ..of.clone() }
+        });
+        self.program.funcs.push(FnDecl { attrs, owner, name, generics, params, defaults, result, requires, ensures, body, span });
         Ok(())
     }
 }
 
-/// The names of functions and enums, also of those inside of blocks
+/// The names of functions, structs and enums, also of those inside of blocks
 pub(crate) fn declared<'t, 'a: 't>(tokens: &'t [Token<'a>]) -> impl Iterator<Item = &'a str> + 't {
     tokens.windows(2).filter_map(|w| match (w[0].tok, w[1].tok) {
-        (Tok::Word("fn" | "enum"), Tok::Name(name)) => Some(name),
+        (Tok::Word("fn" | "enum" | "struct"), Tok::Name(name)) => Some(name),
         _ => None,
     })
 }

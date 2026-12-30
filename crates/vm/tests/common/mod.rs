@@ -125,7 +125,7 @@ pub fn point() -> Type {
 }
 pub fn shape() -> Type {
     let variants = vec![("Dot".into(), vec![]), ("Circle".into(), vec![Int]), ("Box".into(), vec![Int, Int])];
-    Type::Enum(Arc::new(EnumType { name: "Shape".into(), args: vec![], variants }))
+    Type::Enum(Arc::new(EnumType { name: "Shape".into(), args: vec![], interface: false, variants }))
 }
 pub fn field(a: Expr, at: u32, ty: Type) -> Expr {
     e(ExprKind::Field(Box::new(a), at), ty)

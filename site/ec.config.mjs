@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import css from "shiki/langs/css.mjs";
 import javascript from "shiki/langs/javascript.mjs";
 import { idOf, runs } from "./src/lib/programs.mjs";
 import { dark, light } from "./src/styles/code-themes.mjs";
 
-const read = (name) => JSON.parse(readFileSync(new URL(`./grammar/${name}.tmLanguage.json`, import.meta.url), "utf8"));
+// From the folder of the site and not from this file, which the build puts somewhere else.
+const read = (name) => JSON.parse(readFileSync(join(process.cwd(), `grammar/${name}.tmLanguage.json`), "utf8"));
 const grammar = read("tanda");
 const views = { ...read("tanda-html"), embeddedLangs: ["tanda", "javascript", "css"] };
 const words = {

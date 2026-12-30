@@ -1,0 +1,210 @@
+=== a store in memory, and what stands for it
+interface Store {
+  fn find(self, id: Int) -> Option<Str>;
+  fn has(self, id: Int) -> Bool { self.find(id).is_some() }
+}
+struct Memory: Store {
+  rows: {Int: Str}
+
+  fn find(self, id: Int) -> Option<Str> { self.rows.get(id) }
+  fn add(mut self, id: Int, text: Str) -> Int { self.rows[id] = text; self.rows.len() }
+  fn open() -> Memory { Memory { rows: {1: "one"} } }
+}
+struct Fixed: Store {
+  text: Str,
+  fn find(self, id: Int) -> Option<Str> { if id == 0 { None } else { Some(self.text) } }
+}
+fn title<S: Store>(store: S, id: Int) -> Str { store.find(id).or("untitled") }
+let mut m = Memory::open();
+print(m.add(2, "two"));
+print((title(m, 2), title(Fixed { text: "f" }, 0)));
+let stores: [Store] = [m, Fixed { text: "f" }];
+print(stores.map(|s| (s.find(2), s.has(7))));
+print(stores);
+--- 0
+2
+["two","untitled"]
+[["two",false],["f",true]]
+[{"rows":{"1":"one","2":"two"}},{"text":"f"}]
+
+=== interfaces with types, their parents and a body
+interface Reader<T> { fn all(self) -> [T]; fn first(self) -> Option<T> { self.all().first() } }
+interface Repo<T>: Reader<T> {
+  fn save(mut self, item: T) -> Int
+    ;
+}
+struct Mem<T>: Repo<T> {
+  items: [T]
+  fn all(self) -> [T] { self.items }
+  fn save(mut self, item: T) -> Int { self.items.push(item); self.items.len() }
+}
+struct Words: Repo<Str> {
+  text: Str
+  fn all(self) -> [Str] { self.text.words() }
+  fn save(mut self, item: Str) -> Int { self.text += " " + item; self.text.len() }
+}
+enum Shape { Circle(Float), Square(Float)
+  fn area(self) -> Float { match self { Circle(r) => 3.0 * r * r, Square(a) => a * a } }
+  fn grow(mut self, by: Float) { self = match self { Self::Circle(r) => Self::Circle(r * by), Self::Square(a) => Self::Square(a * by) } }
+}
+struct App { repo: Repo<Str>, n: Int
+  fn run(mut self, w: Str) -> Result<Int, Str> ensures self.n >= 1 {
+    self.n += 1;
+    if w == "" { return Err("empty"); }
+    let k = self.check(w)?;
+    Ok(self.repo.save(w) + k)
+  }
+  fn check(self, w: Str) -> Result<Int, Str> { if w == "bad" { Err("bad") } else { Ok(100) } }
+}
+fn count<T, R: Reader<T>>(r: R) -> Int { r.all().len() }
+let mut a = App { repo: Words { text: "a b" }, n: 0 };
+print(a.run("c")); print(a.run("")); print(a.run("bad")); print(a);
+a.repo = Mem { items: ["z"] };
+print(a.run("q")); print(a.repo.first()); print(count(a.repo));
+print(count(Mem { items: [1, 2] }));
+let r: Reader<Str> = a.repo;
+print(r.all());
+let mut s = [Shape::Circle(1.0), Shape::Square(2.0)];
+s[1].grow(2.0);
+print(s.map(|s| s.area()));
+print(match a.repo { Mem(m) => f"mem {m.items.len()}", Words(w) => w.text });
+--- 0
+{"Ok":105}
+{"Err":"empty"}
+{"Err":"bad"}
+{"repo":{"text":"a b c"},"n":3}
+{"Ok":102}
+z
+2
+2
+["z","q"]
+[3.0,16.0]
+mem 2
+
+=== a method that changes gets the value itself, and gives it back when it fails
+struct M { rows: {Int: Int}, pair: (Str, [Str])
+  fn add(mut self, k: Int, v: Int) -> Int { self.rows[k] = v; assert k != 3, "three"; self.pair.1.push("x"); self.rows.len() }
+  fn eat(mut self, o: M) { self.rows[100] = o.rows.len(); }
+  fn two(mut self, a: Int, b: Int) -> Int { self.rows[a] = b; a + b }
+}
+let mut m = M { rows: {1: 1}, pair: ("a", []) };
+let old = m;
+print(m.add(2, 2)); print(try { m.add(3, 3) }); print(m); print(old);
+m.eat(m); print(m);
+print(m.two(m.add(5, 5), m.add(6, 6))); print(m);
+let mut l = [m, m]; let k = l; l[1].add(7, 7); print(l); print(k);
+let mut d = {"a": m}; print(try { d["b"].add(1, 1) }); let r = try { d["a"].add(3, 1) }; print(r); print(d);
+let r = try { let mut n = m; n.add(8, 8); n.add(3, 3) }; print(r); print(m);
+--- 0
+2
+{"Err":"three (assert k != 3: left is 3, right is 3)"}
+{"rows":{"1":1,"2":2},"pair":["a",["x"]]}
+{"rows":{"1":1},"pair":["a",[]]}
+{"rows":{"1":1,"2":2,"100":2},"pair":["a",["x"]]}
+9
+{"rows":{"1":1,"2":2,"100":2,"5":5,"6":6,"4":5},"pair":["a",["x","x","x"]]}
+[{"rows":{"1":1,"2":2,"100":2,"5":5,"6":6,"4":5},"pair":["a",["x","x","x"]]},{"rows":{"1":1,"2":2,"100":2,"5":5,"6":6,"4":5,"7":7},"pair":["a",["x","x","x","x"]]}]
+[{"rows":{"1":1,"2":2,"100":2,"5":5,"6":6,"4":5},"pair":["a",["x","x","x"]]},{"rows":{"1":1,"2":2,"100":2,"5":5,"6":6,"4":5},"pair":["a",["x","x","x"]]}]
+{"Err":"no key \"b\" in {a}"}
+{"Err":"three (assert k != 3: left is 3, right is 3)"}
+{"a":{"rows":{"1":1,"2":2,"100":2,"5":5,"6":6,"4":5},"pair":["a",["x","x","x"]]}}
+{"Err":"three (assert k != 3: left is 3, right is 3)"}
+{"rows":{"1":1,"2":2,"100":2,"5":5,"6":6,"4":5},"pair":["a",["x","x","x"]]}
+
+=== as in Rust and in C#
+trait Shape { fn area(&self) -> f64; fn name(&self) -> String { "shape".to_string() } }
+struct Circle { r: f64 }
+struct Rect { w: f64, h: f64 }
+impl Shape for Circle { fn area(&self) -> f64 { 3.0 * self.r * self.r } fn name(&self) -> String { "circle".into() } }
+impl Shape for Rect { fn area(&self) -> f64 { self.w * self.h } }
+impl Rect {
+  pub fn new(w: f64, h: f64) -> Self { Self { w, h } }
+  pub fn grow(&mut self, by: f64) { self.w *= by; self.h *= by; }
+}
+struct Named implements Shape { text: Str fn area(self) -> Float { 0.0 } fn name(self) -> Str { self.text } }
+let mut r = Rect::new(1.0, 2.0);
+r.grow(2.0);
+let all: Vec<Box<dyn Shape>> = vec![Box::new(Circle { r: 1.0 }), Box::new(r), Named { text: "n" }];
+all.iter().map(|s| (s.name(), s.area())).collect()
+--- 0
+[["circle",3.0],["shape",8.0],["n",0.0]]
+
+=== methods of the same name, a builtin and a function
+struct A { xs: [Int] fn len(self) -> Int { 100 + self.xs.len() } fn double(self) -> Int { 1 } }
+struct B { n: Int fn len(self) -> Str { "b" } }
+fn double(n: Int) -> Int { n * 2 }
+fn double_all(a: A) -> Int { a.len().double() }
+let a = A { xs: [1, 2] };
+(a.len(), B { n: 1 }.len(), a.double(), a.double_all(), 4.double())
+--- 0
+[102,"b",1,204,8]
+
+=== a loop, a return and ? in a method that changes
+struct Stack { items: [Int], limit: Int
+  fn push_all(mut self, xs: [Int]) -> Result<Int, Str> {
+    for x in xs {
+      if x < 0 { return Ok(-1); }
+      self.room()?;
+      self.items.push(x);
+    }
+    Ok(self.items.len())
+  }
+  fn room(self) -> Result<Int, Str> { if self.items.len() < self.limit { Ok(1) } else { Err("full") } }
+  fn pop(mut self) -> Option<Int> requires self.limit > 0 { self.items.pop() }
+}
+let mut s = Stack { items: [], limit: 3 };
+print(s.push_all([1, 2])); print(s.push_all([3, 4])); print(s.push_all([5]));
+print(s.pop()); print(s.push_all([-1])); print(s);
+let mut empty = Stack { items: [], limit: 0 };
+empty.pop()
+--- 1
+{"Ok":2}
+{"Err":"full"}
+{"Err":"full"}
+3
+{"Ok":-1}
+{"items":[1,2],"limit":3}
+R006 11:44 requires of Stack::pop does not hold: left is 0, right is 0
+fn pop(mut self) -> Option<Int> requires self.limit > 0 { self.items.pop() }
+
+=== names that other programs use, as methods and as types
+struct Box<T> { it: T  fn new(it: T) -> Self { Self { it } } fn to_string(self) -> Str { "box" } fn into(self) -> T { self.it } }
+let b: Box<Int> = Box::new(4);
+print(b.to_string()); print(b.into() + 1); print(5.to_string()); print([1].into().len());
+--- 0
+box
+5
+5
+1
+
+=== C023 a method that is missing
+interface Store { fn find(self, id: Int) -> Str; fn count(self) -> Int; }
+struct Memory: Store { rows: [Str] fn find(self, id: Int) -> Str { self.rows[id] } }
+Memory { rows: [] }
+--- 2
+C023 2:16 Memory has to have fn count(self) -> Int, because Store asks for it
+struct Memory: Store { rows: [Str] fn find(self, id: Int) -> Str { self.rows[id] } }
+
+=== C030 a variable that cannot change
+struct N { n: Int fn up(mut self) { self.n += 1; } }
+let a = N { n: 1 };
+a.up();
+--- 2
+C030 3:1 a cannot change: write let mut a fix: mut
+a.up();
+
+=== C023 a type without the interface
+interface Named { fn name(self) -> Str; }
+struct A { n: Int fn name(self) -> Str { "a" } }
+fn show<T: Named>(x: T) -> Str { x.name() }
+show(A { n: 1 })
+--- 2
+C023 4:1 A is no Named, which show asks of T: write struct A: Named and its functions
+show(A { n: 1 })
+
+=== C021 a method that a type does not have
+struct A { n: Int fn total(self) -> Int { self.n } }
+A { n: 1 }.totl()
+--- 2
+C021 2:12 A has no method "totl", did you mean "total"? fix: total
+A { n: 1 }.totl()

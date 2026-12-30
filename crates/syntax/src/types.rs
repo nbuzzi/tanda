@@ -86,8 +86,15 @@ impl<'a> Parser<'a> {
         if matches!(&name.text[..], "Fn" | "FnMut" | "FnOnce") && self.is("(") {
             return self.function_type();
         }
+        if name.text == "Self" {
+            if let Some(this) = &self.this {
+                return Ok(this.kind.clone());
+            }
+        }
         let mut args = if self.is("<") || (self.is("::") && self.is_ahead(1, "<")) { self.type_args()? } else { vec![] };
         let wanted = match &name.text[..] {
+            // `struct Box<T>` is what many programs begin with.
+            own if self.declared.contains(own) => return Ok(TypeKind::Name(name.text, args)),
             "Vec" | "Box" => 1,
             "HashMap" | "BTreeMap" => 2,
             word => return Ok(TypeKind::Name(type_word(word).into(), args)),
@@ -112,7 +119,7 @@ impl<'a> Parser<'a> {
     fn map_or_record(&mut self) -> P<TypeKind> {
         let open = self.at;
         if matches!(self.peek(1), Tok::Name(n) if n != "_") && self.is_ahead(2, ":") || self.is_ahead(1, "}") || self.is_word_field() {
-            let mut fields = self.typed_fields(None)?;
+            let mut fields = self.typed_fields()?;
             let key = |name: &str| matches!(type_word(name), "Str" | "Int" | "Bool" | "Float");
             if fields.len() == 1 && (key(&fields[0].0.text) || self.type_names.contains(&fields[0].0.text)) {
                 let (name, value) = fields.remove(0);
@@ -248,7 +255,7 @@ impl<'a> Parser<'a> {
                 let mut of = None;
                 let mut name = self.name("a pattern")?;
                 while self.eat("::") {
-                    of = Some(name);
+                    of = Some(self.this_name(name));
                     name = self.name("the name of a variant")?;
                 }
                 if self.is("(") {
@@ -259,6 +266,7 @@ impl<'a> Parser<'a> {
                     return Ok(PatKind::Variant { of, name, args: vec![] });
                 }
                 if self.is("{") {
+                    let name = self.this_name(name);
                     return self.record_pattern(Some(name), mutable);
                 }
                 Ok(PatKind::Bind(name.text))

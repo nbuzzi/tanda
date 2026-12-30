@@ -467,8 +467,8 @@
    "cells": {
     "tanda": {
      "mark": "part",
-     "until": "interfaces", "en": "Functions, records and enums with type parameters. No methods yet.",
-     "es": "Funciones, registros y enums con parámetros de tipo. Todavía sin métodos."
+     "until": "classes", "en": "Methods, interfaces, generics. No classes. Newer than 0.3.0.",
+     "es": "Métodos, interfaces, genéricos. Sin clases. Más nuevo que 0.3.0."
     },
     "python": {
      "mark": "yes",

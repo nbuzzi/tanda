@@ -530,6 +530,7 @@ Algunas formas que las personas y los agentes escriben por costumbre solo pueden
 | Escrito | Se lee como |
 |---|---|
 | `i64` `usize` `f64` `String` `&str` `Vec<T>` `HashMap<K, V>` | `Int` `Int` `Float` `Str` `Str` `[T]` `{K: V}` |
+| `trait` `impl Store for Memory { }` `&self` `&mut self` `Box::new(x)` | `interface`, [métodos](/es/interfaces/) del tipo, `self`, `mut self`, `x` |
 | `pub` `use std::fs;` `move` `ref` `#[derive(...)]` `&x` `&mut x` `*x` | nada, o el valor |
 | `.iter()` `.into_iter()` `.collect()` `.clone()` `.cloned()` `.to_vec()` `.to_owned()` `.as_str()` | el valor mismo |
 | `.unwrap()` `.to_string()` `String::from(x)` | el valor, o una detención si está vacío; el valor como texto |

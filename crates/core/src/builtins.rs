@@ -223,6 +223,14 @@ pub const ALL: &[Builtin] = &[
         Read,
         "the rows of a stored procedure or function: db.call::<Move>(\"transfer\", {source: 1, target: 2})",
     ),
+    host("db.insert", "(Db, Str, P) -> Int", Read, "writes one struct or a list of them into a table: db.insert(\"users\", user)"),
+    host(
+        "db.update",
+        "(Db, Str, P, Str) -> Int",
+        Read,
+        "writes all fields where the key is the same: db.update(\"users\", user, \"id\"); says how many rows",
+    ),
+    host("db.migrate", "(Db, Str) -> [Str]", Read, "runs the files of SQL in a folder that this database does not have yet"),
     host("db.cursor", "(Db, Str, P) -> Cursor", Read, "rows one by one with next(), for more than fit in memory"),
     machine(
         "db.transaction",
@@ -321,6 +329,7 @@ pub const ALL: &[Builtin] = &[
     pure("str.sha256", "(Str) -> Str", "in hex"),
     pure("str.base64", "(Str) -> Str", ""),
     pure("str.unbase64", "(Str) -> Bytes", ""),
+    pure("str.url_encode", "(Str) -> Str", "one part of an address: \"a b&c\" is \"a%20b%26c\""),
     pure("str.unhex", "(Str) -> Bytes", "from 2 hex digits for each byte"),
     // Data. T is what was asked for: text.json::<[Row]>(). Without it, Json.
     pure("str.json", "(Str) -> T", "reads JSON; a missing or extra kind of value is an error with its path"),

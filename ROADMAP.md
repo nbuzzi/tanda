@@ -12,7 +12,7 @@ Decided by the owner on 2026-12-28. Each front has its own decisions and checkpo
 |---|---|---|
 | **Language** | 1. Generics: `struct`, `enum` and `fn` with types of their own. 2. Methods and interfaces. 3. Classes and inheritance, after the owner has chosen how they look. Smaller things in the syntax on the way | 030 to 034 |
 | **Backend** | 1. Middlewares, filters and interceptors. 2. Services, state that lives longer than a request, sessions. 3. Rules for values, a description in OpenAPI, and one whole API as an example | 035 to 039 |
-| **Data** | 1. SQLite with rows as models. 2. PostgreSQL and stored procedures. 3. Migrations. Measured beside Dapper | 040 to 044 |
+| **Data** | 1. SQLite with rows as models. 2. PostgreSQL and stored procedures. 3. Migrations. All three are in `main`, and [measured beside Dapper](bench/db). Next: MySQL and SQL Server when somebody needs them | 040 to 044 |
 | **Templates** | 1. Files with HTML, a model and layouts: in `main`. 2. Components and forms. 3. Pages that are sent while they are made, and a cache | 045 to 049 |
 | **Deployment** | Docker, WSL, a small server of your own, and the large clouds, each tried before it is written down | 050 to 054 |
 | **Security** | JWT, OAuth and the other standards, and what protects data and sessions without being asked | 055 to 059 |
@@ -31,9 +31,8 @@ Pages from the server are measured beside React, Vue, Angular and others in [ben
 
 - **Dates:** reading a date from text. There is only `now` and `date`, from seconds to text.
 - **CSV with another separator** than the comma.
-- **Trees:** an enum that contains itself.
-- **Methods, interfaces and classes,** planned in [decision 030](docs/decisions/030-generics-interfaces-and-classes.md). Short programs do not need them, and web backends do: one service stands for another, and models share what they have in common. Done when a program with
-  a `[Shape]` of several types runs the same in the machine and in native code, and the site explains it.
+- **Trees:** an enum or struct that contains itself, also through an interface: a `Group` of `Shape` that is a `Shape`.
+- **Classes and inheritance,** planned in [decision 030](docs/decisions/030-generics-interfaces-and-classes.md). Models of a web backend share what they have in common. Done when a program with a list of a class and of those that extend it runs the same in the machine and in native code, and the site explains it.
 - **A limit on all memory** of a run. Today it is for each value.
 - **A run that was cut off** is noticed by the next one, which offers to take it back.
 

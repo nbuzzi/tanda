@@ -80,6 +80,11 @@ fn is_service(ty: &Type) -> bool {
     }
 }
 
+/// Is this one of the types that have the interface `wide`, or stand alone in a variant of it?
+fn is_one_of(wide: &Type, ty: &Type) -> bool {
+    matches!(wide, Type::Enum(all) if all.variants.iter().any(|(_, args)| args.len() == 1 && args[0] == *ty))
+}
+
 /// A service on its way to its place in the list
 #[derive(Clone, Copy, PartialEq)]
 enum Made {
@@ -98,10 +103,16 @@ impl Cx<'_> {
     /// `web_use(value)`: is there a service that it can stand for?
     pub(crate) fn uses_of_services(&mut self, services: &[Service]) {
         for (ty, span, in_test, func) in std::mem::take(&mut self.replaced) {
-            if !in_test && func.is_none_or(|func| self.reached.contains(&func)) {
+            if !in_test && func.is_none_or(|func| self.alive.contains(&func)) {
                 let msg = "web_use puts a value in the place of a service for one test, so only a `test` calls it, or a function that only tests call";
                 self.error("C023", span, msg);
-            } else if !matches!(ty, Type::Never) && self.service(services, &ty).is_none() {
+            } else if matches!(ty, Type::Never) || self.service(services, &ty).is_some() {
+                continue;
+            } else if let Some(wide) = services.iter().find(|service| is_one_of(&service.gives, &ty)) {
+                let wide = &wide.gives;
+                let msg = format!("the service is a {wide}, so give it one: let other: {wide} = ...; web_use(other)");
+                self.error("C023", span, msg);
+            } else {
                 self.error("C023", span, format!("no function with @singleton or @scoped gives a {ty}, so nothing asks for it"));
             }
         }
@@ -508,8 +519,9 @@ impl Cx<'_> {
         shape: &str,
         fits: impl Fn(&Self, &[Type], &Type) -> Option<T>,
     ) -> Option<(Hook, T)> {
-        let Some(at) = p.funcs.iter().position(|g| g.name.text == *name) else {
-            let all: Vec<&str> = p.funcs.iter().map(|g| g.name.text.as_str()).collect();
+        // Methods belong to their type, and have no names here.
+        let Some(at) = p.funcs.iter().position(|g| g.owner.is_none() && g.name.text == *name) else {
+            let all: Vec<&str> = p.funcs.iter().filter(|g| g.owner.is_none()).map(|g| g.name.text.as_str()).collect();
             let close = tanda_core::closest(name, all.iter().copied()).map_or(String::new(), |c| format!(", did you mean {c:?}?"));
             self.error("C010", *span, format!("no function {name:?} for @{kind}{close}"));
             return None;

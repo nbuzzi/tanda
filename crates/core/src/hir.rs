@@ -252,12 +252,125 @@ pub struct Expr {
     pub span: Span,
 }
 
+impl Expr {
+    /// Every expression right inside of this one, and not those of a lambda
+    pub fn inside(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+        fn place(place: &mut Place, f: &mut dyn FnMut(&mut Expr)) {
+            for step in &mut place.path {
+                if let Step::Index(e) = step {
+                    f(e);
+                }
+            }
+        }
+        match &mut self.kind {
+            ExprKind::Const(_) | ExprKind::Local(_) | ExprKind::FuncRef(_) | ExprKind::Lambda(_) => {}
+            ExprKind::Break(_) | ExprKind::Continue(_) => {}
+            ExprKind::Call(_, items)
+            | ExprKind::Block { items, .. }
+            | ExprKind::List(items)
+            | ExprKind::Tuple(items)
+            | ExprKind::Record(items)
+            | ExprKind::Variant(_, items) => items.iter_mut().for_each(f),
+            ExprKind::Let { value, .. } | ExprKind::Propagate { value, .. } => f(value),
+            ExprKind::Take(p) => place(p, f),
+            ExprKind::Assign { place: p, value, .. } => {
+                place(p, f);
+                f(value);
+            }
+            ExprKind::Unary(_, a)
+            | ExprKind::IntToFloat(a)
+            | ExprKind::RangeToList(a)
+            | ExprKind::ToJson(a)
+            | ExprKind::Field(a, _)
+            | ExprKind::JsonField(a, _)
+            | ExprKind::Try(a) => f(a),
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) | ExprKind::Slice(a, b) | ExprKind::While(a, b) => {
+                f(a);
+                f(b);
+            }
+            ExprKind::Range { from, to, .. } => {
+                f(from);
+                f(to);
+            }
+            ExprKind::CallValue(func, args) => {
+                f(func);
+                args.iter_mut().for_each(f);
+            }
+            ExprKind::Builtin { change, args, .. } => {
+                if let Some(p) = change {
+                    place(p, f);
+                }
+                args.iter_mut().for_each(f);
+            }
+            ExprKind::Extern(_, args) => {
+                for arg in args {
+                    match arg {
+                        Arg::Value(e) => f(e),
+                        Arg::Place(p) => place(p, f),
+                    }
+                }
+            }
+            ExprKind::Map(items) => {
+                for (k, v) in items {
+                    f(k);
+                    f(v);
+                }
+            }
+            ExprKind::Update { base, fields } => {
+                f(base);
+                fields.iter_mut().for_each(|(_, v)| f(v));
+            }
+            ExprKind::If(cond, then, other) => {
+                f(cond);
+                f(then);
+                if let Some(other) = other {
+                    f(other);
+                }
+            }
+            ExprKind::Match { value, arms } => {
+                f(value);
+                for arm in arms {
+                    if let Some(guard) = &mut arm.guard {
+                        f(guard);
+                    }
+                    f(&mut arm.body);
+                }
+            }
+            ExprKind::For { iter, body, .. } => {
+                f(iter);
+                f(body);
+            }
+            ExprKind::Return(value) => {
+                if let Some(value) = value {
+                    f(value);
+                }
+            }
+            ExprKind::Assert { cond, msg, .. } => {
+                f(cond);
+                if let Some(msg) = msg {
+                    f(msg);
+                }
+            }
+            ExprKind::Interp(parts) => {
+                for part in parts {
+                    if let Part::Value(e, _) = part {
+                        f(e);
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum ExprKind {
     Const(Value),
     Local(u32),
     /// A named function used as a value
     FuncRef(u32),
+    /// The value of a place that is not read again before it gets a new one. Whoever runs it may move the value out, unless an error can
+    /// come back to a variable that is older than the `try` around this.
+    Take(Place),
     /// The value of the last one, or unit when `value` is false. A slot declared inside is new on each pass of a loop.
     Block {
         items: Vec<Expr>,

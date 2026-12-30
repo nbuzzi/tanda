@@ -41,7 +41,7 @@ impl Dice {
                     let n = self.roll(3);
                     (Arc::from(format!("V{i}")), some(self, n))
                 });
-                Type::Enum(Arc::new(EnumType { name: "E".into(), args: vec![], variants: variants.collect() }))
+                Type::Enum(Arc::new(EnumType { name: "E".into(), args: vec![], interface: false, variants: variants.collect() }))
             }
         }
     }

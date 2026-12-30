@@ -1,6 +1,7 @@
 //! What has to be known about a function before its code is written: which reads of a variable are the last ones, so that the value can be
 //! handed over instead of shared, and which variables are changed. This is `crates/vm/src/info.rs` without what only the interpreter needs,
 //! and what is not found here only costs a copy. An expression is known by its address, because it has no number.
+use std::mem::replace;
 use std::ptr::null;
 use tanda_core::hir::{Expr, ExprKind, Func, Lambda, Part, Pat, Place, Step};
 use tanda_core::Type;
@@ -16,12 +17,18 @@ pub struct Info {
     last: Vec<*const Expr>,
     /// Reads of `x` in `x = f(x)`, whose value may be taken because it is replaced right after
     replaced: Vec<*const Expr>,
+    /// What `Take` reads of variables that are older than the `try` around it. An error may come back to them, so they keep their value.
+    kept: Vec<*const Place>,
     pub changed: Vec<bool>,
     /// The loop in which the slot gets its value. A read in another loop may run again.
     home: Vec<u32>,
     now: u32,
     loops: u32,
     trys: u32,
+    /// The `try` in which the slot gets its value, and the one around what is looked at now. Each has a number, and 0 is none.
+    since: Vec<u32>,
+    within: u32,
+    all_trys: u32,
 }
 
 const NEVER: u32 = u32::MAX;
@@ -32,7 +39,7 @@ const MOST: usize = 64;
 impl Info {
     fn new(slots: u32) -> Info {
         let n = slots as usize;
-        Info { last: vec![null(); n], changed: vec![false; n], home: vec![0; n], ..Info::default() }
+        Info { last: vec![null(); n], changed: vec![false; n], home: vec![0; n], since: vec![0; n], ..Info::default() }
     }
 
     pub fn of_func(func: &Func) -> Info {
@@ -64,6 +71,11 @@ impl Info {
         std::ptr::eq(self.last[slot as usize], e) || self.replaced.contains(&(e as *const _))
     }
 
+    /// Whether `Take` moves the value out of this place.
+    pub fn moves(&self, place: &Place) -> bool {
+        !self.kept.contains(&(place as *const _))
+    }
+
     /// Whether some read takes its value.
     pub fn taken(&self, slot: u32) -> bool {
         !self.last[slot as usize].is_null()
@@ -84,7 +96,7 @@ impl Info {
     fn disturbs(&self, e: &Expr, slot: u32) -> bool {
         let found = match &e.kind {
             ExprKind::Local(s) => *s == slot && self.takes(e, slot),
-            ExprKind::Assign { place, .. } | ExprKind::Builtin { change: Some(place), .. } => place.slot == slot,
+            ExprKind::Take(place) | ExprKind::Assign { place, .. } | ExprKind::Builtin { change: Some(place), .. } => place.slot == slot,
             _ => false,
         };
         found || any(e, &mut |child| self.disturbs(child, slot))
@@ -99,6 +111,13 @@ impl Info {
             ExprKind::Let { pat, value } => {
                 self.walk(value);
                 self.bind(pat);
+            }
+            ExprKind::Take(place) => {
+                self.steps(place);
+                if self.since[place.slot as usize] != self.within {
+                    self.kept.push(place);
+                }
+                self.change(place.slot as usize);
             }
             ExprKind::Assign { place, op, value } => {
                 self.steps(place);
@@ -135,7 +154,10 @@ impl Info {
             }
             ExprKind::Try(body) => {
                 self.trys += 1;
+                self.all_trys += 1;
+                let outer = replace(&mut self.within, self.all_trys);
                 self.walk(body);
+                self.within = outer;
                 self.trys -= 1;
             }
             _ => {
@@ -166,7 +188,10 @@ impl Info {
 
     fn bind(&mut self, pat: &Pat) {
         match pat {
-            Pat::Bind(slot) => self.home[*slot as usize] = self.now,
+            Pat::Bind(slot) => {
+                self.home[*slot as usize] = self.now;
+                self.since[*slot as usize] = self.within;
+            }
             Pat::Tuple(pats) | Pat::Variant(_, pats) | Pat::Or(pats) => pats.iter().for_each(|p| self.bind(p)),
             Pat::Record(fields) => fields.iter().for_each(|(_, p)| self.bind(p)),
             Pat::Any | Pat::Literal(_) | Pat::Range(..) => {}
@@ -217,6 +242,7 @@ fn any(e: &Expr, ask: &mut dyn FnMut(&Expr) -> bool) -> bool {
             ask(a) || ask(b)
         }
         Block { items, .. } | Call(_, items) | List(items) | Tuple(items) | Record(items) | Variant(_, items) => items.iter().any(ask),
+        Take(place) => indexes(place).any(ask),
         Assign { place, value, .. } => indexes(place).any(&mut *ask) || ask(value),
         CallValue(f, args) => ask(f) || args.iter().any(ask),
         Builtin { change, args, .. } => change.iter().flat_map(indexes).any(&mut *ask) || args.iter().any(ask),

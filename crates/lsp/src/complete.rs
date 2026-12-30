@@ -1,7 +1,7 @@
 //! What can stand at the cursor. A name that nobody else has is put there, the program is read with it, and the tree says what kind of
 //! place it is and which type stands before the dot.
 use crate::doc::Doc;
-use crate::names::{prefix, Kind};
+use crate::names::{homes, prefix, Kind};
 use crate::scan::{self, Kind as Bits};
 use crate::show;
 use crate::types::Piece;
@@ -23,6 +23,8 @@ enum Place {
     Type,
     /// After `<T:`
     Bound,
+    /// After `struct S:`
+    Interface,
     /// In a pattern, for the value at this place
     Pattern(Option<Span>),
     /// `Row { na }`: the struct, the place of the record, and the fields that are there
@@ -51,7 +53,7 @@ pub fn complete(doc: &Doc, at: usize, trigger: Option<&str>, snippets: bool) -> 
     let mut program = marked.read().program.clone();
     let place = look(&mut program).unwrap_or(match before {
         "." => Place::Member(Span::default()),
-        "::" | "fn" | "struct" | "enum" | "const" | "let" => Place::New,
+        "::" | "fn" | "struct" | "enum" | "interface" | "const" | "let" => Place::New,
         _ => Place::Value,
     });
     let called = src[end..].starts_with('(');
@@ -67,9 +69,11 @@ pub fn complete(doc: &Doc, at: usize, trigger: Option<&str>, snippets: bool) -> 
         Place::Type => list.types(at),
         Place::Bound => {
             for b in tanda_core::types::Bound::ALL {
-                list.add(b.word(), 8, "", b.help(), "1", b.word().into());
+                list.add(b.word(), 8, "", b.help(), "2", b.word().into());
             }
+            list.interfaces();
         }
+        Place::Interface => list.interfaces(),
         Place::Effect => {
             for effect in tanda_core::Effect::ALL {
                 let word = effect.word();
@@ -120,12 +124,22 @@ fn look(p: &mut Program) -> Option<Place> {
         return Some(Place::Effect);
     }
     let mut found = None;
-    let params =
-        p.funcs.iter().map(|f| &f.generics).chain(p.structs.iter().map(|s| &s.generics)).chain(p.enums.iter().map(|e| &e.generics));
+    let params = p
+        .funcs
+        .iter()
+        .map(|f| &f.generics)
+        .chain(p.structs.iter().map(|s| &s.generics))
+        .chain(p.enums.iter().map(|e| &e.generics))
+        .chain(p.interfaces.iter().map(|i| &i.generics));
     for param in params.flatten() {
         found = found.or_else(|| new(&param.name));
-        found = found.or_else(|| param.bounds.iter().any(|b| marks(&b.text)).then_some(Place::Bound));
+        found = found.or_else(|| param.bounds.iter().any(|b| matches!(&b.kind, TypeKind::Name(n, _) if marks(n))).then_some(Place::Bound));
     }
+    let faces = p.structs.iter().map(|s| &s.interfaces).chain(p.enums.iter().map(|e| &e.interfaces)).flatten();
+    for face in faces.chain(p.interfaces.iter().flat_map(|i| &i.parents)).chain(p.impls.iter().map(|(_, face)| face)) {
+        found = found.or_else(|| matches!(&face.kind, TypeKind::Name(n, _) if marks(n)).then_some(Place::Interface));
+    }
+    found = found.or_else(|| p.interfaces.iter().find_map(|i| new(&i.name)));
     for s in &mut p.structs {
         found = found.or_else(|| new(&s.name));
         for (name, ty) in &mut s.fields {
@@ -340,6 +354,17 @@ impl List<'_> {
             }
             _ => {}
         }
+        let doc = self.doc;
+        let mut seen: Vec<&str> = vec![];
+        for of in homes(ty).iter().flat_map(|of| doc.names().kin.line(of)) {
+            for f in doc.read().program.funcs.iter() {
+                let own = f.owner.as_ref().is_some_and(|o| o.name.text == of && o.receiver != Receiver::None);
+                if own && !seen.contains(&f.name.text.as_str()) && !marks(&f.name.text) {
+                    seen.push(&f.name.text);
+                    self.func(f, 1, "1");
+                }
+            }
+        }
         let word = prefix(ty);
         let range = Type::List(boxed(Type::Int));
         let own = if *ty == Type::Range { &range } else { ty };
@@ -365,13 +390,9 @@ impl List<'_> {
             }
         }
         // Functions of the program whose first parameter takes it
-        let doc = self.doc;
-        for f in &doc.read().program.funcs {
+        for f in doc.read().program.funcs.iter().filter(|f| f.owner.is_none()) {
             if f.params.first().is_some_and(|(_, t)| show::may_take(t, ty, &f.generics)) && !marks(&f.name.text) {
-                let (params, result) = show::func_parts(f);
-                let (text, _) = show::call_text(&f.name.text, &params[1..], &result);
-                let new = self.call(&f.name.text, &vec![Type::Unit; (params.len() - f.defaults.len()).max(1) - 1]);
-                self.add(&f.name.text, 3, &text, "", "2", new);
+                self.func(f, 1, "2");
             }
         }
         // Plain functions may be called like this too.
@@ -385,6 +406,21 @@ impl List<'_> {
             if takes {
                 self.method(b, Some(ty), "4");
             }
+        }
+    }
+
+    /// A call of a function of the program, without the arguments that stand before the dot
+    fn func(&mut self, f: &FnDecl, before: usize, rank: &str) {
+        let (params, result) = show::func_parts(f);
+        let (text, _) = show::call_text(&f.name.text, &params[before..], &result);
+        let new = self.call(&f.name.text, &vec![Type::Unit; (params.len() - f.defaults.len()).max(before) - before]);
+        self.add(&f.name.text, if f.owner.is_some() { 2 } else { 3 }, &text, "", rank, new);
+    }
+
+    fn interfaces(&mut self) {
+        let doc = self.doc;
+        for def in doc.names().defs.iter().filter(|d| matches!(d.kind, Kind::Interface(_)) && !marks(&d.name)) {
+            self.add(&def.name, 8, &show::def_text(&doc.read().program, def, None), "", "1", def.name.clone());
         }
     }
 
@@ -402,6 +438,8 @@ impl List<'_> {
 
     fn cases(&mut self, of: &str) {
         let doc = self.doc;
+        let own = |f: &&FnDecl| f.owner.as_ref().is_some_and(|o| o.name.text == of && o.receiver == Receiver::None) && !marks(&f.name.text);
+        doc.read().program.funcs.iter().filter(own).for_each(|f| self.func(f, 0, "1"));
         if let Some(e) = doc.read().program.enums.iter().find(|e| e.name.text == of) {
             for (name, types) in &e.variants {
                 self.case(&name.text, &name.text, types, "1");
@@ -456,7 +494,7 @@ impl List<'_> {
     fn names(&mut self) {
         let doc = self.doc;
         let p = &doc.read().program;
-        for f in p.funcs.iter().filter(|f| !marks(&f.name.text)) {
+        for f in p.funcs.iter().filter(|f| f.owner.is_none() && !marks(&f.name.text)) {
             let new = self.call(&f.name.text, &vec![Type::Unit; f.params.len() - f.defaults.len()]);
             self.add(&f.name.text, 3, &show::func_text(f), "", "2", new);
         }
@@ -493,7 +531,8 @@ impl List<'_> {
 
     fn words(&mut self, statement: bool) {
         let values = ["if", "match", "try", "true", "false", "return", "break", "continue", "loop"];
-        let more = ["let", "for", "while", "assert", "fn", "struct", "enum", "const", "test", "needs", "extern", "use"];
+        let more =
+            ["let", "for", "while", "assert", "fn", "struct", "enum", "interface", "impl", "const", "test", "needs", "extern", "use"];
         for word in values.iter().chain(if statement { &more[..] } else { &[] }) {
             self.add(word, 14, "", show::word_help(word).unwrap_or(""), "5", word.to_string());
         }
@@ -507,8 +546,14 @@ impl List<'_> {
                 self.add(&param.name.text, 25, &show::with_params("", std::slice::from_ref(param)), "", "1", param.name.text.clone());
             }
         }
-        for def in doc.names().defs.iter().filter(|d| matches!(d.kind, Kind::Struct(_) | Kind::Enum(_)) && !marks(&d.name)) {
-            let kind = if let Kind::Struct(_) = def.kind { 22 } else { 13 };
+        for def in
+            doc.names().defs.iter().filter(|d| matches!(d.kind, Kind::Struct(_) | Kind::Enum(_) | Kind::Interface(_)) && !marks(&d.name))
+        {
+            let kind = match def.kind {
+                Kind::Struct(_) => 22,
+                Kind::Interface(_) => 8,
+                _ => 13,
+            };
             self.add(&def.name, kind, &show::def_text(p, def, None), "", "1", def.name.clone());
         }
         let names =

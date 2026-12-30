@@ -62,7 +62,15 @@ pub fn inside<E>(value: &Value, at: &mut String, each: &mut dyn FnMut(&Value, &m
             Ok(())
         }
         Value::List(items) => items.iter().enumerate().try_for_each(|(i, item)| go(item, &format!("[{i}]"), at)),
-        Value::Enum(one) => one.args.iter().enumerate().try_for_each(|(i, item)| go(item, &format!("[{i}]"), at)),
+        // As in JSON: `{"Card": {...}}`, or with several values `{"Card": [...]}`.
+        Value::Enum(one) => {
+            let name = one.of.variants.get(one.variant as usize).map_or("", |(name, _)| name);
+            let dot = if at.is_empty() { "" } else { "." };
+            one.args.iter().enumerate().try_for_each(|(i, item)| {
+                let place = if one.args.len() == 1 { String::new() } else { format!("[{i}]") };
+                go(item, &format!("{dot}{name}{place}"), at)
+            })
+        }
         Value::Tuple(items) => items.iter().enumerate().try_for_each(|(i, item)| go(item, &format!("[{i}]"), at)),
         Value::Map(map) => map.iter().try_for_each(|(key, item)| go(item, &format!("[{}]", short(&text(&key.0))), at)),
         _ => Ok(()),

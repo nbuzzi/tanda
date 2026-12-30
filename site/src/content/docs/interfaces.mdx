@@ -1,0 +1,244 @@
+---
+title: Methods and interfaces
+description: Functions that belong to a type, and types that can stand for each other.
+---
+
+After this page you can put functions into a struct or an enum, and write code that works with everything that has certain methods: a store in memory for the tests, and one in a database for the real thing.
+
+:::note[Newer than the download]
+Methods and interfaces are in the main branch, and not in the version 0.3.0 that you can download. [Build Tanda yourself](/install/) or wait for the next version.
+:::
+
+## Methods
+
+A function inside of a `struct` belongs to it. When its first parameter is `self`, it is called with a dot:
+
+```tanda
+struct Account {
+  owner: Str,
+  cents: Int,
+
+  fn open(owner: Str) -> Account { Account { owner, cents: 0 } }
+  fn show(self) -> Str { f"{self.owner}: {self.cents}" }
+  fn add(mut self, cents: Int) requires cents > 0 { self.cents += cents; }
+}
+
+let mut mine = Account::open("ana");
+mine.add(500);
+mine.add(250);
+mine.show()
+```
+
+```text output
+ana: 750
+```
+
+- `self` reads the value.
+- `mut self` changes the variable that the method is called on. So that has to be a `let mut`, as for `xs.push(1)`.
+- A function without `self` is called with the name of the type: `Account::open("ana")`.
+
+Two types can have methods with the same name. A method of the type goes before a builtin and before a function of the program with that name.
+
+A method that changes something says so at the call, because the variable has to allow it:
+
+```tanda error=C030
+struct Counter { n: Int  fn up(mut self) { self.n += 1; } }
+let c = Counter { n: 0 };
+c.up();
+```
+
+```text output
+C030 3:1 c cannot change: write let mut c fix: mut
+c.up();
+```
+
+Enums have methods too. They stand after the cases:
+
+```tanda
+enum Shape {
+  Circle(Float), Square(Float)
+
+  fn area(self) -> Float {
+    match self { Shape::Circle(r) => 3.14 * r * r, Shape::Square(a) => a * a }
+  }
+}
+
+[Shape::Circle(1.0), Shape::Square(2.0)].map(|s| s.area())
+```
+
+```text output
+3.14
+4.0
+```
+
+## Interfaces
+
+An interface is a list of methods. A type says after `:` which interfaces it has:
+
+```tanda
+interface Store {
+  fn find(self, id: Int) -> Option<Str>;
+  fn add(mut self, id: Int, text: Str);
+  fn has(self, id: Int) -> Bool { self.find(id).is_some() }
+}
+
+struct Memory: Store {
+  rows: {Int: Str},
+
+  fn find(self, id: Int) -> Option<Str> { self.rows.get(id) }
+  fn add(mut self, id: Int, text: Str) { self.rows[id] = text; }
+}
+
+struct Limited: Store {
+  rows: [Str],
+  most: Int,
+
+  fn find(self, id: Int) -> Option<Str> { self.rows.get(id) }
+  fn add(mut self, id: Int, text: Str) {
+    if self.rows.len() < self.most { self.rows.push(text); }
+  }
+}
+
+struct Service {
+  store: Store,
+
+  fn save(mut self, id: Int, text: Str) -> Str {
+    self.store.add(id, text);
+    if self.store.has(id) { "saved" } else { "no room" }
+  }
+}
+
+let mut real = Service { store: Memory { rows: {:} } };
+let mut small = Service { store: Limited { rows: [], most: 0 } };
+print(f"{real.save(1, "a")}, {small.save(1, "a")}");
+```
+
+```text output
+saved, no room
+```
+
+`Service` does not know which store it has. Whoever makes it decides, and a test gives it one that is easy to look into.
+
+A method of an interface may have a body, as `has` does here. A type uses it when it has none of its own.
+
+What is missing is found before anything runs:
+
+```tanda error=C023
+interface Named { fn name(self) -> Str; }
+struct Dog: Named { age: Int }
+Dog { age: 3 }.name()
+```
+
+```text output
+C023 2:13 Dog has to have fn name(self) -> Str, because Named asks for it
+struct Dog: Named { age: Int }
+```
+
+Having the methods by chance is not enough: the type has to name the interface. So a new method in an interface shows every place that has to follow.
+
+## One type, or several
+
+An interface can be used in two ways. As a **bound**, `T: Priced` is one type, which the call decides. As a **type**, `[Priced]` is a list in which each item can be of another type:
+
+```tanda
+interface Priced { fn cents(self) -> Int; }
+
+struct Item: Priced { name: Str, each: Int, count: Int
+  fn cents(self) -> Int { self.each * self.count }
+}
+struct Shipping: Priced { weight: Float
+  fn cents(self) -> Int { if self.weight > 10.0 { 900 } else { 300 } }
+}
+
+fn dearest<T: Priced>(all: [T]) -> Option<T> { all.sort_by(|x| -x.cents()).first() }
+
+let items = [Item { name: "mate", each: 500, count: 1 }, Item { name: "yerba", each: 200, count: 4 }];
+let bill: [Priced] = [items[0], items[1], Shipping { weight: 2.5 }];
+
+print(dearest(items)?.name);
+print(bill.map(|x| x.cents()).sum());
+```
+
+```text output
+yerba
+1600
+```
+
+With a bound you get back what you gave: `dearest` returns an `Item`, so `.name` works. With `[Priced]` only the methods of the interface are there. `match` finds out what a value is, and has to cover every type that has the interface:
+
+```tanda
+interface Event { fn id(self) -> Int; }
+struct Paid: Event { order: Int, cents: Int  fn id(self) -> Int { self.order } }
+struct Sent: Event { order: Int, by: Str  fn id(self) -> Int { self.order } }
+
+let events: [Event] = [Paid { order: 7, cents: 900 }, Sent { order: 7, by: "bus" }];
+for e in events {
+  print(match e {
+    Paid(p) => f"{p.id()} paid {p.cents}",
+    Sent(s) => f"{s.id()} sent by {s.by}",
+  });
+}
+```
+
+```text output
+7 paid 900
+7 sent by bus
+```
+
+## Interfaces with types
+
+```tanda
+interface Repo<T> {
+  fn all(self) -> [T];
+  fn save(mut self, item: T);
+  fn count(self) -> Int { self.all().len() }
+}
+
+struct InMemory<T>: Repo<T> {
+  items: [T]
+
+  fn all(self) -> [T] { self.items }
+  fn save(mut self, item: T) { self.items.push(item); }
+}
+
+struct User { name: Str }
+
+let mut users: Repo<User> = InMemory { items: [] };
+users.save(User { name: "ana" });
+users.save(User { name: "leo" });
+print(f"{users.count()} {users.all().map(|u| u.name)}");
+```
+
+```text output
+2 ["ana","leo"]
+```
+
+`interface Audited: Repo<User>` asks for everything that `Repo<User>` asks for, and more. A type can have several interfaces: `struct Orders: Repo<Order>, Named`.
+
+## Values are copied
+
+A struct with methods is a value like any other. A second variable is a copy, and a function that gets one cannot change yours:
+
+```tanda
+struct Cart { lines: [Str]  fn put(mut self, line: Str) { self.lines.push(line); } }
+
+let mut mine = Cart { lines: ["mate"] };
+let before = mine;
+mine.put("yerba");
+print(f"{before.lines} {mine.lines}");
+```
+
+```text output
+["mate"] ["mate","yerba"]
+```
+
+When a method fails inside of `try`, the variable is as it was before the call.
+
+## Good to know
+
+- **What it costs.** `x.f()` costs the same steps as a function `f(x)`. On a value whose type is an interface it is one step more, to look which type it is.
+- **A method that changes does not copy the value.** Only when the call stands in a `try`, and its variable outside of it, a copy is kept to go back to. For a large list in a long loop, put the variable inside too.
+- **An interface cannot hold itself.** A `Logged` that keeps another `Store` inside takes it as a type parameter: `struct Logged<S: Store>: Store { inner: S }`.
+- **JSON.** A value whose type is an interface is written as what it is. It cannot be read back, because nothing says which type it was.
+- **From other languages** these are accepted: `trait` for `interface`, `impl Store for Memory { }` and `impl Memory { }` after the type, `&self` and `&mut self`, `implements` and `extends` for `:`, `Self`, `dyn Store` and `Box<dyn Store>`.
+- **What is not there yet:** classes and inheritance. They are [being built](/roadmap/).

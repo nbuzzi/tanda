@@ -114,3 +114,17 @@ fn a_server_is_reached_like_any_other() {
     let e = exec(&p, &db, "insert into t values (3)").unwrap_err();
     assert!(e.msg.contains("only a plan"), "{e}");
 }
+
+#[test]
+fn the_end_of_a_transaction_waits_for_nobody() {
+    let p = Project::new(&[]);
+    let db = p.ok("sqlite", &[":memory:"]);
+    let start = std::time::Instant::now();
+    for end in ["db.commit", "db.rollback"].repeat(20) {
+        let tx = p.host.call("db.begin", std::slice::from_ref(&db), &[]).unwrap();
+        exec(&p, &tx, "select 1").unwrap();
+        p.host.call(end, std::slice::from_ref(&tx), &[]).unwrap();
+        assert_eq!(exec(&p, &tx, "select 1").unwrap_err().code, "R010");
+    }
+    assert!(start.elapsed().as_millis() < 900, "{:?}", start.elapsed());
+}

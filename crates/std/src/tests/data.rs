@@ -407,6 +407,7 @@ fn plain_rows_of_csv_are_read_as_rows_in_quotes() {
     let colors = Arc::new(EnumType {
         name: Arc::from("Color"),
         args: vec![],
+        interface: false,
         variants: vec![(Arc::from("Red"), vec![]), (Arc::from("Blue"), vec![])],
     });
     let kinds = [Type::Str, Type::Int, Type::Float, Type::Bool, ty("Option<Int>"), ty("Option<Str>"), Type::Enum(colors), Type::Json];
@@ -516,7 +517,8 @@ fn csv_shares_the_texts_of_a_column() {
 
 #[test]
 fn csv_is_written_as_before() {
-    let colors = Arc::new(EnumType { name: Arc::from("Color"), args: vec![], variants: vec![(Arc::from("Red, dark"), vec![])] });
+    let colors =
+        Arc::new(EnumType { name: Arc::from("Color"), args: vec![], interface: false, variants: vec![(Arc::from("Red, dark"), vec![])] });
     let cells = [
         (i(0), "0"),
         (i(-1), "-1"),

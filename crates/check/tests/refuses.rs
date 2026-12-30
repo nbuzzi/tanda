@@ -796,6 +796,12 @@ fn parameters_of_sql() {
     ok("let db = sqlite(\":memory:\"); let id = 7; db.one::<Int>(\"select @id\", {id})");
     ok("let db = sqlite(\":memory:\"); let by = \"select 1 order by \" + \"1\"; db.query(by)");
     ok("let db = sqlite(\":memory:\"); let m = {\"a\": 1}; db.query(\"select @a\", m)");
+    // Constants that are joined are as sure as one text, and are looked at like it.
+    let joined = |name: &str| {
+        format!("const ALL: Str = \"select 1 as a\";\nlet db = sqlite(\":memory:\"); db.query(ALL + \" where 1 = @{name}\", {{id: 1}})")
+    };
+    ok(&joined("id"));
+    has(&joined("di"), &["C020", "no field \"di\" is in {id}"]);
     ok("let db = sqlite(\":memory:\"); let r: [(Int, Str)] = db.query(\"select 1, 'a'\"); r");
 }
 
@@ -927,6 +933,16 @@ fn rules_of_fields() {
 }
 
 #[test]
+fn rules_beside_methods() {
+    let program = common::ok(
+        "@check(\"c\") struct A { @min(1) a: Int, @max(2) b: Str, fn c(self) -> Int { self.a } }\n\
+         fn c(a: A) -> {Str: Str} { if a.c() > 9 { {\"a\": \"big\"} } else { {:} } }\n1",
+    );
+    assert_eq!((program.rules[0].fields.len(), program.rules[0].checks.len()), (2, 1));
+    has("@check(\"c\") struct A { a: Int, fn c(self) -> Int { self.a } }", &["C010", "no function \"c\" for @check"]);
+}
+
+#[test]
 fn rules_of_the_whole_value() {
     has("@check(\"no\") struct A { a: Int }", &["C010", "no function \"no\" for @check"]);
     has("@check struct A { a: Int }", &["C022"]);
@@ -949,5 +965,10 @@ fn services_are_replaced_in_tests_only() {
         &["C023", "so only a `test` calls it"],
     );
     has(&(SERVICES.to_string() + "test \"a\" { web_use(1); }"), &["C023", "no function with @singleton or @scoped gives a Int"]);
+    let behind = "interface I { fn a(self) -> Int; }\nstruct R: I { fn a(self) -> Int { 1 } }\n@singleton\nfn i() -> I { R { } }\n";
+    has(
+        &format!("{behind}test \"a\" {{ web_use(R {{ }}); }}"),
+        &["C023", "the service is a I, so give it one: let other: I = ...; web_use(other)"],
+    );
     common::ok(&format!("{SERVICES}test \"a\" {{ web_use(User {{ name: \"a\" }}); let f = || web_use(User {{ name: \"b\" }}); f(); g() }}\nfn g() {{ web_use(User {{ name: \"c\" }}) }}\n1"));
 }

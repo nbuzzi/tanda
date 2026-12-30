@@ -936,6 +936,19 @@ impl<'e> Compiler<'e> {
         match &e.kind {
             ExprKind::Const(value) => self.constant(value, d),
             ExprKind::Local(slot) => self.local(e, *slot, d),
+            ExprKind::Take(place) => {
+                let keep = self.debug || self.scope.info.kept.contains(&(place as *const _));
+                let slot = self.reg(place.slot);
+                if place.path.is_empty() {
+                    return self.load(d, slot, keep);
+                }
+                let (path, used) = self.path(place, &[]);
+                self.out.sets.push(SetCode { path, op: None, json: None, takes: !keep });
+                let span = replace(&mut self.span, place.span);
+                self.emit(Op::Take { d, slot, path: self.out.sets.len() as u32 - 1 });
+                self.span = span;
+                used.into_iter().for_each(|(o, e)| self.done(o, &e.ty));
+            }
             ExprKind::FuncRef(index) => {
                 let func = self.func(*index);
                 self.out.protos[func as usize].owns = true;
