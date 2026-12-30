@@ -52,7 +52,7 @@ mod real {
     const PATIENCE: Duration = Duration::from_secs(120);
 
     /// How hard `clang` tries. Without `--release`, floats are computed by instructions that it does not look into (see `tanda-llvm`),
-    /// and -O3 or vectorizing measured no gain. With it they do: bench/speed/tanda/nbody.tanda takes about a fifth less.
+    /// and -O3 or vectorizing measured no gain. With `--release` they do: bench/speed/tanda/nbody.tanda takes about a fifth less.
     fn level(release: bool) -> &'static [&'static str] {
         if release {
             &["-O3", "-fslp-vectorize"]
@@ -241,14 +241,7 @@ mod real {
     }
 
     /// The code of `text` as `clang` makes it
-    fn translate(
-        text: &str,
-        exports: usize,
-        clang: &Path,
-        release: bool,
-        keep_out: &[PathBuf],
-        stop: &AtomicBool,
-    ) -> Result<Image, Error> {
+    fn translate(text: &str, exports: usize, clang: &Path, release: bool, keep_out: &[PathBuf], stop: &AtomicBool) -> Result<Image, Error> {
         let folder = Private::new().map_err(|e| no(format!("no folder for temporary files: {e}")))?;
         write_new(&folder.0.join("module.ll"), text.as_bytes()).map_err(no)?;
         let library = compile(clang, release, &folder.0, keep_out, stop)?;
@@ -370,7 +363,12 @@ mod real {
             let which = clang.canonicalize().and_then(|path| Ok((path.metadata()?, path)));
             let file = cache.zip(which.ok()).map(|(folder, (about, path))| {
                 let mut all = Sha256::new();
-                for part in [path.as_os_str().as_encoded_bytes(), text.as_bytes(), level(how.release).join(" ").as_bytes(), FLAGS.join(" ").as_bytes()] {
+                for part in [
+                    path.as_os_str().as_encoded_bytes(),
+                    text.as_bytes(),
+                    level(how.release).join(" ").as_bytes(),
+                    FLAGS.join(" ").as_bytes(),
+                ] {
                     all.update((part.len() as u64).to_le_bytes());
                     all.update(part);
                 }
