@@ -654,7 +654,7 @@ fn handlers_with_types_guards_and_a_status() {
     };
     refused("@post(\"/a\")", "(x: [Int], y: [Str]) -> Int { 1 }", &["C023", "x and y would both be the body"]);
     refused("@get(\"/a\")", "(x: [Int]) -> Int { 1 }", &["C023", "GET has none"]);
-    refused("@post(\"/a\")", "(x: Bytes) -> Int { 1 }", &["C023", "Bytes cannot be read from JSON"]);
+    refused("@post(\"/a\")", "(x: [Bytes]) -> Int { 1 }", &["C023", "[Bytes] cannot be read from JSON"]);
     refused("@get(\"/a/:id\")", "(idd: Int) -> Int { idd }", &["C023", "no parameter takes \"id\""]);
     refused("@get(\"/a/:id\")", "(id: Option<Int>) -> Int { 1 }", &["C023", "id is a part of the path"]);
     refused("@get(\"/a\")", "() -> Bytes { \"\".bytes() }", &["C023", "what fits in JSON, found Bytes"]);
@@ -974,4 +974,47 @@ fn services_are_replaced_in_tests_only() {
         &["C023", "the service is a I, so give it one: let other: I = ...; web_use(other)"],
     );
     common::ok(&format!("{SERVICES}test \"a\" {{ web_use(User {{ name: \"a\" }}); let f = || web_use(User {{ name: \"b\" }}); f(); g() }}\nfn g() {{ web_use(User {{ name: \"c\" }}) }}\n1"));
+}
+
+/// In a route that takes the body as bytes `req.body` is empty, so whoever reads it there would check nothing.
+#[test]
+fn nobody_reads_the_text_of_a_body_that_is_taken_as_bytes() {
+    let raw = "@post(\"/raw\")\nfn raw(data: Bytes) -> Int { data.len() }\n1";
+    let guard = |body: &str| format!("fn g(req: HttpRequest) -> Option<HttpResponse> {{ {body} }}\n@guard(\"g\")\n{raw}");
+    let words = ["C023", "g reads req.body", "POST /raw", "Bytes"];
+    has(&guard("if req.body.len() > 4 { Some(http_text(413, \"big\")) } else { None }"), &words);
+    // Also when it goes a longer way to it.
+    has(&guard("let other = req; if other.path == \"\" { Some(http_text(413, other.body)) } else { None }"), &words);
+    has(&guard("if [1].any(|x| req.body == \"\") { None } else { None }"), &words);
+    has(
+        &format!("fn size(r: HttpRequest) -> Int {{ r.body.len() }}\n{}", guard("if size(req) > 4 { None } else { None }")),
+        &["size reads"],
+    );
+    has(&guard("print(req); None"), &words);
+    has(
+        &format!("fn m(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse {{ print(req.body); next(req) }}\n@middleware(\"m\")\n{raw}"),
+        &["C023", "m reads req.body"],
+    );
+    // On a place above the route, also when only some of its requests are below that place.
+    let place = "fn g(req: HttpRequest) -> Option<HttpResponse> { if req.body == \"\" { None } else { None } }
+@guard(\"g\")\n@controller(\"/files/admin\")\nstruct Admin {}\n";
+    has(&format!("{place}@post(\"/files/:name\")\nfn f(name: Str, data: Bytes) -> Int {{ 1 }}\n1"), &["C023", "g reads req.body"]);
+    has(
+        "@post(\"/a\")\nfn f(req: HttpRequest, data: Bytes) -> Int { req.body.len() }\n1",
+        &["C023", "f reads req.body", "Bytes parameter"],
+    );
+    has(
+        "struct Who { n: Int }\n@scoped\nfn who(req: HttpRequest) -> Who { Who { n: req.body.len() } }\n@post(\"/a\")\nfn f(who: Who, data: Bytes) -> Int { 1 }\n1",
+        &["C023", "who reads req.body"],
+    );
+    // What looks at the rest of the request is fine, and so is the body in a route that takes text.
+    common::ok(
+        "fn g(req: HttpRequest) -> Option<HttpResponse> { if header(req) == None && http_cookies(req).len() == 0 && http_bearer(req) == None { None } else { None } }
+fn header(r: HttpRequest) -> Option<Str> { r.headers.get(\"x\") }
+fn m(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse { next(HttpRequest { headers: {\"a\": \"b\"}, ..req }) }
+@guard(\"g\")\n@middleware(\"m\")\n@post(\"/raw\")\nfn raw(req: HttpRequest, data: Bytes) -> Str { req.path + req.method }
+fn t(req: HttpRequest) -> Option<HttpResponse> { if req.body == \"\" { None } else { None } }
+@guard(\"t\")\n@post(\"/text\")\nfn text_of(req: HttpRequest) -> Str { req.body }
+1",
+    );
 }

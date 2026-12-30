@@ -140,6 +140,23 @@ enum Goes {
     Nowhere(Response),
 }
 
+fn takes_bytes(route: &CompiledRoute) -> bool {
+    route.params.iter().any(|param| param.from == RouteFrom::Body && param.ty == Type::Bytes)
+}
+
+/// `HttpRequest.body` is a text, and nothing is converted without saying so. So a body that is no text is for a handler with a parameter of
+/// `Bytes`, and otherwise no function of the program sees the request. This is the answer then.
+fn not_text(code: &Code, request: &Request, goes: &Goes) -> Option<Response> {
+    if std::str::from_utf8(&request.body).is_ok() {
+        return None;
+    }
+    match goes {
+        Goes::Route(i) if takes_bytes(&code.routes[*i]) => None,
+        Goes::Route(_) => Some(bind::refusal(400, "the body is not UTF-8", "")),
+        Goes::Nowhere(answer) => Some(answer.clone()),
+    }
+}
+
 /// One request, and all that stands around its handler
 pub(crate) struct Served {
     request: Request,
@@ -176,7 +193,12 @@ impl Served {
         };
         let (answers, data) = (inner(false), inner(true));
         let time = around().filter_map(|a| a.time).next_back().map_or(TIME, Duration::from_millis);
-        let whole = build_http_request(&request, &params);
+        // `serve` and `opens` have refused a body that is no text, unless the handler takes it as bytes.
+        let body = match route.is_some_and(|i| takes_bytes(&code.routes[i])) {
+            true => "",
+            false => std::str::from_utf8(&request.body).unwrap_or_default(),
+        };
+        let whole = build_http_request(&request, body, &params);
         Served { request, whole, params, places, goes, middleware, answers, data, time, made: Arc::default() }
     }
 
@@ -419,6 +441,9 @@ impl Vm<'_> {
             }
             other => nowhere(other.response().unwrap_or_else(|| Response::text(404, "Not Found\n"))),
         };
+        if let Some(refused) = not_text(self.code, &request, &goes) {
+            return Ok(refused);
+        }
         let served = Arc::new(Served::new(self.code, table, request, goes, params));
         self.singletons(stack, base, Some(&served))?;
         let answer = match served.middleware.is_empty() {
@@ -461,6 +486,9 @@ impl Vm<'_> {
         params: Vec<(String, String)>,
         route: usize,
     ) -> Result<Result<(Duration, Vec<Value>), Response>, Fault> {
+        if let Some(refused) = not_text(self.code, request, &Goes::Route(route)) {
+            return Ok(Err(refused));
+        }
         let served = Arc::new(Served::new(self.code, table, request.clone(), Goes::Route(route), params));
         let mut opens = None;
         let answer = self.guarded(stack, base, &served, |vm, stack| {

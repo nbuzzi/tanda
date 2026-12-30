@@ -33,6 +33,15 @@ fn covers(place: &str, route: &str) -> bool {
     place.len() <= route.len() && place.iter().zip(&route).all(|(p, r)| is_param(p) || p == r)
 }
 
+/// Can a request of the route be below the place? A part of the path that stands for any text may be the word of the place, and
+/// `{rest...}` may be any number of parts.
+pub(crate) fn may_cover(place: &str, route: &str) -> bool {
+    let route: Vec<&str> = route.split('/').skip(1).collect();
+    let place: Vec<&str> = place.split('/').skip(1).filter(|part| !part.is_empty()).collect();
+    let rest = route.last().is_some_and(|part| part.ends_with("...}"));
+    (place.len() <= route.len() || rest) && place.iter().zip(&route).all(|(p, r)| is_param(p) || is_param(r) || p == r)
+}
+
 /// `"5 MB"`, `"2 s"`: a whole number and one of these units
 fn amount(text: &str, units: &[(&str, u64)]) -> Option<u64> {
     let text = text.trim();
@@ -275,7 +284,7 @@ impl Cx<'_> {
                     wrong = Some(format!("{} and {name} would both be the body: put them into one struct", first.name));
                 } else if let Some(inner) = checked(ty).filter(|t| !matches!(t, Type::Record(_))) {
                     wrong = Some(format!("{name} is a form that may be wrong, so it has a struct for its fields and not {inner}"));
-                } else if !holds(Want::Read, ty) {
+                } else if *ty != Type::Bytes && !holds(Want::Read, ty) {
                     wrong = Some(format!("{name} would be the body, and {ty} cannot be read from JSON"));
                 }
                 RouteFrom::Body
