@@ -11,10 +11,6 @@ After this page you can keep data in a database, read it back as structs, and ch
 
 You write the SQL, and Tanda does the rest: it puts the parameters in safely and turns the rows into your types. Who knows [Dapper](https://github.com/DapperLib/Dapper) from .NET knows the idea. This page uses SQLite, which needs no server, and [PostgreSQL](/postgres/) works the same.
 
-:::note
-This is in the main version of Tanda and not yet in 0.3.0, the one to download. To try it today, [build it from the source](/install/).
-:::
-
 ## The first one
 
 SQLite keeps a whole database in one file, and there is nothing to install. `sqlite` opens it, and makes it when it is not there:

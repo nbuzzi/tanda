@@ -135,7 +135,7 @@ while w.is_open() {
 
 Hacé una imagen **una vez, antes del bucle**, y dibujala cuantas veces quieras. Para una figura que mira a la izquierda, hacé una segunda con cada fila dada vuelta con `rev()`.
 
-**Desde un archivo PNG** es más corto, y `w.sprite` dibuja una parte de él en cualquier tamaño. Así un solo archivo tiene todos los pasos de una figura, y el tiempo elige uno. Para leerlo hace falta `needs read("hero.png")`. Es más nuevo que la descarga 0.3.0.
+**Desde un archivo PNG** es más corto, y `w.sprite` dibuja una parte de él en cualquier tamaño. Así un solo archivo tiene todos los pasos de una figura, y el tiempo elige uno. Para leerlo hace falta `needs read("hero.png")`.
 
 ```tanda fragment
 let sheet = picture(read_bytes("hero.png"));
@@ -150,7 +150,7 @@ w.sprite(sheet, (step * 16, 0, 16, 16), (x, y, 64, 64), looks_left);
 w.sprite(ship_picture, (0, 0, 14, 13), (x - 21.0, y - 19.5, 42.0, 39.0), false, angle + 1.5708);
 ```
 
-Solo giran las imágenes. Para una forma que gira, calculá las puntas de un `polygon`. Es más nuevo que la descarga 0.3.0.
+Solo giran las imágenes. Para una forma que gira, calculá las puntas de un `polygon`.
 
 ## 5. Un nivel que cualquiera puede dibujar
 
@@ -195,7 +195,7 @@ w.camera(0.0, 0.0, 1.0);
 w.text(20.0, 14.0, 24.0, f"{score}", "white");
 ```
 
-Para que un punto `px`, `py` quede en el centro, restale la mitad de lo que se ve: `w.camera(px - WIDE / 2.0 / zoom, py - HIGH / 2.0 / zoom, zoom)`. `w.mouse()` sigue en píxeles del lienzo, así que en el mundo está en `camera_x + mouse_x / zoom`. `w.clear` pinta todo el lienzo, sea cual sea la cámara. La cámara no gira. Es más nuevo que la descarga 0.3.0.
+Para que un punto `px`, `py` quede en el centro, restale la mitad de lo que se ve: `w.camera(px - WIDE / 2.0 / zoom, py - HIGH / 2.0 / zoom, zoom)`. `w.mouse()` sigue en píxeles del lienzo, así que en el mundo está en `camera_x + mouse_x / zoom`. `w.clear` pinta todo el lienzo, sea cual sea la cámara. La cámara no gira.
 
 - **En cada cuadro recorre una parte del camino**, así que acompaña con suavidad.
 - **Está redondeada**, o quedaría una línea de luz entre dos bloques.

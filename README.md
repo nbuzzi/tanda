@@ -5,7 +5,7 @@ A small typed language for programs that an AI agent writes, runs once and throw
 An agent that searches, reads, edits and tests through tools makes many calls, and reads every answer before the next one. In Tanda it writes one program for all of it.
 The program is checked before anything runs, files change all together or not at all, and it touches only what it declares and you allow.
 
-**Status: 0.3, early.** It works on the examples and tests of this repository, and no long use has tested it yet. Syntax, names and output can change until 1.0. Whether
+**Status: 0.4, early.** It works on the examples and tests of this repository, and no long use has tested it yet. Syntax, names and output can change until 1.0. Whether
 it saves tokens was [measured by a benchmark](bench/agents/README.md), and the answer so far is no: an agent that is not told to use it rarely does.
 
 ## A program
@@ -61,8 +61,8 @@ sales.map(|s| s.amuont).sum()
 
 ## Install
 
-[Release 0.3.0](https://github.com/nbuzzi/tanda/releases/tag/v0.3.0) has the desktop IDE for Windows x64 (installer and portable ZIP, with the command inside), the command alone for Windows x64 and Linux x64,
-the browser runtime, and `SHA256SUMS`. The Windows files are not signed. There is nothing to download for macOS. [How to install](https://tandalang.dev/install/).
+[Release 0.4.0](https://github.com/nbuzzi/tanda/releases/tag/v0.4.0) has the desktop IDE for Windows x64 (installer and portable ZIP, with the command inside), the command alone for Windows x64 and Linux x64,
+the browser runtime, and `SHA256SUMS`. The Windows files are not signed. There is nothing to download for macOS or for ARM. [How to install](https://tandalang.dev/install/).
 
 From the sources, with [Rust](https://rustup.rs) and a C compiler:
 
