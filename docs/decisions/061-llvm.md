@@ -13,9 +13,9 @@
 
 **Choice.** 4: `tanda --llvm`. Building Tanda needs no LLVM, and `tanda` without the option is what it was. The generator of our own stays the default.
 
-**What holds, as for `--native`.** The same values, output, errors, limits of steps, memory, time and depth, and permissions. Without `--release`, no check is removed: `crates/llvm` says nothing that would let LLVM remove one that is needed (no `nsw`, no flag for fast math, `-ffp-contract=off`).
+**What holds, as for `--native`.** The same values, output, errors, limits of steps, memory, time and depth, and permissions. Without `--release`, no check is removed: `crates/llvm` says nothing that would let LLVM remove one that is needed (no `nsw`, no flag for fast math, `-ffp-contract=off`). Where the mode cannot go (another system, routes, `Shared`), `tanda` says so and runs as without it. Without a `clang` it is an error, R009.
 
-**The bits of a NaN.** LLVM does not promise which ones a result has and may swap the sides of `+` and `*`, while [ir.md](../ir.md) names the bits that x86-64 gives when the sides stay in order. At first, every result that could be seen was followed by code that made a NaN again from all that it was computed from. That kept all those values alive across a loop, so they did not stay in registers, and was most of what `clang` had to compile. Now `+ - * /` and the square root are written as the scalar instructions of the processor (inline assembly): the bits are right by themselves, and LLVM moves the instructions but cannot compute them at compile time, join them or vectorize them. It could not have vectorized a sum of floats anyway without a flag for fast math. Where the mode cannot go (another system, routes, `Shared`), `tanda` says so and runs as without it. Without a `clang` it is an error, R009.
+**The bits of a NaN.** LLVM does not promise which ones a result has and may swap the sides of `+` and `*`, while [ir.md](../ir.md) names the bits that x86-64 gives when the sides stay in order. At first, every result that could be seen was followed by code that made a NaN again from all that it was computed from. That kept all those values alive across a loop, so they did not stay in registers, and was most of what `clang` had to compile. Now `+ - * /` and the square root are written as the scalar instructions of the processor (inline assembly): the bits are right by themselves, and LLVM moves the instructions but cannot compute them at compile time, join them or vectorize them. It could not have vectorized a sum of floats anyway without a flag for fast math.
 
 **What running a second program may not do.**
 
@@ -30,7 +30,7 @@
 
 **`tanda build --llvm`** puts the code into the file, with the SHA-256 of the text that it was made of. The built program makes the text again, which needs no `clang`, and runs the code only when the two are the same; else it runs as with `--native`.
 
-**`--llvm-auto`** (not listed in the help, the candidate for a default) runs kept code when there is some, and else runs as `--native`. When the run has lasted 100 ms, `clang` makes the code in another thread, which is stopped when the program ends.
+**`--llvm-auto`** (not listed in the help, the candidate for a default) runs kept code when there is some, and else runs as `--native`. When the run has lasted 100 ms, `clang` makes the code in another thread, which is stopped when the program ends (on Windows the linker that `clang` started may finish on its own, and its folder is then cleared a day later).
 
 **No process of its own** finishes what a shorter run would leave. It was considered, and measured first: in the programs of `bench/speed` that end before `clang` does, kept code of LLVM and `--native` were within a few milliseconds of each other, so there is next to nothing to win, also for a program that runs again, and most are written to run once. It would cost a process that outlives the run, which holds the pipes of who waits for the output unless each system is told not to, and on Windows the file of `tanda` while it is replaced. So a short run starts no `clang` at all.
 
