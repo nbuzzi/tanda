@@ -623,6 +623,9 @@ impl LocalHost {
     fn removable(&self, tree: &Tree, text: &str) -> Result<PathBuf, Error> {
         let path = self.place(tree, text, false)?;
         self.check_write(&path)?;
+        if tanda_core::made_code::lies_in(&path) {
+            return Err(refused(format!("{} holds code that tanda made, and has to stay", self.shown(&path))));
+        }
         match self.allowed.write.has(|folder| paths::inside(folder, &path)) {
             true => Err(refused(format!("{} is a folder that the user named, and has to stay", self.shown(&path)))),
             false => Ok(path),

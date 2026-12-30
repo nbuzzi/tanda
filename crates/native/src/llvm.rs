@@ -133,13 +133,20 @@ mod real {
         })
     }
 
-    /// A new folder that only this user can read and write. On Windows the folder for temporary files is the user's own.
+    /// A new folder that only this user can read and write. It is in the folder for kept code, which no program may touch, also one that
+    /// runs meanwhile. Where there is no such folder it is one for temporary files, which on Windows is the user's own.
     struct Private(PathBuf);
 
     impl Private {
         fn new() -> std::io::Result<Private> {
-            let base = std::env::temp_dir();
-            let base = if base.is_absolute() || cfg!(windows) { base } else { PathBuf::from("/tmp") };
+            let base = tanda_core::made_code::folder().filter(|folder| private_folder(folder).is_ok()).unwrap_or_else(|| {
+                let base = std::env::temp_dir();
+                if base.is_absolute() || cfg!(windows) {
+                    base
+                } else {
+                    PathBuf::from("/tmp")
+                }
+            });
             let base = std::path::absolute(base)?;
             let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_nanos());
             let mut last = None;
@@ -163,6 +170,15 @@ mod real {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// Makes the folder and those above it, where they are not there, for this user alone.
+    fn private_folder(folder: &Path) -> std::io::Result<()> {
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(folder)
     }
 
     /// A file that was not there, and on Linux that only this user can read
@@ -275,11 +291,7 @@ mod real {
     /// Writes `content` to `file`, and takes away the oldest ones when they are too much together.
     fn keep(content: &[u8], file: &Path) -> std::io::Result<()> {
         let folder = file.parent().expect("it is in a folder");
-        let mut builder = std::fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(folder)?;
+        private_folder(folder)?;
         // Another run may be doing the same: each writes a file of its own, and the name goes to a whole one.
         let new = file.with_extension(format!("{}.new", std::process::id()));
         let _ = remove(&new);

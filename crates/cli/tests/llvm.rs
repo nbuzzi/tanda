@@ -136,3 +136,58 @@ fn no_program_may_read_or_write_the_kept_code() {
     }
     assert_eq!(std::fs::read(&inside).unwrap(), b"kept");
 }
+
+/// A file in the kept code keeps its mode when a program replaces it. So the folders that the code lies in may not be moved, which would
+/// take it to where a program may write, nor may others be moved into their place.
+#[test]
+fn no_program_may_move_the_folders_of_the_kept_code() {
+    let home = tempfile::tempdir().unwrap();
+    let project = home.path().canonicalize().unwrap();
+    let code = project.join(".cache/tanda/code");
+    std::fs::create_dir_all(&code).unwrap();
+    std::fs::write(code.join("x.code"), "kept").unwrap();
+    std::fs::create_dir(project.join("other")).unwrap();
+    let run = |program: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_tanda"))
+            .args(["-e", &format!("needs write(\".\")\n{program}")])
+            .current_dir(&project)
+            .env("XDG_CACHE_HOME", project.join(".cache"))
+            .output()
+            .unwrap();
+        said(&out)
+    };
+    for program in [
+        r#"rename(".cache/tanda/code", "moved")"#,
+        r#"rename(".cache/tanda", "moved")"#,
+        r#"rename(".cache", "moved")"#,
+        r#"remove_all(".cache")"#,
+        r#"rename("other", ".cache/tanda")"#,
+    ] {
+        let said = run(program);
+        assert!(said.contains("holds code that tanda made"), "{program}: {said}");
+    }
+    assert_eq!(std::fs::read(code.join("x.code")).unwrap(), b"kept");
+    // What lies beside it is as any other folder.
+    assert!(!run(r#"rename("other", ".cache/beside")"#).contains("R0"));
+}
+
+/// What `clang` reads and writes is in a folder that no program can touch, also one that runs meanwhile, as with `--llvm-auto`.
+#[test]
+fn clang_works_where_no_program_may_write() {
+    let (folder, caches, tools) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let clang = tools.path().join("clang");
+    std::fs::write(&clang, "#!/bin/sh\npwd > \"$(dirname \"$0\")/where\"\nexit 1\n").unwrap();
+    std::fs::set_permissions(&clang, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanda"))
+        .args(["--llvm", "-e", "1 + 2"])
+        .current_dir(folder.path())
+        .env("XDG_CACHE_HOME", caches.path())
+        .env("TANDA_CLANG", &clang)
+        .output()
+        .unwrap();
+    assert!(said(&out).contains("could not make the code"), "{}", said(&out));
+    let used = std::fs::read_to_string(tools.path().join("where")).unwrap();
+    let code = caches.path().canonicalize().unwrap().join("tanda/code");
+    assert!(Path::new(used.trim()).starts_with(&code), "{used}");
+    assert_eq!(std::fs::read_dir(&code).unwrap().count(), 0, "it is removed afterwards");
+}

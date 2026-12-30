@@ -489,6 +489,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     if set.release && !matches!(command, Command::Run(_) | Command::Build(_)) {
         return Err("--release goes with running a program or with tanda build".into());
     }
+    // Its code is not stopped by a change of a file, and only the end of the process ends it at its time.
+    if set.release && set.watch {
+        return Err("--release goes with one run: leave out --watch".into());
+    }
     if set.release && set.steps.is_some() {
         return Err("--release does not count steps: leave out --steps".into());
     }
@@ -662,6 +666,7 @@ mod tests {
             (&["build", "--native", "a"], "--native goes with"),
             (&["--release", "a"], "--release goes with --llvm"),
             (&["test", "--llvm", "--release", "a"], "--release goes with running"),
+            (&["--llvm", "--release", "--watch", "a"], "--release goes with one run"),
             (&["--llvm", "--release", "--steps", "5", "a"], "does not count steps"),
             (&["mcp", "--all"], "do not go with tanda mcp"),
             (&["mcp", "x"], "too many"),
