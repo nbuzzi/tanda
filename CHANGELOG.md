@@ -5,6 +5,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+## 0.6.0 (2026-12-30)
+
 - Classes and inheritance: `class Product(name: Str, cents: Int)`, with the constructor in the head, `private`, `requires`, one parent class with `override` and `super`, `abstract class`, and `match` on which class it is. Objects are values that are copied. See [classes](https://tandalang.dev/classes/).
 - Editors: names, hovers, completion, rename and the outline know classes, and they have colors.
 - A change of a page matches fields by their names when an element comes or goes between them, such as a message of a mistake.
