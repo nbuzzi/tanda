@@ -114,6 +114,59 @@ fn random_modules_do_what_the_interpreter_does() {
     });
 }
 
+/// A short constant is compared in the code and not by the runtime: every length up to and past the longest one, against the same text,
+/// one that differs in one byte at each place, and ones that are shorter and longer.
+#[test]
+fn texts_are_compared_like_by_the_runtime() {
+    let Some(clang) = clang() else { return };
+    let lengths = [0, 1, 2, 3, 4, 5, 7, 8, 9, 12, 15, 16, 17, 24, 31, 32, 33, 40];
+    let letters: Vec<u8> = (0..41).map(|i| b'a' + (i % 26) as u8).collect();
+    let mut texts: Vec<Vec<u8>> = Vec::new();
+    for n in lengths {
+        let same = letters[..n].to_vec();
+        for at in 0..n {
+            let mut other = same.clone();
+            other[at] ^= 0x80;
+            texts.push(other);
+        }
+        texts.push(letters[..n + 1].to_vec());
+        texts.push(same);
+    }
+    let quoted = |text: &[u8]| text.iter().map(|b| format!("\\x{b:02x}")).collect::<String>();
+    let mut ir = String::from("block k0 text\n");
+    for (i, text) in texts.iter().enumerate() {
+        ir += &format!("static s{i} text k0 \"{}\"\n", quoted(text));
+    }
+    let exports: Vec<String> = (0..lengths.len()).map(|i| format!("f{i}")).collect();
+    ir += &format!("export {}\n", exports.join(", "));
+    // Function i compares a text that it is given with the constant of length i, on either side.
+    for (i, n) in lengths.iter().enumerate() {
+        let constant = texts.iter().position(|text| *text == letters[..*n]).unwrap();
+        ir += &format!(
+            "func f{i} \"f{i}\" (ptr) -> (int, bool, bool) {{\nb0(v0: ptr):\n  v1 = static s{constant}\n  v2 = rt text_equal(v0, v1)\n  \
+             v3 = rt text_equal(v1, v0)\n  release v0\n  v4 = int 0\n  ret v4, v2, v3\n}}\n"
+        );
+    }
+    // And one that gives the address of each of the others, since only the code knows where its constants are
+    for i in 0..texts.len() {
+        let f = lengths.len() + i;
+        ir += &format!("export f{f}\nfunc f{f} \"s{i}\" () -> (int, ptr) {{\nb0:\n  v0 = static s{i}\n  v1 = int 0\n  ret v1, v0\n}}\n");
+    }
+    let module = parse(&ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    verify(&module).unwrap();
+    let library = library(&clang, &module);
+    let mut fake = Fake::new(&module, 0);
+    let context = fake.context();
+    for (i, text) in texts.iter().enumerate() {
+        let block = unsafe { call(&library, &module, context, lengths.len() + i, &[]) }[1];
+        for (f, n) in lengths.iter().enumerate() {
+            let want = u64::from(*text == letters[..*n]);
+            let got = unsafe { call(&library, &module, context, f, &[block]) };
+            assert_eq!(got, [0, want, want], "{text:?} against length {n}");
+        }
+    }
+}
+
 /// Zeros, infinities and NaNs of every sort: quiet and not, with a sign and without, with other bits in them
 const FLOATS: [u64; 12] = [
     0,

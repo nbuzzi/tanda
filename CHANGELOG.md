@@ -5,6 +5,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Faster with `--llvm`, with and without `--release`: comparing a text with a short one that is written in the program, as in `c == "a"` or a `match` on texts, is done in place.
+
 ## 0.5.1 (2026-12-30)
 
 - Faster with `--llvm`: programs that compute with floats take less time, without `--release` too, and `clang` needs less time for them. With `--release`, `clang` now tries harder (`-O3`, with vectors).
