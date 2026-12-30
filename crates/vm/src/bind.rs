@@ -54,6 +54,8 @@ pub(crate) fn arguments(
                 Type::Result(inner, form) if matches!(&**form, Type::Record(s) if s.name.as_deref() == Some("Form")) => {
                     checked(route, request, inner)?
                 }
+                // As it was sent, of whatever kind.
+                Type::Bytes => Value::Bytes(Arc::new(request.body.clone())),
                 ty => body(route, request, ty)?,
             },
         });

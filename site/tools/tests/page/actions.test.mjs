@@ -1,8 +1,12 @@
 // What the script of a page does with the answer of an action, in a browser. usage: TANDA=path/to/tanda npm run test:page
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
 const script = readFileSync(new URL("../../../../crates/std/src/page.js", import.meta.url), "utf8");
@@ -135,6 +139,204 @@ test("a mistake is told to the page, and changes nothing", async () => {
   assert.deepEqual(await told, ["go", "/go", "HTTP 500"]);
   assert.equal(await page.textContent("#n"), "0");
   assert.equal(await page.getAttribute("#go", "aria-busy"), null);
+});
+
+// Actions of fields: on:input and on:change.
+// For an answer that the server sends when this file says so: the page listens before it is let go.
+const listen = async () => {
+  // In braces, so that evaluate does not wait for the event itself.
+  await page.evaluate(() => {
+    window.heard = new Promise((done) => document.addEventListener("tanda:update", () => done(), { once: true }));
+  });
+  return () => page.evaluate(() => window.heard);
+};
+const field = (more = "", event = "input") => `<input name="q" data-tanda-action="/go" data-tanda-event="${event}"${more}>`;
+const caret = () => page.evaluate(() => [document.activeElement.name, document.activeElement.value, document.activeElement.selectionStart, document.activeElement.selectionEnd]);
+const held = () => {
+  let go;
+  return [new Promise((ready) => (go = ready)), () => go()];
+};
+const asks = async (count) => {
+  for (let i = 0; asked.length < count && i < 200; i++) await page.waitForTimeout(10);
+  assert.equal(asked.length, count);
+};
+
+test("typing is sent once, when it stops", async () => {
+  await visit(`<main id="m">${field(' data-in="notes" data-tanda-target="#n"')}<p id="n">0</p></main>`);
+  answers.push([200, `<p id="n">1</p>`]);
+  const done = updated();
+  await page.locator("[name=q]").pressSequentially("abc", { delay: 40 });
+  await done;
+  await page.waitForTimeout(500);
+  assert.deepEqual(asked, [{ in: "notes", q: "abc" }]);
+  assert.equal(await page.textContent("#n"), "1");
+  assert.deepEqual(await caret(), ["q", "abc", 3, 3]);
+});
+
+test("a change is sent at once, with the name and the value of its field", async () => {
+  await visit(`<main id="m"><input type="checkbox" name="done" data-tanda-action="/go" data-tanda-event="change" data-tanda-target="#n" data-id="7">
+    <select name="s" data-tanda-action="/go" data-tanda-event="change" data-tanda-target="#n"><option>a</option><option>b</option></select><p id="n">0</p></main>`);
+  answers.push([200, `<p id="n">1</p>`], [200, `<p id="n">2</p>`], [200, `<p id="n">3</p>`]);
+  await page.check("[name=done]");
+  await asks(1);
+  await page.uncheck("[name=done]");
+  await asks(2);
+  await page.selectOption("[name=s]", "b");
+  await asks(3);
+  assert.deepEqual(asked, [{ id: "7", done: "on" }, { id: "7" }, { s: "b" }]);
+});
+
+test("a change of a tick is answered by the server, also when it says no", async () => {
+  const box = `<main id="m"><input type="checkbox" name="done" data-tanda-action="/go" data-tanda-event="change"></main>`;
+  await visit(box);
+  answers.push([200, box]);
+  const done = updated();
+  // check() would complain that the tick went away again.
+  await page.click("[name=done]");
+  await done;
+  assert.equal(await page.isChecked("[name=done]"), false);
+});
+
+test("an action on a form hears its fields, and sends all of them", async () => {
+  await visit(`<form id="f" data-tanda-action="/go" data-tanda-event="input" data-tanda-target="#n"><input name="a"><input name="b" value="2"></form><p id="n">0</p>`);
+  answers.push([200, `<p id="n">1</p>`], [200, `<p id="n">2</p>`]);
+  await page.fill("[name=a]", "1");
+  await asks(1);
+  // Enter sends what is waiting, and does not load the page again.
+  await page.evaluate(() => (window.still = true));
+  await page.fill("[name=a]", "3");
+  await page.press("[name=a]", "Enter");
+  await asks(2);
+  await page.waitForTimeout(500);
+  assert.deepEqual(asked, [{ a: "1", b: "2" }, { a: "3", b: "2" }]);
+  assert.ok(await page.evaluate(() => window.still));
+});
+
+test("a submit takes the place of the typing that waits", async () => {
+  await visit(`<form id="f" data-tanda-action="/go" data-tanda-event="submit">${field()}</form>`);
+  answers.push([200, `<p id="f">sent</p>`]);
+  await page.fill("[name=q]", "x");
+  await page.press("[name=q]", "Enter");
+  await page.waitForTimeout(600);
+  assert.equal(asked.length, 1);
+});
+
+// The answer says nothing about the value, or says what was sent. Either way what is typed stays.
+for (const [name, echo] of [["no value", ""], ["the old value", ' value="ab"']]) {
+  test(`an answer with ${name} leaves what was typed since, and the cursor`, async () => {
+    await visit(`<main id="m">${field()}<p>0</p></main>`);
+    const [wait, go] = held();
+    answers.push([200, `<main id="m">${field(echo)}<p>1</p></main>`, wait], [200, `<main id="m">${field()}<p>2</p></main>`, new Promise(() => {})]);
+    await page.locator("[name=q]").pressSequentially("ab");
+    await asks(1);
+    await page.locator("[name=q]").pressSequentially("cd");
+    await page.evaluate(() => document.activeElement.setSelectionRange(1, 3));
+    const done = await listen();
+    go();
+    await done();
+    assert.equal(await page.textContent("p"), "1");
+    assert.deepEqual(await caret(), ["q", "abcd", 1, 3]);
+    // Also when what was typed has been sent since.
+    await asks(2);
+    assert.deepEqual(await caret(), ["q", "abcd", 1, 3]);
+  });
+}
+
+test("an answer does not overwrite what a newer request has taken along", async () => {
+  await visit(`<main id="m">${field()}<p>0</p></main>`);
+  const [wait, go] = held();
+  answers.push([200, `<main id="m">${field(' value="a"')}<p>1</p></main>`, wait], [200, "", new Promise(() => {})]);
+  await page.fill("[name=q]", "a");
+  await asks(1);
+  await page.fill("[name=q]", "ab");
+  await asks(2);
+  const done = await listen();
+  go();
+  await done();
+  assert.equal(await page.inputValue("[name=q]"), "ab");
+});
+
+test("a field that goes back to what it was, while its answer is under way, stays so", async () => {
+  await visit(`<main id="m">${field()}</main>`);
+  const [wait, go] = held();
+  answers.push([200, `<main id="m">${field(' value="x"')}</main>`, wait], [200, "", new Promise(() => {})]);
+  await page.fill("[name=q]", "x");
+  await asks(1);
+  await page.fill("[name=q]", "");
+  const done = await listen();
+  go();
+  await done();
+  assert.equal(await page.inputValue("[name=q]"), "");
+});
+
+test("what the server changes in a field that nobody touched since is taken", async () => {
+  await visit(`<main id="m">${field("", "change")}</main>`);
+  answers.push([200, `<main id="m">${field(' value="A"', "change")}</main>`]);
+  const done = updated();
+  await page.fill("[name=q]", "a");
+  await page.press("[name=q]", "Tab");
+  await done;
+  assert.equal(await page.inputValue("[name=q]"), "A");
+});
+
+test("the late answer to older typing is left out", async () => {
+  await visit(`${field(' data-tanda-target="#n"')}<p id="n">0</p>`);
+  const [wait, go] = held();
+  answers.push([200, `<p id="n">1</p>`, wait], [200, `<p id="n">2</p>`]);
+  await page.fill("[name=q]", "a");
+  await asks(1);
+  const done = updated();
+  await page.fill("[name=q]", "ab");
+  await done;
+  go();
+  await page.waitForTimeout(200);
+  assert.equal(await page.textContent("#n"), "2");
+});
+
+test("a mistake that is found while typing does not move the focus", async () => {
+  await visit(`<main id="m">${field()}<input name="other"></main>`);
+  answers.push([422, `<main id="m">${field()}<input name="other" aria-invalid="true"></main>`]);
+  const done = updated();
+  await page.fill("[name=q]", "a");
+  await done;
+  assert.equal((await caret())[0], "q");
+});
+
+test("a view with on:input and on:change asks its own server", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "tanda-typing-"));
+  writeFileSync(join(folder, "v.tanda.html"), `@view found(q: Str, big: Bool)
+<main id="m" data-tanda-island="m">
+<input name="q" on:input="/search">
+<form on:change="/search"><input type="checkbox" name="big" checked={big}></form>
+<p>{q}:{str(big)}</p>
+</main>
+`);
+  writeFileSync(join(folder, "app.tanda"), `needs listen
+import web;
+use "v.tanda.html";
+struct Search { q: Str = "", big: Bool = false }
+@page("/") fn home() -> HtmlNode { found("", false) }
+@action("/search") fn search(s: Search) -> HtmlNode { found(s.q, s.big) }
+web_serve("127.0.0.1:0");
+`);
+  const tanda = resolve(process.env.TANDA ?? fileURLToPath(new URL("../../../../target/debug/tanda", import.meta.url)));
+  const child = spawn(tanda, ["--allow-listen=127.0.0.1:0", "--seconds", "0", "app.tanda"], { cwd: folder });
+  try {
+    const url = await new Promise((done, fail) => {
+      child.stdout.on("data", (text) => /http:\S+/.test(text) && done(String(text).match(/http:\S+/)[0]));
+      child.stderr.on("data", (text) => fail(new Error(String(text))));
+    });
+    await page.goto(url);
+    await page.locator("[name=q]").pressSequentially("tea");
+    await page.waitForFunction(() => document.querySelector("p").textContent === "tea:false");
+    assert.deepEqual(await caret(), ["q", "tea", 3, 3]);
+    await page.check("[name=big]");
+    await page.waitForFunction(() => document.querySelector("p").textContent === ":true");
+    assert.equal(await page.inputValue("[name=q]"), "tea");
+  } finally {
+    child.kill();
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test("thousand random lists end as the server said", async () => {

@@ -210,11 +210,20 @@ impl Reader<'_> {
         let refresh = tag == "meta" && fixed("http-equiv").is_some_and(|v| v == "refresh");
         let has = |name: &str| attributes.iter().any(|a| a.name.text.eq_ignore_ascii_case(name));
         let (own_action, own_method) = (has("action"), has("method"));
+        let mut listens = false;
         for Attribute { name, value } in attributes {
             let lower = name.text.to_ascii_lowercase();
             let bits = value.unwrap_or_default();
             let values = bits.iter().any(|b| matches!(b, Bit::Value(_)));
             if let Some(event) = lower.strip_prefix("on:") {
+                // A browser keeps the first of two attributes with one name, so a second one would never be heard.
+                if std::mem::replace(&mut listens, true) {
+                    self.wrong(
+                        name.span,
+                        format!("{} is a second on: attribute, and an element has one: put it on an element inside", name.text),
+                    );
+                    continue;
+                }
                 let form = tag == "form" && event == "submit";
                 if form && !own_action {
                     // Without JavaScript the browser sends the form to the same place.

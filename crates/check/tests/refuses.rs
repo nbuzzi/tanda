@@ -654,7 +654,7 @@ fn handlers_with_types_guards_and_a_status() {
     };
     refused("@post(\"/a\")", "(x: [Int], y: [Str]) -> Int { 1 }", &["C023", "x and y would both be the body"]);
     refused("@get(\"/a\")", "(x: [Int]) -> Int { 1 }", &["C023", "GET has none"]);
-    refused("@post(\"/a\")", "(x: Bytes) -> Int { 1 }", &["C023", "Bytes cannot be read from JSON"]);
+    refused("@post(\"/a\")", "(x: [Bytes]) -> Int { 1 }", &["C023", "[Bytes] cannot be read from JSON"]);
     refused("@get(\"/a/:id\")", "(idd: Int) -> Int { idd }", &["C023", "no parameter takes \"id\""]);
     refused("@get(\"/a/:id\")", "(id: Option<Int>) -> Int { 1 }", &["C023", "id is a part of the path"]);
     refused("@get(\"/a\")", "() -> Bytes { \"\".bytes() }", &["C023", "what fits in JSON, found Bytes"]);

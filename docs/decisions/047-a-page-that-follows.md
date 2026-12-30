@@ -16,7 +16,7 @@
 
 ## Decisions
 
-1. **The browser compares the page itself with the HTML that comes back.** No copy on the server, which would cost memory for each visitor and a connection that stays open. No copy in the browser either. The script grew from 2.8 to """+"SIZE"+""" and is sent with each page.
+1. **The browser compares the page itself with the HTML that comes back.** No copy on the server, which would cost memory for each visitor and a connection that stays open. No copy in the browser either. The script grew from 2.8 to 6.6 KB then, and is sent with each page.
 2. **`id` or `data-key` says which rows are the same.** Without one, the order and the tag decide, as in the others.
 3. **What was sent belongs to the answer, and what was typed since belongs to the person.** Both simple rules are wrong: when the server always wins, a letter is lost in each field where somebody goes on typing, and when the page always wins, a form does not get empty after it was sent.
 4. **An answer that comes too late is left out.** Two quick clicks have two answers, on two connections.
@@ -24,6 +24,7 @@
 6. **The page asks every 0.4 seconds.** A connection that stays open would need a WebSocket route in the program. This is only for one person at one computer.
 7. **The files are looked at every 0.15 seconds** instead of asking the system for news, because that also works in containers, in WSL and on network drives.
 8. **What a visitor must not read, the writer has to.** With `--watch` an error of a handler is in the page.
+9. **`on:input` and `on:change` use the same way as a click.** A view could write them from the start, and the script did not hear them. It does now, with the same POST, so there is nothing new to protect. Typing waits for 0.3 s without a letter, with no setting for it. A field that is typed in has not been given to the server as a form has, so an answer that says nothing about its text leaves it; a box or a choice shows what the server says, because the server may refuse the change. An element has one `on:` attribute, because the page could not tell which address belongs to which event.
 
 ## What it costs
 

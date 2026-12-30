@@ -1546,7 +1546,8 @@ fn display_host(addr: &str) -> &str {
     }
 }
 
-pub(crate) fn build_http_request(request: &Request, params: &[(String, String)]) -> Value {
+/// `body` is the text of the body, or nothing when the handler takes it as bytes: it is never changed into a text.
+pub(crate) fn build_http_request(request: &Request, body: &str, params: &[(String, String)]) -> Value {
     type Shape = (Arc<str>, Arc<[Arc<str>]>);
     static NAMES: OnceLock<Shape> = OnceLock::new();
     let (label, names) = NAMES
@@ -1578,7 +1579,6 @@ pub(crate) fn build_http_request(request: &Request, params: &[(String, String)])
         };
         headers.insert(key, all);
     }
-    let body = String::from_utf8_lossy(&request.body).into_owned();
     Value::Record(Arc::new(Record {
         name: Some(label),
         names,

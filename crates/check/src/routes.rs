@@ -252,7 +252,7 @@ impl Cx<'_> {
                     wrong = Some(format!("{} and {name} would both be the body: put them into one struct", first.name));
                 } else if let Some(inner) = checked(ty).filter(|t| !matches!(t, Type::Record(_))) {
                     wrong = Some(format!("{name} is a form that may be wrong, so it has a struct for its fields and not {inner}"));
-                } else if !holds(Want::Read, ty) {
+                } else if *ty != Type::Bytes && !holds(Want::Read, ty) {
                     wrong = Some(format!("{name} would be the body, and {ty} cannot be read from JSON"));
                 }
                 RouteFrom::Body

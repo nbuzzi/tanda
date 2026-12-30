@@ -5,6 +5,11 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- `on:input` and `on:change` work in pages. Before, they were accepted and did nothing. Typing is sent when it stops for 0.3 s, and the answer leaves the focus, the cursor and what was typed since.
+- A handler can take the body as bytes, with a parameter such as `data: Bytes`.
+- **Breaking:** a request whose body is not UTF-8 is answered with 400, unless the handler takes `Bytes`. Before, `req.body` had other bytes than those that were sent. No middleware or filter runs for such a request. To take such a body, add a parameter of `Bytes`.
+- **Breaking:** an element with two `on:` attributes is refused (P011 in a view, R001 in `el`). The second one never did anything: take it away, or put it on an element inside.
+
 ## 0.5.1 (2026-12-30)
 
 - Faster with `--llvm`: programs that compute with floats take less time, without `--release` too, and `clang` needs less time for them. With `--release`, `clang` now tries harder (`-O3`, with vectors).

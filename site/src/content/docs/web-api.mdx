@@ -244,7 +244,10 @@ The checker finds out where each parameter comes from, by its type and its name:
 | Has the name of a part of the path, as `id` for `/:id` | The path. Str, Int, Float or Bool |
 | Another Str, Int, Float or Bool, or an `Option` of one | What stands after `?` with this name |
 | A struct, a list or anything else | The body, as JSON or as a form. Only one |
+| `Bytes` | The body as it was sent, of any kind: a picture, a signed message |
 | `HttpRequest` | Everything by hand: `method`, `path`, `body`, `params`, `query` and `headers`, whose names are in small letters |
+
+`body` of an `HttpRequest` is a text. A request whose body is not UTF-8 is answered with 400 before your program sees it, because a text could only hold it changed. To take such a body, give the handler a parameter of `Bytes`. In that route `req.body` is empty, also for the middleware and the guards, and the bytes are in the parameter. Files of a form (`multipart/form-data`) are not taken apart.
 
 ### What it gives
 

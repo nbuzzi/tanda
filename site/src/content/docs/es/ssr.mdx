@@ -56,7 +56,7 @@ Cada nodo tiene su HTML desde que se hace, así que una página crece de adentro
 - `br`, `img`, `input` y las demás que no llevan cierre no lo reciben.
 - Para HTML que tu programa ya tiene, y solo para eso, está `HtmlNode { node: "<b>...</b>" }`. Entra tal cual, así que nunca pongas ahí lo que escribió un visitante.
 
-`render_html(node)` da el texto de un nodo. `http_page(title, node)` le pone alrededor el resto de un documento: `<head>`, un estilo chico para claro y oscuro, y un script de unas 150 líneas. Una función con `@page` que da un `HtmlNode` recibe lo mismo, con el título de `@page("/", "Tasks")`.
+`render_html(node)` da el texto de un nodo. `http_page(title, node)` le pone alrededor el resto de un documento: `<head>`, un estilo chico para claro y oscuro, y un script de unas 230 líneas. Una función con `@page` que da un `HtmlNode` recibe lo mismo, con el título de `@page("/", "Tasks")`.
 
 ### 4. El navegador la muestra
 
@@ -64,7 +64,7 @@ La respuesta es una página entera. Se puede leer antes de que corra ningún scr
 
 ### 5. Un clic pide una parte
 
-`"on:click": "/tasks/toggle"` en los atributos pasa a ser `data-tanda-action="/tasks/toggle"`. El script de la página espera clics en esos elementos, y formularios con `on:submit`. Entonces
+`"on:click": "/tasks/toggle"` en los atributos pasa a ser `data-tanda-action="/tasks/toggle"`. El script de la página espera clics en esos elementos, y formularios con `on:submit` (los campos tienen [`on:input` y `on:change`](/es/forms/#mientras-alguien-escribe)). Entonces
 
 1. manda un POST a esa dirección, con un JSON de los atributos `data-...` del botón, o de los campos del formulario,
 2. recibe HTML de la función con `@action("/tasks/toggle")`. El JSON es su parámetro, un struct, y ahí el texto `"1"` es un Int si el struct lo dice,
@@ -318,7 +318,7 @@ Content-Type: text/html; charset=utf-8
 <!DOCTYPE html><html lang="es"><head><title>Hola</title><link rel="stylesheet" href="/style.css"></head><body><h1>Hola</h1><script>...
 ```
 
-Solo se agrega el script para `on:click` y `on:submit`, al final del `<body>`. `document` es una función como cualquier otra, así que todas las páginas de una app la pueden usar: eso es un layout.
+Solo se agrega el script para los atributos `on:`, al final del `<body>`. `document` es una función como cualquier otra, así que todas las páginas de una app la pueden usar: eso es un layout.
 
 ## Componentes que corren en el navegador
 
@@ -385,7 +385,7 @@ Los programas, las reglas y los resultados sin procesar están en <Repo path="tr
 
 ## Lo que conviene saber antes de usarlo
 
-- **Sin JavaScript solo funcionan los formularios.** Un botón con `on:click` no hace nada en ese caso. Para lo que tiene que andar siempre, usá un formulario con `on:submit`.
+- **Sin JavaScript solo funcionan los formularios.** Un botón con `on:click`, y un campo con `on:input` u `on:change`, no hacen nada en ese caso. Para lo que tiene que andar siempre, usá un formulario con `on:submit`.
 - **Una acción no sabe sola quién pregunta.** Recibí el pedido como parámetro, y [`session(req)`](/es/security/) te lo dice. Un formulario de otro sitio que manda al tuyo se rechaza con 403, y todo lo demás que importa necesita un [guard](/es/web-api/#guards) tuyo.
 - **Los textos dentro de `<style>` y `<script>` también se escapan**, y eso los rompe. Dales una dirección propia, como `/style.css` más arriba, o una carpeta entera con [`http_file`](/es/forms/#archivos-del-sitio).
 - Ejecuta un handler por vez, como [todo servidor en Tanda](/es/web-api/#lo-que-conviene-saber-antes-de-usarlo).
