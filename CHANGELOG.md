@@ -5,6 +5,9 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Faster with `--llvm`: programs that compute with floats take less time, without `--release` too, and `clang` needs less time for them. With `--release`, `clang` now tries harder (`-O3`, with vectors).
+- `--llvm-auto` starts `clang` only when a run has lasted 100 ms. Before, every shorter run started one and stopped it.
+
 ## 0.5.0 (2026-12-30)
 
 - Faster: with `--native`, a sum such as `total += 1` in a loop is no longer checked for overflow when the turns of the loop are too few for one.

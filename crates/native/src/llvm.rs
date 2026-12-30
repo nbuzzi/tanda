@@ -42,6 +42,7 @@ mod real {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{RecvTimeoutError, Sender};
     use std::sync::Arc;
     use std::time::{Duration, Instant, SystemTime};
     use tanda_core::Error;
@@ -399,9 +400,14 @@ mod real {
         }
     }
 
+    /// A run that is over before this starts no `clang`. It would be stopped before it is done, and be started again at every run.
+    const LATE: Duration = Duration::from_millis(100);
+
     /// `clang` at work while the program runs by other code. What it made is kept for the next run. Dropping this stops it.
     pub struct Background {
         stop: Arc<AtomicBool>,
+        /// Dropped to say that the run is over
+        running: Option<Sender<()>>,
         thread: Option<std::thread::JoinHandle<()>>,
     }
 
@@ -413,14 +419,21 @@ mod real {
             }
             let stop = Arc::new(AtomicBool::new(false));
             let seen = stop.clone();
-            let thread = std::thread::Builder::new().spawn(move || drop(request.build(&seen))).ok()?;
-            Some(Background { stop, thread: Some(thread) })
+            let (running, over) = std::sync::mpsc::channel();
+            let work = move || {
+                if over.recv_timeout(LATE) == Err(RecvTimeoutError::Timeout) {
+                    let _ = request.build(&seen);
+                }
+            };
+            let thread = std::thread::Builder::new().spawn(work).ok()?;
+            Some(Background { stop, running: Some(running), thread: Some(thread) })
         }
     }
 
     impl Drop for Background {
         fn drop(&mut self) {
             self.stop.store(true, Ordering::Relaxed);
+            self.running = None;
             if let Some(thread) = self.thread.take() {
                 let _ = thread.join();
             }

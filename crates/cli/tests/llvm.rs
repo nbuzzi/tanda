@@ -265,3 +265,30 @@ fn llvm_gives_what_the_interpreter_gives() {
         }
     }
 }
+
+/// A run that is over soon starts no `clang`: it would be stopped before it is done, at every run, for nothing.
+#[test]
+fn auto_starts_no_clang_for_a_short_run() {
+    let (folder, caches, tools) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let clang = tools.path().join("clang");
+    std::fs::write(&clang, "#!/bin/sh\necho ran >> \"$(dirname \"$0\")/ran\"\nexit 1\n").unwrap();
+    std::fs::set_permissions(&clang, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |program: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_tanda"))
+            .args(["--llvm-auto", "-e", program])
+            .current_dir(folder.path())
+            .env("XDG_CACHE_HOME", caches.path())
+            .env("TANDA_CLANG", &clang)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", said(&out));
+    };
+    let ran = tools.path().join("ran");
+    run("wait(0.03)");
+    assert!(!ran.exists(), "clang was started for a run of 30 ms");
+    // One that takes longer does. It needs a second processor.
+    if std::thread::available_parallelism().is_ok_and(|n| n.get() > 1) {
+        run("wait(1.0)");
+        assert!(ran.exists());
+    }
+}
