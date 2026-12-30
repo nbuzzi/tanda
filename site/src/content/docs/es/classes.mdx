@@ -112,7 +112,7 @@ Una `abstract class` puede tener métodos sin cuerpo, que las clases de abajo ti
 
 - **No lleva [reglas](/es/validation/) antes de sus campos.** Una clase comprueba con `requires`; `@email` y las demás van en el `struct` que se lee.
 - **No se lee de datos.** `json::<T>()`, CSV, filas de una base, formularios y cuerpos de pedidos crean structs. Leé un struct y creá el objeto a partir de él, así se comprueban sus reglas.
-- **Con campos privados tampoco se escribe como datos:** ni lo muestran `print`, `str` o un f-string. Escribí un método que devuelva lo que otros pueden ver.
+- **Con campos privados tampoco se escribe como datos:** ni lo muestran `print`, `str` o un f-string, y no puede ser el resultado del programa ni el cuerpo de `http_json`. Escribí un método que devuelva lo que otros pueden ver. El mensaje de un `assert` o un `unwrap` que falla todavía muestra los campos: está para quien escribió el programa.
 - **Una clase con parámetros de tipo** (`class Stack<T>(...)`) no extiende ni se extiende. Dale una interfaz.
 - **Una clase no guarda adentro objetos de su propia familia,** como un árbol de nodos. Guardá posiciones en una lista.
 - **Una lista de una clase no es una lista de otra.** Un `[Rect]` no es un `[Shape]`: escribí `[Shape]` donde se crea la lista. Los valores que se juntan, como en `[Square(1.0), Dot()]`, piden el tipo escrito cuando ninguna clase está por encima de la otra.

@@ -1338,6 +1338,7 @@ impl Cx<'_> {
             "list.contains" | "list.index_of" | "list.unique" => (Want::Same, 'T'),
             "print" | "str" => (Want::Show, 'T'),
             "to_json" | "to_json_pretty" | "to_yaml" | "jwt_sign" => (Want::Data, 'T'),
+            "http_json" => (Want::Told, 'T'),
             "shared" => (Want::Kept, 'T'),
             "tcp.write" | "udp.send_to" | "udp.reply" => (Want::Sent, 'T'),
             "form" => (Want::Fields, 'T'),

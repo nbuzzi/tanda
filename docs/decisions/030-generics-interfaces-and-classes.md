@@ -130,7 +130,7 @@ What building it has shown:
 Where this page did not say, the stricter way was taken. Each of these can be opened later without breaking a program:
 
 1. A class with type parameters neither extends, is extended nor is abstract.
-2. No class is read from data (`json::<T>`, CSV, rows, forms, bodies, values from a program in Rust), and one with private fields is not written as data, and not shown as text either, so `print` does not give away what `to_json` keeps.
+2. No class is read from data (`json::<T>`, CSV, rows, forms, bodies, values from a program in Rust), and one with private fields is not written as data, and not shown as text either, so `print` does not give away what `to_json` keeps. The same holds for the result of the program and the body of `http_json`.
 3. Only the constructor makes a class: no literal, `..base` or record stands for one.
 4. `requires` is checked again after every method with `mut self`, so a method that breaks what it says fails. Between two steps of a method it need not hold, as with the invariants of Eiffel. A class with `requires`, its own or inherited, has fields that are changed only through `self`, in such a method.
 5. A value that may be of several classes has fields that are read, and changed only by a method with `mut self`.

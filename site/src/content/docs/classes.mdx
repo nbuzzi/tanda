@@ -112,7 +112,7 @@ An `abstract class` may have methods without a body, which the classes below hav
 
 - **It has no [rules](/validation/) before its fields.** `requires` is what a class checks; `@email` and the others belong to the `struct` that is read.
 - **It is not read from data.** `json::<T>()`, CSV, database rows, forms and request bodies make structs. Read a struct and make the object from it, so its rules are checked.
-- **With private fields it is not written as data** either: nor shown by `print`, `str` or an f-string. Write a method that gives back what others may see.
+- **With private fields it is not written as data** either: nor shown by `print`, `str` or an f-string, and it cannot be what the program ends in or the body of `http_json`. Write a method that gives back what others may see. The message of a failed `assert` or `unwrap` still shows the fields: it is there for whoever wrote the program.
 - **A class with type parameters** (`class Stack<T>(...)`) neither extends nor is extended. Give it an interface.
 - **A class keeps no object of its own family inside**, such as a tree of nodes. Keep positions in a list instead.
 - **A list of one class is not a list of another.** A `[Rect]` is not a `[Shape]`: write `[Shape]` where the list is made. Values that come together, as in `[Square(1.0), Dot()]`, need the type written when neither class is above the other.

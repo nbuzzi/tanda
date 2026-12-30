@@ -48,7 +48,9 @@ fn bound_for(want: Want) -> Option<Bound> {
         Want::Key => Bound::Key,
         Want::Data | Want::Read | Want::Kept => Bound::Data,
         Want::Row | Want::ReadRow | Want::DbRow | Want::Fields | Want::Params | Want::ManyParams => Bound::Row,
-        Want::Same | Want::Show | Want::Sent | Want::Content | Want::Inline | Want::Attribute | Want::DbRows => return None,
+        Want::Same | Want::Show | Want::Told | Want::Sent | Want::Content | Want::Inline | Want::Attribute | Want::DbRows => {
+            return None
+        }
     })
 }
 
@@ -56,7 +58,7 @@ fn bound_for(want: Want) -> Option<Bound> {
 pub fn own_holds(want: Want, own: &Own) -> bool {
     let has = |bounds: &[Bound]| own.bounds.iter().any(|b| bounds.contains(b));
     match want {
-        Want::Same | Want::Show => true,
+        Want::Same | Want::Show | Want::Told => true,
         Want::Number | Want::Adds | Want::Content | Want::Inline | Want::Attribute => has(&[Bound::Number]),
         Want::Ordered => has(&[Bound::Ordered, Bound::Number, Bound::Key]),
         Want::Key => has(&[Bound::Key]),

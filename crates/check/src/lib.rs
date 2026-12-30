@@ -748,6 +748,7 @@ impl<'a> Cx<'a> {
     /// The statements outside of functions, or `fn main()` when there are none.
     fn main(&mut self, p: &ast::Program) -> hir::Func {
         let mut func = self.body("main", &p.main, p.main.span, None);
+        let mut ends = p.main.tail.as_ref().map_or(p.main.span, |e| e.span);
         if p.main.stmts.is_empty() && p.main.tail.is_none() {
             // A `main` of another file is a function like any other.
             let own = |index: &&u32| self.files.other(p.funcs[**index as usize].name.span).is_none();
@@ -756,6 +757,7 @@ impl<'a> Cx<'a> {
                 if sig.params.is_empty() && sig.generics.is_empty() {
                     let span = p.funcs[index as usize].span;
                     func.result = sig.result.clone();
+                    ends = p.funcs[index as usize].name.span;
                     func.body = hir::Expr { kind: hir::ExprKind::Call(index, vec![]), ty: func.result.clone(), span };
                     self.f.touch.calls.push(index);
                 } else {
@@ -766,6 +768,10 @@ impl<'a> Cx<'a> {
                     );
                 }
             }
+        }
+        // What the program ends in is shown, as data.
+        if let Some(why) = wants::told(&func.result) {
+            self.error("C023", ends, why);
         }
         func
     }

@@ -1059,3 +1059,40 @@ true
 10
 [true,10]
 [true,[1,2]]
+
+=== refused: a program cannot end in an object with private fields
+class S(private key: Str = "k") { }
+[S()]
+--- 2
+C023 2:1 S has private fields, so it is not written as data: write a method that gives back what others may see
+[S()]
+
+=== refused: nor can main give one back
+class S(private key: Str = "k") { }
+fn main() -> S { S() }
+--- 2
+C023 2:4 S has private fields, so it is not written as data: write a method that gives back what others may see
+fn main() -> S { S() }
+
+=== refused: nor is one the body of a response
+class S(private key: Str = "k") { }
+print(http_json(200, S()).body);
+--- 2
+C023 2:7 S has private fields, so it is not written as data: write a method that gives back what others may see
+print(http_json(200, S()).body);
+
+=== refused: nor through a function with a type parameter
+class S(private key: Str = "k") { }
+fn answer<T>(x: T) -> HttpResponse { http_json(200, x) }
+print(answer(S()).body);
+--- 2
+C023 3:7 answer cannot take S for T: it writes it as data
+print(answer(S()).body);
+
+=== a class without private fields is the result and the body of a response
+class P(n: Int) { }
+print(http_json(200, P(1)).body);
+P(2)
+--- 0
+{"n":1}
+{"n":2}

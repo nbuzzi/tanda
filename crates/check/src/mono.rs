@@ -16,6 +16,8 @@ use tanda_core::{Diag, Span, Type};
 const MOST: usize = 10_000;
 /// Types with more parts are those of a function that calls itself with a larger type each time.
 const LARGEST: usize = 500;
+/// A type with more parts in all, counted as often as they stand in it, is too much work to look up and to fill in.
+const WHOLE: usize = 100_000;
 
 /// What a function compares or shows, by its number: a function cannot be either.
 pub type Plain = HashMap<u32, Vec<(Arc<str>, Want)>>;
@@ -144,15 +146,22 @@ impl Mono<'_> {
         if sig.generics.is_empty() {
             return self.numbers[func as usize].unwrap_or(0);
         }
+        // Before the type is looked up: that walks through all of it too.
+        let grown = types.iter().map(|t| size(t, false, LARGEST)).max().unwrap_or(0);
+        let huge = types.iter().any(|t| size(t, true, WHOLE) > WHOLE);
         let key = (func, types);
         if let Some(number) = self.done.get(&key) {
             return *number;
         }
         let number = self.out.len() as u32;
-        if self.out.len() >= MOST || key.1.iter().any(|t| size(t) > LARGEST) {
+        if self.out.len() >= MOST || grown > LARGEST || huge {
             if self.errors.is_empty() {
-                let msg =
-                    format!("{} would need a new function for each call without end, because the type gets larger each time", sig.name);
+                let msg = match huge && grown <= 1 {
+                    true => format!("{} takes a type with too many parts: a struct that holds another one twice, many levels deep", sig.name),
+                    false => {
+                        format!("{} would need a new function for each call without end, because the type gets larger each time", sig.name)
+                    }
+                };
                 self.errors.push(Diag::new("C023", from, msg));
             }
             self.queue.clear();
@@ -161,7 +170,11 @@ impl Mono<'_> {
         for (name, want) in self.plain.get(&func).into_iter().flatten() {
             let ty = sig.generics.iter().position(|o| o.name == *name).map(|i| &key.1[i]);
             if let Some(ty) = ty.filter(|ty| !holds(*want, ty)) {
-                let why = if *want == Want::Same { "compares it, and functions are never equal" } else { "shows it as text" };
+                let why = match want {
+                    Want::Same => "compares it, and functions are never equal",
+                    Want::Told => "writes it as data",
+                    _ => "shows it as text",
+                };
                 let msg = format!("{} cannot take {ty} for {name}: it {why}", sig.name);
                 if self.errors.iter().all(|d| d.msg != msg) {
                     self.errors.push(Diag::new("C023", from, msg));
@@ -239,22 +252,22 @@ fn names(slots: &mut [SlotInfo], at: &At) {
     slots.iter_mut().for_each(|s| at.ty(&mut s.ty));
 }
 
-/// How many parts a type has, up to a little more than `LARGEST`
-fn size(ty: &Type) -> usize {
-    fn walk(ty: &Type, left: &mut usize) {
+/// How many parts a type has, up to a little more than `most`. Not `whole`: only those that can be one more the next time.
+fn size(ty: &Type, whole: bool, most: usize) -> usize {
+    fn walk(ty: &Type, whole: bool, left: &mut usize) {
         if *left > 0 {
             *left -= 1;
-            // What is in a type with a name follows from the name and its type arguments, and only those can grow without end. A
-            // class that many others extend is large, and does not get any larger.
+            // A name without type arguments stands for one type and cannot grow, such as a class that many others extend. With
+            // arguments, the fields repeat them, and every walk through the type pays for each.
             let parts = match ty {
-                Type::Record(s) if s.name.is_some() => s.args.iter().collect(),
-                Type::Enum(e) => e.args.iter().collect(),
+                Type::Record(s) if !whole && s.name.is_some() && s.args.is_empty() => vec![],
+                Type::Enum(e) if !whole && e.args.is_empty() => vec![],
                 _ => ty.parts(),
             };
-            parts.into_iter().for_each(|t| walk(t, left));
+            parts.into_iter().for_each(|t| walk(t, whole, left));
         }
     }
-    let mut left = LARGEST + 1;
-    walk(ty, &mut left);
-    LARGEST + 1 - left
+    let mut left = most + 1;
+    walk(ty, whole, &mut left);
+    most + 1 - left
 }
