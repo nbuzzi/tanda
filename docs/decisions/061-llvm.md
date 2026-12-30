@@ -26,11 +26,21 @@
 
 **Compared** by `crates/native/tests/llvm.rs` (programs and random modules against the interpreter of the IR, floats bit by bit), `same.rs` and `calls.rs` (the same limits end at the same place), and the cases of the command with `TANDA_CASES=llvm`. All of them run without `--llvm` when `TANDA_CLANG` is not set, so a run that never set it has not tested this.
 
-**Speed.** `python3 bench/speed/run.py target/release/tanda --languages python,tanda-native,tanda-llvm,rust` shows `tanda-llvm` with the time of compiling apart. What keeps it behind Rust, as far as it was looked into on `fib`, `int_loop`, `mandelbrot` and `nbody`, by leaving one sort of check out of a build that was thrown away:
+**Speed.** `python3 bench/speed/run.py target/release/tanda --languages python,tanda-native,tanda-llvm,rust` shows `tanda-llvm` with the time of compiling apart. With the sizes of four programs raised in a copy (`fib(36)`, 200 million turns, size 1500, a million steps), so that compiling is a smaller part, `run.py` gave these medians of 7 runs on a quiet machine of x86-64 Linux with clang 23.1.8, in ms:
+
+| Program | `--native` | `--llvm` | of it compiling | Rust |
+|---|---:|---:|---:|---:|
+| `fib` | 64 | 152 | 69 | 49 |
+| `int_loop` | 800 | 1457 | 41 | 745 |
+| `mandelbrot` | 195 | 240 | 57 | 165 |
+| `nbody` | 87 | 324 | 184 | 42 |
+
+So the goal is **not reached**: without compiling, `--llvm` is about as fast as `--native` on `mandelbrot`, and slower on the other three. What keeps it behind, as far as it was looked into, by leaving one sort of check out of a build that was thrown away (without all of them it took the time of Rust on `int_loop` and `mandelbrot`, and about one and a half times it on `nbody`):
 
 - **Compiling.** Tens of milliseconds, over 100 for `nbody`, each run. For programs that end sooner than that, `--native` is faster. Keeping the library for the next run would need a place that nobody else can write into, and was not built.
 - **Steps and depth** are read and written in memory and compared at every call and turn. In `fib` they are what costs most. Counting steps in a register would help, and has to stop at the same place with the same message.
 - **Overflow checks** keep branches that LLVM would otherwise remove, as for a counter that goes up inside of an `if`. A pass over the IR could prove that such a counter cannot overflow, which would help both generators without removing a check that is needed.
-- **NaN.** To give the bits of [ir.md](../ir.md), a result of arithmetic is looked at where it is stored or handed on. The first build did it after every operation, which was far slower.
+- **NaN.** To give the bits of [ir.md](../ir.md), a result of arithmetic is looked at where it is stored or handed on. It is still about a third of the time of `nbody`. The first build did it after every operation, which was far slower.
+- **Division by a constant.** In `int_loop`, LLVM turns `%` into a longer chain of instructions than it needs to.
 
 **What this does not do.** Windows, macOS and arm64. A library that is kept between runs. An option that removes checks: if there ever is one, it is asked for by name and said in the output.
