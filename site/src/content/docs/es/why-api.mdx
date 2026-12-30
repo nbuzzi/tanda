@@ -68,7 +68,7 @@ Una ruta que responde un JSON chico, un pedido por vez, cada uno con su conexió
 
 ## Qué está verde
 
-- **Es la versión 0.4.** La sintaxis puede cambiar entre versiones, y nadie la usó todavía en un proyecto grande.
+- **Es la versión 0.5.** La sintaxis puede cambiar entre versiones, y nadie la usó todavía en un proyecto grande.
 - **Nadie de afuera revisó la seguridad.** Hay [sesiones, contraseñas y cabeceras seguras](/es/security/), y ninguna auditoría. No la elijas para datos que no pueden filtrarse.
 - **Atiende un pedido a la vez, salvo que pidas más.** Uno lento hace esperar a los demás. `--workers` corre varios a la vez, solo los de handlers que no cambian nada; para el resto hay que correr varias copias.
 - **No hay paquetes.** Lo que no trae Tanda lo escribís vos, o lo hace otro servicio.

@@ -68,7 +68,7 @@ A route that answers a small JSON, one request at a time, each with its own conn
 
 ## What is early
 
-- **It is version 0.4.** The syntax may change between versions, and nobody has used it in a large project yet.
+- **It is version 0.5.** The syntax may change between versions, and nobody has used it in a large project yet.
 - **Nobody from outside has reviewed the security.** There are [sessions, passwords and safe headers](/security/), and no audit. Do not choose it for data that must not leak.
 - **It answers one request at a time, unless you ask for more.** A slow one makes the others wait. `--workers` runs several at once, only for handlers that change nothing; for the rest you run several copies.
 - **There are no packages.** What Tanda does not have you write yourself, or another service does it.

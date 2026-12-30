@@ -23,14 +23,14 @@ El comando `tanda` y la extensión de VS Code todavía no están disponibles par
 
 ## 1. Instalar `tanda`
 
-Instalá el comando `tanda` desde [GitHub Releases (`v0.4.0`)](https://github.com/nbuzzi/tanda/releases/tag/v0.4.0) o compilalo desde el código fuente:
+Instalá el comando `tanda` desde [GitHub Releases (`v0.5.0`)](https://github.com/nbuzzi/tanda/releases/tag/v0.5.0) o compilalo desde el código fuente:
 
-- **Instalador Tanda IDE (Windows x64, incluye `tanda` y `tanda.wasm`):** [tanda-ide-0.4.0-windows-x64-setup.exe](https://github.com/nbuzzi/tanda/releases/download/v0.4.0/tanda-ide-0.4.0-windows-x64-setup.exe)
-- **Portable Tanda IDE (Windows x64, incluye `tanda` y `tanda.wasm`):** [tanda-ide-0.4.0-windows-x64-portable.zip](https://github.com/nbuzzi/tanda/releases/download/v0.4.0/tanda-ide-0.4.0-windows-x64-portable.zip)
-- **CLI `tanda` independiente (Windows x64):** [tanda-0.4.0-windows-x64.exe](https://github.com/nbuzzi/tanda/releases/download/v0.4.0/tanda-0.4.0-windows-x64.exe)
-- **CLI `tanda` independiente (Linux x64):** [tanda-0.4.0-linux-x64](https://github.com/nbuzzi/tanda/releases/download/v0.4.0/tanda-0.4.0-linux-x64)
-- **Runtime WebAssembly para navegador:** [tanda-0.4.0.wasm](https://github.com/nbuzzi/tanda/releases/download/v0.4.0/tanda-0.4.0.wasm)
-- **Sumas de verificación:** [SHA256SUMS](https://github.com/nbuzzi/tanda/releases/download/v0.4.0/SHA256SUMS)
+- **Instalador Tanda IDE (Windows x64, incluye `tanda` y `tanda.wasm`):** [tanda-ide-0.5.0-windows-x64-setup.exe](https://github.com/nbuzzi/tanda/releases/download/v0.5.0/tanda-ide-0.5.0-windows-x64-setup.exe)
+- **Portable Tanda IDE (Windows x64, incluye `tanda` y `tanda.wasm`):** [tanda-ide-0.5.0-windows-x64-portable.zip](https://github.com/nbuzzi/tanda/releases/download/v0.5.0/tanda-ide-0.5.0-windows-x64-portable.zip)
+- **CLI `tanda` independiente (Windows x64):** [tanda-0.5.0-windows-x64.exe](https://github.com/nbuzzi/tanda/releases/download/v0.5.0/tanda-0.5.0-windows-x64.exe)
+- **CLI `tanda` independiente (Linux x64):** [tanda-0.5.0-linux-x64](https://github.com/nbuzzi/tanda/releases/download/v0.5.0/tanda-0.5.0-linux-x64)
+- **Runtime WebAssembly para navegador:** [tanda-0.5.0.wasm](https://github.com/nbuzzi/tanda/releases/download/v0.5.0/tanda-0.5.0.wasm)
+- **Sumas de verificación:** [SHA256SUMS](https://github.com/nbuzzi/tanda/releases/download/v0.5.0/SHA256SUMS)
 - **macOS / IDE de escritorio en Linux:** compilá desde el código fuente con Rust (`cargo install --locked --path crates/cli`). Los paquetes Linux `.AppImage` / `.deb` son código fuente / próximo release.
 
 Verificá que `tanda` esté en tu `PATH` e incluya el language server:
@@ -81,7 +81,7 @@ Abrí una carpeta de confianza con un archivo `.tanda` y comprobá:
 
 ### Vistas (`.tanda.html`)
 
-`tanda` 0.4.0 tiene lo que esto necesita. La extensión todavía no está en ninguna descarga, así que armá el paquete como arriba.
+`tanda` 0.5.0 tiene lo que esto necesita. La extensión todavía no está en ninguna descarga, así que armá el paquete como arriba.
 
 - **Colores** para las etiquetas, los `{valores}`, `@if` y las demás palabras de una [vista](/es/views/), y para el código de `<script>` y `<style>`.
 - **Errores** al abrir y al guardar una vista, también los de los archivos que usa. Un nombre casi bien escrito tiene su arreglo en la lamparita.
@@ -89,6 +89,13 @@ Abrí una carpeta de confianza con un archivo `.tanda` y comprobá:
 - **Tanda: Run This File Again After Each Change** arranca `tanda --watch`, y la página de tu navegador lo sigue.
 
 Una vista todavía no tiene autocompletado de campos ni ayuda al pasar el mouse.
+
+### Nuevo en la 0.5.0
+
+- Las opciones `tanda.native` y `tanda.workers` ejecutan un programa como `--native` y `--workers`, y la terminal muestra ambas. No hay opción para [`--llvm`](/es/llvm/).
+- Snippets para una ruta, una ruta que lee un cuerpo, un guard y una base de datos en SQLite.
+- Colores para anotaciones como `@get` y `@guard`, y para `use`, `trait` e `impl`.
+- Con `tanda` 0.5.0, el autocompletado y la ayuda conocen las anotaciones, y dentro de `@guard("` se proponen los nombres de las funciones.
 
 ## 4. Permisos del proyecto y tareas
 

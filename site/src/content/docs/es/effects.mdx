@@ -76,6 +76,8 @@ En [Funciones incluidas](/es/builtins/) cada función dice qué efecto tiene. `r
 - Lo que hace un programa ya iniciado no está limitado por `needs`. Permitir `exec` para un programa permite todo lo que ese programa puede hacer.
 - Permitir una biblioteca es permitir todo: ver [Bibliotecas del sistema](/es/programs-and-network/#bibliotecas-del-sistema).
 
+Hay una carpeta cerrada para todos los programas, tengan los permisos que tengan: `tanda/code` en la carpeta de cachés de tu usuario, donde [`--llvm`](/es/llvm/#el-código-guardado) guarda el código que ejecuta. Un programa tampoco puede mover ni borrar una carpeta que la contiene, como `~/.cache` o `%LOCALAPPDATA%`. Es nuevo en la 0.5.0.
+
 ## Los archivos cambian juntos
 
 Los cambios en los archivos quedan en memoria mientras el programa se ejecuta, y el programa los ve como hechos. Cuando el programa termina bien se escriben todos, cada uno en un archivo temporal que toma el lugar del viejo. Cuando falla, no cambió nada.

@@ -48,6 +48,10 @@ Programs that calculate become much faster. Programs that make many small texts 
 
 </details>
 
+### With LLVM
+
+`tanda --llvm` lets an installed `clang` optimize the program. The tables above are older and do not have it. [Faster code with LLVM](/llvm/) says when it helps and when not, and leads to the measurement.
+
 ### How speed is measured
 
 The same 14 programs are written in Tanda, Python, Node.js and Rust: seven do work as agents do it, with files, CSV and JSON, and seven look at the language alone. Rust is there to show what the machine can do. The interpreter

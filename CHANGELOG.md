@@ -5,6 +5,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+## 0.5.0 (2026-12-30)
+
 - Faster: with `--native`, a sum such as `total += 1` in a loop is no longer checked for overflow when the turns of the loop are too few for one.
 - `tanda --llvm app.tanda` runs a program as machine code that `clang` 16 or newer optimizes, on Linux and Windows x86-64. It is off unless asked for, and does what `tanda --native` does, errors and limits included. The code is kept, so only the first run of a program pays for making it.
 - `tanda build --llvm` puts that code into the program, which runs without `clang`.

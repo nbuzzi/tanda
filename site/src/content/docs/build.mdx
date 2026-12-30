@@ -44,7 +44,7 @@ tanda build report.tanda -o report --allow-net=api.example.com
 ```
 
 ```text
-report, made with tanda 0.4.0
+report, made with tanda 0.5.0
 project folder: the one in which it is started
 read: the project folder
 write: report.json
@@ -90,6 +90,15 @@ tanda build notes.tanda -o Notes --no-console --icon notes.ico --name "My notes"
 - The icon, the name and the version are what the Explorer shows.
 - The file is not signed, so Windows may warn about it when it was downloaded. It is an ordinary program with nothing packed or hidden, and you can sign it afterwards with your certificate.
 - When an antivirus program complains, report it to its maker as a false alarm.
+
+## Optimized with clang
+
+```sh
+tanda build --llvm total.tanda -o total
+tanda build --llvm --release total.tanda -o total
+```
+
+With `--llvm` the file also has the code that your `clang` made of the program, and whoever runs it needs no `clang`. It works only for the system that builds it, so not with `--target` for another one. The file is larger, and with another `clang` its bytes may differ. A program with routes or a `Shared` is built without that code, and `tanda` says so. What it needs and what `--release` gives up is in [Faster code with LLVM](/llvm/).
 
 ## For the other system
 
