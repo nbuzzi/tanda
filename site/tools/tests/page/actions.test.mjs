@@ -216,8 +216,13 @@ test("an action on a form hears its fields, and sends all of them", async () => 
 test("a submit takes the place of the typing that waits", async () => {
   await visit(`<form id="f" data-tanda-action="/go" data-tanda-event="submit">${field()}</form>`);
   answers.push([200, `<p id="f">sent</p>`]);
-  await page.fill("[name=q]", "x");
-  await page.press("[name=q]", "Enter");
+  // In one step: on a slow computer the wait of the typing could end between two, and its answer takes the field away.
+  await page.evaluate(() => {
+    const q = document.querySelector("[name=q]");
+    q.value = "x";
+    q.dispatchEvent(new Event("input", { bubbles: true }));
+    q.form.requestSubmit();
+  });
   await page.waitForTimeout(600);
   assert.equal(asked.length, 1);
 });
