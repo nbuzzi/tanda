@@ -480,6 +480,7 @@ impl Local {
             }
             "trust.forget" => self.trust(open, false),
 
+            "language.check" => crate::load::mistakes(&open.work, input),
             "language.start" => self.language(open),
             "language.send" => {
                 if !input["message"].is_object() {

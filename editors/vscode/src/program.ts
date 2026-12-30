@@ -52,3 +52,16 @@ export function flags(p: Permissions): string[] {
   if (p.readOnly) out.push("--read-only");
   return out;
 }
+
+export interface Speed {
+  native: boolean;
+  workers: number;
+}
+
+/** `--native` and `--workers`, only for the commands that take them. 0 workers: the option is left out. */
+export function speed(how: "run" | "watch" | "test" | "plan", { native, workers }: Speed): string[] {
+  if (workers !== 0 && !(Number.isInteger(workers) && workers >= 1 && workers <= 64)) throw new Error("tanda.workers is a whole number from 1 to 64, or 0");
+  const out = native && how !== "plan" ? ["--native"] : [];
+  if (workers && how === "run") out.push(`--workers=${workers}`);
+  return out;
+}

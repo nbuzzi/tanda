@@ -2,8 +2,8 @@
 import type { Text } from "@codemirror/state";
 import type { App } from "./app.ts";
 import type { Doc } from "./docs.ts";
-import { isTanda, type Later, later } from "./dom.ts";
-import type { Path } from "./host";
+import { isTanda, isView, type Later, later, nameOf } from "./dom.ts";
+import type { Path, Problem } from "./host";
 
 export interface Place {
   line: number;
@@ -40,6 +40,35 @@ interface Known {
   send: Later;
 }
 
+/** A view, or a program with `use`: the language server reads no files, so the engine says what is wrong with these. */
+const withFiles = (doc: Doc) => isView(doc.path) || (isTanda(doc.path) && /^[ \t]*use[ \t]+"/m.test(doc.state.doc.toString()));
+
+/** The column of the engine counts letters, from 1, and the editor counts the halves of 😀. The mistake goes to the end of the word there. */
+function range(text: Text, line: number, column: number): Range {
+  const at = Math.min(Math.max(line, 1), text.lines);
+  const written = text.line(at).text;
+  const from = [...written].slice(0, column - 1).join("").length;
+  const word = /^(?:@?\w+|<\/?\w+|\s*\S)/.exec(written.slice(from))?.[0].length ?? 0;
+  return { start: { line: at - 1, character: from }, end: { line: at - 1, character: from + word } };
+}
+
+/** What the engine says about a file, as mistakes in its text */
+function mistakesOf(text: Text, problems: Problem[]): Mistake[] {
+  return problems.map(({ code, message, line, column, fix, file }) => {
+    if (file) {
+      // In a file that this one uses: on the line that uses it, or the first one.
+      const lines = text.toString().split("\n");
+      const used = lines.findIndex((one) => /^[ \t]*@?use[ \t]+"/.test(one) && one.includes(nameOf(file)));
+      return { range: range(text, used + 1, 1), severity: 1, code, message: `${file}, line ${line}: ${message}` };
+    }
+    const where = range(text, line ?? 1, column ?? 1);
+    const old = text.line(where.start.line + 1).text.slice(where.start.character, where.end.character);
+    // The answer says where a mistake begins and not where it ends, so only a name is put in the place of a name.
+    const repair = fix && /^\w+$/.test(fix) && /^\w+$/.test(old) ? { title: fix, edits: [{ range: where, newText: fix }] } : undefined;
+    return { range: where, severity: 1, code, message, repair };
+  });
+}
+
 export const address = (path: Path) => `file:///${path.split("/").map(encodeURIComponent).join("/")}`;
 const pathOf = (uri: string) => {
   try {
@@ -58,6 +87,8 @@ export class Server {
   /** Somebody has to show the mistakes in the text. */
   found: (doc: Doc) => void = () => {};
   private readonly known = new Map<Path, Known>();
+  /** The open programs and views, and when the engine looks at them again */
+  private readonly files = new Map<Path, { doc: Doc; turn: number; check: Later }>();
   private readonly waiting = new Map<number, { resolve: (value: any) => void; reject: (error: unknown) => void }>();
   private number = 0;
 
@@ -67,7 +98,12 @@ export class Server {
       this.fall("ended");
       app.layers.notice(app.t.helpEnded, { bad: true, key: "help", actions: [{ text: app.t.helpAgain, run: () => void this.start() }] });
     });
-    app.onEnd(() => this.stop());
+    // A file that another one uses may be another one now.
+    app.listen("files.changed", () => this.checkAll());
+    app.onEnd(() => {
+      for (const { check } of this.files.values()) check.stop();
+      return this.stop();
+    });
   }
 
   private fall(state: "off" | "ended") {
@@ -76,7 +112,11 @@ export class Server {
     this.waiting.clear();
     this.abilities = {};
     for (const known of this.known.values()) known.send.stop();
-    for (const [path, { doc }] of this.known) (this.mistakes.delete(path), this.symbols.delete(path), this.found(doc));
+    for (const [path, { doc }] of this.known) {
+      if (!withFiles(doc)) this.mistakes.delete(path);
+      this.symbols.delete(path);
+      this.found(doc);
+    }
     this.app.draw();
   }
 
@@ -131,6 +171,7 @@ export class Server {
       const path = pathOf(uri);
       const known = this.known.get(path);
       if (!known || (version !== undefined && version !== null && version !== known.version) || known.send.waiting()) return;
+      if (withFiles(known.doc) && this.app.can("language.check")) return void this.outline(known);
       this.mistakes.set(path, diagnostics);
       this.found(known.doc);
       this.app.draw();
@@ -214,7 +255,29 @@ export class Server {
     this.tell("textDocument/didOpen", { textDocument: { uri: address(known.doc.path), languageId: "tanda", version: known.version, text: known.doc.state.doc.toString() } });
     if (this.abilities.documentSymbolProvider) void this.outline(known);
   }
+  /** A file was saved, so those that use it may have other mistakes. */
+  checkAll() {
+    for (const { check } of this.files.values()) check();
+  }
+  private async check(path: Path) {
+    const one = this.files.get(path);
+    if (!one || !this.app.can("language.check")) return;
+    const turn = ++one.turn;
+    const text = one.doc.state.doc;
+    const answer = withFiles(one.doc) ? await this.app.host.language.check({ path, text: text.toString() }).catch(() => null) : null;
+    // Of two only the later one counts, and text that changed meanwhile has other lines.
+    if (!answer || this.files.get(path) !== one || one.turn !== turn || one.doc.state.doc !== text) return;
+    this.mistakes.set(path, mistakesOf(text, answer.problems));
+    this.found(one.doc);
+    this.app.draw();
+  }
+
   open(doc: Doc) {
+    if (isTanda(doc.path) || isView(doc.path)) {
+      const check = later(300, () => void this.check(doc.path));
+      this.files.set(doc.path, { doc, turn: 0, check });
+      if (withFiles(doc)) check();
+    }
     if (!isTanda(doc.path)) return;
     const known: Known = {
       doc,
@@ -231,9 +294,14 @@ export class Server {
     if (this.state === "on") this.begin(known);
   }
   changed(doc: Doc) {
+    if (withFiles(doc)) this.files.get(doc.path)?.check();
+    // Nobody else takes away what was said about a view.
+    else if (isView(doc.path)) this.mistakes.delete(doc.path);
     this.known.get(doc.path)?.send();
   }
   close(path: Path) {
+    this.files.get(path)?.check.stop();
+    if (this.files.delete(path)) this.mistakes.delete(path);
     const known = this.known.get(path);
     if (!known) return;
     known.send.stop();
@@ -243,6 +311,6 @@ export class Server {
     if (this.state === "on") this.tell("textDocument/didClose", { textDocument: { uri: address(path) } });
   }
   forget() {
-    for (const path of [...this.known.keys()]) this.close(path);
+    for (const path of new Set([...this.known.keys(), ...this.files.keys()])) this.close(path);
   }
 }

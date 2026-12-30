@@ -5,6 +5,15 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Editors: completion and hover know the annotations, `@` then `get`, `guard`, `limit` and the others. Before, `@get` was described as the HTTP client `get`.
+- Fixed in editors: renaming a function that `@guard("...")`, `@middleware`, `@interceptor` or `@filter` names was refused. The name in the text is changed with it now, and go to definition and hover work there.
+- Editors: annotations, `use`, `trait` and `impl` have colors, and the IDE opens the list of annotations when `@` is typed.
+- Editors: inside of `@guard("`, `@middleware`, `@interceptor` and `@filter` the names of functions are proposed, and inside of `@limit("` what it limits.
+- Fixed in the IDE: a program that takes in other files with `use`, among them views, could not be planned, run, tested or debugged: "there are no other files here".
+- The IDE shows the mistakes of views, `.tanda.html`, and of programs with several files, as they are typed. It no longer says that there are no files where the language server cannot see them.
+- The IDE has a setting for how many requests a server answers at once, as `--workers`.
+- The extension of VS Code has the settings `tanda.native` and `tanda.workers`, and snippets for routes, guards and a database.
+
 ## 0.4.0 (2026-12-30)
 
 - `tanda --workers 4 app.tanda` lets a server work on up to 4 requests at once, for the routes whose handlers change nothing: they compute, read files, or wait for another server. A request that writes, uses a `Shared` or a database, or counts with `rate_limit` still runs alone, and requests begin in the order in which they came. It is off unless asked for. [Decision 060](docs/decisions/060-handlers-side-by-side.md)

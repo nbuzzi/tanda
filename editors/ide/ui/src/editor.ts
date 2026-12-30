@@ -244,8 +244,11 @@ const complete =
     const afterNeeds = /\bneeds\s+\w*$/.test(lineBefore);
     const inStruct = /\b[A-Z]\w*\s*\{[^}]*$/.test(lineBefore) && /[{,]\s*\w*$/.test(lineBefore);
     const hasWord = from < context.pos;
-    const sign = colon ? ":" : dot ? "." : undefined;
-    if (!context.explicit && !hasWord && !dot && !colon && !afterNeeds && !inStruct) return null;
+    const at = before1 === "@";
+    // `@guard("`: the name of a function stands here.
+    const hook = /@(guard|middleware|interceptor|filter|limit)\(\s*"$/.test(context.state.sliceDoc(line.from, from));
+    const sign = colon ? ":" : dot ? "." : at ? "@" : hook ? '"' : undefined;
+    if (!context.explicit && !hasWord && !dot && !colon && !at && !hook && !afterNeeds && !inStruct) return null;
     if (!app.server.has(doc, "completion")) return null;
     const snapshot = context.state.doc;
     const position = place(snapshot, context.pos);

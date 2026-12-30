@@ -15,9 +15,10 @@ const site = fileURLToPath(new URL("../../", import.meta.url));
 const read = (name) => JSON.parse(readFileSync(join(site, `grammar/${name}.tmLanguage.json`), "utf8"));
 const shiki = await createHighlighterCore({ langs: [css, js, read("tanda"), read("tanda-html")], themes: [structuredClone(light)], engine: createJavaScriptRegexEngine() });
 
+// No time limit: a line that ran out of it, as the first one does while the expressions are compiled, has its parts cut off.
 /** [text, names] of each part. */
 const parts = (text) =>
-  shiki.codeToTokensBase(text, { lang: "tanda-html", theme: "tanda-light", includeExplanation: true }).flatMap((line) =>
+  shiki.codeToTokensBase(text, { lang: "tanda-html", theme: "tanda-light", includeExplanation: true, tokenizeTimeLimit: 0 }).flatMap((line) =>
     line.flatMap((token) => token.explanation.map(({ content, scopes }) => [content.trim(), scopes.map((s) => s.scopeName).join(" ")])),
   );
 

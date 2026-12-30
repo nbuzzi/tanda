@@ -38,7 +38,8 @@ fn builtin_of(doc: &Doc, m: &Member) -> Option<(&'static Builtin, Option<Type>)>
 }
 
 pub fn hover(doc: &Doc, at: usize) -> Option<Value> {
-    if scan::inside(doc.bits(), at).is_some() {
+    // In a text there is nothing to say, unless an annotation names a function there.
+    if scan::inside(doc.bits(), at).is_some() && doc.uses_at(at).is_empty() {
         return None;
     }
     let (start, end) = scan::word_at(&doc.text, at);
@@ -52,6 +53,11 @@ pub fn hover(doc: &Doc, at: usize) -> Option<Value> {
 }
 
 fn described(doc: &Doc, word: &str, span: Span, at: usize) -> Option<String> {
+    // `@get` is not the builtin `get`.
+    if scan::before(doc.bits(), span.start as usize).is_some_and(|i| doc.bits()[i].text(&doc.text) == "@") {
+        let (_, written, help) = show::ANNOTATIONS.iter().find(|a| a.0 == word)?;
+        return Some(format!("{}\n\n{help}", code(&show::annotation_text(written))));
+    }
     let uses = doc.uses_at(at);
     if !uses.is_empty() {
         let one = |def: &Def| {

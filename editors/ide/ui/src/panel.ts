@@ -162,14 +162,14 @@ export class Panel {
     );
   }
 
-  private problem(path: Path, { code, message, line, column, fix }: Problem) {
+  private problem(path: Path, { code, message, line, column, fix, file }: Problem) {
     const { app } = this;
     return h(
       "div",
       { class: "problem" },
       h("b", { class: "code" }, code),
       h("div", {}, h("p", {}, message), fix ? h("pre", { class: "fix" }, fix) : null),
-      line !== null ? h("button", { class: "link", "data-key": `${code}-${line}`, on: { click: () => void app.docs.visit(path, { line, column: column ?? 1 }) } }, app.t.goToLine(line)) : null,
+      line !== null ? h("button", { class: "link", "data-key": `${code}-${line}`, on: { click: () => void app.docs.visit(file ?? path, { line, column: column ?? 1 }) } }, file ? `${file}: ` : "", app.t.goToLine(line)) : null,
     );
   }
 

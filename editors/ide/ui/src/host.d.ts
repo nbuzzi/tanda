@@ -165,6 +165,8 @@ export interface Problem {
   line: number | null;
   column: number | null;
   fix: string | null;
+  /** The file that line and column are in, when it is not the one that was asked about: one that the program uses */
+  file?: Path;
 }
 
 export interface Change {
@@ -324,6 +326,8 @@ export interface LanguageCalls {
   /** Answers come in `language.message`. Errors: E_ENDED. */
   send: Call<{ message: object }, Nothing>;
   stop: Call<Nothing, Nothing>;
+  /** What is wrong with a program or a view, together with the files of the folder that it uses. Needs no language server and no trust. */
+  check: Call<{ path: Path; text: string }, { problems: Problem[] }>;
 }
 
 // ---- Terminal
@@ -356,6 +360,8 @@ export interface Settings {
   shell: string;
   /** 1 to 3600 */
   runSeconds: number;
+  /** 1 to 64: requests that a server of a run answers at once, those whose handlers change nothing. As `tanda --workers`. */
+  workers?: number;
   /** May `tanda mcp --ide` show agents what is open here? Not there: no. */
   agents?: boolean;
   uiFont?: UiFont;

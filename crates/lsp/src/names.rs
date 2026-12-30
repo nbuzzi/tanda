@@ -228,6 +228,19 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// `@guard("signed_in")` names a function in a text: what renames the function has to change the text too.
+    fn hooks(&mut self) {
+        let p = self.p;
+        let attrs = p.structs.iter().flat_map(|s| &s.attrs).chain(p.funcs.iter().flat_map(|f| &f.attrs));
+        for a in attrs.filter(|a| matches!(a.name.text.as_str(), "guard" | "middleware" | "interceptor" | "filter")) {
+            let Some((name, text)) = a.args.first() else { continue };
+            let Some(&def) = self.top.get(name.as_str()).filter(|d| matches!(self.out.defs[**d].kind, Kind::Func(_))) else { continue };
+            // Without the quotes
+            let span = Span { start: text.start + 1, end: text.end.saturating_sub(1) };
+            self.used(&Name { text: name.clone(), span }, def, Short::No);
+        }
+    }
+
     fn declare(&mut self) {
         let p = self.p;
         for (i, s) in p.structs.iter().enumerate() {
@@ -306,6 +319,7 @@ impl<'a> Resolver<'a> {
             c.ty.iter().for_each(|t| self.ty(t));
             self.expr(&c.value);
         }
+        self.hooks();
         for (i, f) in p.funcs.iter().enumerate() {
             self.piece = Piece::Func(i);
             self.scopes = vec![vec![]];

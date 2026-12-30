@@ -158,3 +158,4 @@ export function later(time: number, work: () => void): Later {
 export const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 export const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 export const isTanda = (path: string) => path.endsWith(".tanda");
+export const isView = (path: string) => path.endsWith(".tanda.html");
