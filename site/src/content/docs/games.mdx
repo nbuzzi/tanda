@@ -1,6 +1,6 @@
 ---
 title: Games
-description: Make a game in Tanda today, with a window, keys, sound and 3D. Five whole games to play and read, what works on which system, and what is still missing.
+description: Make a game in Tanda today, with a window, keys, sound and 3D. Six whole games to play and read, what works on which system, and what is still missing.
 ---
 import { Image } from "astro:assets";
 import Features from "../../components/Features.astro";
@@ -16,9 +16,9 @@ After this page you have a window with something in it that you move, you know w
 
 <Features lang="en" only={["windows", "sound", "three", "sprites", "scene3d", "build"]} />
 
-## Five games
+## Six games
 
-Each one is a single file, with nothing to install and nothing to load. The pictures are of the running programs.
+Each one is a single file, with nothing to install and nothing to load. The pictures are of the running programs. The sixth and newest, [Star run](/games-2d/#star-run), has no picture yet: you fly a ship through a sky bigger than the window, with a camera that follows it and a picture that turns.
 
 <figure class="shot">
   <Image src={meteors} alt="A small light blue ship among gray rocks in front of stars. It shoots yellow dots, and pieces of a rock fly apart. The score is in the corner." />
@@ -82,7 +82,7 @@ tanda --seconds 0 --allow-window square.tanda
 | Sound | yes | yes, with PulseAudio or PipeWire | no |
 | 3D with `gl_open` | yes | yes, with X11 or Xwayland | no |
 
-- **Newer than the download 0.3.0:** 3D on Linux, pictures from PNG files, light, fog and text in 3D, gamepads, and the mouse in 3D. They are in the main branch, so [build Tanda yourself](/install/) or wait for the next version.
+- **Newer than the download 0.3.0:** 3D on Linux, pictures from PNG files, light, fog and text in 3D, gamepads, the mouse in 3D, turned sprites, the 2D camera and models from OBJ files. They are in the main branch, so [build Tanda yourself](/install/) or wait for the next version.
 - **Sound is only WAV**, and 3D has no textures yet. [Tanda and Godot](/godot/) has the whole list and the order.
 - **A program is a file `.tanda`** that needs `tanda` beside it, or [one file to give away](/desktop-apps/), made with `tanda build`.
 - The games were played here on Linux, on a screen without a graphics card and without a real gamepad. If something is wrong on yours, [tell us](/faq/).
@@ -137,7 +137,7 @@ test "the wall and its own body end the game" {
 3 passed, 0 failed
 ```
 
-The five games above do the same: their rules are functions, and `tanda test` runs their tests. A window that is opened in a test has no screen, so that works on a server too.
+The six games above do the same: their rules are functions, and `tanda test` runs their tests. A window that is opened in a test has no screen, so that works on a server too.
 
 ## Levels and opponents
 
