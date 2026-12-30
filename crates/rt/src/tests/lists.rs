@@ -265,7 +265,13 @@ fn keys_are_not_converted() {
 
 fn record(fields: &[(&str, &str)]) -> Type {
     let fields = fields.iter().map(|(name, ty)| ((*name).into(), parse(ty))).collect();
-    Type::Record(Arc::new(Shape { name: Some("Row".into()), args: vec![], fields, defaults: Default::default() }))
+    Type::Record(Arc::new(Shape {
+        name: Some("Row".into()),
+        args: vec![],
+        fields,
+        defaults: Default::default(),
+        guard: Default::default(),
+    }))
 }
 
 #[test]

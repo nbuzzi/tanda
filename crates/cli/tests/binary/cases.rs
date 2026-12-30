@@ -127,6 +127,11 @@ fn methods() {
 }
 
 #[test]
+fn classes() {
+    run("classes.txt");
+}
+
+#[test]
 fn shorter() {
     run("shorter.txt");
 }
@@ -188,6 +193,10 @@ mod native {
     #[test]
     fn methods() {
         compare("methods.txt", true);
+    }
+    #[test]
+    fn classes() {
+        compare("classes.txt", true);
     }
     #[test]
     fn databases() {

@@ -1,6 +1,7 @@
 //! What a signature cannot say about its types, such as "these can be put in order". Checked when every type is known.
 use crate::generics::own_holds;
 use crate::Cx;
+use tanda_core::types::Guard;
 use tanda_core::Type;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -75,6 +76,18 @@ impl Cx<'_> {
                 continue;
             }
             let (code, msg) = match want {
+                _ if class_in(want, &ty).is_some() => {
+                    let (class, private) = class_in(want, &ty).unwrap_or_default();
+                    let msg = match private {
+                        true => format!(
+                            "{class} has private fields, so it is not written as data: write a method that gives back what others may see"
+                        ),
+                        false => {
+                            format!("{class} is a class, which only its constructor makes: read a struct, and make the {class} from it")
+                        }
+                    };
+                    ("C023", msg)
+                }
                 Want::Number => ("C023", format!("{ty} cannot be added up: only Int and Float can, use .map(|x| ...) first")),
                 Want::Adds => ("C023", format!("+= does not work on {ty}")),
                 Want::Ordered => {
@@ -165,6 +178,24 @@ impl Cx<'_> {
     }
 }
 
+/// The class in `ty` that keeps it from being read or written as data, and whether its private fields are why
+fn class_in(want: Want, ty: &Type) -> Option<(String, bool)> {
+    let least = match want {
+        Want::Read | Want::ReadRow | Want::DbRow | Want::DbRows | Want::Fields => Guard::Class,
+        Want::Data | Want::Row | Want::Params | Want::ManyParams => Guard::Hidden,
+        _ => return None,
+    };
+    let found = std::cell::RefCell::new(None);
+    has(ty, &|t| match t {
+        Type::Record(s) if s.guard == Guard::Hidden || s.guard == Guard::Class && least == Guard::Class => {
+            *found.borrow_mut() = Some((s.name.as_deref().unwrap_or("").to_string(), s.guard == Guard::Hidden && least == Guard::Hidden));
+            true
+        }
+        _ => false,
+    });
+    found.into_inner()
+}
+
 fn has(ty: &Type, test: &dyn Fn(&Type) -> bool) -> bool {
     test(ty)
         || match ty {
@@ -192,6 +223,9 @@ pub(crate) fn holds(want: Want, ty: &Type) -> bool {
     }
     if let Type::Own(own) = ty {
         return own_holds(want, own);
+    }
+    if class_in(want, ty).is_some() {
+        return false;
     }
     let own = |t: &Type, want| matches!(t, Type::Own(own) if !own_holds(want, own));
     let no_function = |ty| !has(ty, &|t| matches!(t, Type::Fn(..)));

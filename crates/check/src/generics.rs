@@ -92,6 +92,9 @@ impl Cx<'_> {
             let (mut bounds, mut faces) = (vec![], vec![]);
             for b in &p.bounds {
                 let TypeKind::Name(word, args) = &b.kind else { continue };
+                // `T: Product`: what every class that extends Product has.
+                let open = self.classes.get(word).filter(|c| c.open).map(|c| c.sum.clone());
+                let word = open.as_deref().unwrap_or(word);
                 if let Some(takes) = self.table.interfaces.get(word).map(Vec::len) {
                     if takes != args.len() {
                         self.error("C022", b.span, format!("{word} takes {}, found {}", crate::expr::count(takes, "type"), args.len()));
@@ -99,11 +102,16 @@ impl Cx<'_> {
                     }
                     let known: Vec<Arc<Own>> = out.iter().flatten().cloned().collect();
                     let args = self.within(&known, |cx| args.iter().map(|t| cx.type_of(t, false)).collect());
-                    faces.push(Face { name: Arc::from(&**word), args });
+                    faces.push(Face { name: Arc::from(word), args });
                     continue;
                 }
                 match Bound::ALL.into_iter().find(|known| known.word() == word) {
                     Some(known) => bounds.push(known),
+                    None if self.classes.get(word).is_some() => {
+                        let msg =
+                            format!("no class extends {word}, so a bound has nothing to choose from: write the type {word} instead of it");
+                        self.error("C023", b.span, msg);
+                    }
                     None => {
                         let mut words: Vec<String> = Bound::ALL.iter().map(|b| b.word().to_string()).collect();
                         words.extend(self.table.interfaces.keys().cloned());

@@ -6,7 +6,7 @@ use crate::wants::Want;
 use crate::Cx;
 use std::sync::Arc;
 use tanda_core::hir::{Expr, ExprKind, Pat};
-use tanda_core::types::{EnumType, Shape};
+use tanda_core::types::{EnumType, Guard, Shape};
 use tanda_core::{Diag, Span, Type, Value};
 
 /// A slot with this bit is the position of a captured value. `settle` puts captured values after the arguments.
@@ -229,7 +229,13 @@ impl Cx<'_> {
             Type::Record(shape) => {
                 let args = shape.args.iter().map(&mut go).collect();
                 let fields = shape.fields.iter().map(|(n, t)| (n.clone(), go(t))).collect();
-                Type::Record(Arc::new(Shape { name: shape.name.clone(), args, fields, defaults: shape.defaults.clone() }))
+                Type::Record(Arc::new(Shape {
+                    name: shape.name.clone(),
+                    args,
+                    fields,
+                    defaults: shape.defaults.clone(),
+                    guard: shape.guard,
+                }))
             }
             Type::Enum(e) => {
                 let args = e.args.iter().map(&mut go).collect();
@@ -478,6 +484,16 @@ impl Cx<'_> {
         let after = |s: &str| (format!("write {s} after it"), Some(Repair::After(s.to_string())));
         let say = |s: &str| (s.to_string(), None);
         match (have, want) {
+            (Type::Record(h), Type::Record(w)) if h.name.is_none() && w.guard != Guard::Open => {
+                let class = w.name.as_deref().unwrap_or_default();
+                return (format!("only the constructor of {class} makes one: write {class}(...)"), None);
+            }
+            (Type::Record(h), Type::Record(w)) if w.name.is_none() && h.guard != Guard::Open => {
+                return say("a class does not stand for a record: build the record from its fields");
+            }
+            _ => {}
+        }
+        match (have, want) {
             (Type::Option(t), _) if !matches!(want, Type::Option(_)) && self.would_fit(t, want) => {
                 (format!("take the {t} out with ? or .or(...)"), Some(Repair::After("?".into())))
             }
@@ -699,7 +715,11 @@ fn has_open(ty: &Type) -> bool {
 }
 
 /// Structs with different names never fit, whatever is in them.
+/// Two structs that are not the same, or a class and a record that only looks like one
 pub fn two_names(a: &Shape, b: &Shape) -> bool {
+    if a.name != b.name && (a.guard != Guard::Open || b.guard != Guard::Open) {
+        return true;
+    }
     matches!((&a.name, &b.name), (Some(a), Some(b)) if a != b)
 }
 fn same_order(a: &Shape, b: &Shape) -> bool {

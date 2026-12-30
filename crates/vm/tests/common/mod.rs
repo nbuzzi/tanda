@@ -126,6 +126,7 @@ pub fn point() -> Type {
         args: vec![],
         fields: vec![("x".into(), Int), ("y".into(), Int)],
         defaults: Default::default(),
+        guard: Default::default(),
     }))
 }
 pub fn shape() -> Type {

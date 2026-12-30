@@ -1,0 +1,683 @@
+=== the program of the decision page
+interface Priced { fn price(self) -> Int; fn dear(self) -> Bool { self.price() > 600 } }
+class Product(name: Str, cents: Int): Priced {
+  fn price(self) -> Int { self.cents }
+  fn label(self) -> Str { f"{self.name}: {self.price()}" }
+}
+class Discounted(name: Str, cents: Int, percent: Int): Product(name, cents)
+  requires percent <= 100
+{
+  override fn price(self) -> Int { super.price() * (100 - self.percent) / 100 }
+}
+let cart: [Product] = [Product("Mate", 500), new Discounted("Yerba", 1000, 20)];
+print(cart.map(|p| p.label()));
+print((cart[1].name, cart[0].dear(), cart[1].dear()));
+let shelf: [Priced] = [cart[0], Discounted("Azucar", 900, 0)];
+print(shelf.map(|p| p.price()));
+fn total<T: Priced>(items: [T]) -> Int { items.map(|i| i.price()).sum() }
+print((total(cart), total(shelf), total([Discounted("Te", 100, 50)])));
+print(cart);
+print(Discounted("Te", 100, 50).to_json());
+--- 0
+["Mate: 500","Yerba: 800"]
+["Yerba",false,true]
+[500,900]
+[1300,1400,50]
+[{"name":"Mate","cents":500},{"name":"Yerba","cents":1000,"percent":20}]
+{"name":"Te","cents":100,"percent":50}
+
+=== match finds out which class it is, and covers all of them
+abstract class Shape(name: Str) {
+  fn area(self) -> Int;
+  fn show(self) -> Str {
+    match self {
+      Square(s) => f"square {s.side}",
+      Rect(r) => f"rect {r.w}x{r.h}",
+      Shape(s) => f"other {s.name} {s.area()}",
+    }
+  }
+}
+class Rect(w: Int, h: Int): Shape("rect") {
+  override fn area(self) -> Int { self.w * self.h }
+}
+class Square(side: Int): Rect(side, side) {
+  fn twice(self) -> Int { 2 * self.side }
+}
+class Dot(): Shape("dot") {
+  override fn area(self) -> Int { 0 }
+}
+let all: [Shape] = [Rect(2, 3), Square(4), Dot()];
+for s in all { print(s.show()); }
+print(all.map(|s| match s {
+  Square(q) => q.twice(),
+  Rect(r) if r.area() > 5 => r.w,
+  Rect(_) | Dot(_) => 0,
+}));
+for s in all {
+  if let Rect(r) = s { print(f"{r.name} {r.area()}"); }
+  if let Square { side, .. } = s { print(side); }
+}
+--- 0
+rect 2x3
+square 4
+other dot 0
+[2,8,0]
+rect 6
+rect 16
+4
+
+=== objects are values, and mut self changes the variable
+class Account(owner: Str, private cents: Int = 0)
+  requires cents >= 0
+{
+  private moves: [Int] = [cents]
+  fn balance(self) -> Int { self.cents }
+  fn history(self) -> [Int] { self.moves }
+  fn add(mut self, n: Int) -> Int requires n > 0 { self.cents += n; self.moves.push(n); self.cents }
+  fn open(owner: Str) -> Account { Account(owner) }
+}
+class Saving(owner: Str, rate: Int): Account(owner, 10) {
+  override fn add(mut self, n: Int) -> Int { super.add(n + self.rate) }
+  fn peek(self) -> Int { self.cents }
+}
+let mut a = Account::open("Ana");
+let b = a;
+a.add(5);
+print((a.balance(), b.balance(), a.history()));
+let mut s = Saving("Bo", 1);
+print((s.add(3), s.peek()));
+let mut all: [Account] = [a, s];
+for i in 0..all.len() { all[i].add(100); }
+print(all.map(|x| x.balance()));
+print((a.balance(), a == b, a == Account("Ana", 5)));
+--- 0
+[5,0,[0,5]]
+[14,14]
+[105,115]
+[5,false,false]
+
+=== a constructor checks, also for the classes that extend it
+class Positive(n: Int) requires n > 0 { }
+class Even(n: Int): Positive(n) requires n % 2 == 0 { }
+print(Even(4).n);
+print(try { Even(-2).n }.is_err());
+print(try { Even(3).n }.is_err());
+Even(-4)
+--- 1
+4
+true
+true
+R006 1:33 requires of Positive does not hold: left is -4, right is 0
+class Positive(n: Int) requires n > 0 { }
+
+=== generics with a class as bound and as type, and functions as values
+class Animal(name: Str) {
+  fn sound(self) -> Str { "..." }
+  fn say(self) -> Str { f"{self.name}: {self.sound()}" }
+}
+class Dog(name: Str): Animal(name) { override fn sound(self) -> Str { "woof" } }
+class Cat(name: Str): Animal(name) { override fn sound(self) -> Str { "meow" } fn purr(self) -> Str { "rr" } }
+struct Box<T> { item: T }
+fn first<T: Animal>(xs: [T]) -> Str { xs[0].say() }
+fn wrap<T>(x: T) -> Box<T> { Box { item: x } }
+fn speak(a: Animal) -> Str { a.say() }
+let d = Dog("Rex");
+print((first([d]), first([Animal("x"), d]), speak(d), wrap(d).item.say()));
+let zoo: [Animal] = [d, Cat("c"), Animal("n")];
+let more = ["a", "b"].map(|n| { let a: Animal = Dog(n); a }) + ["e"].map(Animal);
+print(zoo.map(Animal::say));
+print(more.map(speak));
+print(zoo.map(|a| a.name).sort());
+print(zoo.par_map(|a| a.say()));
+let m: {Str: Animal} = {"d": d, "c": Cat("Tom")};
+print(m.values().map(|a| match a { Cat(c) => c.purr(), Animal(x) => x.sound() }));
+let mut found: Option<Animal> = None;
+found = Some(d);
+print(match found { Some(Dog(_)) => "dog", Some(_) => "other", None => "none" });
+print(zoo);
+--- 0
+["Rex: woof","x: ...","Rex: woof","Rex: woof"]
+["Rex: woof","c: meow","n: ..."]
+["a: woof","b: woof","e: ..."]
+["Rex","c","n"]
+["Rex: woof","c: meow","n: ..."]
+["woof","rr"]
+dog
+[{"name":"Rex"},{"name":"c"},{"name":"n"}]
+
+=== a class with type parameters and no inheritance
+class Stack<T>(items: [T] = []) requires items.len() < 10 {
+  fn push(mut self, x: T) { self.items.push(x); }
+  fn size(self) -> Int { self.items.len() }
+  fn top(self) -> Option<T> { self.items.last() }
+}
+let mut s: Stack<Int> = Stack();
+s.push(3);
+let t = Stack(["a"]);
+fn height<T>(s: Stack<T>) -> Int { s.size() }
+print((s.top(), t.top(), height(s) + height(t)));
+print(s);
+--- 0
+[3,"a",2]
+{"items":[3]}
+
+=== tests, mains, and json of a class
+class P(x: Int) { fn double(self) -> Int { self.x * 2 } }
+class Q(y: Str): P(y.len()) { }
+let all: [P] = [P(1), Q("abc")];
+print(all.to_json());
+print(Q("zz"));
+print(P(2).to_json());
+test "doubles" { assert Q("ab").double() == 4; }
+--- 0
+[{"x":1},{"x":3,"y":"abc"}]
+{"x":2,"y":"zz"}
+{"x":2}
+
+=== super of super, mut through it, ensures that are inherited
+class A(n: Int = 1) {
+  private total: Int = 0
+  fn add(mut self, k: Int = 1) -> Int ensures result > 0 { self.total += k * self.n; self.total }
+  fn name(self) -> Str { "a" }
+  fn hello(self) -> Str { f"I am {self.name()}" }
+}
+class B(n: Int): A(n) {
+  override fn add(mut self, k: Int) -> Int { super.add(k + 1) }
+  override fn name(self) -> Str { "b of " + super.name() }
+}
+class C(): B(10) {
+  override fn add(mut self, k: Int) -> Int { super.add(k); super.add(k) }
+  override fn name(self) -> Str { "c of " + super.name() }
+  fn old(self) -> Str { super.hello() }
+}
+let mut c = C();
+print((c.add(), c.add(2), c.hello(), c.old()));
+let mut any: A = c;
+print((any.add(1), any.hello(), c.add(0)));
+let mut list = [A(), B(2), C()];
+for i in 0..list.len() { list[i].add(); }
+print(list);
+--- 0
+[40,100,"I am c of b of a","I am c of b of a"]
+[140,"I am c of b of a",120]
+[{"n":1,"total":1},{"n":2,"total":4},{"n":10,"total":40}]
+
+=== changes are taken back, and a failed method changes nothing
+class Cart() {
+  items: [Str] = []
+  fn add(mut self, x: Str) requires x != "" { self.items.push(x); assert x != "bad", "bad item"; }
+}
+class Limited(max: Int): Cart() {
+  override fn add(mut self, x: Str) { super.add(x); assert self.items.len() <= self.max, "full"; }
+}
+let mut c: Cart = Limited(2);
+c.add("a");
+print(try { c.add("bad") }.is_err());
+print(try { c.add("") }.is_err());
+let kept = c;
+let r = try { c.add("b"); c.add("c"); };
+print((r.is_err(), c.items, kept.items));
+let mut carts = [c, Cart()];
+print(try { carts[0].add("x"); carts[0].add("y"); }.is_err());
+print(carts.map(|c| c.items));
+--- 0
+true
+true
+[true,["a","b"],["a"]]
+true
+[["a","b"],[]]
+
+=== an abstract class, interfaces with types, self that is passed on
+interface Shows<T> { fn show(self) -> T; }
+abstract class Node(id: Int): Shows<Str> {
+  fn kind(self) -> Str;
+  fn show(self) -> Str { f"{self.kind()}{self.id}" }
+  fn me(self) -> Node { self }
+  fn twice(self) -> [Node] { [self, self.me()] }
+  fn via(self) -> Str { shown(self) + describe(self) }
+  fn isa(self) -> Str { if let Leaf(l) = self { l.kind() } else { "?" } }
+}
+fn shown<S: Shows<Str>>(x: S) -> Str { x.show() }
+fn describe(n: Node) -> Str { n.kind() }
+class Leaf(id: Int): Node(id) { override fn kind(self) -> Str { "leaf" } }
+class Tip(id: Int): Leaf(id) { override fn kind(self) -> Str { "tip" } }
+let all: [Node] = [Leaf(1), Tip(2)];
+print(all.map(|n| (n.show(), n.via(), n.isa(), n.twice().len(), shown(n))));
+let faces: [Shows<Str>] = [all[0], all[1], Tip(3)];
+print(faces.map(|f| f.show()));
+print(all.sort_by(|n| -n.id).map(|n| n.id));
+print((all[0] == all[1], all[0] == Leaf(1).me(), all.map(|n| n.id).sum()));
+--- 0
+[["leaf1","leaf1leaf","leaf",2,"leaf1"],["tip2","tip2tip","tip",2,"tip2"]]
+["leaf1","tip2","tip3"]
+[2,1]
+[false,true,3]
+
+=== an abstract class that nobody extends
+abstract class Empty() { fn f(self) -> Int; }
+let none: [Empty] = [];
+print(none.map(|e| e.f()));
+--- 0
+[]
+
+=== a service gives a class that extends the one that is asked for
+class Repo(prefix: Str) { fn find(self, id: Int) -> Str { f"{self.prefix}{id}" } }
+class Cached(): Repo("c-") { override fn find(self, id: Int) -> Str { "cached " + super.find(id) } }
+@singleton fn repo() -> Repo { Cached() }
+@get("/x/:id") fn show(id: Int, r: Repo) -> Str { r.find(id) }
+print(repo().find(1));
+--- 0
+cached c-1
+
+=== refused: override is needed
+class A() { fn f(self) -> Int { 1 } }
+class B(): A() { fn f(self) -> Int { 2 } }
+--- 2
+C023 2:21 A has f already: write override fn f to replace it fix: override
+class B(): A() { fn f(self) -> Int { 2 } }
+
+=== refused: overrides nothing
+class A() { fn area(self) -> Int { 1 } }
+class B(): A() { override fn aera(self) -> Int { 2 } }
+--- 2
+C023 2:30 aera overrides nothing: no class above B has it, did you mean "area"? fix: area
+class B(): A() { override fn aera(self) -> Int { 2 } }
+
+=== refused: other head
+class A() { fn f(self) -> Int { 1 } }
+class B(): A() { override fn f(self, x: Int) -> Int { x } }
+--- 2
+C023 2:30 f has to have the head that it has in A: the same self or mut self, the same names and types, and the same result
+class B(): A() { override fn f(self, x: Int) -> Int { x } }
+
+=== refused: asks for more
+class A() { fn f(self, x: Int) -> Int { x } }
+class B(): A() { override fn f(self, x: Int) -> Int requires x > 0 { x } }
+--- 2
+C050 2:62 an override cannot ask for more than the method that it replaces: move requires to f of A
+class B(): A() { override fn f(self, x: Int) -> Int requires x > 0 { x } }
+
+=== refused: abstract cannot be made
+abstract class A() { fn f(self) -> Int; }
+class B(): A() { override fn f(self) -> Int { 2 } }
+A().f()
+--- 2
+C023 3:1 A is abstract, so there is no object of only it: make a B
+A().f()
+
+=== refused: abstract left open
+abstract class A() { fn f(self) -> Int; }
+class B(): A() { }
+--- 2
+C023 2:7 B has to have fn f of A, which have no body there: write them with override
+class B(): A() { }
+
+=== refused: bodyless in a class
+class A() { fn f(self) -> Int; }
+--- 2
+C023 1:16 f has no body: write one, or say abstract class A
+class A() { fn f(self) -> Int; }
+
+=== refused: two parents
+class A() { }
+class B() { }
+class C(): A(), B() { }
+--- 2
+C023 3:17 a class extends one class: keep B in a field, or make it an interface
+class C(): A(), B() { }
+
+=== refused: circle
+class A(): B() { }
+class B(): A() { }
+--- 2
+C023 2:12 A extends itself, through A
+class B(): A() { }
+
+=== refused: a struct cannot be extended
+struct S { x: Int }
+class A(x: Int): S(x) { }
+--- 2
+C023 2:18 S is a struct: only a class can be extended, and takes arguments
+class A(x: Int): S(x) { }
+
+=== refused: struct extends a class
+class A() { }
+struct S: A { }
+--- 2
+C023 2:11 A is a type and not an interface: a type cannot be built on another one, so keep it in a field
+struct S: A { }
+
+=== refused: impl of a class
+interface I { fn f(self) -> Int; }
+class A() { }
+impl I for A { fn f(self) -> Int { 1 } }
+--- 2
+C023 3:12 A is a class: name the interface behind `:` in its head, and write the functions inside of it
+impl I for A { fn f(self) -> Int { 1 } }
+
+=== refused: private from outside
+class A(private x: Int) { private fn f(self) -> Int { self.x } }
+let a = A(1);
+print((a.x, a.f()));
+--- 2
+C020 3:10 x is private in A: only A and the classes that extend it may use it
+print((a.x, a.f()));
+C020 3:15 f is private in A: only A and the classes that extend it may use it
+print((a.x, a.f()));
+
+=== refused: private in a pattern
+class A(private x: Int) { }
+match A(1) { A { x } => print(x) }
+--- 2
+C020 2:18 x is private in A: only A and the classes that extend it may use it
+match A(1) { A { x } => print(x) }
+
+=== refused: literal
+class A(x: Int, y: Str) { }
+let a = A { y: "a", x: 1 };
+--- 2
+C023 2:9 A is a class, and only its constructor makes one: write A(...) fix: A(1, "a")
+let a = A { y: "a", x: 1 };
+
+=== refused: update
+class A(x: Int) requires x > 0 { }
+let a = A(1);
+let b = A { x: -1, ..a };
+--- 2
+C023 3:9 A is a class, and only its constructor makes one: write A(...)
+let b = A { x: -1, ..a };
+
+=== refused: anonymous record for a class
+class A(x: Int) requires x > 0 { }
+fn f(a: A) -> Int { a.x }
+f({x: -1})
+--- 2
+C023 3:3 expected A, found {x: Int}: only the constructor of A makes one: write A(...)
+f({x: -1})
+
+=== refused: class as an anonymous record
+class A(private x: Int) { }
+fn f(a: {x: Int}) -> Int { a.x }
+f(A(1))
+--- 2
+C023 3:3 expected {x: Int}, found A: a class does not stand for a record: build the record from its fields
+f(A(1))
+
+=== refused: field of a checked class
+class A(x: Int) requires x > 0 { }
+let mut a = A(1);
+a.x = -1;
+--- 2
+C030 3:1 A checks its fields when one is made, so x is changed only by its methods with mut self
+a.x = -1;
+
+=== refused: field through a class that may be several
+class A(x: Int) { }
+class B(): A(1) { }
+let mut a = A(2);
+a.x = 3;
+--- 2
+C030 4:1 this may be one of several classes: change x in a method with mut self
+a.x = 3;
+
+=== refused: read from data
+class A(x: Int) { }
+let a = "{\"x\": 1}".json::<A>();
+--- 2
+C023 2:9 A is a class, which only its constructor makes: read a struct, and make the A from it
+let a = "{\"x\": 1}".json::<A>();
+
+=== refused: private written as data
+class A(private x: Int) { }
+print(A(1).to_json());
+--- 2
+C023 2:7 A has private fields, so it is not written as data: write a method that gives back what others may see
+print(A(1).to_json());
+
+=== refused: field of a subclass only
+class A() { }
+class B(y: Int): A() { }
+let a: A = B(1);
+a.y
+--- 2
+C020 4:3 A has no field "y": only B has it: match finds out which class it is
+a.y
+
+=== refused: match not complete
+abstract class S() { }
+class C(): S() { }
+class D(): S() { }
+let s: S = C();
+match s { C(_) => 1 }
+--- 2
+C040 5:1 match does not cover D(_): add these cases or _ => ...
+match s { C(_) => 1 }
+
+=== refused: arm never reached
+class A() { }
+class B(): A() { }
+match A() { A(_) => 1, B(_) => 2 }
+--- 2
+C041 3:24 this arm is never reached: the arms above take every object that it could: put it before them
+match A() { A(_) => 1, B(_) => 2 }
+
+=== refused: nested name
+class A() { }
+class B(): A() { }
+class C(): B() { }
+let x: Option<A> = Some(C());
+match x { Some(B(b)) => 1, _ => 2 }
+--- 2
+C041 5:16 a name for B and all that extend it can only stand for the whole value of a match: match it in an arm of its own
+match x { Some(B(b)) => 1, _ => 2 }
+
+=== refused: not of the family
+class A() { }
+class B(): A() { }
+class Z() { }
+match A() { Z(_) => 1, _ => 2 }
+--- 2
+C041 4:13 Z is not A or a class that extends it
+match A() { Z(_) => 1, _ => 2 }
+
+=== refused: super without a parent
+class A() { fn f(self) -> Int { super.f() } }
+--- 2
+C021 1:33 A extends no class, so there is nothing above its f
+class A() { fn f(self) -> Int { super.f() } }
+
+=== refused: super of nothing
+class A() { }
+class B(): A() { fn f(self) -> Int { super.f() } }
+--- 2
+C021 2:44 no class above B has a method "f"
+class B(): A() { fn f(self) -> Int { super.f() } }
+
+=== refused: super outside
+fn f() -> Int { super.f() }
+--- 2
+C010 1:17 super is for the methods of a class that extends another one
+fn f() -> Int { super.f() }
+
+=== refused: generic extended
+class A<T>(x: T) { }
+class B(): A(1) { }
+--- 2
+C023 1:7 a class with type parameters cannot extend, be extended or be abstract: give it an interface, or one class for each type
+class A<T>(x: T) { }
+
+=== refused: a field twice
+class A(x: Int) { }
+class B(x: Int): A(1) { }
+--- 2
+C011 2:9 x is a field of A already: give it to A(...) as its x, or take another name
+class B(x: Int): A(1) { }
+
+=== refused: private stays private
+class A() { private fn f(self) -> Int { 1 } }
+class B(): A() { override fn f(self) -> Int { 2 } }
+--- 2
+C023 2:30 f is private in A: write private override fn f
+class B(): A() { override fn f(self) -> Int { 2 } }
+
+=== refused: protected
+class A(protected x: Int) { }
+--- 2
+P007 1:9 there is no `protected`: `private` is also for the classes that extend this one fix: private
+class A(protected x: Int) { }
+
+=== refused: self calls what only a subclass has
+fn extra(a: A) -> Int { 1 }
+class A() { fn f(self) -> Int { self.extra() } }
+class B(): A() { fn extra(self) -> Int { 2 } }
+--- 2
+C021 2:38 extra is a method or field of B only, and A says this text for all that extend it: give A one, or write the function without self.
+class A() { fn f(self) -> Int { self.extra() } }
+
+=== refused: contains itself
+class Node(children: [Node]) { }
+class Leaf(): Node([]) { }
+--- 2
+C023 1:1 a Node, or what extends it, cannot keep a Node inside, not even through other types: keep positions in a list instead
+class Node(children: [Node]) { }
+
+=== refused: body field without value
+class A() { x: Int }
+--- 2
+P001 1:19 a field in the body of a class has a value, as in `x: Int = 0`: one that the caller gives stands in the head of the class
+class A() { x: Int }
+
+=== refused: wrong arguments to the parent
+class A(x: Int) { }
+class B(y: Str): A(y) { }
+--- 2
+C023 2:20 expected Int, found Str: write .int() after it fix: .int()
+class B(y: Str): A(y) { }
+
+=== refused: requires fails to type
+class A(x: Int) requires x + 1 { }
+--- 2
+C023 1:26 expected Bool, found Int: compare it, as in x != 0
+class A(x: Int) requires x + 1 { }
+
+=== refused: defaults after
+class A(x: Int = 1, y: Int) { }
+--- 2
+C023 1:21 y has no value, and one before it has: give it one, or move it to the front
+class A(x: Int = 1, y: Int) { }
+
+=== refused: bound of a leaf class
+class A() { }
+fn f<T: A>(x: T) { }
+--- 2
+C023 2:9 no class extends A, so a bound has nothing to choose from: write the type A instead of it
+fn f<T: A>(x: T) { }
+
+=== refused: field through a class bound
+class A(x: Int) { }
+class B(): A(1) { }
+fn f<T: A>(v: T) -> Int { v.x }
+--- 2
+C020 3:29 T has no field "x": a class as a bound gives its methods: for a field, write the type A instead of T
+fn f<T: A>(v: T) -> Int { v.x }
+
+=== classes without a body
+class A(x: Int)
+class B(): A(1)
+class C(y: Int): A(y) requires y > 0
+print((new A(2), B(), C(3)));
+--- 0
+[{"x":2},{"x":1},{"x":3,"y":3}]
+
+=== refused: a private method satisfies no interface
+interface I { fn f(self) -> Int; }
+class A(): I { private fn f(self) -> Int { 1 } }
+--- 2
+C023 2:27 f is asked for by an interface, which anybody may call: leave out private
+class A(): I { private fn f(self) -> Int { 1 } }
+
+=== an override keeps the ensures
+class A() { fn f(self, x: Int) -> Int ensures result > 0 { x } }
+class B(): A() { override fn f(self, x: Int) -> Int { x - 10 } }
+B().f(5)
+--- 1
+R007 1:47 ensures of B::f does not hold: left is -5, right is 0
+class A() { fn f(self, x: Int) -> Int ensures result > 0 { x } }
+
+=== an override keeps the requires
+class A() { fn f(self, x: Int) -> Int requires x > 0 { x } }
+class B(): A() { override fn f(self, x: Int) -> Int { x - 10 } }
+let a: A = B();
+a.f(-1)
+--- 1
+R006 1:48 requires of B::f does not hold: left is -1, right is 0
+class A() { fn f(self, x: Int) -> Int requires x > 0 { x } }
+
+=== a value in a struct keeps its class
+struct S { a: A }
+class A(x: Int) { fn d(self) -> Int { self.x } }
+class B(): A(5) { override fn d(self) -> Int { 0 } }
+let s = S { a: B() };
+let mut m = {"k": s};
+print((s.a.d(), m["k"].a.d(), s, s.to_json()));
+--- 0
+[0,0,{"a":{"x":5}},"{\"a\":{\"x\":5}}"]
+
+=== refused: a contract without a body
+abstract class A() { fn f(self, x: Int) -> Int requires x > 0; }
+--- 2
+C050 1:25 a contract needs a body: write it at the classes that have one
+abstract class A() { fn f(self, x: Int) -> Int requires x > 0; }
+
+=== refused: values of parameters in an override
+class A() { fn f(self, x: Int = 1) -> Int { x } }
+class B(): A() { override fn f(self, x: Int = 2) -> Int { x } }
+--- 2
+C023 2:30 f takes the values that A gives its parameters: leave them out here
+class B(): A() { override fn f(self, x: Int = 2) -> Int { x } }
+
+=== refused: private written as csv
+class A(private x: Int) { }
+print([A(1)].csv());
+--- 2
+C023 2:7 A has private fields, so it is not written as data: write a method that gives back what others may see
+print([A(1)].csv());
+
+=== refused: enum extends a class
+class A() { }
+enum E: A { X }
+--- 2
+C023 2:9 A is a type and not an interface: a type cannot be built on another one, so keep it in a field
+enum E: A { X }
+
+=== captured by a lambda
+class A(x: Int) { fn add(self, n: Int) -> Int { self.x + n } }
+class B(): A(100) { }
+fn apply(f: fn(Int) -> Int) -> Int { f(1) }
+let a: A = B();
+print((apply(|n| a.add(n)), [A(1), a].map(|a| apply(|n| a.add(n)))));
+--- 0
+[101,[2,101]]
+
+=== mut self through fields and items, and copies
+class C() { n: Int = 0
+  fn inc(mut self) { self.n += 1; } }
+class D(): C() { override fn inc(mut self) { self.n += 10; } }
+struct H { c: C, list: [C] }
+let mut h = H { c: D(), list: [C(), D()] };
+h.c.inc();
+h.list[1].inc();
+for i in 0..2 { h.list[i].inc(); }
+let snapshot = h;
+h.c.inc();
+print((h.c.n, h.list.map(|c| c.n), snapshot.c.n));
+--- 0
+[20,[1,20],10]
+
+=== super in a recursion, and par_map
+class N(d: Int) { fn down(self) -> Int { if self.d == 0 { 0 } else { self.next().down() } }
+  fn next(self) -> N { N(self.d - 1) } }
+class M(e: Int): N(e) { override fn down(self) -> Int { super.down() + 1 } }
+print((M(3).down(), [N(2), M(2)].par_map(|n| n.down())));
+--- 0
+[1,[0,1]]

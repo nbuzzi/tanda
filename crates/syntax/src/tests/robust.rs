@@ -83,6 +83,13 @@ fn nesting_has_a_limit() {
         for (open, close) in [("Some(", ")"), ("(", ")"), ("{a: ", "}")] {
             assert!(errors(&format!("match x {{ {} => 1 }}", deep(open, "a", close, 5000))).starts_with("P006"), "{open}");
         }
+        // Where a class holds expressions, the limit is the same.
+        for (before, after) in
+            [("class A(x: Int = ", ") { }"), ("class A(): B(", ") { }"), ("class A() requires ", " { }"), ("class A() { x: Int = ", " }")]
+        {
+            let found = errors(&format!("{before}{}{after}", deep("(", "1", ")", 5000)));
+            assert!(found.starts_with("P006") && found.lines().count() == 1, "{before}\n{found}");
+        }
         assert!(parse(&deep("(", "1", ")", 150)).is_ok());
         // What grows to the left has no brackets, but the tree is as high.
         assert!(parse(&("a".to_string() + &" + a".repeat(190))).is_ok());
@@ -130,6 +137,14 @@ fn strange_text_is_refused_quickly() {
             "fn f(",
             "fn f() {",
             "struct A {",
+            "class A(",
+            "class A {",
+            "abstract class ",
+            "private ",
+            "override ",
+            "super.",
+            "): B(",
+            "new ",
             "enum E {",
             "let ",
             "let x = ",

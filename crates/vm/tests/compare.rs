@@ -714,6 +714,7 @@ fn row_() -> Type {
         args: vec![],
         fields: vec![("n".into(), Int), ("xs".into(), ints_())],
         defaults: Default::default(),
+        guard: Default::default(),
     }))
 }
 fn rows_() -> Type {

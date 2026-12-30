@@ -211,6 +211,8 @@ impl Mono<'_> {
                     self.slots += from.variants.len() as u32;
                     widened(inner, &from, of, slot)
                 }
+                // An object of an abstract class: there is none, so this is never reached.
+                (Type::Record(s), None) if s.guard != tanda_core::types::Guard::Open && at.from.is_some() => crate::methods::never(e.span),
                 (ty, None) => {
                     let msg = format!("a {ty} can be the type parameter of a function, and not a value of the type {}", e.ty);
                     self.errors.push(Diag::new("C023", at.from.unwrap_or(e.span), msg));

@@ -100,6 +100,18 @@ pub struct Shape {
     pub args: Vec<Type>,
     pub fields: Vec<(Arc<str>, Type)>,
     pub defaults: Defaults,
+    pub guard: Guard,
+}
+
+/// What may be done with a struct besides writing it down
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Guard {
+    #[default]
+    Open,
+    /// A class: only its constructor makes one, so it is not read from data and no other record stands for it.
+    Class,
+    /// A class with private fields: it is not written as data either.
+    Hidden,
 }
 
 /// The values of the fields of a struct that may be left out, one for each field, or nothing at all. The name of a struct says which they
@@ -176,7 +188,7 @@ impl Type {
             Type::Record(s) => {
                 let args = all(&s.args);
                 let fields = s.fields.iter().map(|(n, t)| (n.clone(), t.replace(f))).collect();
-                Type::Record(Arc::new(Shape { name: s.name.clone(), args, fields, defaults: s.defaults.clone() }))
+                Type::Record(Arc::new(Shape { name: s.name.clone(), args, fields, defaults: s.defaults.clone(), guard: s.guard }))
             }
             Type::Enum(e) => {
                 let args = all(&e.args);
@@ -215,7 +227,8 @@ impl fmt::Display for Face {
 
 /// `Page<Int>`
 fn named(f: &mut fmt::Formatter<'_>, name: &str, args: &[Type]) -> fmt::Result {
-    write!(f, "{name}")?;
+    // The type of a class and all that extend it is written as the class.
+    write!(f, "{}", name.strip_suffix('!').unwrap_or(name))?;
     if args.is_empty() {
         return Ok(());
     }
@@ -324,6 +337,7 @@ pub fn record(name: &str) -> Option<Type> {
         args: vec![],
         fields: fields.collect(),
         defaults: Defaults::default(),
+        guard: Guard::Open,
     })))
 }
 

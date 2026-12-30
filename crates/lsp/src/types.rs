@@ -154,6 +154,7 @@ fn alone(program: &Program, piece: Piece) -> Program {
         enums: program.enums.clone(),
         interfaces: program.interfaces.clone(),
         impls: program.impls.clone(),
+        classes: program.classes.clone(),
         funcs: funcs.collect(),
         externs: program.externs.clone(),
         tests: tests.map(|(_, t)| t.clone()).collect(),

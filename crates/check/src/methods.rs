@@ -327,6 +327,10 @@ impl Cx<'_> {
         let own = self.owners(name);
         let mut variants = vec![];
         for ty in self.table.types.clone() {
+            // No object is of an abstract class.
+            if self.classes.get(&ty).is_some_and(|c| c.is_abstract) {
+                continue;
+            }
             let Some((_, args)) = self.table.faces.get(&ty).and_then(|f| f.iter().find(|(n, _)| n.text == name)).cloned() else { continue };
             let Some(of) = self.named(&ty, Span::default()).filter(|t| *t != Type::Never) else { continue };
             // `struct Shelf<T>: Store<T>` is a `Shelf<Int>` in a `Store<Int>`.
@@ -403,6 +407,7 @@ impl Cx<'_> {
         let types = self.types_with_methods(ty);
         let mut names: Vec<String> =
             self.table.methods.keys().filter(|(of, _)| types.contains(&of.as_str())).map(|(_, n)| n.clone()).collect();
+        names.retain(|n| !n.contains('^'));
         names.sort_unstable();
         names.dedup();
         names
@@ -526,6 +531,8 @@ impl Cx<'_> {
                         self.unify(&of.variants[index].1[0].clone(), have);
                         index as u32
                     }
+                    // The text of an abstract class is checked for an object that there never is.
+                    None if self.classes.get(name).is_some_and(|c| c.is_abstract) => return Some(never(span)),
                     None => {
                         let msg = format!(
                             "a {} can be the type parameter of a function, and not a value of the type {}: {} does not say what stands for its own type parameters",

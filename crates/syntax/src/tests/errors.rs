@@ -166,7 +166,9 @@ fn explains_what_does_not_exist_here() {
     one("a & b", "P007 1:3 there is no `&`: conditions are joined with `&&`, and bits with `x.bit_and(y)`");
     one("a | b", "P007 1:3 there is no `|`: conditions are joined with `||`, and bits with `x.bit_or(y)`");
     one("def f(x): x", "P007 1:1 a function begins with `fn`");
-    one("class Row { x: Int }", "P007 1:1 there are no classes yet: write a `struct`");
+    one("class Row { x: Int }", "P001 1:19 a field in the body of a class has a value, as in `x: Int = 0`: one that the caller gives stands in the head of the class");
+    one("class A(protected x: Int) { }", "P007 1:9 there is no `protected`: `private` is also for the classes that extend this one");
+    one("class A() { protected x: Int = 1 }", "P007 1:13 there is no `protected`: `private` is also for the classes that extend this one");
     one("mod shapes { }", "P007 1:1 the files of a program share their names");
     one("fn f(self) { }", "P007 1:6 `self` is for functions that stand inside of a type");
     one("struct A { x: Int fn f(n: Int, self) { } }", "P001 1:32 `self` is the first parameter");

@@ -12,7 +12,11 @@ fn check(cases: &[(&str, &str)]) {
 fn a_program_has_declarations_in_any_order() {
     let p = program(include_str!("sample.tanda"));
     assert_eq!(p.needs.iter().map(|n| (&n.kind.text[..], n.args.len())).collect::<Vec<_>>(), [("write", 2), ("exec", 2), ("net", 1)]);
-    assert_eq!((p.consts.len(), p.structs.len(), p.enums.len(), p.funcs.len(), p.tests.len()), (2, 2, 1, 4, 1));
+    assert_eq!((p.consts.len(), p.structs.len(), p.enums.len(), p.funcs.len(), p.tests.len()), (2, 2, 1, 8, 1));
+    assert_eq!(
+        p.classes.iter().map(|c| (&c.name.text[..], c.is_abstract, c.methods.len())).collect::<Vec<_>>(),
+        [("Base", true, 2), ("Item", false, 2)]
+    );
     let big = &p.funcs[0];
     assert_eq!((big.requires.len(), big.ensures.len()), (2, 1));
     assert_eq!(show::expr(&big.ensures[0]), "result.all(|r| (r.size >= min))");

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tanda_core::builtins::{Run, ALL};
-use tanda_core::types::{signature, EnumType, Shape};
+use tanda_core::types::{signature, EnumType, Guard, Shape};
 use tanda_core::value::{too_deep, Key, Seen, MAX_LEVELS};
 use tanda_core::{clock, CType, Change, Error, Extern, Host, Need, Type, Value};
 use tanda_vm::Limits;
@@ -170,6 +170,11 @@ impl Checker<'_> {
                 Ok(())
             }
             (Value::Tuple(items), Type::Tuple(types)) if items.len() == types.len() => self.each(items, types.iter()),
+            (Value::Record(_), Type::Record(shape)) if shape.guard != Guard::Open => {
+                let msg =
+                    format!("{ty} is a class, which only its constructor makes: pass data, and make the object inside of the program");
+                Err(Wrong { code: "R004", path: String::new(), msg })
+            }
             (Value::Record(r), Type::Record(shape)) => {
                 // Inside of a program a struct may go through a record with the same fields and become another struct. It keeps the name
                 // that it was made with, so the name of any struct of the program is good.

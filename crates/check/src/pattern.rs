@@ -35,7 +35,7 @@ impl Cx<'_> {
                         return self.constant_pat(name, ty, span);
                     }
                     if let Type::Enum(e) = self.known(ty) {
-                        if e.variants.iter().any(|(n, _)| **n == **name) {
+                        if e.variants.iter().any(|(n, _)| **n == **name) || e.interface && self.classes.get(name).is_some() {
                             return self.variant_pat(None, &Name { text: name.clone(), span }, &[], ty, span, mutable, choice);
                         }
                         let names: Vec<&str> = e.variants.iter().map(|(n, _)| &**n).collect();
@@ -223,6 +223,11 @@ impl Cx<'_> {
         if !self.fits(ty, &found, span) {
             return inside(self, 0, &nothing);
         }
+        if e.interface && of.is_none() {
+            if let Some(pat) = self.class_pattern(e, name, args, span) {
+                return pat;
+            }
+        }
         let Some(index) = e.variants.iter().position(|(n, _)| **n == *name.text) else {
             let names: Vec<&str> = e.variants.iter().map(|(n, _)| &**n).collect();
             let hint = format!("it has {}", names.join(", "));
@@ -271,6 +276,16 @@ impl Cx<'_> {
             }
         }
         let known = self.known(ty);
+        // `Discounted { percent, .. }` for an object that may be a Discounted
+        if let (Type::Enum(e), Some(name)) = (&known, of) {
+            if let Some(index) = e.variants.iter().position(|(n, _)| e.interface && **n == *name.text) {
+                if self.classes.get(&name.text).is_some_and(|c| !c.open) {
+                    let inner = e.variants[index].1[0].clone();
+                    let pat = self.record_pat(of, fields, rest, &inner, span, mutable, choice);
+                    return Pat::Variant(index as u32, vec![pat]);
+                }
+            }
+        }
         let shape: Option<Arc<Shape>> = match (&known, &own) {
             (_, Some(Type::Never)) | (Type::Never, _) => None,
             // The value may be a record without a name and with its fields in another order. Its own type says where they are.
@@ -300,6 +315,9 @@ impl Cx<'_> {
         let mut out: Vec<(u32, Pat)> = vec![];
         let mut unknown = false;
         for (name, p) in fields {
+            if let Some(shape) = &shape {
+                self.private_use(&Type::Record(shape.clone()), &name.text, name.span);
+            }
             let found = shape.as_ref().and_then(|s| s.index(&name.text).map(|i| (i, s.fields[i].1.clone())));
             if let (None, Some(shape)) = (&found, &shape) {
                 unknown = true;
@@ -496,6 +514,8 @@ fn cases(ty: &Type) -> Option<Vec<(String, Vec<Type>)>> {
         Type::Record(shape) => vec![(String::new(), shape.fields.iter().map(|(_, t)| t.clone()).collect())],
         Type::Option(t) => vec![(name("None"), vec![]), (name("Some"), vec![(**t).clone()])],
         Type::Result(t, e) => vec![(name("Ok"), vec![(**t).clone()]), (name("Err"), vec![(**e).clone()])],
+        // The cases of an interface are written without its name.
+        Type::Enum(e) if e.interface => e.variants.iter().map(|(n, args)| (n.to_string(), args.clone())).collect(),
         Type::Enum(e) => e.variants.iter().map(|(n, args)| (format!("{}::{n}", e.name), args.clone())).collect(),
         _ => return None,
     })

@@ -26,7 +26,7 @@ write("reports/big.json", big(rows, 1000).to_json());
 f"{rows.len()} rows"
 ```
 
-`needs`, `import`, `extern`, `const`, `struct`, `enum`, `fn` and `test` may stand anywhere at the top level, in any order. The rest are statements, which run
+`needs`, `import`, `extern`, `const`, `struct`, `class`, `enum`, `interface`, `fn` and `test` may stand anywhere at the top level, in any order. The rest are statements, which run
 from top to bottom. The value of the last expression without `;` is the result of the program. Functions do not see the variables of
 the top level, only constants. Functions may call themselves and each other. A `const` is a literal, or built from literals and other
 constants. Two declarations with one name are an error; a later `let` with the same name hides the earlier one, as in Rust.
@@ -207,6 +207,17 @@ not. Records written in a list have the same fields.
   - A type, or the interface itself, that would keep such a value inside of itself is C012, as for any other type. It takes the inner one as a type parameter.
   - What a call through an interface touches (section 5) is what the methods of all types that have it touch.
   - Accepted for programs from other languages: `trait`, `impl Store for Memory { }`, `impl Memory { }`, `impl<T> Page<T> { }`, `&self`, `&mut self`, `implements` and `extends`, `dyn Store`, `impl Store` as a type, `Box<dyn Store>` and `Box::new(x)`.
+- **Classes.** `class Discounted(name: Str, percent: Int): Product(name), Priced requires percent <= 100 { private visits: Int = 0 fn price(self) -> Int { ... } }`. The head is the constructor: its parameters are fields, the last ones may have values as those of a `fn`, and the call `Discounted("a", 10)` (or `new Discounted("a", 10)`) makes one. Fields in the body have a value. Methods are those of a type, above. A class with no body may leave out the braces.
+  - `private` before a field or a method leaves it to the class and to those that extend it: elsewhere it is C020, also in patterns, and a private method satisfies no interface. There is no `protected`: P007.
+  - `requires` is checked whenever one is made, those of the classes above first; a failure is R006. A class with `requires`, its own or inherited, has fields that only its methods with `mut self` change (C030). No literal, `..base` or record makes a class (C023), and a class does not stand for a record.
+  - `: Parent(args)` extends one class, with what its constructor takes: an expression of the parameters. A second one, a circle, a struct or more than 32 classes on top of each other is C023. A parameter passed to the parent's parameter of the same name is one field. Every other name has to be new (C011). A `struct` or `enum` cannot extend a class.
+  - `override fn` replaces a method of a class above. Without it, a method that is there already is C023, and with it, one that is not there. The head is the same: `self` or `mut self`, names, types, result and `private`. It gives no values to parameters and takes those of the parent. It adds no `requires` (C050) and keeps the `requires` and `ensures` of the one that it replaces. Methods of interfaces need no `override`. `super.f(x)` calls what is above.
+  - `abstract class` may declare methods without a body and without contracts, which every class below that is not abstract has to write. It cannot be made.
+  - A class that is extended, or abstract, is as a type the class and all below it. A value keeps its class: methods are those of its class, `match x { Discounted(d) => ..., Product(p) => ... }` finds it out and has to cover all of them, and `Product(p)` takes all that is a `Product`, also what extends it. An arm that the ones above already take is C041, and a name for a class that others extend can only stand at the top of a pattern. Only the fields and methods of the type itself can be reached, and fields of such a value are not assigned from outside (C030). A method with a text of the class can call on `self` only what that class has.
+  - A class as a bound, `T: Product`, gives the methods of a class that others extend; for fields, write the class as the type. A class that nothing extends is no bound (C023).
+  - Objects are values: they are copied, compared with `==` and shown as their fields, private ones too. A class is never read from data (`json::<T>`, CSV, rows, forms, bodies, a value from outside of an embedding program), and one with private fields is not written as data either (C023).
+  - A class with type parameters neither extends nor is extended, and is not abstract. No `impl` adds to a class (C023). The checker copies each inherited method for each class; more than 10,000 is C023.
+  - `class`, `abstract`, `private`, `override` and `super` are names everywhere else.
 - `Ptr` is an address that a library gave, or `Ptr::NULL` (section 5). It can be kept, compared with `==`, and given back to a library. There is no arithmetic with it, no order, no JSON, and no way
   to read what is behind it. It is shown as `<ptr>` or `<null ptr>`, without the address.
 - **Things that stay open** have a type for each kind: `Tcp`, `Listener`, `Udp`, `Db`, `Cursor`, `Window`, `GlWindow`, `Mesh`, `Image` and `Playing` (section 5). Only builtins make them. Such a value refers to something that the host keeps, so a copy refers to the same thing, also in another
