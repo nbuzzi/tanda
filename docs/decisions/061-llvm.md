@@ -38,10 +38,37 @@
 
 **Compared** by `crates/native/tests/llvm.rs` (programs and random modules against the interpreter of the IR, floats bit by bit), `same.rs` and `calls.rs` (the same limits end at the same place), and the cases of the command with `TANDA_CASES=llvm`. All of them run without `--llvm` when `TANDA_CLANG` is not set, so a run that never set it has not tested this.
 
-**Speed.** @@SPEED@@
+**Speed.** Measured on a shared x86-64 Linux machine with clang 23.1.8 that was **not quiet** (load 6 to 12 on 12 processors), so these say which is in front only where the difference is large. Each row is the median of rounds in which every way ran once, in turn, in ms, with the range proof of the branch `r2/faster-checks` in the same build. *Cold* is with an empty cache, so it has the time of making the code; *warm* finds it there; *built* is the program of `tanda build --llvm`. Four programs with more work (`fib(36)`, 200 million turns, size 1500, a million steps), 9 rounds:
+
+| Program | `--native` | `--llvm` cold | `--llvm` warm | `--release` warm | built | built release | `--llvm-auto` warm | Rust |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `fib` | 67 | 188 | 70 | 65 | 69 | 59 | 70 | 68 |
+| `int_loop` | 949 | 1100 | 945 | 937 | 972 | 834 | 996 | 801 |
+| `mandelbrot` | 201 | 302 | 233 | 180 | 222 | 221 | 254 | 185 |
+| `nbody` | 119 | 338 | 136 | 83 | 151 | 104 | 146 | 47 |
+
+As they are in `bench/speed`, 7 rounds:
+
+| Program | `--native` | `--llvm` cold | `--llvm` warm | `--release` warm | built | built release | `--llvm-auto` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `start` | 19 | 156 | 23 | 26 | 7 | 19 | 17 |
+| `fib` | 12 | 71 | 13 | 14 | 12 | 10 | 12 |
+| `int_loop` | 31 | 95 | 29 | 27 | 26 | 25 | 48 |
+| `mandelbrot` | 26 | 168 | 40 | 27 | 25 | 25 | 37 |
+| `nbody` | 26 | 314 | 29 | 17 | 24 | 30 | 40 |
+| `sort_ints` | 66 | 201 | 64 | 59 | 77 | 59 | 43 |
+
+The programs that need data, with `run.py` (5 runs, the code already kept), `--native` then `--llvm`: `log_count` 28 and 34, `csv_group` 144 and 116, `json_csv_join` 55 and 83, `rename_text` 81 and 57, `word_freq` 317 and 256, `json_rewrite` 937 and 938.
+
+So with the code kept, `fib`, `int_loop` and `mandelbrot` are near Rust, and `nbody` is not: about three times its time, and about one and three quarters with `--release`. Before the range proof and with steps counted in memory, `int_loop` took about twice the time of Rust under `--llvm`, and `fib` three times.
 
 **What stands in the way of making it the default.**
 
-@@BLOCK@@
+- **The first run.** Making the code costs from about 60 to 300 ms on Linux, and about 0.4 s on Windows. Until it is kept, `--llvm` is far slower for short programs.
+- **`--llvm-auto` keeps nothing of a program that ends before `clang` does**, as the thread is stopped with it. Such a program is compiled, in vain, at every run, which costs some processor time and a few tens of milliseconds at the end. A process of its own that finishes the work would fix it, and was not built.
+- **The gain is not general.** With the code kept it is large in some programs and none or negative in others.
+- **`clang` has to be there**, or `--llvm-auto` is `--native`. Tanda does not bring one.
+- **Not measured on a quiet machine**, and not measured for speed on Windows beyond a few runs.
+- The kept code is one more thing that is run as it is found. On Windows it is trusted by being read-only in the user's own folder, which is weaker than the check of owner and mode on Linux: who can write as the user can change both.
 
 **What this does not do.** macOS and arm64. Building for another system than the one that builds. An option that removes a check of overflow, bounds, depth or memory.
