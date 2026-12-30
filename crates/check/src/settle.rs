@@ -468,6 +468,9 @@ impl Cx<'_> {
 
     fn settle_place(&mut self, place: &mut Place, at: usize) {
         place.slot = self.place(place.slot, at);
+        for (_, ty) in &mut place.before {
+            *ty = self.closed(ty);
+        }
         for step in &mut place.path {
             if let Step::Index(e) = step {
                 self.settle(e, at);

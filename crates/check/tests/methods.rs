@@ -190,3 +190,9 @@ fn effects_go_through_interfaces() {
     ok(&format!("{a}C {{ x: \"\" }}.f()"));
     ok(&format!("needs write\n{a}let c: A = C {{ x: \"\" }};\nc.f()"));
 }
+
+#[test]
+fn two_types_with_one_name() {
+    let source = "interface R<T> { fn all(self) -> [T]; fn first(self) -> Option<T> { self.all().get(0) } }\nstruct R<T>: R<T> { xs: [T] fn all(self) -> [T] { self.xs } }\nfn f(r: R<Int>) -> Option<Int> { r.first() }";
+    assert_eq!((errors(source)[0].code, errors(source)[0].msg.as_str()), ("C011", "R is defined twice, first in line 1"));
+}

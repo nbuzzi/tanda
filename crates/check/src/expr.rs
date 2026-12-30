@@ -40,6 +40,8 @@ pub struct Spot {
     slot: u32,
     root: Type,
     walks: Vec<(Walk, Type)>,
+    /// Where the variable stands, and what there is after each step
+    spans: Vec<Span>,
     pub ty: Type,
     pub span: Span,
     /// Why it cannot change
@@ -48,20 +50,22 @@ pub struct Spot {
 
 impl Spot {
     pub fn read(self) -> Expr {
-        let mut e = ex(ExprKind::Local(self.slot), self.root, self.span);
-        for (walk, ty) in self.walks {
-            e = walk.on(e, ty, self.span);
+        let mut e = ex(ExprKind::Local(self.slot), self.root, self.spans[0]);
+        for ((walk, ty), span) in self.walks.into_iter().zip(&self.spans[1..]) {
+            e = walk.on(e, ty, *span);
         }
         e
     }
 
     pub fn place(self) -> Place {
+        let types = std::iter::once(&self.root).chain(self.walks.iter().map(|(_, ty)| ty));
+        let before = self.spans.iter().copied().zip(types.cloned()).take(self.walks.len()).collect();
         let path = self.walks.into_iter().map(|(walk, _)| match walk {
             Walk::Field(i) => Step::Field(i),
             Walk::Json(name) => Step::Index(cst(Value::Str(name), Type::Str, self.span)),
             Walk::Index(e) => Step::Index(e),
         });
-        Place { slot: self.slot, path: path.collect(), span: self.span }
+        Place { slot: self.slot, path: path.collect(), span: self.span, before }
     }
 }
 
@@ -69,7 +73,15 @@ impl Spot {
     /// The same place once more. Its steps are done, see `Cx::steady`.
     pub fn again(&self) -> Spot {
         let walks = self.walks.iter().map(|(walk, ty)| (walk.clone(), ty.clone())).collect();
-        Spot { slot: self.slot, root: self.root.clone(), walks, ty: self.ty.clone(), span: self.span, problem: None }
+        Spot {
+            slot: self.slot,
+            root: self.root.clone(),
+            walks,
+            spans: self.spans.clone(),
+            ty: self.ty.clone(),
+            span: self.span,
+            problem: None,
+        }
     }
 }
 
@@ -513,7 +525,7 @@ impl Cx<'_> {
                 _ if self.shallow(&value.ty) == Type::Never => value,
                 None => after(value, leaves),
                 Some(slot) => {
-                    let place = Place { slot, path: vec![], span: nowhere };
+                    let place = Place { slot, path: vec![], span: nowhere, before: vec![] };
                     let value = Box::new(ex(ExprKind::Variant(1, vec![value]), option(ty.clone()), nowhere));
                     after(ex(ExprKind::Assign { place, op: None, value }, Type::Unit, nowhere), leaves)
                 }
@@ -1603,7 +1615,15 @@ impl Cx<'_> {
                     }
                     Some(diag)
                 };
-                return Some(Spot { slot: local.slot, root: local.ty.clone(), walks: vec![], ty: local.ty, span, problem });
+                return Some(Spot {
+                    slot: local.slot,
+                    root: local.ty.clone(),
+                    walks: vec![],
+                    spans: vec![span],
+                    ty: local.ty,
+                    span,
+                    problem,
+                });
             }
             A::Field(e, name) => {
                 let spot = self.spot(e)?;
@@ -1637,6 +1657,7 @@ impl Cx<'_> {
             Some((walk, ty)) => {
                 spot.ty = ty.clone();
                 spot.walks.push((walk, ty));
+                spot.spans.push(span);
             }
             None => spot.ty = Type::Never,
         }

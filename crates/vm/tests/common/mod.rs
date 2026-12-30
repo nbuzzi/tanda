@@ -79,7 +79,7 @@ pub fn set(slot: u32, value: Expr) -> Expr {
     bind(Pat::Bind(slot), value)
 }
 pub fn place(slot: u32, path: Vec<Step>) -> Place {
-    Place { slot, path, span: Span::new(900_000, 900_001) }
+    Place { slot, path, span: Span::new(900_000, 900_001), before: vec![] }
 }
 pub fn assign(slot: u32, path: Vec<Step>, op: Option<BinOp>, value: Expr) -> Expr {
     e(ExprKind::Assign { place: place(slot, path), op, value: Box::new(value) }, Unit)

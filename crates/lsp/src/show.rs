@@ -615,6 +615,17 @@ mod tests {
     }
 
     #[test]
+    fn places_that_change() {
+        // What stands before the dot has a type there too.
+        let source = "struct A { rows: [Int], at: Int }\nlet mut all = [A { rows: [], at: 1 }];\nall[0].at = 2;\nall[0].at += 1;\nall[0].rows.push(1);\nall[0].rows.len() + all[0].at";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert_eq!(doc.rename(source.find("at:").unwrap(), "size").unwrap().len(), 5);
+        assert_eq!(doc.rename(source.find("rows").unwrap(), "size").unwrap().len(), 4);
+        let hover = crate::help::hover(&doc, source.find("at +=").unwrap()).unwrap().to_string();
+        assert!(hover.contains("A.at: Int"), "{hover}");
+    }
+
+    #[test]
     fn a_sound_is_data() {
         let source = "fn f(s: Sound) { s.play(1); }\nneeds sound\n1";
         let doc = crate::doc::Doc::new(source.into(), 1.into());
