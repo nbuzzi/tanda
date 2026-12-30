@@ -1,5 +1,6 @@
 //! Every program in the cases of the command, in the interpreter, in the interpreter of the IR and as code of the processor: the same value
-//! or error, the same place, the same output, the same changes and the same number of steps.
+//! or error, the same place, the same output, the same changes and the same number of steps. With `TANDA_CLANG` set to the full path of a
+//! `clang`, also as code that LLVM makes.
 //!
 //! In a debug build each native run also ends with an error when a block is left, freed twice or used after it was freed.
 use std::path::Path;
@@ -92,6 +93,9 @@ fn engines() -> Vec<Engine> {
     if cfg!(target_arch = "x86_64") {
         engines.push(Engine::Machine);
     }
+    if tanda_native::llvm::SUPPORTED && std::env::var_os(tanda_native::llvm::CLANG).is_some() {
+        engines.push(Engine::Llvm);
+    }
     engines
 }
 
@@ -148,7 +152,7 @@ fn memory_ends_anywhere() {
     let host = LocalHost::new(Allowed { root: dir.path().into(), ..Allowed::default() }).unwrap();
     for engine in engines() {
         for n in 1.. {
-            let options = Options { engine, checks: Checks { keep: true, fail_at: Some(n) } };
+            let options = Options { engine, checks: Checks { keep: true, fail_at: Some(n) }, ..Options::default() };
             match run(&program, Start::Main, &host, &Limits::default(), &options).0 {
                 Ok(value) => {
                     assert_eq!(Ok(value), tanda_vm::run(&program, &host, &tanda_vm::Limits::default()));

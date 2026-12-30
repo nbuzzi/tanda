@@ -5,6 +5,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- `tanda --llvm app.tanda` runs a program as machine code that `clang` 16 or newer optimizes, on Linux x86-64. It is off unless asked for, and does what `tanda --native` does, errors and limits included. Making the code takes longer, so short programs end later.
 - `w.sprite` takes an angle as a last argument that may be left out, and turns the picture around the middle of its place.
 - `w.camera(x, y, zoom)` moves and zooms what a 2D window draws next.
 - **Breaking:** a function of the program with the name and the arguments of a new method is no longer called as one: `w.camera(x, y, zoom)`, `w.sprite(image, part, place, flip, angle)` and `text.obj()` are the builtins now. Write `camera(w, x, y, zoom)` for your own, or give it another name.

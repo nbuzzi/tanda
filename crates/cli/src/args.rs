@@ -125,6 +125,8 @@ pub struct Settings {
     pub args: Vec<String>,
     /// Runs programs as code of the processor. Not in the help yet: it is only tried here and there.
     pub native: bool,
+    /// The same with code that LLVM makes, by an installed `clang`. Not in the help either.
+    pub llvm: bool,
     /// Starts the program again when one of its files is saved
     pub watch: bool,
     /// Only for the server: agents may read what is open in the IDE.
@@ -156,6 +158,7 @@ impl Default for Settings {
             memory: Some(4096),
             args: vec![],
             native: false,
+            llvm: false,
             watch: false,
             ide: false,
             build: Order::default(),
@@ -360,6 +363,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             "--all" => set.all = true,
             "--fix" => set.fix = true,
             "--native" => set.native = true,
+            "--llvm" => (set.native, set.llvm) = (true, true),
             "--watch" => set.watch = true,
             "--ide" => set.ide = true,
             "--own-folder" => set.build.own_folder = true,
@@ -458,7 +462,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         return Err("arguments after -- go with running or testing a program".into());
     }
     if set.native && !matches!(command, Command::Run(_) | Command::Test(_)) {
-        return Err("--native goes with running or testing a program".into());
+        return Err(format!("{} goes with running or testing a program", if set.llvm { "--llvm" } else { "--native" }));
     }
     if set.watch {
         if !matches!(command, Command::Run(Source::File(_))) || set.plan || set.json {
@@ -550,6 +554,9 @@ mod tests {
             assert_eq!((command, set.native), (Command::Run(file("a")), true));
         }
         assert!(!read(&["a"]).unwrap().1.native);
+        assert!(!read(&["--native", "a"]).unwrap().1.llvm);
+        let (command, set) = read(&["run", "--llvm", "a"]).unwrap();
+        assert_eq!((command, set.native, set.llvm), (Command::Run(file("a")), true, true));
         assert!(!USAGE.contains("native"));
     }
 
@@ -609,6 +616,7 @@ mod tests {
             (&["a", "--fix"], "--fix goes with"),
             (&["undo", "--plan"], "--plan goes with"),
             (&["check", "--native", "a"], "--native goes with"),
+            (&["check", "--llvm", "a"], "--llvm goes with"),
             (&["mcp", "--all"], "do not go with tanda mcp"),
             (&["mcp", "x"], "too many"),
             (&["a", "--ide"], "--ide goes with"),

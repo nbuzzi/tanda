@@ -42,7 +42,9 @@ fn every_limit_ends_at_the_same_place() {
         let program = compiled(source);
         let all = |steps, depth| {
             let want = seen(&program, None, steps, depth);
-            for engine in [Engine::Interpreter, Engine::Machine] {
+            // Each run with LLVM calls `clang`, so it gets only some of the limits.
+            let llvm = std::env::var_os(tanda_native::llvm::CLANG).is_some() && (steps % 11 == 0 || steps < 5 || depth < 8);
+            for engine in [Engine::Interpreter, Engine::Machine].into_iter().chain(llvm.then_some(Engine::Llvm)) {
                 assert_eq!(seen(&program, Some(engine), steps, depth), want, "{engine:?}, {steps} steps, {depth} deep\n{source}");
             }
         };
