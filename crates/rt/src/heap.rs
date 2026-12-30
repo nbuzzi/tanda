@@ -35,6 +35,8 @@ pub struct Heap {
     small: Vec<[u64; SMALL]>,
     /// Its hash is the one of all maps of this run. It starts at random.
     pub seed: tanda_core::value::Map<()>,
+    /// The position of the entry that was found last, in any map. A guess and nothing more.
+    pub(crate) last: Cell<usize>,
     /// The most items that a list may have. It never gets more room, because compiled code adds items for as long as there is some.
     most: usize,
 }
@@ -116,6 +118,22 @@ pub unsafe fn ascii(p: *const u8) -> bool {
     read::<u32>(p, 12) & ASCII != 0
 }
 
+/// How many items before a block is released its head is asked for. Blocks of a long list lie far apart from each other in the order in
+/// which they are released, and the processor does not guess the next one by itself.
+pub(crate) const AHEAD: usize = 12;
+
+/// Tells the processor that this block is read soon. It changes nothing, and any address will do.
+#[inline(always)]
+pub(crate) fn fetch(p: *const u8) {
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: a prefetch reads nothing that the program sees, and does not fault.
+    unsafe {
+        std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(p.cast());
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = p;
+}
+
 /// # Safety
 /// Null or a block. Who calls gets one reference more.
 pub unsafe fn retain(p: *mut u8) {
@@ -147,6 +165,7 @@ impl Heap {
             small: vec![],
             seed: Default::default(),
             most,
+            last: Cell::new(0),
         };
         // The bytes of a text are read in the order of memory, on every processor.
         let head = u64::from_ne_bytes([(text as u32).to_ne_bytes(), ASCII.to_ne_bytes()].concat().try_into().unwrap_or_default());
@@ -231,6 +250,10 @@ impl Heap {
     /// # Safety
     /// It is a block that nobody refers to.
     pub unsafe fn free(&self, p: *mut u8) {
+        // A text refers to nothing, so it need not wait for its turn.
+        if let BlockKind::Text = self.kind(p) {
+            return self.memory.free(p, ITEMS as usize + room(p));
+        }
         write(p, 0, self.waiting.get());
         self.waiting.set(p);
         if self.freeing.replace(true) {
@@ -260,6 +283,9 @@ impl Heap {
         }
         for i in 0..n {
             for at in &shape.ptrs {
+                if i + AHEAD < n {
+                    fetch(first.add((i + AHEAD) * shape.size + at).cast::<*mut u8>().read());
+                }
                 self.release(first.add(i * shape.size + at).cast::<*mut u8>().read());
             }
         }
@@ -273,6 +299,9 @@ impl Heap {
         }
         for i in 0..n {
             for at in &shape.ptrs {
+                if i + AHEAD < n {
+                    fetch(to.add((i + AHEAD) * shape.size + at).cast::<*mut u8>().read());
+                }
                 retain(to.add(i * shape.size + at).cast::<*mut u8>().read());
             }
         }

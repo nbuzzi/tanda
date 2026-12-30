@@ -312,3 +312,61 @@ fn memory_ends_at_every_request_of_a_map() {
         }
     }
 }
+
+#[test]
+fn a_key_is_found_again_where_it_was_found_last() {
+    let mut plan = Plan::new();
+    plan.ty("{Str: Int}");
+    let remove = What::Change(builtins::find("map.remove").unwrap().0, vec![], vec![]);
+    let remove = plan.call(remove, Some("{Str: Int}"), &["Str"], "Option<Int>");
+    plan.test(Limits::default(), |kit| {
+        let key = |n: usize| Value::str(format!("key {n}"));
+        let (mut one, two) = (kit.new_map("{Str: Int}", "Str", 0), kit.new_map("{Str: Int}", "Str", 0));
+        for n in 0..20 {
+            unsafe { heap::write(kit.put_key(&one, &key(n), u64::MAX).b as *mut u8, 0, n as i64) };
+            unsafe { heap::write(kit.put_key(&two, &key(19 - n), u64::MAX).b as *mut u8, 0, 100 + 19 - n as i64) };
+        }
+        let value = |kit: &mut Kit, map: &Native, n: usize| number(kit.put_key(map, &key(n), u64::MAX).b);
+        for n in 0..20 {
+            // What was found last is this key, another one of this map, and one of another map, at this position or not.
+            assert_eq!(kit.find_key(&one, &key(n)).map(number), Some(n as i64));
+            assert_eq!(value(kit, &one, n), n as i64);
+            assert_eq!(value(kit, &one, (n + 7) % 20), (n as i64 + 7) % 20);
+            kit.find_key(&two, &key(n));
+            assert_eq!(value(kit, &one, n), n as i64);
+        }
+        // The last one is found, and then it moves up.
+        kit.find_key(&one, &key(19));
+        let words = kit.give("Str", key(3));
+        assert_eq!(kit.rt("change", &[remove, 1, 1], &[&[one.block], &words[..]].concat()).a, 0);
+        one.block = kit.area()[0];
+        kit.take("Str", &words);
+        assert_eq!((value(kit, &one, 19), value(kit, &one, 4), value(kit, &one, 3)), (19, 4, 0));
+        assert_eq!(len_of(one.block), 20);
+        [one.block, two.block].into_iter().for_each(|block| kit.free(block));
+    });
+}
+
+#[test]
+fn texts_of_any_length_are_told_apart_by_any_byte() {
+    let mut plan = Plan::new();
+    plan.ty("{Str: Int}");
+    plan.test(Limits::default(), |kit| {
+        for length in 0..40 {
+            let map = kit.new_map("{Str: Int}", "Str", 0);
+            // The text of all 'a', and each one that has a 'b' in one place
+            let keys: Vec<Value> =
+                (0..=length).map(|at| Value::str((0..length).map(|i| if i == at { 'b' } else { 'a' }).collect::<String>())).collect();
+            for (n, key) in keys.iter().enumerate() {
+                let place = kit.put_key(&map, key, u64::MAX);
+                assert_eq!(number(place.b), 0, "{key:?} was taken for another one");
+                unsafe { heap::write(place.b as *mut u8, 0, n as i64 + 1) };
+            }
+            for (n, key) in keys.iter().enumerate() {
+                assert_eq!(kit.find_key(&map, key).map(number), Some(n as i64 + 1), "{key:?}");
+            }
+            assert_eq!(len_of(map.block), length + 1);
+            kit.free(map.block);
+        }
+    });
+}

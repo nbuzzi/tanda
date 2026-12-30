@@ -100,6 +100,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Fixed: the time of a request (30 s, or `@limit("time", ...)`) did not count while a handler waited, in `wait`, a request of HTTP, a connection or a started program, so one such handler held up all visitors. Now the request is answered with 503 then, and a started program is stopped.
 - Fixed: when the time of a request ended inside of one operation in a `db.transaction`, the transaction stayed open and each later request that used the database failed.
 - Faster: `--native` begins sooner for a long program, because the pass that takes away checks no longer copies what it knows at every way between two blocks.
+- `--native` is faster where a program reads and then writes the same key of a map, as `count[word] = count.get(word).or(0) + 1;` does, and where long lists of texts or records are grouped or released.
 
 ## 0.3.0
 
