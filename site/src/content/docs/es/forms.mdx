@@ -9,7 +9,7 @@ Parte de las [vistas](/es/views/) y de [`@action`](/es/ssr/).
 
 ## El modelo y sus reglas
 
-Un formulario se lee en un struct. Los tipos son las primeras reglas: `seats` tiene que ser un número entero, y un campo que no es `Option` tiene que estar. Lo que los tipos no pueden decir va en una función:
+Un formulario se lee en un struct. Los tipos son las primeras reglas: `seats` tiene que ser un número entero, y un campo que no es `Option` tiene que estar. Las [reglas junto a los campos](/es/validation/), como `@min(1) @max(8) seats: Int`, llegan al mismo lugar. Lo que ellas no pueden decir va en una función:
 
 ```tanda check title="lib/signup.tanda"
 struct Signup { name: Str, email: Str, seats: Int }
@@ -258,7 +258,7 @@ Cuando una acción cambia dos lugares de una página, poné los dos adentro de u
 |---|---|---|---|
 | El modelo de un formulario | `Result<New, Form>` | `[BindProperty]` y `ModelState` | `FormData`, leído a mano o con una biblioteca |
 | Un error al lado de su campo | `form.errors.get("name")` | `asp-validation-for` | el estado de `useActionState` |
-| Reglas | Una función | Atributos como `[Range(1, 8)]`, o una función | A mano, o con una biblioteca |
+| Reglas | `@max(8)`, o una función | Atributos como `[Range(1, 8)]`, o una función | A mano, o con una biblioteca |
 | Contra pedidos de otros sitios | `Sec-Fetch-Site` y `Origin` | Un token en cada formulario | `Origin` |
 | Sin JavaScript | Anda | Anda | Anda con Server Actions |
 
@@ -274,6 +274,5 @@ Cuando una acción cambia dos lugares de una página, poné los dos adentro de u
 ## Qué saber antes de usarlo
 
 - No se pueden mandar archivos con un formulario (`multipart/form-data` se contesta con 415).
-- No hay reglas para un campo como el `[Range]` de Razor. Son líneas en una función.
 - Si dos personas cambian lo mismo a la vez, gana la última. Si importa, mandá una versión en un campo oculto y comparala antes de guardar.
 - `http_file` lee el archivo entero en cada pedido, así que no sirve para películas.

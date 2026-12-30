@@ -55,7 +55,7 @@ pub fn hover(doc: &Doc, at: usize) -> Option<Value> {
 fn described(doc: &Doc, word: &str, span: Span, at: usize) -> Option<String> {
     // `@get` is not the builtin `get`.
     if scan::before(doc.bits(), span.start as usize).is_some_and(|i| doc.bits()[i].text(&doc.text) == "@") {
-        let (_, written, help) = show::ANNOTATIONS.iter().find(|a| a.0 == word)?;
+        let (_, written, help) = show::ANNOTATIONS.iter().chain(show::RULES).find(|a| a.0 == word)?;
         return Some(format!("{}\n\n{help}", code(&show::annotation_text(written))));
     }
     let uses = doc.uses_at(at);

@@ -392,3 +392,175 @@ for path in ["/a/x", "/a/x?as=ana", "/a/y?as=ana", "/a/w?as=ana"] { let r = web_
 200 {"x":"X"}
 200 {"x":"X","y":"Y"}
 403 no write
+
+=== rules before the fields of a struct
+struct Item { @filled product: Str, @min(1) @max(100) units: Int }
+struct Order { @max(5, "That name is too long") name: Str, @email mail: Str, @min(1, "Buy something") items: [Item], @url site: Option<Str>, @pattern("[A-Z]{3}-[0-9]+") code: Option<Str> }
+@post("/a") fn a(order: Order) -> Str { order.name }
+let kind = {"content-type": "application/json"};
+for body in [
+  """{"name": "Anabela", "mail": "x@", "items": [], "site": "javascript:alert(1)", "code": "ABC-1x"}""",
+  """{"name": "Ana", "mail": "ana@example.com", "items": [{"product": "a", "units": 1}, {"product": " ", "units": 101}]}""",
+  """{"name": "Ana", "mail": "ana@example.com", "items": [{"product": "a", "units": 1}], "site": "https://example.com/a", "code": "ABC-12"}""",
+] { let r = web_ask("POST", "/a", body, kind); print(f"{r.status} {r.body}"); }
+--- 0
+422 {"error":"name: That name is too long; mail: it is no e-mail address; items: Buy something; site: it is no web address; code: it does not have the right form","errors":{"name":"That name is too long","mail":"it is no e-mail address","items":"Buy something","site":"it is no web address","code":"it does not have the right form"}}
+422 {"error":"items[1].product: it is empty; items[1].units: it is more than 100","errors":{"items[1].product":"it is empty","items[1].units":"it is more than 100"}}
+200 "Ana"
+
+=== a rule about the whole value comes after those of its fields
+@check("days") struct Stay { @min(1) from: Int, to: Int }
+struct Trip { stays: [Stay] }
+fn days(s: Stay) -> {Str: Str} { if s.to < s.from { {"to": "it is before the first day"} } else { {:} } }
+@post("/a") fn a(trip: Trip) -> Int { trip.stays.len() }
+@post("/b") fn b(stay: Result<Stay, Form>) -> Str { match stay { Ok(s) => "ok", Err(f) => f"{f.errors} {f.values}" } }
+let kind = {"content-type": "application/json"};
+for s in ["""{"from": 0, "to": -1}""", """{"from": 3, "to": 2}""", """{"from": 3, "to": 4}"""] {
+  print(web_ask("POST", "/a", f"{"{"}\"stays\": [{s}]{"}"}", kind).body);
+  print(web_ask("POST", "/b", s, kind).body);
+}
+print(web_ask("POST", "/b", "from=0&to=x", {"content-type": "application/x-www-form-urlencoded"}).body)
+--- 0
+{"error":"stays[0].from: it is less than 1","errors":{"stays[0].from":"it is less than 1"}}
+"{\"from\":\"it is less than 1\"} {\"from\":\"0\",\"to\":\"-1\"}"
+{"error":"stays[0].to: it is before the first day","errors":{"stays[0].to":"it is before the first day"}}
+"{\"to\":\"it is before the first day\"} {\"from\":\"3\",\"to\":\"2\"}"
+1
+"ok"
+"{\"from\":\"it is less than 1\",\"to\":\"\\\"x\\\" is not a whole number\"} {\"from\":\"0\",\"to\":\"x\"}"
+
+=== a filter takes what does not fit the rules
+struct A { @min(1) a: Int }
+fn form(f: Form, req: HttpRequest) -> HttpResponse { http_json(418, f) }
+fn all(e: HttpError, req: HttpRequest) -> HttpResponse { http_text(e.status, f"{e.code}: {e.message}") }
+@post("/a") @filter("form") @filter("all") fn a(a: A) -> Int { a.a }
+@post("/b") @filter("all") fn b(a: A) -> Int { a.a }
+for path in ["/a", "/b"] { let r = web_ask("POST", path, "a=0", {"content-type": "application/x-www-form-urlencoded"}); print(f"{r.status} {r.body}"); }
+--- 0
+418 {"values":{"a":"0"},"errors":{"a":"it is less than 1"}}
+422 invalid: a: it is less than 1
+
+=== the functions of @check are part of the program
+struct Page<T> { items: [T], @min(1) number: Int }
+@check("small") struct A { a: Int }
+fn small(a: A) -> {Str: Str} { if 100 / a.a > 50 { {"": "too small"} } else { {:} } }
+@post("/a") fn a(p: Page<A>) -> Int { p.number }
+let kind = {"content-type": "application/json"};
+for a in [1, 5, 0] { let r = web_ask("POST", "/a", Page { items: [A { a }], number: 1 }.to_json(), kind); print(f"{r.status} {r.body}"); }
+print(mistakes(Page { items: [A { a: 1 }], number: 0 }));
+print(mistakes([A { a: 1 }, A { a: 9 }]));
+mistakes(A { a: 0 })
+--- 1
+422 {"error":"items[0]: too small","errors":{"items[0]":"too small"}}
+200 1
+500 POST /a R001 100 / 0: division by zero
+500 {"error":"internal error"}
+{"number":"it is less than 1"}
+{"[0]":"too small"}
+R001 3:35 100 / 0: division by zero
+fn small(a: A) -> {Str: Str} { if 100 / a.a > 50 { {"": "too small"} } else { {:} } }
+
+=== openapi is made from the handlers
+/// One thing to buy
+struct Item { @filled @max(9) name: Str, @min(0.5) price: Float, kind: Kind }
+enum Kind { Book, Other(Str) }
+struct Page<T> { items: [T], next: Option<Int> }
+struct Invalid { a: Int }
+/// All items
+///
+/// Twenty of them at a time.
+@get("/items") fn items(page: Int = 1, name: Option<Str> = None) -> Page<Item> { Page { items: [], next: None } }
+@post("/items") @status(201) fn add(item: Item) -> Item { item }
+@get("/items/:id") fn item(id: Int) -> Option<Item> { None }
+@delete("/items/:id") fn away(req: HttpRequest) { }
+@put("/invalid") fn other(x: Invalid) -> Result<HttpResponse, HttpError> { Ok(http_text(200, "")) }
+@page("/") fn home() -> HtmlNode { text("a") }
+@get("/openapi.json") fn docs() -> Json { openapi("Shop", "1.0") }
+struct Doc { openapi: Str, info: Json, paths: {Str: {Str: Json}}, components: { schemas: {Str: Json} } }
+let all = web_ask("GET", "/openapi.json", "", {:}).body.json::<Doc>();
+print(f"{all.openapi} {all.info}");
+for (path, methods) in all.paths { for (method, route) in methods { print(f"{method} {path} {route}"); } }
+for (name, schema) in all.components.schemas { print(f"{name} {schema}"); }
+--- 0
+3.1.0 {"title":"Shop","version":"1.0"}
+get /items {"operationId":"items","summary":"All items","description":"Twenty of them at a time.","parameters":[{"name":"page","in":"query","required":false,"schema":{"type":"integer","format":"int64","default":1}},{"name":"name","in":"query","required":false,"schema":{"type":"string"}}],"responses":{"200":{"description":"The value","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Page_Item"}}}},"400":{"description":"It cannot be read","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}}
+post /items {"operationId":"add","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}}},"responses":{"201":{"description":"The value","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}}},"400":{"description":"It cannot be read","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},"422":{"description":"It does not fit the rules","content":{"application/json":{"schema":{"$ref":"#/components/schemas/InvalidAnswer"}}}}}}
+get /items/{id} {"operationId":"item","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer","format":"int64"}}],"responses":{"200":{"description":"The value","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}}},"404":{"description":"Not found","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},"400":{"description":"It cannot be read","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}}
+delete /items/{id} {"operationId":"away","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"204":{"description":"Done"}}}
+put /invalid {"operationId":"other","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Invalid"}},"application/x-www-form-urlencoded":{"schema":{"$ref":"#/components/schemas/Invalid"}}}},"responses":{"default":{"description":"What the handler gives"},"400":{"description":"It cannot be read","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}}
+get / {"operationId":"home","responses":{"200":{"description":"A page","content":{"text/html":{"schema":{"type":"string"}}}}}}
+get /openapi.json {"operationId":"docs","responses":{"200":{"description":"The value","content":{"application/json":{"schema":{}}}}}}
+Error {"type":"object","properties":{"error":{"type":"string"},"code":{"type":"string"}},"required":["error"]}
+Invalid {"type":"object","properties":{"a":{"type":"integer","format":"int64"}},"required":["a"]}
+InvalidAnswer {"type":"object","properties":{"error":{"type":"string"},"errors":{"type":"object","additionalProperties":{"type":"string"}}},"required":["error","errors"]}
+Item {"type":"object","properties":{"name":{"type":"string","pattern":"\\S","maxLength":9},"price":{"type":"number","minimum":0.5},"kind":{"$ref":"#/components/schemas/Kind"}},"required":["name","price","kind"]}
+Kind {"oneOf":[{"type":"string","enum":["Book"]},{"type":"object","properties":{"Other":{"type":"string"}},"required":["Other"]}]}
+Page_Item {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/Item"}},"next":{"anyOf":[{"type":"integer","format":"int64"},{"type":"null"}]}},"required":["items"]}
+
+=== a test puts something in the place of a service | test
+struct Mail { to: Shared<[Str]>, real: Bool }
+struct User { name: Str }
+@singleton fn mail() -> Mail { Mail { to: shared([]), real: true } }
+@scoped fn user(req: HttpRequest) -> Result<User, HttpError> { Err(HttpError { status: 401, code: "who", message: "sign in" }) }
+@post("/a") fn a(mail: Mail, user: User) -> Bool { mail.to.push(user.name); mail.real }
+fn ask() -> HttpResponse { web_ask("POST", "/a", "", {:}) }
+test "with others" {
+  let to = shared([]);
+  web_use(Mail { to, real: false });
+  assert ask().status == 401;
+  web_use(User { name: "Ana" });
+  assert ask().body == "false";
+  web_use(User { name: "Leo" });
+  assert ask().body == "false";
+  assert to.get() == ["Ana", "Leo"];
+}
+test "each test begins with its own" { assert ask().status == 401; web_use(User { name: "Ana" }); assert ask().body == "true"; }
+test "too late" { ask(); web_use(Mail { to: shared([]), real: false }); }
+--- 1
+FAILED too late
+R010 18:26 mail has made its service already: web_use stands before the first web_ask
+test "too late" { ask(); web_use(Mail { to: shared([]), real: false }); }
+2 passed, 1 failed
+
+=== rules inside of an enum have the place that JSON has
+struct Card { @pattern("[0-9]{4}") last: Str }
+enum Pay { Cash, With(Card), Split(Card, Int) }
+struct Order { pay: Pay }
+@post("/a") fn a(order: Order) -> Int { 1 }
+let kind = {"content-type": "application/json"};
+for pay in [Pay::Cash, Pay::With(Card { last: "x" }), Pay::Split(Card { last: "1" }, 1)] { print(web_ask("POST", "/a", Order { pay }.to_json(), kind).body); }
+--- 0
+1
+{"error":"pay.With.last: it does not have the right form","errors":{"pay.With.last":"it does not have the right form"}}
+{"error":"pay.Split[0].last: it does not have the right form","errors":{"pay.Split[0].last":"it does not have the right form"}}
+
+=== a service behind an interface | test
+interface Store { fn all(self) -> [Str]; }
+struct Real: Store { file: Str, fn all(self) -> [Str] { read(self.file).lines() } }
+struct Fake: Store { list: [Str], fn all(self) -> [Str] { self.list } }
+@singleton fn store() -> Store { Real { file: "names.txt" } }
+@get("/a") fn a(store: Store) -> [Str] { store.all() }
+test "another one" { let other: Store = Fake { list: ["f"] }; web_use(other); assert web_ask("GET", "/a", "", {:}).body == "[\"f\"]"; }
+--- 0
+1 passed, 0 failed
+
+=== a field that is left out has its value, and openapi says it
+struct Way { @min(1) steps: Int = 2 }
+struct A { @max(9) n: Int = 4, way: Way = Way { steps: 7 }, name: Str }
+interface Shape { fn sides(self) -> Int; }
+struct Box4: Shape { @min(1) a: Int, fn sides(self) -> Int { 4 } }
+@post("/a") fn a(a: A) -> A { a }
+@get("/s") fn s() -> [Shape] { [Box4 { a: 1 }] }
+let kind = {"content-type": "application/json"};
+print(web_ask("POST", "/a", """{"name": "q"}""", kind).body);
+print(web_ask("POST", "/a", """{"name": "q", "way": {"steps": 0}}""", kind).body);
+let shape: Shape = Box4 { a: 0 };
+print(mistakes([shape]));
+let all = openapi("a", "1")["components"]["schemas"];
+for name in ["A", "Shape"] { print(all[name]); }
+--- 0
+{"n":4,"way":{"steps":7},"name":"q"}
+{"error":"way.steps: it is less than 1","errors":{"way.steps":"it is less than 1"}}
+{"[0].a":"it is less than 1"}
+{"type":"object","properties":{"n":{"type":"integer","format":"int64","maximum":9,"default":4},"way":{"$ref":"#/components/schemas/Way","default":{"steps":7}},"name":{"type":"string"}},"required":["name"]}
+{"oneOf":[{"$ref":"#/components/schemas/Box4"}]}

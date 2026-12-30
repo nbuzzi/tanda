@@ -9,7 +9,7 @@ It builds on [views](/views/) and on [`@action`](/ssr/).
 
 ## The model and its rules
 
-A form is read into a struct. The types are the first rules: `seats` has to be a whole number, and a field that is no `Option` has to be there. What types cannot say goes into a function:
+A form is read into a struct. The types are the first rules: `seats` has to be a whole number, and a field that is no `Option` has to be there. [Rules beside the fields](/validation/), such as `@min(1) @max(8) seats: Int`, arrive in the same place. What they cannot say goes into a function:
 
 ```tanda check title="lib/signup.tanda"
 struct Signup { name: Str, email: Str, seats: Int }
@@ -258,7 +258,7 @@ When one action changes two places of a page, put both into one element with an 
 |---|---|---|---|
 | The model of a form | `Result<New, Form>` | `[BindProperty]` and `ModelState` | `FormData`, read by hand or with a library |
 | A mistake beside its field | `form.errors.get("name")` | `asp-validation-for` | the state of `useActionState` |
-| Rules | A function | Attributes such as `[Range(1, 8)]`, or a function | By hand, or with a library |
+| Rules | `@max(8)`, or a function | Attributes such as `[Range(1, 8)]`, or a function | By hand, or with a library |
 | Against requests of other sites | `Sec-Fetch-Site` and `Origin` | A token in each form | `Origin` |
 | Without JavaScript | Works | Works | Works with Server Actions |
 
@@ -274,6 +274,5 @@ When one action changes two places of a page, put both into one element with an 
 ## What to know before you use it
 
 - Files cannot be sent with a form (`multipart/form-data` is answered with 415).
-- Rules for a field, such as `[Range]` of Razor, are not there. They are lines in a function.
 - Two people who change the same thing at the same time: the last one wins. If that matters, send a version in a hidden field and compare it before you save.
 - `http_file` reads the whole file for each request, so it is not for films.

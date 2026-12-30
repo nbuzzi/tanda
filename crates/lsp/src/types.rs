@@ -473,6 +473,7 @@ impl Types {
             }
         }
         let place = |cx: &mut Self, p: &hir::Place| {
+            cx.own.extend(p.before.iter().cloned());
             for step in &p.path {
                 if let hir::Step::Index(e) = step {
                     cx.expr(e);

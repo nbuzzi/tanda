@@ -1026,6 +1026,24 @@ impl<'a> Vm<'a> {
                             regs = &mut stack[base..base + proto.regs];
                             r!(d) = ok!(result);
                         }
+                        Op::WebUse { d, a, at } => {
+                            let value = at!(a).clone();
+                            r!(d) = ok!(self.web_use(at, value));
+                        }
+                        Op::OpenApi { d, title, version, k } => {
+                            let Value::Map(rest) = &code.consts[k as usize] else { break 'fail fault("the routes of openapi") };
+                            r!(d) = crate::openapi::document(rest, at!(title), at!(version));
+                        }
+                        Op::Mistakes { d, a } => {
+                            let value = at!(a).clone();
+                            let outer = self.depth;
+                            self.depth += frames.len() + 1;
+                            let result = self.mistakes(stack, base + proto.regs, &value);
+                            self.depth = outer;
+                            size = stack.len();
+                            regs = &mut stack[base..base + proto.regs];
+                            r!(d) = ok!(result);
+                        }
                         Op::Shared { d, start, what } => {
                             let args: [Value; ARGS] =
                                 std::array::from_fn(

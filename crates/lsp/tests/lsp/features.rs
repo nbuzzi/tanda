@@ -520,6 +520,19 @@ fn after_an_at_sign_stand_the_annotations() {
 }
 
 #[test]
+fn before_a_field_stand_its_rules() {
+    for program in ["struct A { @¦ a: Int }", "struct A: B { a: [Int], @min(1) @m¦ b: Int }\nfn f() {}", "struct A<T> {\n  /// { \n  @¦"]
+    {
+        let list = Client::new().at("textDocument/completion", program);
+        assert_eq!(labels(&list), ["min", "max", "pattern", "filled", "email", "url"], "{program}");
+    }
+    let list = Client::new().at("textDocument/completion", "struct A { a: Int }\n@¦\nfn f() {}");
+    assert!(labels(&list).contains(&"check") && !labels(&list).contains(&"min"));
+    let found = Client::new().at("textDocument/hover", "struct A { @ma¦x(3) a: Int }\n");
+    assert!(found["contents"]["value"].as_str().is_some_and(|t| t.contains("@max(100)")), "{found}");
+}
+
+#[test]
 fn an_annotation_is_not_the_function_with_its_name() {
     let found = Client::new().at("textDocument/hover", "@ge¦t(\"/a\")\nfn one() -> Str { \"a\" }\n");
     let text = found["contents"]["value"].as_str().unwrap();

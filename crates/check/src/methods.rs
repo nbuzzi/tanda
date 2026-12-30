@@ -443,6 +443,10 @@ impl Cx<'_> {
             self.error("C021", span, format!("{name} has no self: call it as {name}(...)"));
             return self.visit(args, span);
         }
+        if written.len() > takes {
+            // Two types have one name, which was said already.
+            return self.visit(args, span);
+        }
         let more = takes - written.len();
         if types.is_empty() {
             written.extend((0..more).map(|_| self.fresh()));
@@ -801,7 +805,7 @@ pub fn looks(
         Arm { pat: Pat::Variant(i as u32, vec![Pat::Bind(value)]), guard: None, body }
     });
     let arms: Vec<Arm> = arms.collect();
-    let own = if changes { ExprKind::Take(hir::Place { slot: 0, path: vec![], span }) } else { ExprKind::Local(0) };
+    let own = if changes { ExprKind::Take(hir::Place { slot: 0, path: vec![], span, before: vec![] }) } else { ExprKind::Local(0) };
     let value = Box::new(ex(own, types[0].clone(), span));
     func.body = match arms.is_empty() {
         true => never(span),

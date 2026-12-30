@@ -223,6 +223,27 @@ pub fn before(bits: &[Bit], at: usize) -> Option<usize> {
     bits[..end].iter().rposition(|b| b.kind != Kind::Comment)
 }
 
+/// Does this place stand between the braces of a `struct`, among its fields?
+pub fn in_struct(src: &str, bits: &[Bit], at: usize) -> bool {
+    let mut depth = 0usize;
+    let end = bits.partition_point(|b| b.start < at);
+    let mut signs = bits[..end].iter().enumerate().rev().filter(|(_, b)| b.kind == Kind::Sign);
+    let open = signs.find(|(_, b)| match b.text(src) {
+        ")" | "]" | "}" => {
+            depth += 1;
+            false
+        }
+        "(" | "[" | "{" if depth > 0 => {
+            depth -= 1;
+            false
+        }
+        text => matches!(text, "(" | "[" | "{"),
+    });
+    let Some((open, bit)) = open else { return false };
+    let head = bits[..open].iter().rev().map(|b| b.text(src));
+    bit.text(src) == "{" && head.take_while(|text| !matches!(*text, ";" | "{" | "}")).any(|text| text == "struct")
+}
+
 /// The bracket that closes the one at `open`, or the last bit
 pub fn closing(src: &str, bits: &[Bit], open: usize) -> usize {
     let mut depth = 0usize;

@@ -162,6 +162,13 @@ fn what_stands_around_a_handler_counts_too() {
     );
     let server = start_with(", write", &["--workers", "4"], &code);
     assert_eq!(server.said, "4 workers: 1 of 2 routes can run beside others", "a service behind a service");
+    let code = format!(
+        "@check(\"c\") struct A {{ @min(1) n: Int }}\nfn c(a: A) -> {{Str: Str}} {{ {write} {{:}} }}\nstruct B {{ all: [A] }}\nstruct D {{ @min(1) n: Int }}\n\
+         @post(\"/a\") fn a(b: B) -> Int {{ 1 }}\n@post(\"/b\") fn b(d: D) -> Int {{ 2 }}\n\
+         @get(\"/c\") fn e() -> Int {{ mistakes(D {{ n: 1 }}).len() }}"
+    );
+    let server = start_with(", write", &["--workers", "4"], &code);
+    assert_eq!(server.said, "4 workers: 1 of 3 routes can run beside others", "a function of @check, and one that may ask it");
 }
 
 /// A function that is only known when it runs, such as `next` of a middleware, may be any function that the program holds as a value. When

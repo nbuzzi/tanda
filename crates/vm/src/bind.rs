@@ -3,16 +3,30 @@ use crate::code::CompiledRoute;
 use crate::web::extract_http_response;
 use std::sync::Arc;
 use tanda_core::hir::{RouteFrom, RouteGives, RouteWrap};
+use tanda_core::rules::Rules;
 use tanda_core::types::Shape;
 use tanda_core::value::{Key, Map, Record};
 use tanda_core::{Error, Type, Value};
-use tanda_std::Lib;
+use tanda_std::{rules, Lib};
 use tanda_web::form::parse_form;
 use tanda_web::request::Request;
 use tanda_web::response::Response;
 
 /// What a visitor did wrong, with its status
 pub(crate) type Refused = (u16, String);
+
+/// Why a handler is not called
+pub(crate) enum No {
+    Says(u16, String),
+    /// Its struct could be read, and its values do not fit the rules: a `Form`
+    Rules(Value),
+}
+
+impl From<Refused> for No {
+    fn from((status, why): Refused) -> No {
+        No::Says(status, why)
+    }
+}
 
 pub(crate) fn call(name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
     match tanda_std::lookup(name) {
@@ -27,8 +41,9 @@ pub(crate) fn arguments(
     request: &Request,
     path: &[(String, String)],
     services: &[Value],
+    rules: &[Rules],
     whole: impl Fn() -> Value,
-) -> Result<Vec<Value>, Refused> {
+) -> Result<Vec<Value>, No> {
     let mut out = Vec::with_capacity(route.params.len());
     let mut services = services.iter();
     for param in &route.params {
@@ -45,20 +60,33 @@ pub(crate) fn arguments(
                 match (sent, &param.default) {
                     (None, Some(value)) => value.clone(),
                     (None, None) if !matches!(param.ty, Type::Option(_)) => {
-                        return Err(bad(format!("the address has to say it, as in ?{}=value", param.name)))
+                        return Err(bad(format!("the address has to say it, as in ?{}=value", param.name)).into())
                     }
                     (sent, _) => field(sent.as_slice(), &param.ty).map_err(bad)?,
                 }
             }
-            RouteFrom::Body => match &param.ty {
-                Type::Result(inner, form) if matches!(&**form, Type::Record(s) if s.name.as_deref() == Some("Form")) => {
-                    checked(route, request, inner)?
+            RouteFrom::Body => match of_form(&param.ty) {
+                Some(inner) => checked(route, request, inner, rules)?,
+                None => {
+                    let value = body(route, request, &param.ty)?;
+                    let errors = rules::mistakes(rules, &value).map_err(|e| (500, e.msg))?;
+                    if !errors.is_empty() {
+                        return Err(No::Rules(form(route, request, &param.ty, errors)));
+                    }
+                    value
                 }
-                ty => body(route, request, ty)?,
             },
         });
     }
     Ok(out)
+}
+
+/// The struct in `Result<T, Form>`
+pub(crate) fn of_form(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::Result(inner, form) if matches!(&**form, Type::Record(s) if s.name.as_deref() == Some("Form")) => Some(inner),
+        _ => None,
+    }
 }
 
 /// The body as this type. JSON is read as strictly as everywhere. The fields of a form, and what a click on a page sends, are all texts,
@@ -88,19 +116,10 @@ fn body(route: &CompiledRoute, request: &Request, ty: &Type) -> Result<Value, Re
 }
 
 /// The body for a handler that looks at mistakes itself: the value, or the form with what was typed and what is wrong with each field.
-fn checked(route: &CompiledRoute, request: &Request, ty: &Type) -> Result<Value, Refused> {
+fn checked(route: &CompiledRoute, request: &Request, ty: &Type, rules: &[Rules]) -> Result<Value, Refused> {
     let Type::Record(shape) = ty else { return Err((500, "a form needs a struct".into())) };
-    let is_form = kind(request) == "application/x-www-form-urlencoded";
-    let pairs: Vec<(String, Value)> = if is_form {
-        parse_form(&request.body).map_err(|e| (400, e.to_string()))?.into_iter().map(|(name, text)| (name, Value::str(text))).collect()
-    } else {
-        // Another kind of body is refused there, and JSON that is none too.
-        match body(route, request, &Type::Json)? {
-            Value::Map(map) => map.iter().map(|(name, value)| (tanda_std::text(&name.0), value.clone())).collect(),
-            _ => return Err((400, "the body has to be an object with the fields".into())),
-        }
-    };
-    let texts = is_form || route.wrap == RouteWrap::Action;
+    let pairs = pairs(route, request)?;
+    let texts = is_form(request) || route.wrap == RouteWrap::Action;
     let (mut fields, mut errors) = (vec![], Map::default());
     for (i, (name, ty)) in shape.fields.iter().enumerate() {
         let sent: Vec<Value> = pairs.iter().filter(|(n, _)| **n == **name).map(|(_, value)| value.clone()).collect();
@@ -112,7 +131,10 @@ fn checked(route: &CompiledRoute, request: &Request, ty: &Type) -> Result<Value,
             _ => field(&sent, ty),
         };
         match found {
-            Ok(value) => fields.push(value),
+            Ok(value) => {
+                rules::one(rules, shape.name.as_deref(), name, &value, &mut errors).map_err(|e| (500, e.msg))?;
+                fields.push(value);
+            }
             Err(why) => drop(errors.insert(Key(Value::Str(name.clone())), Value::str(why))),
         }
     }
@@ -120,13 +142,65 @@ fn checked(route: &CompiledRoute, request: &Request, ty: &Type) -> Result<Value,
         let names: Arc<[Arc<str>]> = shape.fields.iter().map(|(name, _)| name.clone()).collect();
         return Ok(Value::Ok(Arc::new(Value::Record(Arc::new(Record { name: shape.name.clone(), names, fields })))));
     }
+    Ok(Value::Err(Arc::new(form(route, request, ty, errors))))
+}
+
+/// What was sent for each field
+fn pairs(route: &CompiledRoute, request: &Request) -> Result<Vec<(String, Value)>, Refused> {
+    if is_form(request) {
+        let sent = parse_form(&request.body).map_err(|e| (400, e.to_string()))?;
+        return Ok(sent.into_iter().map(|(name, text)| (name, Value::str(text))).collect());
+    }
+    // Another kind of body is refused there, and JSON that is none too.
+    match body(route, request, &Type::Json)? {
+        Value::Map(map) => Ok(map.iter().map(|(name, value)| (tanda_std::text(&name.0), value.clone())).collect()),
+        _ => Err((400, "the body has to be an object with the fields".into())),
+    }
+}
+
+/// A `Form` with what was sent for the fields of this type, and these mistakes
+pub(crate) fn form(route: &CompiledRoute, request: &Request, ty: &Type, errors: Map) -> Value {
     let mut values = Map::default();
-    for (name, value) in &pairs {
-        if !matches!(value, Value::Null) && shape.fields.iter().any(|(n, _)| **n == **name) {
-            values.insert(Key(Value::str(name)), Value::str(tanda_std::text(value)));
+    if let Type::Record(shape) = ty {
+        for (name, value) in pairs(route, request).unwrap_or_default() {
+            if !matches!(value, Value::Null) && shape.fields.iter().any(|(n, _)| **n == *name) {
+                values.insert(Key(Value::str(name)), Value::str(tanda_std::text(&value)));
+            }
         }
     }
-    Ok(Value::Err(Arc::new(tanda_std::view::form_record(values, errors))))
+    tanda_std::view::form_record(values, errors)
+}
+
+/// The answer for a body that does not fit the rules: all mistakes as one text, and each under its field
+pub(crate) fn invalid(form: &Value) -> (String, Response) {
+    let errors = match form {
+        Value::Record(record) => record.fields.get(1).cloned().unwrap_or(Value::Unit),
+        _ => Value::Unit,
+    };
+    let mut lines = vec![];
+    if let Value::Map(all) = &errors {
+        lines.extend(all.iter().map(|(name, why)| match (tanda_std::text(&name.0), tanda_std::text(why)) {
+            // It is about the whole value.
+            (name, why) if name.is_empty() => why,
+            (name, why) => format!("{name}: {why}"),
+        }));
+    }
+    let message = lines.join("; ");
+    let map: Map =
+        [("error", Value::str(&message)), ("errors", errors)].into_iter().map(|(name, value)| (Key(Value::str(name)), value)).collect();
+    (message, json(422, map))
+}
+
+fn json(status: u16, map: Map) -> Response {
+    let text = match call("to_json", &[Value::Map(Arc::new(map))], &[]) {
+        Ok(Value::Str(text)) => text.as_bytes().to_vec(),
+        _ => b"{}".to_vec(),
+    };
+    Response::json(status, text)
+}
+
+fn is_form(request: &Request) -> bool {
+    kind(request) == "application/x-www-form-urlencoded"
 }
 
 /// The `Content-Type` without what follows it, in small letters
@@ -248,11 +322,7 @@ pub(crate) fn refusal(status: u16, why: &str, code: &str) -> Response {
     if !code.is_empty() {
         map.insert(Key(Value::str("code")), Value::str(code));
     }
-    let text = match call("to_json", &[Value::Map(Arc::new(map))], &[]) {
-        Ok(Value::Str(text)) => text.as_bytes().to_vec(),
-        _ => b"{}".to_vec(),
-    };
-    Response::json(status, text)
+    json(status, map)
 }
 
 /// Did the script of `http_page` send it?

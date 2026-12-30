@@ -9,6 +9,7 @@ mod methods;
 mod mono;
 mod pattern;
 mod routes;
+mod rules;
 use routes::On;
 mod settle;
 mod sql;
@@ -107,6 +108,10 @@ pub(crate) struct Cx<'a> {
     pub uses: Vec<generics::Use>,
     /// Which type parameters a function compares or shows
     pub plain: mono::Plain,
+    /// See `Fun::replaced`, with the number of the function in which it stands
+    pub replaced: Vec<(Type, Span, bool, Option<u32>)>,
+    /// The functions that the program itself may call. The others are for tests.
+    pub alive: HashSet<u32>,
     /// The number of the function that is being checked
     pub index: Option<u32>,
     /// Unknown names that were already reported
@@ -139,6 +144,8 @@ impl<'a> Cx<'a> {
             own_places: vec![],
             uses: vec![],
             plain: HashMap::new(),
+            replaced: vec![],
+            alive: HashSet::new(),
             index: None,
             unknown: HashSet::new(),
             f: Fun::default(),
@@ -223,8 +230,10 @@ impl<'a> Cx<'a> {
         }
         self.check_imports(p);
         let (mut routes, mut places, mut services) = self.check_attrs(p);
+        let mut rules = self.rules(p);
         self.reached(&mut uses.funcs);
-        let needs = self.effects(p, &uses, &routes, &places, &services);
+        let needs = self.effects(p, &uses, &routes, &places, &services, &rules);
+        self.uses_of_services(&services);
 
         let mut main = main;
         let made = if self.errors.is_empty() {
@@ -244,11 +253,14 @@ impl<'a> Cx<'a> {
             for hook in places.iter_mut().flat_map(|place| place.around.hooks_mut()) {
                 hook.func = numbers[hook.func as usize].unwrap_or(0);
             }
+            for check in rules.iter_mut().flat_map(|rules| &mut rules.checks) {
+                *check = numbers[*check as usize].unwrap_or(0);
+            }
             for service in &mut services {
                 service.func = numbers[service.func as usize].unwrap_or(0);
             }
             let externs = self.foreign.into_iter().map(|f| f.what).collect();
-            return Ok(hir::Program { needs, funcs, generics, externs, routes, places, services, main, tests });
+            return Ok(hir::Program { needs, funcs, generics, externs, routes, places, services, rules, main, tests });
         }
         // The missing `needs` goes first: its place is the top of the file.
         self.errors.sort_by_key(|d| (d.code != "C060", d.span.start));
@@ -770,11 +782,18 @@ impl<'a> Cx<'a> {
             "limit",
             "singleton",
             "scoped",
+            "check",
         ];
         const HTTP_METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "head", "options"];
 
         let validate_one = |cx: &mut Self, attr: &ast::Attr, target: &str| {
             let name = attr.name.text.as_str();
+            if tanda_core::rules::NAMES.contains(&name) {
+                let msg = format!("@{name} is a rule for a value, so it stands before a field of a struct: struct Order {{ @{name}");
+                let rest = if matches!(name, "min" | "max") { "(1) units: Int }" } else { " text: Str }" };
+                cx.error("C023", attr.span, msg + rest);
+                return;
+            }
             if !KNOWN_ATTRS.contains(&name) {
                 let hint = format!("known annotations: {}", KNOWN_ATTRS.join(", "));
                 cx.unknown("C010", &format!("unknown annotation @{name}"), name, attr.name.span, KNOWN_ATTRS, &hint);
@@ -816,6 +835,7 @@ impl<'a> Cx<'a> {
                         cx.error("C022", attr.span, format!("@{name} takes no arguments: its type is what others ask for"));
                     }
                 }
+                "check" if target != "struct" => cx.error("C023", attr.span, "@check goes on the `struct` whose values it looks at"),
                 "status" if target != "fn" => cx.error("C023", attr.span, "@status only goes on `fn`"),
                 "guard" | "middleware" | "interceptor" | "filter" | "limit" if target == "enum" => {
                     cx.error("C023", attr.span, format!("@{name} only goes on `fn` or on a `struct` with @controller"))
@@ -962,6 +982,7 @@ impl<'a> Cx<'a> {
                     fails,
                     error,
                     around,
+                    about: about(self.source, f.attrs[0].span.start as usize),
                     span: attr.span,
                 });
             }
@@ -972,6 +993,19 @@ impl<'a> Cx<'a> {
     fn types_match(&self, a: &Type, b: &Type) -> bool {
         tanda_core::types::alike(a, b)
     }
+}
+
+/// The lines with `///` that stand before this place
+fn about(source: &str, at: usize) -> String {
+    let mut lines: Vec<&str> = vec![];
+    for line in source[..at].lines().rev().skip(usize::from(!source[..at].ends_with('\n'))) {
+        match line.trim().strip_prefix("///") {
+            Some(text) => lines.push(text.strip_prefix(' ').unwrap_or(text)),
+            None => break,
+        }
+    }
+    lines.reverse();
+    lines.join("\n")
 }
 
 fn join_route_path(prefix: &str, path: &str) -> String {
