@@ -56,7 +56,7 @@ Each node holds its HTML from the moment it is made, so a page grows from the in
 - `br`, `img`, `input` and the others that have no end get none.
 - For HTML that your program has already, and only for that, there is `HtmlNode { node: "<b>...</b>" }`. It goes in as it is, so never put into it what a visitor wrote.
 
-`render_html(node)` gives the text of a node. `http_page(title, node)` puts the rest of a document around it: `<head>`, a small style for light and dark, and a script of some 230 lines. A function with `@page` that gives an `HtmlNode` gets the same, with the title of `@page("/", "Tasks")`.
+`render_html(node)` gives the text of a node. `http_page(title, node)` puts the rest of a document around it: `<head>`, a small style for light and dark, and a script of some 280 lines. A function with `@page` that gives an `HtmlNode` gets the same, with the title of `@page("/", "Tasks")`.
 
 ### 4. The browser shows it
 

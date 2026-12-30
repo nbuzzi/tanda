@@ -56,7 +56,7 @@ Cada nodo tiene su HTML desde que se hace, así que una página crece de adentro
 - `br`, `img`, `input` y las demás que no llevan cierre no lo reciben.
 - Para HTML que tu programa ya tiene, y solo para eso, está `HtmlNode { node: "<b>...</b>" }`. Entra tal cual, así que nunca pongas ahí lo que escribió un visitante.
 
-`render_html(node)` da el texto de un nodo. `http_page(title, node)` le pone alrededor el resto de un documento: `<head>`, un estilo chico para claro y oscuro, y un script de unas 230 líneas. Una función con `@page` que da un `HtmlNode` recibe lo mismo, con el título de `@page("/", "Tasks")`.
+`render_html(node)` da el texto de un nodo. `http_page(title, node)` le pone alrededor el resto de un documento: `<head>`, un estilo chico para claro y oscuro, y un script de unas 280 líneas. Una función con `@page` que da un `HtmlNode` recibe lo mismo, con el título de `@page("/", "Tasks")`.
 
 ### 4. El navegador la muestra
 

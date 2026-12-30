@@ -17,7 +17,8 @@ before(async () => {
     if (request.method === "GET") return response.setHeader("Content-Type", "text/html; charset=utf-8").end(`<!doctype html><body>${home}<script>${script}</script>`);
     let body = "";
     request.on("data", (part) => (body += part)).on("end", async () => {
-      asked.push(body ? JSON.parse(body) : null);
+      // What a browser sends by itself is no JSON.
+      asked.push(body && request.headers["x-tanda-action"] ? JSON.parse(body) : body || null);
       const [status, html, wait] = answers.shift();
       await wait;
       response.writeHead(status, { "Content-Type": "text/html; charset=utf-8" }).end(html);
@@ -338,6 +339,131 @@ web_serve("127.0.0.1:0");
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+// Around the edges of the above.
+const marks = (action, kind, target = "#o") => `data-tanda-action="${action}" data-tanda-event="${kind}" data-tanda-target="${target}"`;
+const urls = () => page.evaluate(() => window.urls);
+// What the page asked for, in the order in which it did.
+const note = () =>
+  page.evaluate(() => {
+    window.urls = [];
+    const ask = window.fetch;
+    window.fetch = (url, how) => (window.urls.push(url), ask(url, how));
+  });
+
+for (const kind of ["input", "change"]) {
+  test(`the buttons of a form with on:${kind} and no action still send it`, async () => {
+    await visit(`<form method="post" ${marks("/go", kind)}><input name="q"><button name="b" value="save">Save</button><button formaction="/other">Other</button></form><p id="o"></p>`);
+    const gone = [];
+    page.on("request", (r) => r.isNavigationRequest() && gone.push([new URL(r.url()).pathname, r.postData()]));
+    answers.push([200, "<i></i>"], [200, "<i></i>"], [200, "<i></i>"], [200, "<i></i>"]);
+    await page.fill("[name=q]", "x");
+    await Promise.all([page.waitForNavigation(), page.click("text=Save")]);
+    assert.deepEqual(gone.at(-1), ["/", "q=x&b=save"]);
+  });
+}
+
+test("a click sends the typing that waits first", async () => {
+  await visit(`<input name="t" ${marks("/draft", "input")}><button id="pub" ${marks("/publish", "click")}>p</button><p id="o"></p>`);
+  await note();
+  answers.push([200, `<p id="o">1</p>`], [200, `<p id="o">2</p>`]);
+  await page.fill("[name=t]", "final");
+  await page.click("#pub");
+  await asks(2);
+  await page.waitForTimeout(500);
+  assert.deepEqual(await urls(), ["/draft", "/publish"]);
+  assert.deepEqual(asked, [{ t: "final" }, {}]);
+});
+
+test("typing that waits is sent when the page is left", async () => {
+  await visit(`<input name="t" ${marks("/draft", "input")}><a href="/next">go</a><p id="o"></p>`);
+  answers.push([200, `<p id="o">1</p>`]);
+  await page.fill("[name=t]", "final");
+  await Promise.all([page.waitForNavigation(), page.click("a")]);
+  await asks(1);
+  assert.deepEqual(asked, [{ t: "final" }]);
+  // And without a click.
+  await visit(`<input name="t" ${marks("/draft", "input")}><p id="o"></p>`);
+  answers.push([200, `<p id="o">1</p>`]);
+  await page.fill("[name=t]", "other");
+  await page.reload();
+  await asks(2);
+});
+
+test("a change around a field does not take its typing away", async () => {
+  await visit(`<div ${marks("/save", "change")}><input name="q" ${marks("/search", "input")}></div><input name="other"><p id="o"></p>`);
+  await note();
+  answers.push([200, `<p id="o">1</p>`], [200, `<p id="o">2</p>`]);
+  // In one step, so that no pause between two letters sends the search early.
+  await page.fill("[name=q]", "abc");
+  await page.keyboard.press("Tab");
+  await asks(2);
+  assert.deepEqual([await urls(), asked], [["/search", "/save"], [{ q: "abc" }, { q: "abc" }]]);
+});
+
+test("a later answer to something else does not empty a box that was searched in", async () => {
+  const view = `<main id="m"><input name="q" value="" ${marks("/search", "input", "#found")}><p id="found"></p><button id="other" ${marks("/other", "click", "#m")}>o</button></main>`;
+  await visit(view);
+  answers.push([200, `<p id="found">r</p>`], [200, view]);
+  await page.fill("[name=q]", "long search");
+  await page.waitForFunction(() => document.querySelector("#found").textContent === "r");
+  await page.click("#other");
+  await page.waitForFunction(() => document.querySelector("#found").textContent === "");
+  assert.equal(await page.inputValue("[name=q]"), "long search");
+});
+
+test("an older answer for a whole part does not overwrite newer results inside of it", async () => {
+  const view = (title, found) => `<main id="m"><h1>${title}</h1><input name="q" ${marks("/search", "input", "#found")}><p id="found">${found}</p><button id="slow" ${marks("/slow", "click", "#m")}>s</button></main>`;
+  await visit(view("a", "none"));
+  const [wait, go] = held();
+  answers.push([200, view("b", "OLD"), wait], [200, `<p id="found">NEW</p>`]);
+  await page.click("#slow");
+  await page.fill("[name=q]", "abc");
+  await page.waitForFunction(() => document.querySelector("#found").textContent === "NEW");
+  const done = await listen();
+  go();
+  await done();
+  assert.deepEqual([await page.textContent("h1"), await page.textContent("#found")], ["b", "NEW"]);
+  assert.equal(await page.inputValue("[name=q]"), "abc");
+});
+
+test("a password is not sent while it is typed", async () => {
+  await visit(`<form action="/login" ${marks("/check", "input")}><input name="user"><input type="password" name="pw"></form><input type="password" name="alone" ${marks("/alone", "change")}><p id="o"></p>`);
+  answers.push([200, `<p id="o">1</p>`]);
+  await page.fill("[name=pw]", "secret");
+  await page.fill("[name=alone]", "secret");
+  await page.keyboard.press("Tab");
+  await page.fill("[name=user]", "ann");
+  await asks(1);
+  await page.waitForTimeout(500);
+  assert.deepEqual(asked, [{ user: "ann" }]);
+  assert.equal(await page.inputValue("[name=pw]"), "secret");
+});
+
+// Without moveBefore a browser loses the focus of what is moved.
+for (const moves of [true, false]) {
+  test(`a message that comes and goes between fields leaves the next one alone, ${moves ? "with" : "without"} moveBefore`, async () => {
+    const view = (wrong) => `<form id="f" ${marks("/v", "input", "#f")}><div><input name="a"></div>${wrong}<div><input name="b"></div></form>`;
+    await visit(view(""));
+    if (!moves) await page.evaluate(() => (Element.prototype.moveBefore = undefined));
+    for (const wrong of ["<div>a is too short</div>", ""]) {
+      const [wait, go] = held();
+      answers.push([200, view(wrong), wait], [200, view(wrong), new Promise(() => {})]);
+      const count = asked.length;
+      await page.fill("[name=a]", wrong ? "x" : "xy");
+      await asks(count + 1);
+      await page.click("[name=b]");
+      await page.fill("[name=b]", wrong ? "typed" : "typed more");
+      await page.evaluate(() => document.activeElement.setSelectionRange(1, 3));
+      const done = await listen();
+      go();
+      await done();
+      assert.deepEqual(await caret(), ["b", wrong ? "typed" : "typed more", 1, 3]);
+      assert.equal(await page.locator("#f > div").count(), wrong ? 3 : 2);
+      await asks(count + 2);
+    }
+  });
+}
 
 test("thousand random lists end as the server said", async () => {
   await visit(`${send("#m")}<div id="m"></div>`);

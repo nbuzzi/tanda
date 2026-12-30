@@ -5,8 +5,10 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
-- `on:input` and `on:change` work in pages. Before, they were accepted and did nothing. Typing is sent when it stops for 0.3 s, and the answer leaves the focus, the cursor and what was typed since.
-- A handler can take the body as bytes, with a parameter such as `data: Bytes`.
+- A change of a page matches fields by their names when an element comes or goes between them, such as a message of a mistake.
+
+- `on:input` and `on:change` work in pages. Before, they were accepted and did nothing. Typing is sent when it stops for 0.3 s, and the answer leaves the focus, the cursor and what was typed since. Passwords are not sent while they are typed.
+- A handler can take the body as bytes, with a parameter such as `data: Bytes`. In such a route `req.body` is empty, and the checker refuses a handler, guard, middleware or other function of the route that reads it.
 - **Breaking:** a request whose body is not UTF-8 is answered with 400, unless the handler takes `Bytes`. Before, `req.body` had other bytes than those that were sent. No middleware or filter runs for such a request. To take such a body, add a parameter of `Bytes`.
 - **Breaking:** an element with two `on:` attributes is refused (P011 in a view, R001 in `el`). The second one never did anything: take it away, or put it on an element inside.
 

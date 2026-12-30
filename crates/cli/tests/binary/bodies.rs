@@ -6,10 +6,10 @@ use std::process::{Child, Stdio};
 use std::time::Duration;
 
 const APP: &str = "needs listen\nimport web;
-fn seen(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse { print(\"saw\", req.path, req.body.len()); next(req) }
+fn seen(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse { print(\"saw\", req.path); next(req) }
 @middleware(\"seen\")\n@post(\"/text\")\nfn as_text(req: HttpRequest) -> Str { req.body.bytes().hex() }
 @middleware(\"seen\")\n@post(\"/raw\")\nfn raw(data: Bytes) -> Str { data.hex() }
-@middleware(\"seen\")\n@post(\"/both\")\nfn both(req: HttpRequest, data: Bytes) -> Str { data.hex() + \" \" + str(req.body.len()) }
+@middleware(\"seen\")\n@post(\"/both\")\nfn both(req: HttpRequest, data: Bytes) -> Str { data.hex() + \" \" + req.method }
 web_serve(\"127.0.0.1:0\");\n";
 
 struct Server {
@@ -73,7 +73,7 @@ fn a_body_that_is_no_text_is_not_changed_into_one() {
     // Where no handler is, it is the path that is wrong.
     assert_eq!(server.post("/nowhere", OCTETS, BINARY).0, 404);
     assert_eq!(server.post("/text", OCTETS, "é".as_bytes()), (200, "\"c3a9\"".to_string()));
-    assert_eq!(server.end(), "saw /text 1\n");
+    assert_eq!(server.end(), "saw /text\n");
 }
 
 #[test]
@@ -83,8 +83,7 @@ fn a_parameter_of_bytes_is_the_body_as_it_was_sent() {
     assert_eq!(server.post("/raw", OCTETS, BINARY), (200, "\"fffe0001\"".to_string()));
     assert_eq!(server.post("/raw", "image/png", b"ab"), (200, "\"6162\"".to_string()));
     assert_eq!(server.post("/raw", OCTETS, b""), (200, "\"\"".to_string()));
-    // The text of such a request is empty, whatever was sent.
-    assert_eq!(server.post("/both", OCTETS, BINARY), (200, "\"fffe0001 0\"".to_string()));
-    assert_eq!(server.post("/both", "text/plain", b"ab"), (200, "\"6162 0\"".to_string()));
-    assert_eq!(server.end(), "saw /raw 0\nsaw /raw 0\nsaw /raw 0\nsaw /both 0\nsaw /both 0\n");
+    // The rest of the request is there as usual.
+    assert_eq!(server.post("/both", OCTETS, BINARY), (200, "\"fffe0001 POST\"".to_string()));
+    assert_eq!(server.end(), "saw /raw\nsaw /raw\nsaw /raw\nsaw /both\n");
 }

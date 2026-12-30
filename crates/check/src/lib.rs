@@ -13,6 +13,7 @@ use routes::On;
 mod settle;
 mod sql;
 mod typing;
+mod unread;
 mod waiting;
 mod wants;
 
@@ -246,6 +247,21 @@ impl<'a> Cx<'a> {
             }
             for service in &mut services {
                 service.func = numbers[service.func as usize].unwrap_or(0);
+            }
+            // Each function once, however many routes it stands around.
+            let mut told = std::collections::HashSet::new();
+            for route in &routes {
+                let above: Vec<_> =
+                    places.iter().filter(|place| routes::may_cover(&place.path, &route.path)).map(|place| &place.around).collect();
+                for (span, why) in unread::readers(route, &above, &services, &funcs) {
+                    if told.insert(span.start) {
+                        self.errors.push(Diag::new("C023", span, why));
+                    }
+                }
+            }
+            if !self.errors.is_empty() {
+                self.errors.sort_by_key(|d| d.span.start);
+                return Err(self.errors);
             }
             let externs = self.foreign.into_iter().map(|f| f.what).collect();
             return Ok(hir::Program { needs, funcs, generics, externs, routes, places, services, main, tests });

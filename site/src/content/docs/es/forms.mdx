@@ -201,7 +201,9 @@ El navegador puede mirar el formulario antes, con `required` o `type="email"`. E
 
 La acción recibe un struct, como con un formulario: acá `q: Str`, o `id: Int` y `done: Bool`. En un campo se manda su valor con los atributos `data-` del campo. En un `<form>`, o en otro elemento que rodea varios campos, un solo atributo los escucha a todos: un formulario manda todos sus campos, y otro elemento solo el que cambió.
 
-- `on:change` se manda enseguida. `on:input` se manda cuando pasan 0,3 segundos sin escribir.
+- `on:change` se manda enseguida. `on:input` se manda cuando pasan 0,3 segundos sin escribir, o antes si hacés clic, enviás el formulario o salís de la página.
+- Una contraseña nunca se manda mientras se escribe o cambia, tampoco con el resto de su formulario. Va con un clic o con el envío.
+- Los botones del formulario andan como siempre. Solo Enter en un formulario sin botón y sin `action` no carga la página: manda lo que está esperando.
 - Lo que vuelve cambia la página como después de un clic. El foco y el cursor quedan, y también lo que se escribió desde que salió el pedido. Una respuesta más vieja que lo que la página muestra se descarta.
 - Un campo de texto cuya respuesta no tiene `value` (o un `<textarea>` vacío) conserva lo que tiene. Una casilla o un `<select>` muestran lo que dice la respuesta, así que armalos con tus datos.
 - Muchas veces lo escrito todavía no es lo que dice el struct: `dos` no es un Int. Recibí un `Str`, o `Result<T, Form>`.
