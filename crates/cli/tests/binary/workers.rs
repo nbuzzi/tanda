@@ -132,6 +132,38 @@ fn note() -> Int { write(\"n.txt\", \"x\"); 1 }
     assert_eq!(server.said, "4 workers: 1 of 12 routes can run beside others");
 }
 
+/// Each thing that stands around a handler, and what is behind a service, on its own: one that writes keeps its route alone. All of them
+/// are called by their names and by nothing else, so no rule about function values does it for them.
+#[test]
+fn what_stands_around_a_handler_counts_too() {
+    let write = "write(\"n.txt\", \"x\");";
+    let around = [
+        ("guard", format!("fn part(req: HttpRequest) -> Option<HttpResponse> {{ {write} None }}"), "@guard(\"part\")"),
+        (
+            "filter",
+            format!("fn part(e: HttpError, req: HttpRequest) -> HttpResponse {{ {write} http_text(500, \"no\") }}"),
+            "@filter(\"part\")",
+        ),
+        (
+            "interceptor",
+            format!("fn part(req: HttpRequest, next: fn() -> HttpResponse) -> HttpResponse {{ {write} http_text(200, \"\") }}"),
+            "@interceptor(\"part\")",
+        ),
+    ];
+    for (what, part, mark) in around {
+        let code = format!("{part}\n@get(\"/a\") {mark} fn a() -> Int {{ 1 }}\n@get(\"/b\") fn b() -> Int {{ 2 }}");
+        let server = start_with(", write", &["--workers", "4"], &code);
+        assert_eq!(server.said, "4 workers: 1 of 2 routes can run beside others", "{what}");
+    }
+    let code = format!(
+        "struct Low {{ n: Int }}\nstruct High {{ low: Int }}\n@scoped fn low() -> Low {{ {write} Low {{ n: 1 }} }}\n\
+         @scoped fn high(low: Low) -> High {{ High {{ low: low.n }} }}\n\
+         @get(\"/a\") fn a(h: High) -> Int {{ h.low }}\n@get(\"/b\") fn b() -> Int {{ 2 }}"
+    );
+    let server = start_with(", write", &["--workers", "4"], &code);
+    assert_eq!(server.said, "4 workers: 1 of 2 routes can run beside others", "a service behind a service");
+}
+
 /// A function that is only known when it runs, such as `next` of a middleware, may be any function that the program holds as a value. When
 /// all of those only look, the route runs beside others.
 #[test]
