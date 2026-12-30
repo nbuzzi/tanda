@@ -293,6 +293,8 @@ A program that writes and has no `needs write` is refused with C060, and the mes
 literal. Without arguments a word covers everything of that kind that the host allows. What the user allowed is a second, outer limit that a program cannot
 widen: `tanda` starts with the project folder for files, and no network, programs, libraries, windows or sound unless its options say so.
 
+One folder is no program's, whatever it is allowed: `tanda/code` in the user's folder for caches, where `tanda` keeps code that it made and runs as it finds it. Reading or writing there is refused, and so is moving or removing a folder that it lies in.
+
 A program whose `needs` names something that the user has not allowed is R011 before it runs, also with `--plan` and in the MCP server. **`tanda test` is different in one thing:** the program may declare more than is allowed, and each
 use is refused with R011 when a test comes to it, with the option that allows it. So functions that touch nothing are tested without any option. Nothing more is allowed by it. When what was refused is something that `needs` names, the
 test fails also where a `try` catches the error: a run would not have started, so what the test finds out after that means nothing. Where `needs` names nothing, as in `needs exec`, a run starts too, and `try` works as there. `needs window` has no

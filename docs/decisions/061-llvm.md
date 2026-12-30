@@ -18,13 +18,13 @@
 **What running a second program may not do.**
 
 - `clang` is the one of `TANDA_CLANG`, or the first of `PATH` outside of the folders that the program may write into, so that a program cannot plant one.
-- It reads what `tanda` wrote into a new folder that only its owner can enter, and the folder is removed when the code was taken out of the library.
+- It reads what `tanda` wrote into a new folder that only its owner can enter, inside of the folder for kept code, so that no program that runs meanwhile can change it. The folder is removed when the code was taken out of the library, and one that a killed run left is removed a day later.
 - It gets none of the variables of the process but what it cannot work without, no configuration file, and 120 seconds.
 - The text holds no name or text of the program as it is.
 
 **How the code gets into the process.** The library is never loaded by the system. `tanda` reads its code, its constants and the addresses that have to be written, and maps them as it maps the code of `--native`: never writable and executable at once. A library that needs anything else is refused. So one reader for ELF and one for PE replace `dlopen` and `LoadLibrary`, nothing of the library runs by loading it, and no library of the system, C or Visual Studio is asked for.
 
-**Code that is kept.** In `tanda/code` of the folder for caches of the user, under the SHA-256 of the text, the `clang` and its flags. What lies there is run as it is: on Linux it is run only when nobody could write it (mode 0400 in a folder of mode 0700, both the user's), on Windows when it may only be read, and no program may read or write there, whatever it is allowed.
+**Code that is kept.** In `tanda/code` of the folder for caches of the user, under the SHA-256 of the text, the `clang` and its flags. What lies there is run as it is: on Linux it is run only when nobody could write it (mode 0400 in a folder of mode 0700, both the user's), on Windows when it may only be read, and no program may read or write there, whatever it is allowed. Nor may a program move or remove a folder that this one lies in: a file that is replaced keeps its mode, so a program that could move the folders to where it may write, change the code and move them back would run machine code of its own. This protects the folder that the run itself would use; a program that is run with another `XDG_CACHE_HOME` or `LOCALAPPDATA` does not know of this one.
 
 **`tanda build --llvm`** puts the code into the file, with the SHA-256 of the text that it was made of. The built program makes the text again, which needs no `clang`, and runs the code only when the two are the same; else it runs as with `--native`.
 

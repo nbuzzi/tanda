@@ -9,6 +9,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `tanda --llvm app.tanda` runs a program as machine code that `clang` 16 or newer optimizes, on Linux and Windows x86-64. It is off unless asked for, and does what `tanda --native` does, errors and limits included. The code is kept, so only the first run of a program pays for making it.
 - `tanda build --llvm` puts that code into the program, which runs without `clang`.
 - `--release`, with `--llvm`, does not count steps and does not say which bits a NaN has. Everything else is checked as before.
+- **Breaking**: no program may read or write `tanda/code` in the folder for caches, where `tanda` keeps the code of `--llvm`, nor move or remove a folder that it lies in, such as `~/.cache` or `%LOCALAPPDATA%`. To clear a cache, remove what is in it, and leave `tanda`.
 - Editors: completion and hover know the annotations, `@` then `get`, `guard`, `limit` and the others. Before, `@get` was described as the HTTP client `get`.
 - Fixed in editors: renaming a function that `@guard("...")`, `@middleware`, `@interceptor` or `@filter` names was refused. The name in the text is changed with it now, and go to definition and hover work there.
 - Editors: annotations, `use`, `trait` and `impl` have colors, and the IDE opens the list of annotations when `@` is typed.
