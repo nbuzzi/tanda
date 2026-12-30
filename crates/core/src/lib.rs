@@ -10,6 +10,7 @@ pub mod made_code;
 pub mod memory;
 pub mod net;
 pub mod open;
+pub mod rules;
 pub mod sources;
 pub mod sql;
 pub mod types;

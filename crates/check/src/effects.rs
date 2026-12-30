@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use tanda_core::ast::{self, NeedDecl};
 use tanda_core::hir::{self, Expr, ExprKind, Part};
 use tanda_core::net::{self, Local, Rule};
+use tanda_core::rules::Rules;
 use tanda_core::{Diag, Effect, Need, Span, Value};
 
 /// One use of a builtin that touches something. `scope` is there when its argument is a literal.
@@ -61,7 +62,7 @@ pub fn scopes(name: &str, args: &[Expr]) -> Vec<(Effect, Option<String>)> {
         "window.handle" => vec![(Effect::Lib, None)],
         "sound.play" | "sound.play_loop" => vec![(Effect::Sound, None)],
         // What the handlers touch is asked for anyway. Like reading, it cannot stand in a contract.
-        "web_ask" => vec![(Effect::Read, None)],
+        "web_ask" | "mistakes" => vec![(Effect::Read, None)],
         // What is inside can be different each time, so it is no part of a contract either.
         name if name.starts_with("shared") => vec![(Effect::Read, None)],
         // They only make data, and the first text is no path.
@@ -222,6 +223,7 @@ impl Cx<'_> {
         routes: &[hir::Route],
         places: &[hir::Area],
         services: &[hir::Service],
+        rules: &[Rules],
     ) -> Vec<Need> {
         let mut needs: Vec<Need> = vec![];
         let mut lent: Vec<Use> = vec![];
@@ -256,13 +258,8 @@ impl Cx<'_> {
         self.contracts(uses);
         self.several(uses);
 
-        let mut seen: HashSet<u32> = HashSet::new();
-        let mut open: Vec<u32> = vec![];
         let mut all: Vec<&Use> = vec![];
-        for touch in &uses.roots {
-            all.extend(&touch.uses);
-            open.extend(&touch.calls);
-        }
+        let mut open: Vec<u32> = vec![];
         // Route handlers are invoked dynamically by web_serve.
         for route in routes {
             open.push(route.func);
@@ -270,11 +267,21 @@ impl Cx<'_> {
         }
         open.extend(places.iter().flat_map(|place| place.around.funcs()));
         open.extend(services.iter().map(|service| service.func));
-        while let Some(index) = open.pop() {
-            if seen.insert(index) {
-                let touch = &uses.funcs[index as usize];
-                all.extend(&touch.uses);
-                open.extend(&touch.calls);
+        open.extend(rules.iter().flat_map(|rules| &rules.checks));
+        let mut seen: HashSet<u32> = HashSet::new();
+        // The program itself first, then its tests.
+        for (i, touch) in uses.roots.iter().enumerate() {
+            all.extend(&touch.uses);
+            open.extend(&touch.calls);
+            while let Some(index) = open.pop() {
+                if seen.insert(index) {
+                    let touch = &uses.funcs[index as usize];
+                    all.extend(&touch.uses);
+                    open.extend(&touch.calls);
+                }
+            }
+            if i == 0 {
+                self.alive = seen.clone();
             }
         }
         // What a file does and also declares is asked for once, in the words of its `needs`.

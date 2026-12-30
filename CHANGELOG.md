@@ -5,6 +5,14 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Rules beside the fields of a struct: `struct NewUser { @filled name: Str, @email mail: Str, @min(10) password: Str }`. A body that breaks one is answered with 422 and what is wrong with each field, before the handler runs. `@min`, `@max`, `@pattern`, `@filled`, `@email`, `@url`, a text of your own for each, and
+  `@check("dates")` for rules about the whole value. `mistakes(value)` asks for them anywhere.
+- `openapi("Shop", "1.0")` describes the routes of the program in OpenAPI 3.1, with their types and rules, for clients and tools: `@get("/openapi.json") fn docs() -> Json { openapi("Shop", "1.0") }`.
+- `web_use(value)` in a `test` puts something else in the place of a service, such as a database in memory, for every `web_ask` after it.
+- The example `examples/shop/` is a whole API: accounts, tokens, products and orders in SQLite, with rules, its description, and tests without a port.
+- A service can be behind an interface: with `@singleton fn mail() -> Mail { ... }`, a handler asks for a `Mail`, and a test puts another one there.
+- Fixed: `@guard`, `@middleware` and the others could take a method with the name in their text instead of the function.
+
 ## 0.5.1 (2026-12-30)
 
 - Faster with `--llvm`: programs that compute with floats take less time, without `--release` too, and `clang` needs less time for them. With `--release`, `clang` now tries harder (`-O3`, with vectors).

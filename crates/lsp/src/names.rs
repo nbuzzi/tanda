@@ -228,11 +228,11 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// `@guard("signed_in")` names a function in a text: what renames the function has to change the text too.
+    /// `@guard("signed_in")` names a function in a text, and `@check` too: what renames the function has to change the text too.
     fn hooks(&mut self) {
         let p = self.p;
         let attrs = p.structs.iter().flat_map(|s| &s.attrs).chain(p.funcs.iter().flat_map(|f| &f.attrs));
-        for a in attrs.filter(|a| matches!(a.name.text.as_str(), "guard" | "middleware" | "interceptor" | "filter")) {
+        for a in attrs.filter(|a| matches!(a.name.text.as_str(), "guard" | "middleware" | "interceptor" | "filter" | "check")) {
             let Some((name, text)) = a.args.first() else { continue };
             let Some(&def) = self.top.get(name.as_str()).filter(|d| matches!(self.out.defs[**d].kind, Kind::Func(_))) else { continue };
             // Without the quotes

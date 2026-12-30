@@ -1,0 +1,57 @@
+// What the API takes and gives. The rules stand beside the fields, and /openapi.json tells them to whoever writes a client.
+
+/// Somebody who wants an account
+struct NewUser {
+  @filled @max(80) name: Str,
+  @email mail: Str,
+  @min(10, "at least 10 characters") @max(200) password: Str,
+}
+
+struct Login { mail: Str, password: Str }
+
+/// What a client sends with each request, as `Authorization: Bearer ...`
+struct Token { token: Str, seconds: Int }
+
+/// Who sends the request. A handler that takes a User runs only for somebody who signed in.
+struct User { id: Int, name: Str, seller: Bool }
+
+struct Product { id: Int, name: Str, cents: Int, stock: Int }
+
+struct NewProduct {
+  @filled @max(80) name: Str,
+  @min(0) @max(100000000) cents: Int,
+  @min(0) stock: Int = 0,
+}
+
+/// One line of an order
+struct Line {
+  product: Int,
+  @min(1) @max(100) units: Int,
+}
+
+@check("each_product_once")
+struct NewOrder {
+  @min(1, "order something") @max(50) lines: [Line],
+  @max(500) note: Option<Str>,
+}
+
+fn each_product_once(order: NewOrder) -> {Str: Str} {
+  let mut seen: [Int] = [];
+  let mut wrong: {Str: Str} = {:};
+  for (i, line) in order.lines.enumerate() {
+    if seen.contains(line.product) { wrong[f"lines[{i}].product"] = "it is in the order already"; }
+    seen.push(line.product);
+  }
+  wrong
+}
+
+struct Order { id: Int, cents: Int, note: Option<Str>, lines: [Line] }
+
+struct Page<T> { items: [T], next: Option<Int> }
+
+test "the rules of an order" {
+  let line = Line { product: 1, units: 1 };
+  assert mistakes(NewOrder { lines: [line], note: None }) == {:};
+  assert mistakes(NewOrder { lines: [], note: None }) == {"lines": "order something"};
+  assert mistakes(NewOrder { lines: [line, line], note: None }) == {"lines[1].product": "it is in the order already"};
+}

@@ -132,6 +132,48 @@ The answer says nothing about the broken body, because services are made before 
 - Handlers take them in any place. The functions of `@middleware`, `@guard`, `@interceptor` and `@filter` take them after their own parameters, and a `@ws` handler after its `WebSocket`.
 - A `@singleton` can give a `Result` too. With an `Err` the server does not start, and says why.
 
+## Behind an interface
+
+A handler can ask for an [interface](/interfaces/) instead of a struct. Then it does not know which one it gets, and a test gives it another:
+
+```tanda test
+needs write("outbox")
+import web;
+
+interface Mail { fn send(self, to: Str, text: Str); }
+
+struct Outbox: Mail {
+  folder: Str,
+  fn send(self, to: Str, text: Str) { write(f"{self.folder}/{to}.txt", text); }
+}
+
+/// For tests: it only remembers
+struct Remembered: Mail {
+  sent: Shared<[Str]>,
+  fn send(self, to: Str, text: Str) { self.sent.push(f"{to}: {text}"); }
+}
+
+@singleton
+fn mail() -> Mail { Outbox { folder: "outbox" } }
+
+@post("/welcome/:name")
+fn welcome(name: Str, mail: Mail) { mail.send(name, "Welcome!"); }
+
+test "welcomes by mail" {
+  let sent = shared([]);
+  let other: Mail = Remembered { sent };
+  web_use(other);
+  assert web_ask("POST", "/welcome/ana", "", {:}).status == 204;
+  assert sent.get() == ["ana: Welcome!"];
+}
+```
+
+```text output
+1 passed, 0 failed
+```
+
+`web_use` puts a value in the place of a service for the rest of a test. It is newer than the download 0.5.1. [Rules, OpenAPI and tests](/validation/) has more about it.
+
 ## What the checker finds
 
 A service that lives for the whole server cannot be made from one that belongs to a visitor. Otherwise the first visitor would stay signed in for everybody:
@@ -205,7 +247,8 @@ print(same.get());
 | `@scoped` | `Scope.REQUEST` | `AddScoped<User>()` |
 | a call of the function | `Scope.TRANSIENT` | `AddTransient<Id>()` |
 | a parameter with the type | the constructor of a class | constructor, or a parameter of the endpoint |
+| `@singleton fn mail() -> Mail`, with an interface | `{ provide: MAIL, useClass: Outbox }` | `AddSingleton<IMail, Outbox>()` |
 | found by the checker | found when the server starts | found when it starts or at the first request |
 | `shared(0)` | a field of a provider | a field of a singleton, with a lock of your own |
 
-What both have and Tanda does not have yet: a service behind an interface, and putting another one in its place in a test. Both are planned. <Repo path="blob/main/docs/decisions/036-services-and-state.md">Decision 036</Repo> has the reasons.
+<Repo path="blob/main/docs/decisions/036-services-and-state.md">Decision 036</Repo> has the reasons.

@@ -27,6 +27,11 @@ pub struct Local {
     pub port: u16,
 }
 
+/// Is this an address that a browser opens as a page, with a host?
+pub fn is_web(text: &str) -> bool {
+    Url::parse(text).is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+}
+
 const THIS: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
 impl Local {

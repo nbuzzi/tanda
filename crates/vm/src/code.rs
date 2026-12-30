@@ -307,6 +307,23 @@ pub enum Op {
         d: R,
         start: R,
     },
+    /// `web_use(value)`: `at` is the position of the service that it stands for.
+    WebUse {
+        d: R,
+        a: R,
+        at: u32,
+    },
+    /// `openapi(title, version)`, with all the rest in the constant `k`
+    OpenApi {
+        d: R,
+        title: R,
+        version: R,
+        k: u32,
+    },
+    Mistakes {
+        d: R,
+        a: R,
+    },
     /// What `shared` and its methods do. The arguments are in registers from `start` on. It takes them.
     Shared {
         d: R,
@@ -743,6 +760,8 @@ pub struct Code {
     pub places: Vec<tanda_core::hir::Area>,
     /// What they can ask for, each one after those that it is made from. Their functions are those of the code too.
     pub services: Vec<tanda_core::hir::Service>,
+    /// What structs ask of their fields. Their functions are those of the code too.
+    pub rules: Vec<tanda_core::rules::Rules>,
     /// The functions behind `next(req)` and `next()`
     pub nexts: (u32, u32),
     pub shapes: Vec<Shape>,
@@ -810,6 +829,8 @@ impl Code {
                 WsBroadcast { d, ws, room, msg } => d.max(ws).max(room).max(msg),
                 ServiceRun { d, name, tick } => d.max(name).max(tick),
                 WebAsk { d, start } => d.max(start.saturating_add(3)),
+                WebUse { d, a, .. } | Mistakes { d, a } => d.max(a),
+                OpenApi { d, title, version, .. } => d.max(title).max(version),
                 Shared { d, start, what } => d.max(start.saturating_add(what.args() as R - 1)),
                 WebNext { d, req, id } => d.max(req).max(id),
                 WebInner { d, id } => d.max(id),

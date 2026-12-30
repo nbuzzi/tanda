@@ -80,6 +80,11 @@ fn is_service(ty: &Type) -> bool {
     }
 }
 
+/// Is this one of the types that have the interface `wide`, or stand alone in a variant of it?
+fn is_one_of(wide: &Type, ty: &Type) -> bool {
+    matches!(wide, Type::Enum(all) if all.variants.iter().any(|(_, args)| args.len() == 1 && args[0] == *ty))
+}
+
 /// A service on its way to its place in the list
 #[derive(Clone, Copy, PartialEq)]
 enum Made {
@@ -93,6 +98,24 @@ impl Cx<'_> {
     /// The service of this type
     pub(crate) fn service(&self, all: &[Service], ty: &Type) -> Option<u32> {
         all.iter().position(|service| self.types_match(&service.gives, ty)).map(|i| i as u32)
+    }
+
+    /// `web_use(value)`: is there a service that it can stand for?
+    pub(crate) fn uses_of_services(&mut self, services: &[Service]) {
+        for (ty, span, in_test, func) in std::mem::take(&mut self.replaced) {
+            if !in_test && func.is_none_or(|func| self.alive.contains(&func)) {
+                let msg = "web_use puts a value in the place of a service for one test, so only a `test` calls it, or a function that only tests call";
+                self.error("C023", span, msg);
+            } else if matches!(ty, Type::Never) || self.service(services, &ty).is_some() {
+                continue;
+            } else if let Some(wide) = services.iter().find(|service| is_one_of(&service.gives, &ty)) {
+                let wide = &wide.gives;
+                let msg = format!("the service is a {wide}, so give it one: let other: {wide} = ...; web_use(other)");
+                self.error("C023", span, msg);
+            } else {
+                self.error("C023", span, format!("no function with @singleton or @scoped gives a {ty}, so nothing asks for it"));
+            }
+        }
     }
 
     /// Every function with `@singleton` or `@scoped`, after those that it is made from.
@@ -488,7 +511,7 @@ impl Cx<'_> {
 
     /// The function that an annotation names, and what `fits` finds out about its type.
     /// Its first `own` parameters are those that every function of this kind has, and what follows are services.
-    fn hook<T>(
+    pub(crate) fn hook<T>(
         &mut self,
         p: &ast::Program,
         (kind, own, services): (&str, usize, &[Service]),
@@ -496,8 +519,9 @@ impl Cx<'_> {
         shape: &str,
         fits: impl Fn(&Self, &[Type], &Type) -> Option<T>,
     ) -> Option<(Hook, T)> {
-        let Some(at) = p.funcs.iter().position(|g| g.name.text == *name) else {
-            let all: Vec<&str> = p.funcs.iter().map(|g| g.name.text.as_str()).collect();
+        // Methods belong to their type, and have no names here.
+        let Some(at) = p.funcs.iter().position(|g| g.owner.is_none() && g.name.text == *name) else {
+            let all: Vec<&str> = p.funcs.iter().filter(|g| g.owner.is_none()).map(|g| g.name.text.as_str()).collect();
             let close = tanda_core::closest(name, all.iter().copied()).map_or(String::new(), |c| format!(", did you mean {c:?}?"));
             self.error("C010", *span, format!("no function {name:?} for @{kind}{close}"));
             return None;
@@ -508,14 +532,18 @@ impl Cx<'_> {
         let found = if sig.defaults.is_empty() && sig.generics.is_empty() { fits(self, first, &sig.result) } else { None };
         if found.is_some() {
             if let Some(lost) = more.iter().find(|ty| self.service(services, ty).is_none()) {
-                let msg = format!("the {kind} {name} takes a {lost}, and no function with @singleton or @scoped gives one");
+                let msg = match kind {
+                    "check" => format!("the check {name} takes a {lost} too, and it only gets the value"),
+                    _ => format!("the {kind} {name} takes a {lost}, and no function with @singleton or @scoped gives one"),
+                };
                 self.error("C023", *span, msg);
                 return None;
             }
         }
         let services = more.iter().filter_map(|ty| self.service(services, ty)).collect();
         if found.is_none() {
-            self.error("C023", *span, format!("the {kind} {name} must be a {shape}. Services can follow its arguments"));
+            let more = if kind == "check" { "" } else { ". Services can follow its arguments" };
+            self.error("C023", *span, format!("the {kind} {name} must be a {shape}{more}"));
         }
         found.map(|found| (Hook { func: at as u32, texts: vec![], services }, found))
     }
