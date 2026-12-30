@@ -12,6 +12,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - A handler can take the body as bytes, with a parameter such as `data: Bytes`. In such a route `req.body` is empty, and the checker refuses a handler, guard, middleware or other function of the route that reads it.
 - **Breaking:** a request whose body is not UTF-8 is answered with 400, unless the handler takes `Bytes`. Before, `req.body` had other bytes than those that were sent. No middleware or filter runs for such a request. To take such a body, add a parameter of `Bytes`.
 - **Breaking:** an element with two `on:` attributes is refused (P011 in a view, R001 in `el`). The second one never did anything: take it away, or put it on an element inside.
+- Fixed on Windows: while another program replaced or moved a file, reading or writing it could fail with `R011`, naming a place in `$Extend/$Deleted`, although the file is one that is allowed. The same kept a link to such a file out of `files`, and could give the editor a wrong name for the file or say that it leads out of the folder.
 
 ## 0.5.2 (2026-12-30)
 
