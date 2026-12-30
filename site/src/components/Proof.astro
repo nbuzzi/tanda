@@ -1,9 +1,15 @@
 ---
-// One thing of the showcase. Its text and its program are in the page.
+// One card of the showcase. Its text, program and picture are in the page.
 const { title } = Astro.props;
+const es = Astro.locals.starlightRoute.locale?.startsWith("es");
 ---
 
 <article class="proof">
   <h3>{title}</h3>
-  <slot />
+  <div class="proof-body"><slot /></div>
+  <label class="proof-toggle">
+    <input type="checkbox" />
+    <span class="more">{es ? "Ver entero" : "Show all of it"}</span>
+    <span class="less">{es ? "Cerrar" : "Close"}</span>
+  </label>
 </article>

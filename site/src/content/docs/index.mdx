@@ -19,6 +19,9 @@ hero:
       link: "#try"
       variant: secondary
 ---
+import Pane from "../../components/Pane.astro";
+import Speeds from "../../components/Speeds.astro";
+import Tabs from "../../components/Tabs.astro";
 import Evidence from "../../components/Evidence.astro";
 import Proof from "../../components/Proof.astro";
 import Proofs from "../../components/Proofs.astro";
@@ -44,9 +47,17 @@ import Versus from "../../components/Versus.astro";
 
 import Showcase from "../../components/Showcase.astro";
 
-<Showcase lang="en" />
+<Part look="wide">
 
-{/* proofs: start */}
+<div id="speed" />
+
+## Fast, as measured
+
+<Speeds lang="en" />
+
+<Evidence lang="en" />
+
+</Part>
 
 <Part look="wide">
 
@@ -54,12 +65,9 @@ import Showcase from "../../components/Showcase.astro";
 
 ## All of this is done with Tanda
 
-Every program here is run or checked with `tanda` when the site is tested.
+Each card has a whole program, run or checked with `tanda` when the site is tested. Open one to see all of it.
 
-<Proofs
-  legend="Pick one"
-  labels={["Server pages", "REST API and guards", "Rules and OpenAPI", "Services and tests", "SQL", "WebSockets", "2D games", "3D", "Desktop apps", "In the browser", "Command line", "Native speed", "IDE and editors", "Permissions and undo"]}
->
+<Proofs>
 <Proof title="Pages with views and layouts">
 
 A view is an HTML file with a typed model, checked with the program. What a visitor typed is escaped. [Views](/views/) · [Forms](/forms/)
@@ -536,18 +544,6 @@ tanda undo                # takes the run back
 
 </Part>
 
-<Part look="wide">
-
-## Fast and solid, as measured
-
-The numbers come from the benchmarks of the repository, each with its version and date.
-
-<Evidence lang="en" />
-
-</Part>
-
-{/* proofs: end */}
-
 <Try
   legend="Pick a program"
   labels={[
@@ -684,29 +680,10 @@ test "everything off" { assert discounted(999, 100) == 0; }
 </Case>
 </Try>
 
-<Part look="wide">
+<Showcase lang="en" />
 
-<div id="build" />
-
-## What you can build
-
-Some of it works today, some is written and being tested, and some is a plan. Each part says which.
-
-<Builds lang="en" />
-
-</Part>
-
-<Part look="wide">
-
-## How fast it is
-
-These are the 14 programs that we measure, and Tanda beside one language at a time. Pick another one. Where Tanda is slower, you see it here as well, and [the page with all the numbers](/benchmarks/) says why.
-
-<Versus lang="en" of="linux" />
-
-Today an interpreter runs the programs. Native code <State of="native" lang="en" brackets /> is an experiment: on Windows it [runs some of these programs many times faster](/benchmarks/#native-code-on-windows), and some of them slower.
-
-</Part>
+<Tabs name="how" legend="How it works" labels={["Mistakes", "All or nothing", "Editor", "Permissions", "AI agents"]}>
+<Pane>
 
 <Part look="wide">
 
@@ -819,6 +796,9 @@ write("reports/net.json", {net: net});
 
 </Part>
 
+</Pane>
+<Pane>
+
 <Part look="field">
 
 ## All files change, or none
@@ -867,6 +847,9 @@ timeout = 30
 </Fragment>
 </Part>
 
+</Pane>
+<Pane>
+
 <Part look="wide">
 
 ## An editor that shows what will happen
@@ -885,6 +868,9 @@ If you work in VS Code, you can stay there: an extension brings the same colors,
 
 </Part>
 
+</Pane>
+<Pane>
+
 <Part look="wide">
 
 ## The first line says what it touches
@@ -898,6 +884,9 @@ Reading inside the project is free. Writing, programs, the network and variables
 ]} />
 
 </Part>
+
+</Pane>
+<Pane>
 
 <Part look="wide">
 
@@ -958,6 +947,42 @@ No model was trained on Tanda. So a short guide comes with it, every mistake nam
 
 </Part>
 
+</Pane>
+</Tabs>
+
+<div id="build" />
+
+<Tabs name="detail" legend="In detail" labels={["What you can build", "Speed, program by program", "Beside other languages"]}>
+<Pane>
+
+<Part look="wide">
+
+## What you can build
+
+Some of it works today, some is written and being tested, and some is a plan. Each part says which.
+
+<Builds lang="en" />
+
+</Part>
+
+</Pane>
+<Pane>
+
+<Part look="wide">
+
+## How fast it is
+
+These are the 14 programs that we measure, and Tanda beside one language at a time. Pick another one. Where Tanda is slower, you see it here as well, and [the page with all the numbers](/benchmarks/) says why.
+
+<Versus lang="en" of="linux" />
+
+Today an interpreter runs the programs. Native code <State of="native" lang="en" brackets /> is an experiment: on Windows it [runs some of these programs many times faster](/benchmarks/#native-code-on-windows), and some of them slower.
+
+</Part>
+
+</Pane>
+<Pane>
+
 <Part look="wide">
 
 ## Beside other languages
@@ -969,6 +994,9 @@ What it has, and what the others have and Tanda does not. The [whole comparison]
 Often another language is the right one: Python for anything with a library, TypeScript, Go or Rust for software that has to last, the shell for one line. The page [why use it, and when not](/why/) goes through it.
 
 </Part>
+
+</Pane>
+</Tabs>
 
 <Part look="wide">
 

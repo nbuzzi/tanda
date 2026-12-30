@@ -1,141 +1,80 @@
 ---
-// The showcase of the front page: what Tanda does, one thing at a time, each with a program that `npm run examples` runs or checks.
-// Plain radio buttons and CSS, so it works without JavaScript; without CSS every one is shown. The chips of the hero link to `#proof-N`.
-interface Props {
-  labels: string[];
-  legend: string;
-}
-const { labels, legend } = Astro.props;
+// The showcase of the front page: a grid of cards, one for each thing that Tanda does, each with a program that `npm run examples`
+// runs or checks. A card shows the start of what it has, and a checkbox opens it to the whole width. Without CSS all is there.
 ---
 
-<div class="proofs">
-  {labels.map((_, i) => <span class="anchor" id={`proof-${i + 1}`} />)}
-  <fieldset class="not-content">
-    <legend>{legend}</legend>
-    {
-      labels.map((label, i) => (
-        <label>
-          <input type="radio" name="proof" value={i + 1} checked={i === 0} />
-          <span>{label}</span>
-        </label>
-      ))
-    }
-  </fieldset>
-  <div class="cases glass"><slot /></div>
-</div>
-
-<script>
-  // A chip of the hero, or an address with #proof-N, picks that one.
-  const pick = () => {
-    const n = location.hash.match(/^#proof-(\d+)$/)?.[1];
-    const input = n && document.querySelector<HTMLInputElement>(`.proofs input[value="${n}"]`);
-    if (input) input.checked = true;
-  };
-  pick();
-  addEventListener("hashchange", pick);
-</script>
+<div class="proofs"><slot /></div>
 
 <style is:global>
   .proofs {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 1.25rem;
+    gap: 1rem;
     align-items: start;
     margin-top: 2rem;
   }
-  .proofs .anchor {
-    position: absolute;
-    scroll-margin-top: calc(var(--sl-nav-height) + 1rem);
+  .proofs > * {
+    margin: 0 !important;
   }
-  .proofs fieldset {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    min-width: 0;
-  }
-  .proofs legend {
-    margin-bottom: 0.6rem;
-    padding: 0;
-    color: var(--ink-soft);
-    font-size: 0.9375rem;
-  }
-  .proofs label {
+  .proof {
+    --hue: 230;
     position: relative;
-    margin: 0;
-    cursor: pointer;
-  }
-  .proofs label span {
-    display: block;
-    padding: 0.5rem 0.9rem;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 1.25rem 1.25rem 0.75rem;
     border: 1px solid var(--glass-edge);
-    border-radius: 0.65rem;
-    background: var(--glass);
-    color: var(--ink);
-    line-height: 1.35;
+    border-radius: 1.25rem;
+    background: linear-gradient(160deg, hsl(var(--hue) 90% 60% / var(--tint)), transparent 45%), var(--glass);
+    box-shadow: var(--glass-shine), var(--shadow);
+    --code-size: 0.75rem;
+    --row: 1.3rem;
+    scroll-margin-top: calc(var(--sl-nav-height) + 1rem);
+    transition: border-color 0.2s, transform 0.2s;
   }
-  .proofs label:hover span {
-    border-color: var(--green);
-    color: var(--ink-strong);
+  .proof:hover {
+    border-color: hsl(var(--hue) 80% 65% / 0.6);
   }
-  .proofs input {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    margin: 0;
-    opacity: 0;
-    cursor: pointer;
-  }
-  .proofs input:checked + span {
-    border-color: var(--green);
-    background: var(--band);
-    color: var(--ink-strong);
-    font-weight: 650;
-    box-shadow: inset 3px 0 var(--green);
-  }
-  .proofs input:focus-visible + span {
-    outline: 3px solid var(--green);
-    outline-offset: 2px;
-  }
-  .proofs .cases {
-    min-width: 0;
-    padding: clamp(1rem, 3vw, 2rem);
-  }
-  .proofs .proof {
-    min-width: 0;
-  }
-  .proofs:has(input[value="1"]:checked) .proof:not(:nth-child(1)),
-  .proofs:has(input[value="2"]:checked) .proof:not(:nth-child(2)),
-  .proofs:has(input[value="3"]:checked) .proof:not(:nth-child(3)),
-  .proofs:has(input[value="4"]:checked) .proof:not(:nth-child(4)),
-  .proofs:has(input[value="5"]:checked) .proof:not(:nth-child(5)),
-  .proofs:has(input[value="6"]:checked) .proof:not(:nth-child(6)),
-  .proofs:has(input[value="7"]:checked) .proof:not(:nth-child(7)),
-  .proofs:has(input[value="8"]:checked) .proof:not(:nth-child(8)),
-  .proofs:has(input[value="9"]:checked) .proof:not(:nth-child(9)),
-  .proofs:has(input[value="10"]:checked) .proof:not(:nth-child(10)),
-  .proofs:has(input[value="11"]:checked) .proof:not(:nth-child(11)),
-  .proofs:has(input[value="12"]:checked) .proof:not(:nth-child(12)),
-  .proofs:has(input[value="13"]:checked) .proof:not(:nth-child(13)),
-  .proofs:has(input[value="14"]:checked) .proof:not(:nth-child(14)) {
-    display: none;
-  }
+  .proof:nth-child(7n + 2) { --hue: 280; }
+  .proof:nth-child(7n + 3) { --hue: 190; }
+  .proof:nth-child(7n + 4) { --hue: 330; }
+  .proof:nth-child(7n + 5) { --hue: 160; }
+  .proof:nth-child(7n + 6) { --hue: 30; }
+  .proof:nth-child(7n + 7) { --hue: 255; }
   .proof > h3 {
-    margin: 0 0 0.5rem;
+    margin: 0 0 0.6rem;
     color: var(--ink-strong);
-    font-size: 1.5rem;
-    line-height: 1.2;
+    font-size: 1.1875rem;
+    line-height: 1.25;
   }
-  .proof figure.shot {
-    margin: 1rem 0 0;
+  .proof-body {
+    display: flex;
+    flex-direction: column;
+    height: 25rem;
+    overflow: clip;
+    -webkit-mask-image: linear-gradient(#000 80%, transparent);
+    mask-image: linear-gradient(#000 80%, transparent);
   }
-  .proof figure.shot img {
+  .proof-body > * {
+    flex: none;
+    min-width: 0;
+    margin: 0 0 0.6rem !important;
+  }
+  .proof-body > p {
+    order: -2;
+    font-size: 0.9375rem !important;
+    line-height: 1.55;
+  }
+  .proof-body > figure.shot {
+    order: -1;
+  }
+  .proof-body > figure.shot img {
     display: block;
-    max-width: 100%;
+    width: 100%;
     height: auto;
+    max-height: 13rem;
+    object-fit: cover;
+    object-position: top;
   }
   .proof figure.shot .light-only,
   [data-theme="light"] .proof figure.shot .dark-only {
@@ -144,19 +83,114 @@ const { labels, legend } = Astro.props;
   [data-theme="light"] .proof figure.shot .light-only {
     display: block;
   }
-  @media (min-width: 64rem) {
+  .proof-body .tanda-try,
+  .proof-body .copy {
+    display: none !important;
+  }
+  .proof-toggle {
+    position: relative;
+    align-self: center;
+    margin-top: 0.25rem;
+    padding: 0.4rem 1rem;
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    color: var(--ink);
+    font-size: 0.8125rem;
+    cursor: pointer;
+  }
+  .proof-toggle:hover {
+    border-color: var(--green);
+    color: var(--ink-strong);
+  }
+  .proof-toggle input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .proof-toggle:has(:focus-visible) {
+    outline: 3px solid var(--green);
+    outline-offset: 2px;
+  }
+  .proof-toggle .less,
+  .proof-toggle:has(:checked) .more {
+    display: none;
+  }
+  .proof-toggle:has(:checked) .less {
+    display: inline;
+  }
+  /* Open, or the keyboard is inside: the whole of it */
+  .proof:has(.proof-toggle :checked),
+  .proof:has(.proof-body :focus-visible) {
+    grid-column: 1 / -1;
+    --code-size: 0.875rem;
+    --row: 1.5rem;
+    & .proof-body {
+      height: auto;
+      overflow: visible;
+      -webkit-mask-image: none;
+      mask-image: none;
+    }
+    & .proof-body > figure.shot {
+      order: 0;
+    }
+    & .proof-body > figure.shot img {
+      width: auto;
+      max-width: 100%;
+      max-height: none;
+    }
+    & .proof-body .tanda-try,
+    & .proof-body .copy {
+      display: revert !important;
+    }
+    & .proof-body .tanda-try {
+      display: block !important;
+    }
+  }
+  /* A phone has the cards side by side, so that the page stays short */
+  @media (max-width: 45.99rem) {
     .proofs {
-      grid-template-columns: 15rem minmax(0, 1fr);
-      gap: 1.5rem;
+      grid-auto-flow: column;
+      grid-auto-columns: 86%;
+      grid-template-columns: none;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      scroll-snap-type: x mandatory;
+      padding-bottom: 0.75rem;
     }
-    .proofs fieldset {
-      position: sticky;
-      top: calc(var(--sl-nav-height) + 1rem);
-      flex-direction: column;
-      flex-wrap: nowrap;
+    .proof {
+      scroll-snap-align: start;
     }
-    .proofs label span {
-      padding-block: 0.4rem;
+    .proof:has(.proof-toggle :checked),
+    .proof:has(.proof-body :focus-visible) {
+      grid-column: auto;
+    }
+    .proof-body {
+      height: 22rem;
+    }
+  }
+  @media (min-width: 46rem) {
+    .proofs {
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+    }
+    .proof {
+      grid-column: span 6;
+    }
+  }
+  @media (min-width: 68rem) {
+    .proof {
+      grid-column: span 4;
+    }
+    .proof:nth-child(-n + 2) {
+      grid-column: span 6;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .proof:hover {
+      transform: translateY(-2px);
     }
   }
 </style>

@@ -18,8 +18,6 @@ for (const page of ["index", "es/index"]) {
       // A fragment or a program of another branch is not looked at by the checker of the pages.
       for (const { meta } of programs) assert.ok(!flag(meta, "fragment") && !/\bbranch=/.test(meta), `proof ${i + 1}: ${meta}`);
     }
-    const labels = read(`content/docs/${page}.mdx`).match(/<Proofs[\s\S]*?labels=\{\[(.*?)\]\}/)[1];
-    assert.equal(JSON.parse(`[${labels}]`).length, all.length);
   });
 }
 
@@ -28,8 +26,10 @@ test("both languages show the same programs", () => {
   assert.deepEqual(code("es/index"), code("index"));
 });
 
-test("the chips of the hero and the styles know every one of them", () => {
-  const hero = read("components/Hero.astro");
-  for (const list of hero.match(/const chips = es\s*\? (\[\[.*?\]\])\s*: (\[\[.*?\]\]);/s).slice(1)) assert.deepEqual(JSON.parse(list).map(([, n]) => n), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
-  assert.match(read("components/Proofs.astro"), /value="14"\]:checked/);
+test("the hero shows the program of the report and what it prints", () => {
+  for (const page of ["index", "es/index"]) {
+    const all = blocks(read(`content/docs/${page}.mdx`));
+    const at = all.findIndex((block) => block.lang === "tanda" && /title="report\.tanda"/.test(block.meta));
+    assert.ok(at >= 0 && all[at + 1]?.lang === "text", page);
+  }
 });

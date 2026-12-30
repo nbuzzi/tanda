@@ -1,72 +1,22 @@
 ---
-// Speed and reliability, with what was measured. Every number is read from src/data, which the tools of the benchmarks write:
-// none is typed here, and where Tanda is slower it says so.
-import ssr from "../data/ssr.json";
-import db from "../data/db.json";
-import { report } from "../lib/speed.mjs";
+// What makes it solid, and what is not there yet. The speed is in Speeds.astro.
 import { featureGroups } from "../lib/features.mjs";
 
 const { lang = "en" } = Astro.props as { lang: "en" | "es" };
 const es = lang === "es";
 const base = es ? "/es" : "";
-const format = (x: number) => new Intl.NumberFormat(es ? "es-AR" : "en", { maximumSignificantDigits: 2 }).format(x);
-
-const speed = report("linux", lang);
-const python = speed.tally.python;
-const rust = speed.tally.rust;
-
-const shop = ssr.pages.shop.apps;
-const ms = (app: keyof typeof shop) => format(shop[app].render_ms.median);
-
-// Faster or slower than Dapper, by the rule of the page with the table: overlapping runs, or less than 5% apart, are the same.
-let faster = 0, slower = 0, tasks = 0;
-for (const cases of Object.values(db.databases)) {
-  for (const { tanda, dapper } of Object.values(cases as Record<string, Record<string, { median: number; min: number; max: number }>>)) {
-    tasks++;
-    const same = (tanda.min <= dapper.max && dapper.min <= tanda.max) || Math.abs(dapper.median / tanda.median - 1) < 0.05;
-    if (!same) dapper.median > tanda.median ? faster++ : slower++;
-  }
-}
-
-const cards = [
-  {
-    big: `${ms("tanda-views")} ms`,
-    title: es ? "para hacer una tienda con 24 tarjetas en el servidor" : "to make a shop page with 24 cards on the server",
-    text: es
-      ? `Tanda con vistas. React: ${ms("react")} ms. Svelte es más rápido: ${ms("svelte")} ms.`
-      : `Tanda with views. React: ${ms("react")} ms. Svelte is faster: ${ms("svelte")} ms.`,
-    foot: `Tanda ${ssr.versions.tanda}, ${ssr.date}`,
-    href: `${base}/benchmarks/`,
-  },
-  {
-    big: `${faster}/${tasks}`,
-    title: es ? "tareas de base de datos más rápidas que Dapper" : "database tasks faster than Dapper",
-    text: es ? `Más lento en ${slower}, el resto casi igual. SQLite y PostgreSQL.` : `Slower in ${slower}, about the same in the rest. SQLite and PostgreSQL.`,
-    foot: `Tanda ${db.versions.tanda}, ${db.date}`,
-    href: `${base}/benchmarks/`,
-  },
-  {
-    big: `${python.faster}/${python.all}`,
-    title: es ? "programas más rápidos que Python" : "programs faster than Python",
-    text: es
-      ? `Más lento en ${python.slower}. Y es más lento que Rust en ${rust.slower} de ${rust.all}: Tanda corre en un intérprete.`
-      : `Slower in ${python.slower}. And it is slower than Rust in ${rust.slower} of ${rust.all}: Tanda runs in an interpreter.`,
-    foot: speed.date,
-    href: es ? "/es/benchmarks/#velocidad" : "/benchmarks/#speed",
-  },
-];
 const sound = es
   ? [
       ["Se verifica antes de correr", "El programa entero se comprueba antes de su primera línea. Un tipo equivocado no llega a tocar un archivo."],
       ["Cambia todo o nada", "Si la corrida falla, no cambia ningún archivo. `tanda undo` deshace la última que escribió."],
       ["Dos implementaciones que coinciden", "Programas al azar corren en la máquina y en un segundo intérprete muy simple, y los dos tienen que dar lo mismo."],
-      ["Los ejemplos no se pudren", "Los programas de estas páginas se ejecutan o se verifican con `tanda` en cada cambio."],
+      ["Los ejemplos no se pudren", "Los programas de estas páginas se ejecutan o se verifican con `tanda` cuando se prueba el sitio."],
     ]
   : [
       ["Checked before it runs", "The whole program is checked before its first line. A wrong type never gets to touch a file."],
       ["All files change, or none", "A failed run changes no file. `tanda undo` takes back the last run that wrote."],
       ["Two implementations that agree", "Random programs run in the machine and in a second, very simple interpreter, and both have to give the same."],
-      ["Examples that cannot rot", "The programs of these pages are run or checked with `tanda` on every change."],
+      ["Examples that cannot rot", "The programs of these pages are run or checked with `tanda` when the site is tested."],
     ];
 const code = (text: string) => text.replace(/`([^`]+)`/g, "<code>$1</code>");
 const planned = featureGroups(lang).flatMap((group) => group.items).filter((one) => one.state === "planned").map((one) => one.name);
@@ -76,45 +26,29 @@ const missing = es
 ---
 
 <div class="evidence not-content">
-  <ul class="numbers">
-    {cards.map((card) => (
-      <li class="glass">
-        <p class="big">{card.big}</p>
-        <p class="what"><a href={card.href}>{card.title}</a></p>
-        <p>{card.text}</p>
-        <p class="foot">{card.foot}</p>
-      </li>
-    ))}
-  </ul>
   <ul class="sound">
     {sound.map(([title, text]) => (
-      <li class="glass"><strong>{title}</strong><span set:html={code(text)} /></li>
+      <li><strong>{title}</strong><span set:html={code(text)} /></li>
     ))}
   </ul>
-  <div class="missing">
-    <h3>{es ? "Lo que todavía no hay" : "Not yet"}</h3>
+  <details class="missing">
+    <summary>{es ? "Lo que todavía no hay" : "Not yet"}</summary>
     <ul>
       {[...planned, ...missing].map((one) => <li>{one}</li>)}
     </ul>
     <p><a href={`${base}/status/`}>{es ? "El estado de cada parte" : "The state of every part"}</a></p>
-  </div>
+  </details>
 </div>
 
 <style>
-  .evidence { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; margin-top: 2rem; }
+  .evidence { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; margin-top: 1rem; }
   ul { margin: 0; padding: 0; list-style: none; }
-  .numbers, .sound { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1rem; }
+  .sound { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; }
   li, p { margin: 0; }
-  .numbers li { display: grid; align-content: start; gap: 0.5rem; padding: 1.5rem; }
-  .big { color: var(--ink-strong); font-size: clamp(2.25rem, 1.8rem + 1.6vw, 3rem); font-stretch: 116%; font-weight: 720; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
-  .what a { color: var(--green); font-weight: 650; text-underline-offset: 0.2em; }
-  .foot { color: var(--ink-soft); font-size: 0.8125rem; }
-  .sound li { display: grid; align-content: start; gap: 0.35rem; padding: 1.1rem 1.25rem; font-size: 0.9375rem; line-height: 1.5; }
+  .sound li { display: grid; align-content: start; gap: 0.35rem; padding: 1.1rem 1.25rem; border: 1px solid var(--glass-edge); border-radius: 1rem; background: var(--glass); box-shadow: var(--glass-shine); font-size: 0.9375rem; line-height: 1.5; }
   .sound strong { color: var(--ink-strong); }
-  .sound :global(code) { font-size: 0.875em; }
-  .missing { padding: 1rem 0 0; }
-  h3 { margin: 0 0 0.75rem; color: var(--ink-strong); font-size: 1.125rem; }
-  .missing ul { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 0.75rem; }
+  summary { color: var(--ink-strong); font-weight: 650; cursor: pointer; }
+  .missing ul { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-block: 0.75rem; }
   .missing li { padding: 0.25rem 0.75rem; border: 1px dashed var(--rule); border-radius: 999px; color: var(--ink); font-size: 0.875rem; }
   .missing a { color: var(--green); }
 </style>
