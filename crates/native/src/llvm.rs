@@ -50,13 +50,20 @@ mod real {
     /// So long `clang` may work
     const PATIENCE: Duration = Duration::from_secs(120);
 
-    // Without -fno-slp-vectorize, bench/speed/tanda/mandelbrot.tanda takes about a third longer.
+    /// How hard `clang` tries. Without `--release`, floats are computed by instructions that it does not look into (see `tanda-llvm`),
+    /// and -O3 or vectorizing measured no gain. With it they do: bench/speed/tanda/nbody.tanda takes about a fifth less.
+    fn level(release: bool) -> &'static [&'static str] {
+        if release {
+            &["-O3", "-fslp-vectorize"]
+        } else {
+            &["-O2", "-fno-slp-vectorize"]
+        }
+    }
+
     #[cfg(not(windows))]
     const FLAGS: &[&str] = &[
         "--no-default-config",
         "--target=x86_64-unknown-linux-gnu",
-        "-O2",
-        "-fno-slp-vectorize",
         "-ffp-contract=off",
         "-fPIC",
         "-shared",
@@ -72,8 +79,6 @@ mod real {
     const FLAGS: &[&str] = &[
         "--no-default-config",
         "--target=x86_64-pc-windows-msvc",
-        "-O2",
-        "-fno-slp-vectorize",
         "-ffp-contract=off",
         "-shared",
         "-nostdlib",
@@ -192,13 +197,13 @@ mod real {
     }
 
     /// Runs `clang` on `module.ll` in the folder, and gives the library that it linked. It is stopped as soon as `stop` is set.
-    fn compile(clang: &Path, folder: &Path, keep_out: &[PathBuf], stop: &AtomicBool) -> Result<Vec<u8>, Error> {
+    fn compile(clang: &Path, release: bool, folder: &Path, keep_out: &[PathBuf], stop: &AtomicBool) -> Result<Vec<u8>, Error> {
         let said = folder.join("said");
         let errors = std::fs::File::create(&said).map_err(no)?;
         let out = folder.join(if cfg!(windows) { "module.dll" } else { "module.so" });
         let path = std::env::join_paths(safe_path(keep_out)).map_err(no)?;
         let mut command = Command::new(clang);
-        command.args(FLAGS).arg(&out).arg(folder.join("module.ll")).env_clear().env("PATH", path);
+        command.args(level(release)).args(FLAGS).arg(&out).arg(folder.join("module.ll")).env_clear().env("PATH", path);
         #[cfg(not(windows))]
         command.env("TMPDIR", folder).env("LC_ALL", "C");
         #[cfg(windows)]
@@ -235,10 +240,17 @@ mod real {
     }
 
     /// The code of `text` as `clang` makes it
-    fn translate(text: &str, exports: usize, clang: &Path, keep_out: &[PathBuf], stop: &AtomicBool) -> Result<Image, Error> {
+    fn translate(
+        text: &str,
+        exports: usize,
+        clang: &Path,
+        release: bool,
+        keep_out: &[PathBuf],
+        stop: &AtomicBool,
+    ) -> Result<Image, Error> {
         let folder = Private::new().map_err(|e| no(format!("no folder for temporary files: {e}")))?;
         write_new(&folder.0.join("module.ll"), text.as_bytes()).map_err(no)?;
-        let library = compile(clang, &folder.0, keep_out, stop)?;
+        let library = compile(clang, release, &folder.0, keep_out, stop)?;
         let image = if cfg!(windows) { Image::from_pe(&library, exports) } else { Image::from_elf(&library, exports) };
         image.ok_or_else(|| no("what clang made needs more than its own code"))
     }
@@ -252,7 +264,7 @@ mod real {
     /// What `tanda build` puts into a program: the SHA-256 of the text, and the code.
     pub fn make(module: &Module, how: How, clang: &Path, keep_out: &[PathBuf]) -> Result<Vec<u8>, Error> {
         let text = tanda_llvm::emit(module, how);
-        let image = translate(&text, module.exports.len(), clang, keep_out, &AtomicBool::new(false))?;
+        let image = translate(&text, module.exports.len(), clang, how.release, keep_out, &AtomicBool::new(false))?;
         let mut out = Sha256::digest(text.as_bytes()).to_vec();
         out.extend(image.bytes());
         Ok(out)
@@ -343,6 +355,7 @@ mod real {
         text: String,
         exports: usize,
         clang: PathBuf,
+        release: bool,
         keep_out: Vec<PathBuf>,
         /// Where the code of exactly this text, `clang` and flags lies once it was made
         file: Option<PathBuf>,
@@ -356,7 +369,7 @@ mod real {
             let which = clang.canonicalize().and_then(|path| Ok((path.metadata()?, path)));
             let file = cache.zip(which.ok()).map(|(folder, (about, path))| {
                 let mut all = Sha256::new();
-                for part in [path.as_os_str().as_encoded_bytes(), text.as_bytes(), FLAGS.join(" ").as_bytes()] {
+                for part in [path.as_os_str().as_encoded_bytes(), text.as_bytes(), level(how.release).join(" ").as_bytes(), FLAGS.join(" ").as_bytes()] {
                     all.update((part.len() as u64).to_le_bytes());
                     all.update(part);
                 }
@@ -366,7 +379,8 @@ mod real {
                 let name: String = all.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
                 folder.join(name + ".code")
             });
-            Request { text, exports: module.exports.len(), clang: clang.to_path_buf(), keep_out: keep_out.to_vec(), file }
+            let exports = module.exports.len();
+            Request { text, exports, clang: clang.to_path_buf(), release: how.release, keep_out: keep_out.to_vec(), file }
         }
 
         /// The code that was kept before, when there is some that can be trusted
@@ -376,7 +390,7 @@ mod real {
         }
 
         fn build(&self, stop: &AtomicBool) -> Result<Image, Error> {
-            let image = translate(&self.text, self.exports, &self.clang, &self.keep_out, stop)?;
+            let image = translate(&self.text, self.exports, &self.clang, self.release, &self.keep_out, stop)?;
             // A cache that cannot be written costs time the next time, and nothing else.
             if let Some(file) = &self.file {
                 let _ = keep(&image.bytes(), file);

@@ -229,6 +229,52 @@ b3(v14: float, v15: float):
     }
 }
 
+/// What LLVM does with its own operations on floats and would give a NaN other bits: a side that comes from memory changes places with
+/// one in a register, `a - -b` becomes `a + b`, and `x * 1`, `x / 1`, `x - 0` and `x + -0` become `x`, which would stay loud.
+#[test]
+fn no_shortcut_changes_a_nan() {
+    let Some(clang) = clang() else { return };
+    let ops = [
+        "fadd v4, v1",
+        "fmul v4, v1",
+        "fadd v1, v4",
+        "fsub v0, v5",
+        "fadd v0, v5",
+        "fmul v0, v7",
+        "fmul v7, v0",
+        "fdiv v0, v7",
+        "fsub v0, v8",
+        "fadd v0, v9",
+        "fdiv v0, v0",
+        "fsub v0, v0",
+    ];
+    let mut body = String::from(
+        "  v2 = int 0\n  v3 = rt block_new(v2)\n  store.float v3 + 16, v0\n  v4 = load.float v3 + 16\n  release v3\n  v5 = fneg v1\n  \
+         v6 = int 0\n  v7 = float 0x3ff0000000000000\n  v8 = float 0x0000000000000000\n  v9 = float 0x8000000000000000\n",
+    );
+    let mut next = 10;
+    let mut results = Vec::new();
+    for op in ops {
+        body += &format!("  v{next} = {op}\n  v{} = bits v{next}\n", next + 1);
+        results.push(format!("v{}", next + 1));
+        next += 2;
+    }
+    let text = format!(
+        "layout l0 8 {{ float @0 }}\nblock k0 box l0\nexport f0\nfunc f0 \"short\" (float, float) -> (int{}) {{\nb0(v0: float, v1: float):\n\
+         {body}  ret v6, {}\n}}\n",
+        ", int".repeat(ops.len()),
+        results.join(", ")
+    );
+    let module = parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    verify(&module).unwrap();
+    let library = library(&clang, &module);
+    for a in FLOATS {
+        for b in FLOATS {
+            assert_eq!(compare_llvm(&module, &library, 0, &[a, b]), Ok(true), "{a:x} and {b:x}");
+        }
+    }
+}
+
 /// The same module gives the same text, and nothing of a name or a constant gets into it as it is.
 #[test]
 fn the_text_holds_no_words_of_the_program() {
