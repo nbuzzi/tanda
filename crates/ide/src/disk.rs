@@ -105,8 +105,7 @@ impl Root {
 
     /// The same for a place that was found while walking through the folder.
     pub fn ordinary(&self, place: &Path) -> Result<File, Fault> {
-        let open = handle(place).map_err(|e| self.why(place, &e))?;
-        self.check(&open)?;
+        let open = self.inside(place)?;
         if !open.metadata().map_err(|e| fault(&e))?.is_file() {
             return Err(Fault::new("E_NOT_TEXT", "this is not an ordinary file"));
         }
@@ -120,6 +119,20 @@ impl Root {
         match real.starts_with(&self.real) {
             true => Ok(real),
             false => Err(outside()),
+        }
+    }
+
+    /// Opens a place, and gives it when it is inside. A file that somebody replaced between the two has no place any more: Windows
+    /// says that it is in `$Extend/$Deleted`. Then the file that has its name now is opened and checked, as if it was asked just then.
+    fn inside(&self, place: &Path) -> Result<File, Fault> {
+        let mut looks = 0;
+        loop {
+            let open = handle(place).map_err(|e| self.why(place, &e))?;
+            looks += 1;
+            match self.check(&open) {
+                Err(_) if looks < LOOKS && replaced(&open) => {}
+                checked => return checked.map(|_| open),
+            }
         }
     }
 
@@ -184,8 +197,7 @@ impl Root {
     pub fn end_of(&self, path: &str) -> &'static str {
         let look = || {
             let place = self.walk(path, true)?;
-            let open = handle(&place).map_err(|e| self.why(&place, &e))?;
-            self.check(&open)?;
+            let open = self.inside(&place)?;
             open.metadata().map_err(|e| fault(&e))
         };
         match look() {
@@ -209,8 +221,15 @@ impl Dir {
     /// A name can have several spellings on Windows: `PROGRA~1`, or other cases.
     fn spelled(&self, name: &OsStr) -> OsString {
         if cfg!(windows) && !self.look(name).ok().flatten().is_none_or(|m| m.is_symlink()) {
-            if let Some(real) = handle(&self.base.join(name)).and_then(|h| real(&h)).ok().as_deref().and_then(Path::file_name) {
-                return real.into();
+            // Another name only counts for another case of the letters or for a short name, and only in this folder: a file that is
+            // replaced or moved right now has the name that it was moved to.
+            if let Ok(there) = handle(&self.base.join(name)).and_then(|h| real(&h)) {
+                let (asked, found) = (name.to_string_lossy(), there.file_name().unwrap_or(name));
+                if there.parent() == Some(&self.real)
+                    && (asked.contains('~') || asked.to_lowercase() == found.to_string_lossy().to_lowercase())
+                {
+                    return found.into();
+                }
             }
         }
         name.into()
@@ -370,6 +389,18 @@ fn readable(open: File, place: &Path) -> io::Result<File> {
 fn way_of(open: &File) -> PathBuf {
     use std::os::fd::AsRawFd;
     PathBuf::from(format!("/proc/self/fd/{}", open.as_raw_fd()))
+}
+
+/// How often a file that is replaced again and again is opened anew
+const LOOKS: usize = 100;
+
+/// Whether this open file has no name any more, because another one took it or it was deleted
+fn replaced(open: &File) -> bool {
+    cfg!(windows)
+        && real(open).is_ok_and(|real| {
+            let mut parts = real.components().skip_while(|part| !matches!(part, Component::RootDir)).skip(1);
+            parts.next().is_some_and(|p| p.as_os_str() == "$Extend") && parts.next().is_some_and(|p| p.as_os_str() == "$Deleted")
+        })
 }
 
 /// Where an open file is, without links.
@@ -535,4 +566,34 @@ pub fn put_over(from: &Path, to: &Path) -> io::Result<()> {
     })
     // Some disks cannot do it. The rename fails too when the reason was another one.
     .or_else(|_| patient(|| fs::rename(from, to)))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    #[test]
+    fn a_file_that_is_replaced_stays_inside_and_keeps_its_name() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("n"), "0").unwrap();
+        let root = Root::new(folder.path()).unwrap();
+        let over = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let (n, new) = (folder.path().join("n"), folder.path().join("new"));
+                while !over.load(Relaxed) {
+                    let _ = fs::write(&new, "1");
+                    let _ = fs::rename(&new, &n);
+                }
+            });
+            let wrong = (0..500).find_map(|_| {
+                let outside = root.file("n").err().filter(|e| e.code == "E_OUTSIDE").map(|_| "outside".to_string());
+                let name = root.parent("n", true).ok().map(|(_, name)| name).filter(|name| name != "n");
+                outside.or(name.map(|name| format!("{name:?}")))
+            });
+            over.store(true, Relaxed);
+            assert_eq!(wrong, None);
+        });
+    }
 }

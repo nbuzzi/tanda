@@ -812,6 +812,75 @@ fn two_that_save_at_once_lose_nothing() {
     }
 }
 
+/// Somebody gives `n` of this folder other contents again and again, until `look` has had its time. With `aside`, the old file is moved
+/// away first, as `rename` and many editors do, and not only replaced.
+#[cfg(windows)]
+fn while_replaced(folder: &Path, aside: bool, mut look: impl FnMut()) {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let over = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let (n, new, old) = (folder.join("n"), folder.join("new"), folder.join("old"));
+            while !over.load(Relaxed) {
+                // Each step can fail while the file is open for a moment, and then the next round does it.
+                let _ = fs::write(&new, "1");
+                if aside {
+                    let _ = fs::rename(&n, &old);
+                }
+                let _ = fs::rename(&new, &n);
+            }
+        });
+        // Ends the other one also when `look` fails.
+        struct Over<'a>(&'a AtomicBool);
+        impl Drop for Over<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Relaxed);
+            }
+        }
+        let _over = Over(&over);
+        for _ in 0..400 {
+            look();
+        }
+    });
+}
+
+/// While a file is replaced, Windows can give the place of the old one, which is deleted or has another name by then.
+#[cfg(windows)]
+#[test]
+fn a_file_that_is_replaced_keeps_its_place() {
+    let p = Project::new(&[("n", "0")]);
+    for aside in [false, true] {
+        while_replaced(&p.root, aside, || match p.call("stat", &["n"]) {
+            Ok(stat) => assert_eq!(string(field(&stat, "path")), "n"),
+            Err(e) => assert!(e.code != "R011", "{e}"),
+        });
+    }
+}
+
+/// The same through a junction: to a folder of the project it leads there, and one that leads out stays refused.
+#[cfg(windows)]
+#[test]
+fn a_replaced_file_behind_a_junction_is_judged_by_where_it_is() {
+    let p = Project::new(&[("real/n", "0")]);
+    let outside = p.root.parent().unwrap().join("outside");
+    put(&outside.join("n"), b"secret");
+    for (name, to) in [("inner", p.root.join("real")), ("way", outside.clone())] {
+        let done = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(p.root.join(name)).arg(to).output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+    }
+    for aside in [false, true] {
+        while_replaced(&p.root.join("real"), aside, || match p.call("stat", &["inner/n"]) {
+            Ok(stat) => assert_eq!(string(field(&stat, "path")), "real/n"),
+            Err(e) => assert!(e.code != "R011", "{e}"),
+        });
+        while_replaced(&outside, aside, || {
+            let e = p.call("read", &["way/n"]).expect_err("read what is outside");
+            // Between the two steps of the other one there is no file, and that says nothing about what is in it.
+            assert!(e.code == "R011" || aside && e.code == "R010", "{e}");
+        });
+    }
+}
+
 /// Someone who knows nothing of our lock, at every moment of a save
 #[test]
 fn what_someone_else_writes_during_a_save_is_never_lost() {

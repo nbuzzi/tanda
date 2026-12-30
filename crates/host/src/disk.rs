@@ -206,6 +206,20 @@ pub fn one_file(a: &Path, b: &Path) -> bool {
     id(a).zip(id(b)).is_some_and(|(a, b)| a.is_file(&b))
 }
 
+/// What is at the end of this path, open in the way in which the system opens it to find its name: nobody is hindered by it.
+#[cfg(windows)]
+pub fn pin(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+    File::options().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path)
+}
+
+/// Whether both are one file or folder. None on a disk without numbers for them.
+#[cfg(windows)]
+pub fn same_file(a: &File, b: &File) -> Option<bool> {
+    Id::of(a).zip(Id::of(b)).map(|(a, b)| a.is_file(&b))
+}
+
 fn hash_link(path: &Path) -> io::Result<u64> {
     Ok(hash(fs::read_link(path)?.as_os_str().as_encoded_bytes()))
 }
@@ -547,7 +561,7 @@ pub fn remove(path: &Path) -> io::Result<()> {
 /// The folder of this path is where it seems to be, and no link leads somewhere else. A folder that is not there yet is made by us.
 pub fn in_place(path: &Path) -> io::Result<bool> {
     let Some(folder) = path.ancestors().skip(1).find(|p| look(p).is_ok_and(|m| m.is_some())) else { return Ok(true) };
-    Ok(crate::paths::key(&dunce::canonicalize(folder)?) == crate::paths::key(folder))
+    Ok(crate::paths::key(&crate::paths::real(folder)?) == crate::paths::key(folder))
 }
 
 /// Tests make the n-th change of the disk fail, or do something else right before it.

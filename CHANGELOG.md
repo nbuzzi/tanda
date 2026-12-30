@@ -5,6 +5,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Fixed on Windows: while another program replaced or moved a file, reading or writing it could fail with `R011`, naming a place in `$Extend/$Deleted`, although the file is one that is allowed. The same kept a link to such a file out of `files`, and could give the editor a wrong name for the file or say that it leads out of the folder.
+
 ## 0.5.2 (2026-12-30)
 
 - Fixed: a struct and an interface with one name, of which one has type parameters, ended the checker with an error inside of tanda.
