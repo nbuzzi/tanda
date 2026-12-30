@@ -218,3 +218,79 @@ fn an_old_folder_that_clang_left_is_removed() {
     // Another run may be using the new one.
     assert!(!old.exists() && new.exists());
 }
+
+/// What `clang` may compute another way: sides of floats side by side, sums in a loop, small loops written out, and whole numbers that
+/// wrap or run over. The interpreter says what comes out, also with `--release`, which leaves the floats to `clang`.
+#[test]
+fn llvm_gives_what_the_interpreter_gives() {
+    if std::env::var_os("TANDA_CLANG").is_none() {
+        println!("TANDA_CLANG is not set: nothing was run");
+        return;
+    }
+    let programs = [
+        (0, "struct P { x: Float, y: Float, vx: Float, vy: Float, m: Float }
+         let mut ps = [P { x: 0.1, y: 0.2, vx: 0.0, vy: 0.0, m: 3.0 }, P { x: 1.3, y: -0.7, vx: 0.01, vy: 0.02, m: 0.5 },
+                       P { x: -2.1, y: 0.9, vx: -0.03, vy: 0.0, m: 0.25 }];
+         for _ in 0..3000 {
+           for i in 0..ps.len() { for j in i + 1..ps.len() {
+             let a = ps[i]; let b = ps[j];
+             let dx = a.x - b.x; let dy = a.y - b.y; let d2 = dx * dx + dy * dy + 0.5; let k = 0.001 / (d2 * d2.sqrt());
+             ps[i].vx -= dx * b.m * k; ps[i].vy -= dy * b.m * k; ps[j].vx += dx * a.m * k; ps[j].vy += dy * a.m * k;
+           } }
+           for i in 0..ps.len() { ps[i].x += 0.001 * ps[i].vx; ps[i].y += 0.001 * ps[i].vy; }
+         }
+         ps"),
+        (0, "let xs = (0..1000).map(|i| i.float() * 0.1 + 1.0 / (i.float() + 1.0));
+         let mut a = 0.0; let mut b = 1.0; for x in xs { a += x; b = b * 1.0001 - x / 7.0 + x.sqrt(); }
+         [a, b, a - b, a / b, (a * b).abs().sqrt(), -a * 0.0]"),
+        (1, "let mut x = 1; let mut y = 0; for i in 0..200 { x = x * 31 % 1000003; y += x * i; } let mut z = y;
+         for _ in 0..100 { z = z * 1000; } z"),
+        (1, "let xs = [1.5, 2.5, 3.5]; let mut s = 0.0; for i in 0..10 { s += xs[i]; } s"),
+    ];
+    let (folder, caches) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for (code, program) in programs {
+        let run = |how: &[&str]| {
+            let out = Command::new(env!("CARGO_BIN_EXE_tanda"))
+                .args(how)
+                .args(["-e", program])
+                .current_dir(folder.path())
+                .env("XDG_CACHE_HOME", caches.path())
+                .output()
+                .unwrap();
+            (out.status.code(), said(&out))
+        };
+        let want = run(&[]);
+        // Without this, a program that does not parse would be the same in every mode and test nothing.
+        assert_eq!(want.0, Some(code), "{program}: {}", want.1);
+        for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+            assert_eq!(run(how), want, "{how:?} {program}");
+        }
+    }
+}
+
+/// A run that is over soon starts no `clang`: it would be stopped before it is done, at every run, for nothing.
+#[test]
+fn auto_starts_no_clang_for_a_short_run() {
+    let (folder, caches, tools) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let clang = tools.path().join("clang");
+    std::fs::write(&clang, "#!/bin/sh\necho ran >> \"$(dirname \"$0\")/ran\"\nexit 1\n").unwrap();
+    std::fs::set_permissions(&clang, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |program: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_tanda"))
+            .args(["--llvm-auto", "-e", program])
+            .current_dir(folder.path())
+            .env("XDG_CACHE_HOME", caches.path())
+            .env("TANDA_CLANG", &clang)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", said(&out));
+    };
+    let ran = tools.path().join("ran");
+    run("wait(0.03)");
+    assert!(!ran.exists(), "clang was started for a run of 30 ms");
+    // One that takes longer does. It needs a second processor.
+    if std::thread::available_parallelism().is_ok_and(|n| n.get() > 1) {
+        run("wait(1.0)");
+        assert!(ran.exists());
+    }
+}

@@ -15,6 +15,8 @@
 
 **What holds, as for `--native`.** The same values, output, errors, limits of steps, memory, time and depth, and permissions. Without `--release`, no check is removed: `crates/llvm` says nothing that would let LLVM remove one that is needed (no `nsw`, no flag for fast math, `-ffp-contract=off`). Where the mode cannot go (another system, routes, `Shared`), `tanda` says so and runs as without it. Without a `clang` it is an error, R009.
 
+**The bits of a NaN.** LLVM does not promise which ones a result has and may swap the sides of `+` and `*`, while [ir.md](../ir.md) names the bits that x86-64 gives when the sides stay in order. At first, every result that could be seen was followed by code that made a NaN again from all that it was computed from. That kept all those values alive across a loop, so they did not stay in registers, and was most of what `clang` had to compile. Now `+ - * /` and the square root are written as the scalar instructions of the processor (inline assembly): the bits are right by themselves, and LLVM moves the instructions but cannot compute them at compile time, join them or vectorize them. It could not have vectorized a sum of floats anyway without a flag for fast math.
+
 **What running a second program may not do.**
 
 - `clang` is the one of `TANDA_CLANG`, or the first of `PATH` outside of the folders that the program may write into, so that a program cannot plant one.
@@ -28,9 +30,11 @@
 
 **`tanda build --llvm`** puts the code into the file, with the SHA-256 of the text that it was made of. The built program makes the text again, which needs no `clang`, and runs the code only when the two are the same; else it runs as with `--native`.
 
-**`--llvm-auto`** (not listed in the help, the candidate for a default) runs kept code when there is some, and else runs as `--native` while `clang` makes it in another thread, which is stopped when the program ends.
+**`--llvm-auto`** (not listed in the help, the candidate for a default) runs kept code when there is some, and else runs as `--native`. When the run has lasted 100 ms, `clang` makes the code in another thread, which is stopped when the program ends (on Windows the linker that `clang` started may finish on its own, and its folder is then cleared a day later).
 
-**`--release`** is opt-in: no steps are counted, and a NaN keeps the bits that LLVM gives it. SPEC.md says what that takes away. A thread keeps `--seconds`. No other check is removed.
+**No process of its own** finishes what a shorter run would leave. It was considered, and measured first: in the programs of `bench/speed` that end before `clang` does, kept code of LLVM and `--native` were within a few milliseconds of each other, so there is next to nothing to win, also for a program that runs again, and most are written to run once. It would cost a process that outlives the run, which holds the pipes of who waits for the output unless each system is told not to, and on Windows the file of `tanda` while it is replaced. So a short run starts no `clang` at all.
+
+**`--release`** is opt-in: no steps are counted, and a NaN keeps the bits that LLVM gives it. Floats are LLVM's own operations there, and `clang` gets `-O3` and may vectorize. SPEC.md says what that takes away. A thread keeps `--seconds`. No other check is removed.
 
 **Windows.** The functions that meet the runtime keep the convention of Linux (`x86_64_sysvcc`) without the room below the stack that it allows (`noredzone`), and `__chkstk` and `_fltused` are written into the text, since there is no library of C.
 
@@ -38,7 +42,7 @@
 
 **Compared** by `crates/native/tests/llvm.rs` (programs and random modules against the interpreter of the IR, floats bit by bit), `same.rs` and `calls.rs` (the same limits end at the same place), and the cases of the command with `TANDA_CASES=llvm`. All of them run without `--llvm` when `TANDA_CLANG` is not set, so a run that never set it has not tested this.
 
-**Speed.** Measured on a shared x86-64 Linux machine with clang 23.1.8 that was **not quiet** (load 6 to 12 on 12 processors), so these say which is in front only where the difference is large. Each row is the median of rounds in which every way ran once, in turn, in ms, with the range proof of the branch `r2/faster-checks` in the same build. *Cold* is with an empty cache, so it has the time of making the code; *warm* finds it there; *built* is the program of `tanda build --llvm`. Four programs with more work (`fib(36)`, 200 million turns, size 1500, a million steps), 9 rounds:
+**Speed.** The numbers below are from before floats were written as instructions, and before `--release` got `-O3`: `nbody` and compile times are better now. Measured on a shared x86-64 Linux machine with clang 23.1.8 that was **not quiet** (load 6 to 12 on 12 processors), so these say which is in front only where the difference is large. Each row is the median of rounds in which every way ran once, in turn, in ms, with the range proof of the branch `r2/faster-checks` in the same build. *Cold* is with an empty cache, so it has the time of making the code; *warm* finds it there; *built* is the program of `tanda build --llvm`. Four programs with more work (`fib(36)`, 200 million turns, size 1500, a million steps), 9 rounds:
 
 | Program | `--native` | `--llvm` cold | `--llvm` warm | `--release` warm | built | built release | `--llvm-auto` warm | Rust |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -65,7 +69,7 @@ So with the code kept, `fib`, `int_loop` and `mandelbrot` are near Rust, and `nb
 **What stands in the way of making it the default.**
 
 - **The first run.** Making the code costs from about 60 to 300 ms on Linux, and about 0.4 s on Windows. Until it is kept, `--llvm` is far slower for short programs.
-- **`--llvm-auto` keeps nothing of a program that ends before `clang` does**, as the thread is stopped with it. Such a program is compiled, in vain, at every run, which costs some processor time and a few tens of milliseconds at the end. A process of its own that finishes the work would fix it, and was not built.
+- **`--llvm-auto` keeps nothing of a program that ends before `clang` does**, as the thread is stopped with it. A run of less than 100 ms starts none. One that is a little longer still starts one in vain.
 - **The gain is not general.** With the code kept it is large in some programs and none or negative in others.
 - **`clang` has to be there**, or `--llvm-auto` is `--native`. Tanda does not bring one.
 - **Not measured on a quiet machine**, and not measured for speed on Windows beyond a few runs.

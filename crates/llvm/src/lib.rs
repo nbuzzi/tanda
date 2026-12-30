@@ -2,10 +2,9 @@
 //! text says exactly that: nothing is left to what LLVM may choose.
 //!
 //! - Whole numbers wrap, and no operation carries `nsw`, `nuw` or a flag for fast math.
-//! - LLVM does not promise which bits a NaN has, and may change the order of the sides of `+` and `*`. Whether a result is a NaN does not
-//!   depend on that, and neither does anything else of a result that is none. So arithmetic is left to LLVM, and where the bits of a
-//!   result can be seen (it is stored, handed on or looked at bit by bit) a NaN is made again from what it was computed from, with the
-//!   bits that docs/ir.md names.
+//! - LLVM does not promise which bits a NaN has, and may change the order of the sides of `+` and `*`, while docs/ir.md names the bits
+//!   that x86-64 gives when the sides stay in order. So `+ - * /` and the square root are written as the instructions of the processor
+//!   that do them, which LLVM moves around and does not look into. With `--release` they are left to LLVM.
 //! - Calls inside of each other are counted in a number that goes along, and every `enter` also looks at the stack, whose frames LLVM
 //!   makes as large as it wants.
 //!
@@ -16,15 +15,11 @@
 //!
 //! Nothing of the program goes into the text as it is: functions have numbers instead of names, and every byte of a constant is written
 //! as its two hexadecimal digits.
-use std::collections::HashMap;
 use std::fmt::Write;
 use tanda_ir::{abi, Block, Cmp, End, FloatCmp, FloatOp, Func, IntOp, Kind, Mem, Module, One, Op, OverOp, Static, To, Val, ASCII};
 
 /// The count of a constant block. It is never changed, and adding or taking a few would leave it below 0.
 const CONSTANT: i64 = i64::MIN / 2;
-/// The bit that makes a NaN quiet, and the NaN that a processor of x86 makes itself
-const QUIET: i64 = 1 << 51;
-const NEW_NAN: i64 = 0xfff8_0000_0000_0000_u64 as i64;
 
 /// What the text is for
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -82,6 +77,8 @@ declare double @llvm.sqrt.f64(double)
 declare double @llvm.fabs.f64(double)
 declare ptr @llvm.stacksave.p0()
 declare void @llvm.trap()
+
+attributes #1 = { nounwind willreturn memory(none) }
 
 !0 = !{}
 !1 = !{!\"branch_weights\", i32 1, i32 4000}
@@ -181,10 +178,6 @@ struct Writer<'m> {
     func: &'m Func,
     /// How each value is written: a name, or the constant that it is
     names: Vec<String>,
-    /// The results of arithmetic on floats, whose NaN may have other bits than docs/ir.md names, with their sides
-    raw: HashMap<Val, Vec<Val>>,
-    /// Those of them that have their right bits in the block of the IR that is written now, under these names
-    exact: HashMap<Val, String>,
     /// The lines of the block of the IR that is written now
     body: String,
     /// The label of the block of LLVM that is written now
@@ -214,14 +207,7 @@ impl<'m> Writer<'m> {
         for (i, param) in func.blocks[0].params.iter().enumerate() {
             names[*param as usize] = format!("%a{i}");
         }
-        let raw = func.blocks.iter().flat_map(|b| &b.insts).filter_map(|inst| match inst.op {
-            Op::Float2(_, a, b) => Some((inst.out[0], vec![a, b])),
-            Op::One(One::Sqrt, a) => Some((inst.out[0], vec![a])),
-            _ => None,
-        });
-        // In release mode a NaN keeps the bits that LLVM gives it.
-        let raw = if how.release { HashMap::new() } else { raw.collect() };
-        Writer { module, func, names, raw, exact: HashMap::new(), body: String::new(), here: String::new(), count: 0, open: 0, how }
+        Writer { module, func, names, body: String::new(), here: String::new(), count: 0, open: 0, how }
     }
 
     fn function(mut self, at: usize, out: &mut String) {
@@ -233,7 +219,6 @@ impl<'m> Writer<'m> {
             let Some(here) = open[b] else { continue };
             self.open = here;
             self.here = format!("b{b}");
-            self.exact.clear();
             for inst in &code.insts {
                 self.inst(&inst.op, &inst.out);
                 self.open += change(&inst.op);
@@ -320,7 +305,7 @@ impl<'m> Writer<'m> {
 
     /// A value as a word of 64 bits, as the runtime takes it
     fn word(&mut self, v: Val) -> String {
-        let name = self.seen(v);
+        let name = self.v(v);
         match self.kind(v) {
             Kind::Int => name,
             Kind::Bool => self.give(format_args!("zext i1 {name} to i64")),
@@ -361,65 +346,9 @@ impl<'m> Writer<'m> {
         result
     }
 
-    // Numbers
-
-    /// The name of a value where all of its bits can be seen
-    fn seen(&mut self, v: Val) -> String {
-        if !self.raw.contains_key(&v) {
-            return self.v(v);
-        }
-        if let Some(name) = self.exact.get(&v) {
-            return name.clone();
-        }
-        let value = self.v(v);
-        let (rare, done) = (self.label(), self.label());
-        let is = self.give(format_args!("fcmp uno double {value}, {value}"));
-        let from = self.here.clone();
-        self.line(format_args!("br i1 {is}, label %{rare}, label %{done}, !prof !1"));
-        self.begin(&rare);
-        let fixed = self.again(v, &mut HashMap::new());
-        self.line(format_args!("br label %{done}"));
-        self.begin(&done);
-        let name = self.give(format_args!("phi double [ {value}, %{from} ], [ {fixed}, %{rare} ]"));
-        self.exact.insert(v, name.clone());
-        name
-    }
-
-    /// Makes the NaN of `v` again: its bits are those of the first side that is one, made quiet, or those of a new one. The sides that
-    /// are results of arithmetic are made again the same way, each of them once and not when that was done in this block already. It does
-    /// not call itself, however long the way is.
-    fn again(&mut self, v: Val, made: &mut HashMap<Val, String>) -> String {
-        let mut todo = vec![v];
-        while let Some(&next) = todo.last() {
-            if made.contains_key(&next) {
-                todo.pop();
-                continue;
-            }
-            let sides = self.raw[&next].clone();
-            let waiting = todo.len();
-            todo.extend(
-                sides.iter().filter(|side| self.raw.contains_key(side) && !made.contains_key(side) && !self.exact.contains_key(side)),
-            );
-            if todo.len() > waiting {
-                continue;
-            }
-            todo.pop();
-            let mut bits = NEW_NAN.to_string();
-            for side in sides.iter().rev() {
-                let side = made.get(side).or_else(|| self.exact.get(side)).cloned().unwrap_or_else(|| self.v(*side));
-                let word = self.give(format_args!("bitcast double {side} to i64"));
-                let quiet = self.give(format_args!("or i64 {word}, {QUIET}"));
-                let is = self.give(format_args!("fcmp uno double {side}, {side}"));
-                bits = self.give(format_args!("select i1 {is}, i64 {quiet}, i64 {bits}"));
-            }
-            let nan = self.give(format_args!("bitcast i64 {bits} to double"));
-            // Its sides say again whether it is a NaN at all.
-            let value = self.v(next);
-            let is = self.give(format_args!("fcmp uno double {value}, {value}"));
-            let fixed = self.give(format_args!("select i1 {is}, double {nan}, double {value}"));
-            made.insert(next, fixed);
-        }
-        made[&v].clone()
+    /// A result of the instruction of the processor in `asm`, whose sides `form` puts into registers
+    fn exact(&mut self, out: &str, asm: &str, form: &str, sides: &str) {
+        self.line(format_args!("{out} = call double asm \"{asm}\", \"{form}\"({sides}) #1"));
     }
 
     // Instructions
@@ -478,14 +407,19 @@ impl<'m> Writer<'m> {
                 self.line(format_args!("{first} = icmp {op} {kind} {a}, {b}"));
             }
             Op::Float2(op, a, b) => {
-                let op = match op {
-                    FloatOp::Add => "fadd",
-                    FloatOp::Sub => "fsub",
-                    FloatOp::Mul => "fmul",
-                    FloatOp::Div => "fdiv",
+                let (op, instruction) = match op {
+                    FloatOp::Add => ("fadd", "addsd $2, $0"),
+                    FloatOp::Sub => ("fsub", "subsd $2, $0"),
+                    FloatOp::Mul => ("fmul", "mulsd $2, $0"),
+                    FloatOp::Div => ("fdiv", "divsd $2, $0"),
                 };
                 let (a, b) = (self.v(*a), self.v(*b));
-                self.line(format_args!("{first} = {op} double {a}, {b}"));
+                if self.how.release {
+                    self.line(format_args!("{first} = {op} double {a}, {b}"));
+                } else {
+                    // The first side is in the register that gets the result, as the instruction has it.
+                    self.exact(&first, instruction, "=x,0,x", &format!("double {a}, double {b}"));
+                }
             }
             Op::FloatCmp(op, a, b) => {
                 let op = match op {
@@ -500,14 +434,13 @@ impl<'m> Writer<'m> {
                 self.line(format_args!("{first} = fcmp {op} double {a}, {b}"));
             }
             Op::One(op, a) => {
-                let a = match op {
-                    One::FloatNeg | One::FloatAbs | One::Bits => self.seen(*a),
-                    _ => self.v(*a),
-                };
+                let a = self.v(*a);
                 match op {
                     One::FloatNeg => self.line(format_args!("{first} = fneg double {a}")),
                     One::FloatAbs => self.line(format_args!("{first} = call double @llvm.fabs.f64(double {a})")),
-                    One::Sqrt => self.line(format_args!("{first} = call double @llvm.sqrt.f64(double {a})")),
+                    One::Sqrt if self.how.release => self.line(format_args!("{first} = call double @llvm.sqrt.f64(double {a})")),
+                    // Into the register of its side, so that it waits for nothing that was in another one before
+                    One::Sqrt => self.exact(&first, "sqrtsd $0, $0", "=x,0", &format!("double {a}")),
                     One::ToFloat => self.line(format_args!("{first} = sitofp i64 {a} to double")),
                     One::ToInt => self.line(format_args!("{first} = fptosi double {a} to i64")),
                     One::Bits => self.line(format_args!("{first} = bitcast double {a} to i64")),
@@ -518,7 +451,7 @@ impl<'m> Writer<'m> {
             }
             Op::Select(c, a, b) => {
                 let kind = ty(self.kind(*a));
-                let (c, a, b) = (self.v(*c), self.seen(*a), self.seen(*b));
+                let (c, a, b) = (self.v(*c), self.v(*a), self.v(*b));
                 self.line(format_args!("{first} = select i1 {c}, {kind} {a}, {kind} {b}"));
             }
             Op::Load(mem, p, n) => {
@@ -539,7 +472,7 @@ impl<'m> Writer<'m> {
                 let p = self.v(*p);
                 let at = self.place(&p, *n);
                 let (kind, align) = stored(*mem);
-                let mut a = self.seen(*a);
+                let mut a = self.v(*a);
                 match mem {
                     Mem::Tag => a = self.give(format_args!("trunc i64 {a} to i32")),
                     Mem::Bool => a = self.give(format_args!("zext i1 {a} to i8")),
@@ -634,7 +567,7 @@ impl<'m> Writer<'m> {
             0 => "%depth".to_string(),
             open => self.give(format_args!("sub i64 %depth, {open}")),
         };
-        let args: String = args.iter().map(|a| format!(", {} {}", ty(self.kind(*a)), self.seen(*a))).collect();
+        let args: String = args.iter().map(|a| format!(", {} {}", ty(self.kind(*a)), self.v(*a))).collect();
         let returns = returns(results);
         let steps = self.give(format_args!("load i64, ptr %left"));
         let all = self.give(format_args!("call fastcc {returns} {code}(ptr %ctx, i64 {depth}, i64 {steps}{args}) nounwind"));
@@ -673,9 +606,9 @@ impl<'m> Writer<'m> {
 
     // Ways out of a block
 
-    /// What the parameters of the block at the end of a way get. It is written before the jump.
-    fn given(&mut self, to: &To) -> Vec<String> {
-        to.args.iter().map(|v| self.seen(*v)).collect()
+    /// What the parameters of the block at the end of a way get
+    fn given(&self, to: &To) -> Vec<String> {
+        to.args.iter().map(|v| self.v(*v)).collect()
     }
 
     fn end(&mut self, b: usize, end: &End, ways: &mut [Vec<Way>]) {
@@ -735,7 +668,7 @@ impl<'m> Writer<'m> {
                 let returns = returns(&self.func.results);
                 let mut all = "poison".to_string();
                 for (i, v) in values.iter().enumerate() {
-                    let (kind, value) = (ty(self.kind(*v)), self.seen(*v));
+                    let (kind, value) = (ty(self.kind(*v)), self.v(*v));
                     all = self.give(format_args!("insertvalue {returns} {all}, {kind} {value}, {i}"));
                 }
                 let left = self.give(format_args!("load i64, ptr %left"));
