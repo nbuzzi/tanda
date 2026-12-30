@@ -8,6 +8,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Editors: completion and hover know the annotations, `@` then `get`, `guard`, `limit` and the others. Before, `@get` was described as the HTTP client `get`.
 - Fixed in editors: renaming a function that `@guard("...")`, `@middleware`, `@interceptor` or `@filter` names was refused. The name in the text is changed with it now, and go to definition and hover work there.
 - Editors: annotations, `use`, `trait` and `impl` have colors, and the IDE opens the list of annotations when `@` is typed.
+- Editors: inside of `@guard("`, `@middleware`, `@interceptor` and `@filter` the names of functions are proposed, and inside of `@limit("` what it limits.
 - Fixed in the IDE: a program that takes in other files with `use`, among them views, could not be planned, run, tested or debugged: "there are no other files here".
 - The IDE shows the mistakes of views, `.tanda.html`, and of programs with several files, as they are typed. It no longer says that there are no files where the language server cannot see them.
 - The extension of VS Code has the settings `tanda.native` and `tanda.workers`, and snippets for routes, guards and a database.

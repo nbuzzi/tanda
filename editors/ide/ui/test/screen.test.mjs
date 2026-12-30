@@ -483,6 +483,10 @@ test("an at sign opens the list of annotations of the real language server", { s
   await page.locator(".cm-tooltip-autocomplete .cm-completionKind").first().waitFor({ timeout: 5000 });
   const options = await page.getByRole("option").allTextContents();
   assert.ok(options.some((text) => text.includes("guard")), `expected annotations, got: ${options.slice(0, 10)}`);
+  // And inside of the quotes, the functions that one can name
+  await page.keyboard.press("Escape");
+  await page.keyboard.type('limit("');
+  await page.getByRole("option", { name: "body" }).waitFor({ timeout: 5000 });
   assert.deepEqual(complaints, []);
 });
 

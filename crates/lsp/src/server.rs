@@ -250,7 +250,7 @@ impl<W: Write> Server<W> {
         let mut can = json!({
             "positionEncoding": "utf-16",
             "textDocumentSync": {"openClose": true, "change": 2},
-            "completionProvider": {"triggerCharacters": [".", ":", "@"]},
+            "completionProvider": {"triggerCharacters": [".", ":", "@", "\""]},
             "hoverProvider": true,
             "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
             "definitionProvider": true,

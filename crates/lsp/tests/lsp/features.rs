@@ -525,3 +525,30 @@ fn an_annotation_is_not_the_function_with_its_name() {
     let text = found["contents"]["value"].as_str().unwrap();
     assert!(text.contains("@get(\"/path\")") && !text.contains("Resp"), "{text}");
 }
+
+#[test]
+fn inside_the_quotes_of_an_annotation_stand_the_names_that_it_takes() {
+    let route = "@get(\"/a\")\nfn one() -> Str { \"a\" }\n";
+    for annotation in ["@guard(\"¦\")", "@middleware(\"lo¦\")", "@interceptor(\"¦\")", "@filter(\"¦\")"] {
+        let list = Client::new().at("textDocument/completion", &format!("{HOOKS}{annotation}\n{route}"));
+        let mut all = labels(&list);
+        all.sort();
+        assert_eq!(all, ["log", "signed"], "{annotation}");
+    }
+    // Without the last quote the line below is not read, so more names may stand there.
+    let list = Client::new().at("textDocument/completion", &format!("{HOOKS}@guard(\"¦\n{route}"));
+    assert!(["log", "signed"].iter().all(|name| labels(&list).contains(name)), "{list}");
+    // What is written takes the place of the word at the cursor, and nothing of the quotes.
+    let program = format!("{HOOKS}@guard(\"si{CURSOR}\")\n{route}");
+    let list = Client::new().at("textDocument/completion", &program);
+    let (text, _) = cursor(&program);
+    let item = list.as_array().unwrap().iter().find(|i| i["label"] == "signed").unwrap().clone();
+    assert!(edited(&text, &[item["textEdit"].clone()]).contains("@guard(\"signed\")\n"), "{item}");
+    let list = Client::new().at("textDocument/completion", &format!("@limit(\"¦\", \"2 s\")\n{route}"));
+    assert_eq!(labels(&list), ["body", "time"]);
+    // The texts that are told to a guard, a path, and a text of the program are no names.
+    for program in ["@guard(\"signed\", \"¦\")", "@get(\"¦\")", "let a = guard(\"¦\");", "let a = \"@guard(¦\";"] {
+        let list = Client::new().at("textDocument/completion", &format!("{HOOKS}{program}\n{route}"));
+        assert_eq!(list, json!([]), "{program}");
+    }
+}

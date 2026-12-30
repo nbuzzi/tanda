@@ -38,8 +38,8 @@ enum Place {
 /// `snippets`: the editor can jump between places in the new text.
 pub fn complete(doc: &Doc, at: usize, trigger: Option<&str>, snippets: bool) -> Value {
     let src = &doc.text;
-    if scan::inside(doc.bits(), at).is_some() {
-        return json!([]);
+    if let Some(text) = scan::inside(doc.bits(), at) {
+        return quoted(doc, at, text.start);
     }
     let (start, end) = scan::word_at(src, at);
     if src[start..end].starts_with(|c: char| c.is_ascii_digit()) {
@@ -107,6 +107,32 @@ pub fn complete(doc: &Doc, at: usize, trigger: Option<&str>, snippets: bool) -> 
             list.names();
             list.words(statement(doc, start));
         }
+    }
+    Value::Array(list.items)
+}
+
+/// Inside of a text there is nothing to propose, except in the first one of an annotation that takes a name.
+fn quoted(doc: &Doc, at: usize, from: usize) -> Value {
+    let src = &doc.text;
+    let bits = doc.bits();
+    let i = bits.partition_point(|b| b.start < from);
+    let word = |back: usize| i.checked_sub(back).map_or("", |i| bits[i].text(src));
+    let annotation = if word(1) == "(" && word(3) == "@" { word(2) } else { "" };
+    let (start, end) = scan::word_at(src, at);
+    let mut list = List { doc, range: doc.span(Span::new(start, end)), snippets: false, items: vec![] };
+    match annotation {
+        "guard" | "middleware" | "interceptor" | "filter" => {
+            let p = &doc.read().program;
+            // A route or a service is not asked around another one.
+            for f in p.funcs.iter().filter(|f| f.owner.is_none() && f.attrs.is_empty() && f.name.text != "main") {
+                list.add(&f.name.text, 3, &show::func_text(f), "", "1", f.name.text.clone());
+            }
+        }
+        "limit" => {
+            list.add("body", 12, "", "The most bytes of a body, such as \"5 MB\".", "1", "body".into());
+            list.add("time", 12, "", "How long the program may work on a request, such as \"2 s\".", "1", "time".into());
+        }
+        _ => {}
     }
     Value::Array(list.items)
 }
