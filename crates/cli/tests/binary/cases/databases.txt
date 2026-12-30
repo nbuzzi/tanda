@@ -205,7 +205,10 @@ R010 1:1 the folder migrations is not there
 sqlite(":memory:").migrate("migrations")
 
 === R011 migrations outside of the project
-sqlite(":memory:").migrate("/etc")
---- 1
-R011 1:1 cannot read /etc: it is outside of what the user allowed
-sqlite(":memory:").migrate("/etc")
+// Windows says the path with its drive, so only the ends are compared.
+match try { sqlite(":memory:").migrate("/etc") } {
+    Ok(_) => false,
+    Err(e) => e.starts_with("cannot read ") && e.ends_with("/etc: it is outside of what the user allowed"),
+}
+--- 0
+true

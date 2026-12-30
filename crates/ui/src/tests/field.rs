@@ -182,30 +182,34 @@ fn a_key_that_is_held_counts_again_after_a_while() {
     assert_eq!(f.timed(&[], f64::INFINITY), "abc");
 }
 
-/// Is the cursor drawn behind a text of so many letters? It is one pixel wide and higher than the letters.
-fn cursor(f: &mut Form, letters: u32) -> bool {
+/// Is the cursor drawn in this column? It is one pixel wide and higher than the letters.
+fn cursor(f: &mut Form, x: u32) -> bool {
     let ink = light().text;
-    (104..120).all(|y| f.desk.pixel(106 + 6 * letters, y) == ink)
+    (104..120).all(|y| f.desk.pixel(x, y) == ink)
 }
+
+/// The columns behind "a" and behind "ab": the text begins at 106, "a" is 5.7 wide and "b" 6.2.
+const BEHIND_A: u32 = 112;
+const BEHIND_AB: u32 = 118;
 
 #[test]
 fn the_cursor_blinks_with_the_time_that_comes_in_and_is_seen_after_each_key() {
     let mut f = form("ab");
-    assert!(cursor(&mut f, 2));
+    assert!(cursor(&mut f, BEHIND_AB));
     f.timed(&[], 0.4);
-    assert!(cursor(&mut f, 2));
+    assert!(cursor(&mut f, BEHIND_AB));
     f.timed(&[], 0.2);
-    assert!(!cursor(&mut f, 2));
+    assert!(!cursor(&mut f, BEHIND_AB));
     f.timed(&[], 0.5);
-    assert!(cursor(&mut f, 2));
+    assert!(cursor(&mut f, BEHIND_AB));
     f.timed(&[], 0.5);
-    assert!(!cursor(&mut f, 2));
+    assert!(!cursor(&mut f, BEHIND_AB));
     f.timed(&key(Key::Left), 0.1);
-    assert!(cursor(&mut f, 1) && !cursor(&mut f, 2));
+    assert!(cursor(&mut f, BEHIND_A) && !cursor(&mut f, BEHIND_AB));
     // Without the keyboard there is none
     f.timed(&[to(10.0, 10.0), DOWN, UP], 0.0);
     f.timed(&[], 0.0);
-    assert!(!cursor(&mut f, 1));
+    assert!(!cursor(&mut f, BEHIND_A));
 }
 
 #[test]
@@ -214,9 +218,9 @@ fn the_field_with_the_keyboard_has_a_ring_and_what_is_selected_has_the_accent() 
     assert_eq!((f.desk.pixel(99, 110), f.desk.pixel(98, 99), f.desk.pixel(201, 125)), (t.accent, t.accent, t.accent));
     assert_eq!((f.desk.pixel(97, 110), f.desk.pixel(101, 101)), (t.background, t.surface));
     f.with(Key::ShiftLeft, &[Key::Left, Key::Left]);
-    // The last two letters, from 118 to 130
+    // The last two letters, from 118 to 129
     assert_eq!(
-        (f.desk.pixel(117, 105), f.desk.pixel(118, 105), f.desk.pixel(129, 105), f.desk.pixel(130, 105)),
+        (f.desk.pixel(117, 105), f.desk.pixel(118, 105), f.desk.pixel(128, 105), f.desk.pixel(129, 105)),
         (t.surface, t.accent, t.accent, t.surface)
     );
     f.after(&[to(10.0, 10.0), DOWN, UP]);
@@ -235,6 +239,6 @@ fn a_text_that_is_longer_than_the_field_moves_so_that_the_cursor_is_seen() {
     // The cursor is at the right end, and at the left one after Home
     assert!((104..120).all(|y| f.desk.pixel(194, y) == t.text));
     f.keys(&[Key::Home]);
-    assert!(cursor(&mut f, 0));
+    assert!(cursor(&mut f, 106));
     assert_eq!(f.after(&typed("x")), format!("x{}", "m".repeat(30)));
 }

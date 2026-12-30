@@ -37,7 +37,8 @@ The other ways were built as a small program that opens a window and shows pixel
 - On Linux no input methods, so Chinese and Japanese cannot be typed, and only the first two layouts of a keyboard. Dead keys work.
 - Pictures go to the X server through its socket, without shared memory. How fast that is with a real server has not been measured.
 - The font has Latin letters, numbers, signs and a few arrows. Anything else is a box.
-- Images are not turned, and one that is not at whole numbers moves to the nearest pixel.
+- A sprite can be turned by an angle, with sharp pixels and no smooth edge. The sine and cosine for it are our own, so the picture is the same everywhere. An image that is not at whole numbers moves to the nearest pixel.
+- A camera moves and zooms, and does not turn.
 
 ## The letters
 

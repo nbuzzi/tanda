@@ -137,6 +137,9 @@ impl Host for DapDoor<'_> {
     fn commit(&self) -> Result<Vec<Change>, Error> {
         self.host.commit()
     }
+    fn request_until(&self, until: Option<std::time::Instant>) {
+        self.host.request_until(until);
+    }
     fn print(&self, line: &str) {
         self.writer.event("output", json!({"category": "stdout", "output": format!("{line}\n")}));
     }

@@ -56,6 +56,23 @@ Entre las puntas, un color pasa de a poco al otro. Solo con eso ya sale un cielo
 
 Dá las puntas **en contra de las agujas del reloj**, vistas del lado que se va a mirar. Así el próximo paso sabe dónde está el frente.
 
+### Una forma desde un archivo
+
+Los programas de 3D como Blender guardan un modelo como archivo OBJ, que es un texto. `.obj()` lo lee: `points` tiene tres puntas por triángulo, y `materials` el nombre del material de cada triángulo, que es `""` cuando el archivo no nombra ninguno. Los colores los ponés vos:
+
+```tanda title="ship.tanda" check
+needs read("ship.obj"), window
+
+fn paint(material: Str) -> (Float, Float, Float) {
+  if material == "wings" { (0.25, 0.55, 0.95) } else { (0.85, 0.88, 0.95) }
+}
+
+let model = read("ship.obj").obj();
+let ship = gl_mesh(model.points, model.materials.flat_map(|m| [paint(m), paint(m), paint(m)]));
+```
+
+Solo se leen la forma y los nombres de los materiales: no el archivo de materiales (`.mtl`), ni los lugares en una imagen, ni las direcciones para la luz. Una cara con más de tres puntas se corta en triángulos alrededor de la primera, así que una cara con un hueco hacia adentro sale mal: pedile al programa que la exporta que haga triángulos. Una malla tiene como máximo 100.000. El ejemplo `examples/model_view.tanda` muestra una girando. Es más nuevo que la descarga 0.3.0.
+
 ## 3. Luz
 
 Una forma sin luz es una mancha plana. Cuánto brilla un triángulo depende de a dónde mira: de frente al sol tiene todo su color, y de espaldas solo una parte. La dirección de un triángulo es el producto vectorial de dos de sus lados:
@@ -198,4 +215,4 @@ Es más trabajo de lo que parece. El contexto lo armás vos, en una hija de una 
 
 ## Lo que el 3D no tiene
 
-Ni texturas, ni transparencia, ni sombras, ni bordes suaves, ni modelos desde archivos. [Tanda y Godot](/es/godot/) dice qué viene primero.
+Ni texturas, ni transparencia, ni sombras, ni bordes suaves. Un modelo desde un archivo tiene su forma y ninguna imagen, y nada en él se mueve solo. [Tanda y Godot](/es/godot/) dice qué viene primero.

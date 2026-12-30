@@ -253,6 +253,8 @@ pub struct LocalHost {
     sounds: sound::Sounds,
     databases: db::Databases,
     visitors: secure::Visitors,
+    /// Until when the request may take that a server works on
+    request: RwLock<Option<Instant>>,
     seen: Option<Mutex<Accesses>>,
 }
 
@@ -288,6 +290,7 @@ impl LocalHost {
             sounds: sound::Sounds::default(),
             databases: db::Databases::default(),
             visitors: secure::Visitors::default(),
+            request: RwLock::default(),
             seen,
         })
     }
@@ -396,9 +399,38 @@ impl LocalHost {
     fn declared(&self) -> RwLockReadGuard<'_, Grants> {
         self.declared.read().unwrap_or_else(|e| e.into_inner())
     }
-    /// The time that is left for the run, or None when it has no limit. It is an error when the time is over and when the run was
-    /// stopped. Whoever waits for something asks here before, and again every now and then, at least 20 times a second.
+    /// The time that is left, or None when there is no limit: of the run, and of the request that a server works on, whichever ends
+    /// first. It is an error when the time is over and when the run was stopped. Whoever waits for something asks here before, and again
+    /// every now and then, at least 20 times a second.
     fn left(&self) -> Result<Option<Duration>, Error> {
+        let run = self.run_left()?;
+        let Some(end) = *self.request.read().unwrap_or_else(|e| e.into_inner()) else { return Ok(run) };
+        if let Some(error) = self.late() {
+            return Err(error);
+        }
+        let mine = end.saturating_duration_since(Instant::now());
+        Ok(Some(run.map_or(mine, |run| run.min(mine))))
+    }
+
+    /// The error for a request whose time is over
+    fn late(&self) -> Option<Error> {
+        let end = (*self.request.read().unwrap_or_else(|e| e.into_inner()))?;
+        (Instant::now() >= end).then(|| Error::new("R009", "the request took too long"))
+    }
+
+    /// As `late`, for something that gave up: a system may end a wait a moment before the time that it was given.
+    fn gave_up_late(&self) -> Option<Error> {
+        let end = (*self.request.read().unwrap_or_else(|e| e.into_inner()))?;
+        let left = end.saturating_duration_since(Instant::now());
+        if left > Duration::from_millis(20) {
+            return None;
+        }
+        std::thread::sleep(left);
+        self.late()
+    }
+
+    /// As `left`, for the run alone: the end of a request is not the end of the program.
+    fn run_left(&self) -> Result<Option<Duration>, Error> {
         if lock(&self.halt.state).stopped {
             return Err(stopped());
         }
@@ -1035,7 +1067,15 @@ impl Host for LocalHost {
         // A stop closes what is open, and that is no error of the program, which could catch it and go on. An error of files stays as it is,
         // because it may say what could not be taken back.
         let network = ["connect", "listen", "tcp.", "udp"].iter().any(|start| name.starts_with(start));
-        done.map_err(|e| if network { self.going().err().unwrap_or(e) } else { e })
+        // What gave up because the time of the request was over is no error that `try` could catch, whatever the system calls it.
+        done.map_err(|e| {
+            let stopped = if network { self.going().err() } else { None };
+            stopped.or_else(|| self.gave_up_late()).unwrap_or(e)
+        })
+    }
+
+    fn request_until(&self, until: Option<Instant>) {
+        *self.request.write().unwrap_or_else(|e| e.into_inner()) = until;
     }
 
     fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
@@ -1093,7 +1133,7 @@ impl Host for LocalHost {
     fn going(&self) -> Result<(), Error> {
         // The message of the end of the time is one of the host when there is a window.
         if self.has_window.load(Relaxed) {
-            return self.left().map(drop);
+            return self.run_left().map(drop);
         }
         match lock(&self.halt.state).stopped {
             true => Err(stopped()),

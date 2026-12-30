@@ -5,6 +5,10 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- `w.sprite` takes an angle as a last argument that may be left out, and turns the picture around the middle of its place.
+- `w.camera(x, y, zoom)` moves and zooms what a 2D window draws next.
+- **Breaking:** a function of the program with the name and the arguments of a new method is no longer called as one: `w.camera(x, y, zoom)`, `w.sprite(image, part, place, flip, angle)` and `text.obj()` are the builtins now. Write `camera(w, x, y, zoom)` for your own, or give it another name.
+- `text.obj()` reads the shape and the material names of a 3D model from an OBJ file, for `gl_mesh`.
 - Fixed: while a cursor was open, the next statement of a database in memory waited forever. Cursors that keep all connections are now an error.
 - Fixed: a WebSocket handler that died inside of a transaction left the database taken.
 - Fixed: `http_file` gave a hidden file when a link with another name led to it.
@@ -93,6 +97,9 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Drawing takes less work: scenes of many triangles, and sprites in their own size.
 - `web_serve` holds up against clients that are slow, silent or many. One that does not read its answer or its messages no longer stops the server for all others (a handler that pours much into its own `ws.send` still waits for that client), and after 10 s of taking nothing it is closed. A request has to be whole 30 s after its first byte (408). At most 900 connections are open, 800 of them WebSockets: a new one takes the place of who kept silent longest.
 - `web_serve` does much less work for each request, and each idle connection costs much less.
+- Fixed: the time of a request (30 s, or `@limit("time", ...)`) did not count while a handler waited, in `wait`, a request of HTTP, a connection or a started program, so one such handler held up all visitors. Now the request is answered with 503 then, and a started program is stopped.
+- Fixed: when the time of a request ended inside of one operation in a `db.transaction`, the transaction stayed open and each later request that used the database failed.
+- Faster: `--native` begins sooner for a long program, because the pass that takes away checks no longer copies what it knows at every way between two blocks.
 
 ## 0.3.0
 

@@ -734,7 +734,16 @@ impl Vm<'_> {
         self.way.timed += 1;
         let mine = began.checked_add(limit);
         self.until = earlier(mine, self.way.end);
-        let result = clock::within(self.until, || run(self)).unwrap_or_else(|clock::Over| Err(error("R009", "the time is over")));
+        // What waits in the host has no other way to learn of it. Threads of a `par_map` share the one of their request.
+        if !self.inside {
+            self.host.request_until(self.until);
+        }
+        let before = (self.depth, self.maps, self.inside);
+        let result = clock::within(self.until, || run(self)).unwrap_or_else(|clock::Over| {
+            // Unwinding left without putting these back, as in a `par_map` on this thread. Who stays `inside` sets no time for the host.
+            (self.depth, self.maps, self.inside) = before;
+            Err(error("R009", "the time is over"))
+        });
         self.way.timed -= 1;
         let over = matches!(&result, Err(fault) if fault.code == "R009") && mine.is_some_and(|end| Instant::now() >= end);
         self.until = match self.way.timed {
@@ -742,6 +751,9 @@ impl Vm<'_> {
             _ => earlier(outer.and_then(|outer| outer.checked_add(began.elapsed())), self.way.end),
         };
         clock::move_to(self.until);
+        if !self.inside {
+            self.host.request_until(self.until.filter(|_| self.way.timed > 0));
+        }
         if over && !self.ends() {
             return Err(self.raise(Wrong::Time(limit), format!("it took more than {} s", limit.as_secs_f64())));
         }

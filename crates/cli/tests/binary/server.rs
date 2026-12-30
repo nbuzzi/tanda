@@ -1,9 +1,9 @@
 //! A server on a real port, asked by visitors who mean it badly. What needs no port is in `cases/web.txt`.
 use super::ecosystem::{header_val, sent, serve, ws_read_server_frame, ws_write_client_frame};
 use super::{project, tanda};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::process::Child;
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 struct Server(Child, u16, #[allow(dead_code)] tempfile::TempDir);
@@ -214,4 +214,126 @@ fn updates_inside_of_updates_end_with_an_error() {
                 deep((0..2000).map(|i| shared(i)), 0)";
     let out = tanda(project().path(), &["-e", code]);
     assert!(out.code == 1 && out.err.contains("R009") && out.err.contains("more than 1000 calls inside of each other"), "{}", out.err);
+}
+
+/// Starts a server that may also use these. It has no limit of time of its own, as a server that stays.
+fn start_allowed(dir: tempfile::TempDir, needs: &str, allows: &[&str], code: &str) -> Server {
+    super::put(dir.path(), "srv.tanda", &format!("needs listen, {needs}\n{code}\nweb_serve(\"127.0.0.1:0\")\n"));
+    let mut args = vec!["--allow-listen=127.0.0.1:0", "--seconds", "0"];
+    args.extend(allows);
+    args.push("srv.tanda");
+    let mut child = super::command(dir.path(), &args).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    let port = line.trim().strip_prefix("listening http://127.0.0.1:").expect(&line).parse().unwrap();
+    // What the server prints later is read, so that it never waits for room.
+    std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+    Server(child, port, dir)
+}
+
+const LATE: (u16, &str) = (503, r#"{"error":"it took too long"}"#);
+
+fn is_late(server: &Server, path: &str) {
+    let began = Instant::now();
+    let (status, body) = server.get(path);
+    assert_eq!((status, body.as_str()), LATE, "{path}");
+    assert!(began.elapsed() < Duration::from_secs(4), "{path}: {:?}", began.elapsed());
+}
+
+/// The time of a request also counts while the handler waits, and nobody else has to wait longer for it.
+#[test]
+fn a_handler_that_waits_ends_with_its_time() {
+    let server = start(
+        "@get(\"/wait\") @limit(\"time\", \"300 ms\") fn w() -> Int { wait(60); 1 }\n\
+         @get(\"/caught\") @limit(\"time\", \"300 ms\") fn c() -> Int { let r = try { wait(60); }; wait(60); 2 }\n\
+         @get(\"/ok\") fn ok() -> Int { wait(0.01); 1 }",
+    );
+    is_late(&server, "/wait");
+    is_late(&server, "/caught");
+    assert_eq!(server.get("/ok"), (200, "1".into()));
+}
+
+#[test]
+fn a_handler_that_waits_for_another_server_ends_with_its_time() {
+    // It takes connections, because the system does that, and never answers.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = silent.local_addr().unwrap().to_string();
+    let code = format!(
+        "@get(\"/http\") @limit(\"time\", \"300 ms\") fn h() -> Str {{ get(\"http://{at}/\").body }}\n\
+         @get(\"/caught\") @limit(\"time\", \"300 ms\") fn c() -> Str {{ match try {{ get(\"http://{at}/\").body }} {{ Ok(t) => t, Err(e) => e }} }}\n\
+         @get(\"/read\") @limit(\"time\", \"300 ms\") fn r() -> Int {{ let c = connect(\"{at}\"); c.read(10).len() }}\n\
+         @get(\"/ok\") fn ok() -> Int {{ 1 }}"
+    );
+    let allow = format!("--allow-net={at}");
+    let server = start_allowed(project(), &format!("net(\"{at}\")"), &[&allow], &code);
+    for path in ["/http", "/caught", "/read"] {
+        is_late(&server, path);
+    }
+    assert_eq!(server.get("/ok").0, 200);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_handler_that_waits_for_a_program_ends_with_its_time() {
+    let code = "@get(\"/run\") @limit(\"time\", \"300 ms\") fn r() -> Str { exec(\"sleep\", [\"60\"]).out }\n\
+                @get(\"/ok\") fn ok() -> Int { 1 }";
+    let server = start_allowed(project(), "exec(\"sleep\")", &["--allow-exec=sleep"], code);
+    is_late(&server, "/run");
+    assert_eq!(server.get("/ok").0, 200);
+}
+
+/// A request that ran out of time in the middle of a transaction leaves the database as it was, and free for the next one. The time can end
+/// inside of one operation, which is left in another way than between two.
+#[test]
+fn a_transaction_ends_with_the_time_of_its_request() {
+    let code = "\
+struct Store { db: Db }
+@singleton fn store() -> Store {
+  let db = sqlite(\"shop.db\");
+  db.run(\"create table if not exists t(n integer)\");
+  Store { db }
+}
+fn twice() -> Json { let mut a: Json = [1]; for i in 0..60 { a = [a, a]; } a }
+@get(\"/between\") @limit(\"time\", \"300 ms\") fn b(s: Store) -> Int {
+  s.db.transaction(|tx| { tx.run(\"insert into t values (1)\"); while true {} });
+  1
+}
+@get(\"/inside\") @limit(\"time\", \"300 ms\") fn i(s: Store) -> Int {
+  s.db.transaction(|tx| { tx.run(\"insert into t values (2)\"); let same = twice() == twice(); });
+  1
+}
+@get(\"/waiting\") @limit(\"time\", \"300 ms\") fn w(s: Store) -> Int {
+  s.db.transaction(|tx| { tx.run(\"insert into t values (3)\"); wait(60); });
+  1
+}
+@get(\"/add\") fn add(s: Store) -> Int { s.db.transaction(|tx| { tx.run(\"insert into t values (4)\"); }); s.db.one(\"select sum(n) from t\").or(0) }
+";
+    let server = start_allowed(project(), "read, write", &[], code);
+    let mut sum = 0;
+    for path in ["/between", "/waiting", "/inside"] {
+        is_late(&server, path);
+        sum += 4;
+        assert_eq!(server.get("/add"), (200, sum.to_string()), "after {path}");
+    }
+}
+
+/// A `par_map` that runs on the thread of the server is left by unwinding when the time ends inside of one of its operations. What it had
+/// set for itself must not stay: the answer still has to be written, and the time of later requests still counts.
+#[test]
+fn the_time_can_end_inside_of_a_par_map() {
+    let server = start(
+        "fn twice() -> Json { let mut a: Json = [1]; for i in 0..60 { a = [a, a]; } a }\n\
+         @get(\"/map\") @limit(\"time\", \"300 ms\") fn m() -> Int { [1].par_map(|x| twice() == twice()).len() }\n\
+         @controller(\"/c\") @limit(\"time\", \"300 ms\") struct Quick { n: Int }\n\
+         @ws(\"/c/live\") fn live(ws: WebSocket) {\n\
+           while let Some(t) = ws.recv() { let same = [1].par_map(|x| twice() == twice()); }\n\
+         }\n\
+         @get(\"/wait\") @limit(\"time\", \"300 ms\") fn w() -> Int { wait(60); 1 }",
+    );
+    is_late(&server, "/map");
+    let mut ws = super::ecosystem::ws_connect(server.1, "/c/live", "dGhlIHNhbXBsZSBub25jZQ==");
+    ws_write_client_frame(&mut ws, 1, b"go", [1, 2, 3, 4]);
+    assert_eq!(ws_read_server_frame(&mut ws), (8, 1011u16.to_be_bytes().to_vec()));
+    is_late(&server, "/wait");
 }

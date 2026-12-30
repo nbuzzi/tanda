@@ -13,6 +13,7 @@ pub const TABLE: Table = &[
     ("str.jsonl", Lib::Pure(|a, types| crate::json::read_lines(string(a, 0)?, &wanted(types)?))),
     ("str.yaml", Lib::Pure(|a, types| fit(&crate::yaml::read(string(a, 0)?)?, &wanted(types)?))),
     ("str.toml", Lib::Pure(|a, types| fit(&crate::toml::read(string(a, 0)?)?, &wanted(types)?))),
+    ("str.obj", Lib::Pure(|a, _| crate::obj::value(string(a, 0)?))),
     ("str.csv", Lib::Pure(|a, types| crate::csv::read(string(a, 0)?, types.first()))),
     ("json.to", Lib::Pure(|a, types| fit(arg(a, 0)?, &wanted(types)?))),
     ("list.csv", Lib::Pure(|a, _| crate::csv::write(crate::list(a, 0)?).map(Value::str))),
