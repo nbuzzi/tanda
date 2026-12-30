@@ -58,7 +58,7 @@ Cada programa de acá se ejecuta o se verifica con `tanda` cuando se prueba el s
 
 <Proofs
   legend="Elegí algo"
-  labels={["Páginas en el servidor", "API REST y guards", "SQL", "WebSockets", "Juegos 2D", "3D", "Apps de escritorio", "En el navegador", "Consola", "Velocidad nativa", "IDE y editores", "Permisos y deshacer"]}
+  labels={["Páginas en el servidor", "API REST y guards", "Reglas y OpenAPI", "Services y tests", "SQL", "WebSockets", "Juegos 2D", "3D", "Apps de escritorio", "En el navegador", "Consola", "Velocidad nativa", "IDE y editores", "Permisos y deshacer"]}
 >
 <Proof title="Páginas con vistas y layouts">
 
@@ -169,6 +169,103 @@ HTTP/1.1 201 Created
 Content-Type: application/json
 
 {"customer":"Ana","cents":1250}
+```
+
+</Proof>
+<Proof title="Reglas junto a los campos, y una API que se describe sola">
+
+Un cuerpo que rompe una regla recibe 422 con todos los errores, y el handler no corre. `openapi` arma una descripción OpenAPI 3.1 a partir de los handlers. [Reglas, OpenAPI y tests](/es/validation/)
+
+```tanda title="orders.tanda" listens
+needs listen
+import web;
+
+struct Line {
+  @filled product: Str,
+  @min(1) @max(100) units: Int,
+}
+
+struct NewOrder {
+  @email mail: Str,
+  @min(1, "order something") lines: [Line],
+}
+
+@post("/orders")
+@status(201)
+fn order(new: NewOrder) -> Int {
+  new.lines.map(|line| line.units).sum()
+}
+
+@get("/openapi.json")
+fn description() -> Json { openapi("Orders", "1.0") }
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```http ask
+POST /orders
+Content-Type: application/json
+
+{"mail": "ana", "lines": [{"product": "lamp", "units": 0}]}
+```
+
+```http answer
+HTTP/1.1 422 Unprocessable Content
+Content-Type: application/json
+
+{"error":"mail: it is no e-mail address; lines[0].units: it is less than 1","errors":{"mail":"it is no e-mail address","lines[0].units":"it is less than 1"}}
+```
+
+```http ask
+GET /openapi.json
+```
+
+```http answer
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"openapi":"3.1.0",...
+```
+
+</Proof>
+<Proof title="Services detrás de una interfaz, reemplazados en los tests">
+
+Un handler pide un `Mail` y no sabe cuál recibe. `web_use` pone otro en un test, y `web_ask` manda un pedido sin abrir un puerto. [Services y estado](/es/services/)
+
+```tanda title="welcome.tanda" test
+needs write("outbox")
+import web;
+
+interface Mail { fn send(self, to: Str, text: Str); }
+
+struct Outbox: Mail {
+  folder: Str,
+  fn send(self, to: Str, text: Str) { write(f"{self.folder}/{to}.txt", text); }
+}
+
+/// For tests: it only remembers
+struct Remembered: Mail {
+  sent: Shared<[Str]>,
+  fn send(self, to: Str, text: Str) { self.sent.push(f"{to}: {text}"); }
+}
+
+@singleton
+fn mail() -> Mail { Outbox { folder: "outbox" } }
+
+@post("/welcome/:name")
+fn welcome(name: Str, mail: Mail) { mail.send(name, "Welcome!"); }
+
+test "welcomes by mail" {
+  let sent = shared([]);
+  let other: Mail = Remembered { sent };
+  web_use(other);
+  assert web_ask("POST", "/welcome/ana", "", {:}).status == 204;
+  assert sent.get() == ["ana: Welcome!"];
+}
+```
+
+```text output
+1 passed, 0 failed
 ```
 
 </Proof>

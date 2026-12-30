@@ -166,8 +166,8 @@ test("the showcase shows one thing at a time, and a link picks it", async () => 
         const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         assert.ok(wide <= 0, `${path} ${width}: thing ${i + 1} is ${wide} pixels too wide`);
       }
-      await page.locator('.opening .chips a[data-proof="3"]').click();
-      assert.ok(await page.locator('.proofs input[value="3"]').isChecked());
+      await page.locator('.opening .chips a[data-proof="5"]').click();
+      assert.ok(await page.locator('.proofs input[value="5"]').isChecked());
     }
   }
 });

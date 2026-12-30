@@ -11,7 +11,7 @@ const proofs = (page) => [...read(`content/docs/${page}.mdx`).matchAll(/<Proof t
 for (const page of ["index", "es/index"]) {
   test(`${page}: each thing of the showcase has a program that is run or checked`, () => {
     const all = proofs(page);
-    assert.equal(all.length, 12);
+    assert.equal(all.length, 14);
     for (const [i, found] of all.entries()) {
       const programs = found.filter((block) => block.lang === "tanda");
       assert.ok(programs.length, `proof ${i + 1} has no program`);
@@ -30,6 +30,6 @@ test("both languages show the same programs", () => {
 
 test("the chips of the hero and the styles know every one of them", () => {
   const hero = read("components/Hero.astro");
-  for (const list of hero.match(/const chips = es\s*\? (\[\[.*?\]\])\s*: (\[\[.*?\]\]);/s).slice(1)) assert.deepEqual(JSON.parse(list).map(([, n]) => n), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-  assert.match(read("components/Proofs.astro"), /value="12"\]:checked/);
+  for (const list of hero.match(/const chips = es\s*\? (\[\[.*?\]\])\s*: (\[\[.*?\]\]);/s).slice(1)) assert.deepEqual(JSON.parse(list).map(([, n]) => n), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+  assert.match(read("components/Proofs.astro"), /value="14"\]:checked/);
 });
