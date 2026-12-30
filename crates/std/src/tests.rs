@@ -1629,7 +1629,10 @@ fn http_response_helpers() {
 
 #[test]
 fn a_model_is_read_from_the_text_of_an_obj_file() {
-    let triangles = |text: &str| crate::obj::read(text).unwrap();
+    let triangles = |text: &str| {
+        let shape = crate::obj::read(text).unwrap();
+        (shape.points, shape.materials)
+    };
     let square = "\u{feff}# a square\r\nmtllib a.mtl\r\no square\r\nv 0 0 0\r\nv 1 0 0 1.0\r\nv 1 1 0\r\nv 0 1 0\r\nvt 0 0\r\nvn 0 0 1\r\nusemtl red paint\r\ns off\r\nf 1/1/1 2//1 3/1 4 # four\r\n";
     let (points, materials) = triangles(square);
     assert_eq!(points, [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]]);
@@ -1655,5 +1658,27 @@ fn a_model_is_read_from_the_text_of_an_obj_file() {
 
     let Value::Record(model) = call("str.obj", &[s("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3")]) else { panic!("a record") };
     assert_eq!(model.name.as_deref(), Some("Obj"));
-    assert_eq!(model.names.iter().map(|n| &**n).collect::<Vec<_>>(), ["points", "materials"]);
+    assert_eq!(model.names.iter().map(|n| &**n).collect::<Vec<_>>(), ["points", "materials", "uvs"]);
+}
+
+#[test]
+fn an_obj_file_says_where_in_a_picture_its_corners_lie() {
+    let uvs = |text: &str| crate::obj::read(text).unwrap().uvs;
+    let corners = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0 0.5\nvt 1 1\nvt 0.25\n";
+    // Cut into triangles as the points are, and a second number that is not there is 0
+    let all = uvs(&format!("{corners}f 1/1 2/2 3/3 4/4"));
+    assert_eq!(all, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0], [1.0, 1.0], [0.25, 0.0]]);
+    assert_eq!(uvs(&format!("{corners}f -4/-4/1 -3/-3 -2/-2")), [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]);
+    // One corner without a place: there is a place for each point, or for none
+    assert_eq!(uvs(&format!("{corners}f 1/1 2/2 3/3\nf 1//1 3 4")), [[0.0; 2]; 0]);
+    assert_eq!(uvs("v 0 0 0\nf 1 1 1"), [[0.0; 2]; 0]);
+
+    let wrong = |text: &str| error("str.obj", &[s(text)]);
+    assert_eq!(wrong("vt"), "R004 OBJ line 1: a place in a picture has 1 number or more");
+    assert_eq!(wrong("vt 0 x"), "R004 OBJ line 1: \"x\" is no number");
+    assert_eq!(wrong("vt inf"), "R004 OBJ line 1: \"inf\" is no number");
+    for number in ["0", "2", "-2", "a"] {
+        let wants = format!("R004 OBJ line 3: there is no place in a picture \"{number}\" among the 1 before this face");
+        assert_eq!(wrong(&format!("v 0 0 0\nvt 0 0\nf 1/1 1/1 1/{number}")), wants);
+    }
 }
