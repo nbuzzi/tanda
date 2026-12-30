@@ -298,3 +298,28 @@ fn native_code_ends_when_the_server_is_killed() {
     }
     assert!(!window.path("a.txt").exists());
 }
+
+/// Stop ends what the other process started, and takes back what was already on the disk for it.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn stop_ends_the_programs_of_native_code_and_takes_back_what_they_saw() {
+    let mut window = Window::new(&[("a.txt", "old")], true);
+    let text = "needs write, exec(\"sh\")\nwrite(\"a.txt\", \"new\");\nexec(\"sh\", [\"-c\", \"echo $$ > pid; sleep 40\"]);\n";
+    let id = window.send("program.run", program(text));
+    let token = window.event("permissions.asked")["token"].clone();
+    window.ok("permissions.answer", json!({"token": token, "answer": "once"}));
+    let started = || std::fs::read_to_string(window.path("pid")).ok().filter(|text| text.ends_with('\n'));
+    let until = Instant::now() + Duration::from_secs(20);
+    while started().is_none() {
+        assert!(Instant::now() < until, "it did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let pid = started().unwrap().trim().to_string();
+    assert_eq!(std::fs::read_to_string(window.path("a.txt")).unwrap(), "new");
+    window.cancel(id);
+    let error = window.answer(id).unwrap_err();
+    assert_eq!((&error["code"], &error["data"]["ran"]), (&json!("E_CANCELLED"), &json!(["sh"])), "{error}");
+    assert_eq!(std::fs::read_to_string(window.path("a.txt")).unwrap(), "old");
+    let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    assert!(state.is_empty() || state.contains(") Z "), "it still runs: {state}");
+}
