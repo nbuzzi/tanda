@@ -7,6 +7,7 @@
 use crate::gl::{Frame, Mat4};
 use crate::input::Button;
 use crate::pointer::{middle, Pointer};
+use crate::skin::{self, Skins};
 use crate::{Error, Key};
 use std::ffi::{c_void, CStr};
 use std::mem::{size_of, size_of_val, zeroed};
@@ -170,6 +171,7 @@ gl_fns!(GdiApi {
 
 struct Apis {
     gl: GlApi,
+    skin: skin::Api,
     user: UserApi,
     gdi: GdiApi,
 }
@@ -180,8 +182,11 @@ fn apis() -> Result<&'static Apis, Error> {
     APIS.get_or_init(|| {
         let user = UserApi::load(load_system("user32.dll")?)?;
         let gdi = GdiApi::load(load_system("gdi32.dll")?)?;
-        let gl = GlApi::load(load_system("opengl32.dll")?)?;
-        Some(Apis { gl, user, gdi })
+        let opengl = load_system("opengl32.dll")?;
+        let gl = GlApi::load(opengl)?;
+        // SAFETY: `opengl` is never freed and `name` is null-terminated.
+        let skin = skin::Api::load(|name| unsafe { GetProcAddress(opengl, name.as_ptr().cast()) }.map(|f| f as *mut c_void))?;
+        Some(Apis { gl, skin, user, gdi })
     })
     .as_ref()
     .ok_or_else(|| Error::NoScreen("cannot load opengl32.dll or Win32 window libraries".into()))
@@ -490,6 +495,7 @@ fn gl_thread(
         (api.gl.glEnable)(GL_DEPTH_TEST);
         (api.gl.glDepthFunc)(GL_LEQUAL);
         let mut msg: MSG = zeroed();
+        let mut skins = Skins::default();
         while shared.open.load(Relaxed) {
             while (api.user.PeekMessageW)(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 (api.user.TranslateMessage)(&msg);
@@ -510,6 +516,10 @@ fn gl_thread(
                     (api.gl.glMatrixMode)(GL_MODELVIEW);
                     (api.gl.glLoadMatrixf)(frame.view.0.as_ptr());
                     draw(api, &frame);
+                    skins.draw(&api.skin, &frame.textured);
+                    if !frame.flat.is_empty() {
+                        glass(api, &frame);
+                    }
                     (api.gl.glFlush)();
                     let err = (api.gl.glGetError)();
                     (api.gdi.SwapBuffers)(hdc);
@@ -537,10 +547,9 @@ fn gl_thread(
     }
 }
 
-/// The triangles of the scene and then those of the text, each as one array: two calls for each corner would be most of the time of
-/// a big scene. SAFETY: on the thread of the context, with the matrices of the scene loaded.
+/// The triangles of the scene that have only colors, as one array: two calls for each corner would be most of the time of a big
+/// scene. SAFETY: on the thread of the context, with the matrices of the scene loaded.
 unsafe fn draw(api: &Apis, frame: &Frame) {
-    type Flat = ([f32; 2], [f32; 3]);
     let floats = |p: *const f32| p.cast::<c_void>();
     (api.gl.glEnableClientState)(GL_VERTEX_ARRAY);
     (api.gl.glEnableClientState)(GL_COLOR_ARRAY);
@@ -550,22 +559,25 @@ unsafe fn draw(api: &Apis, frame: &Frame) {
         (api.gl.glColorPointer)(3, GL_FLOAT, 0, floats(frame.colors.as_ptr().cast()));
         (api.gl.glDrawArrays)(GL_TRIANGLES, 0, corners as i32);
     }
-    // Text lies on the glass: its places are those of the screen already, and nothing hides it.
-    if !frame.flat.is_empty() {
-        let all = frame.flat.as_ptr().cast::<u8>();
-        let as_it_is = Mat4::identity();
-        (api.gl.glLoadMatrixf)(as_it_is.0.as_ptr());
-        (api.gl.glMatrixMode)(GL_PROJECTION);
-        (api.gl.glLoadMatrixf)(as_it_is.0.as_ptr());
-        let step = size_of_val(&frame.flat[0]) as i32;
-        let place = all.add(std::mem::offset_of!(Flat, 0)).cast();
-        let color = all.add(std::mem::offset_of!(Flat, 1)).cast();
-        (api.gl.glVertexPointer)(2, GL_FLOAT, step, floats(place));
-        (api.gl.glColorPointer)(3, GL_FLOAT, step, floats(color));
-        (api.gl.glDisable)(GL_DEPTH_TEST);
-        (api.gl.glDrawArrays)(GL_TRIANGLES, 0, frame.flat.len() as i32);
-        (api.gl.glEnable)(GL_DEPTH_TEST);
-    }
+}
+
+/// Text lies on the glass: its places are those of the screen already, and nothing hides it. SAFETY: as `draw`.
+unsafe fn glass(api: &Apis, frame: &Frame) {
+    type Flat = ([f32; 2], [f32; 3]);
+    let floats = |p: *const f32| p.cast::<c_void>();
+    let all = frame.flat.as_ptr().cast::<u8>();
+    let as_it_is = Mat4::identity();
+    (api.gl.glLoadMatrixf)(as_it_is.0.as_ptr());
+    (api.gl.glMatrixMode)(GL_PROJECTION);
+    (api.gl.glLoadMatrixf)(as_it_is.0.as_ptr());
+    let step = size_of_val(&frame.flat[0]) as i32;
+    let place = all.add(std::mem::offset_of!(Flat, 0)).cast();
+    let color = all.add(std::mem::offset_of!(Flat, 1)).cast();
+    (api.gl.glVertexPointer)(2, GL_FLOAT, step, floats(place));
+    (api.gl.glColorPointer)(3, GL_FLOAT, step, floats(color));
+    (api.gl.glDisable)(GL_DEPTH_TEST);
+    (api.gl.glDrawArrays)(GL_TRIANGLES, 0, frame.flat.len() as i32);
+    (api.gl.glEnable)(GL_DEPTH_TEST);
 }
 
 /// SAFETY: called only on the dedicated GL thread with valid `api` pointers; `shared` outlives the HWND.
