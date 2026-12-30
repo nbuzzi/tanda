@@ -1,84 +1,130 @@
 ---
-import { name } from "../brand.mjs";
+import { name, version } from "../brand.mjs";
 const { title, tagline, actions = [] } = Astro.locals.starlightRoute.entry.data.hero!;
+const es = Astro.locals.starlightRoute.locale?.startsWith("es");
+// What the showcase below the fold proves, one link each.
+const chips = es
+  ? [["Páginas", 1], ["API REST", 2], ["SQL", 3], ["WebSocket", 4], ["Juegos 2D", 5], ["3D", 6], ["Escritorio", 7], ["Navegador", 8], ["Consola", 9], ["Velocidad", 10], ["Editor", 11], ["Permisos", 12]]
+  : [["Pages", 1], ["REST API", 2], ["SQL", 3], ["WebSocket", 4], ["2D games", 5], ["3D", 6], ["Desktop", 7], ["Browser", 8], ["Command line", 9], ["Speed", 10], ["Editor", 11], ["Permissions", 12]];
 ---
 
 <div class="opening page-width not-content">
+  <p class="badge">{es ? `Versión ${version} · código abierto · tipado` : `Version ${version} · open source · typed`}</p>
   <h1 id="_top">{title}</h1>
-  <p set:html={tagline?.replace(name, `<strong>${name}</strong>`)} />
+  <p class="tagline" set:html={tagline?.replace(name, `<strong>${name}</strong>`)} />
   <div class="actions">
     {actions.map(({ text, link, variant }) => <a href={link} class={variant}>{text}</a>)}
   </div>
+  <nav class="chips" aria-label={es ? "Lo que se puede hacer" : "What you can do"}>
+    {chips.map(([text, n]) => <a href={`#proof-${n}`} data-proof={n}>{text}</a>)}
+  </nav>
 </div>
 
 <style>
   .opening {
     display: grid;
-    gap: 1.25rem 3rem;
-    align-items: end;
-    padding-block: clamp(1.75rem, 4vw, 3.25rem) clamp(1.5rem, 2.5vw, 2.25rem);
+    justify-items: center;
+    gap: 1.25rem;
+    padding-block: clamp(2.5rem, 7vw, 6rem) clamp(2rem, 4vw, 3rem);
+    text-align: center;
+  }
+  .badge {
+    margin: 0;
+    padding: 0.25rem 0.9rem;
+    border: 1px solid var(--glass-edge);
+    border-radius: 999px;
+    background: var(--glass);
+    color: var(--ink-soft);
+    font-size: 0.8125rem;
   }
   h1 {
+    max-width: 18ch;
     margin: 0;
     color: var(--ink-strong);
-    font-size: clamp(2.25rem, 0.9rem + 5.4vw, 5rem);
-    font-stretch: 118%;
+    font-size: clamp(2.25rem, 1rem + 5vw, 4.5rem);
+    font-stretch: 116%;
     font-weight: 720;
     letter-spacing: -0.035em;
-    line-height: 0.98;
+    line-height: 1.02;
   }
-  p {
+  .tagline {
+    max-width: 44rem;
     margin: 0;
-    max-width: 47rem;
     font-size: clamp(1.0625rem, 0.95rem + 0.55vw, 1.3125rem);
-    line-height: 1.45;
+    line-height: 1.5;
     text-wrap: pretty;
   }
-  p :global(strong) {
+  .tagline :global(strong) {
     color: var(--ink-strong);
     font-weight: 700;
   }
-  .actions {
+  .actions,
+  .chips {
     display: flex;
     flex-wrap: wrap;
+    justify-content: center;
     align-items: center;
-    gap: 0.75rem 1.5rem;
+    gap: 0.75rem;
     margin: 0;
   }
-  a {
+  .actions a {
     margin: 0;
-    padding-block: 0.7rem;
-    color: var(--green);
+    padding: 0.7rem 1.35rem;
+    border: 1px solid var(--glass-edge);
+    border-radius: 999px;
+    background: var(--glass);
+    box-shadow: var(--glass-shine);
+    color: var(--ink-strong);
     font-weight: 650;
-    text-underline-offset: 0.3em;
-    text-decoration-thickness: 2px;
+    text-decoration: none;
+    transition: transform 0.15s, border-color 0.15s;
   }
-  .primary {
-    padding-inline: 1.25rem;
+  .actions a:hover {
+    border-color: var(--green);
+    transform: translateY(-1px);
+  }
+  .actions .primary {
+    border-color: transparent;
     background: var(--green);
     color: var(--paper);
+  }
+  .chips {
+    max-width: 52rem;
+    margin-top: 0.75rem;
+    gap: 0.45rem;
+  }
+  .chips a {
+    margin: 0;
+    padding: 0.2rem 0.75rem;
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    color: var(--ink-soft);
+    font-size: 0.875rem;
     text-decoration: none;
   }
-  .primary:hover {
-    background: var(--ink-strong);
-  }
-  a:not(.primary):hover {
+  .chips a:hover {
+    border-color: var(--green);
     color: var(--ink-strong);
   }
-  @media (min-width: 84rem) {
-    .opening {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 27rem);
-      row-gap: 1rem;
+  @media (prefers-reduced-motion: no-preference) {
+    .opening > * {
+      animation: rise 0.5s ease-out backwards;
     }
-    h1 {
-      grid-row: 1 / 3;
-      align-self: center;
+    .opening > :nth-child(3) {
+      animation-delay: 0.05s;
     }
-    p {
-      font-size: 1.125rem;
+    .opening > :nth-child(n + 4) {
+      animation-delay: 0.1s;
     }
-    .actions {
-      align-self: start;
+    @keyframes rise {
+      from {
+        transform: translateY(0.6rem);
+      }
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .actions a {
+      transition: none;
     }
   }
 </style>

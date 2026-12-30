@@ -85,10 +85,12 @@ for (const theme of ["light", "dark"]) {
 test("the theme that was chosen is there from the first moment and stays, on a phone too", async () => {
   await begin({ viewport: { width: 390, height: 844 } });
   await page.goto(`${site.url}/`);
-  const now = () => page.evaluate(() => [document.documentElement.dataset.theme, document.querySelector('meta[name="theme-color"]').content, getComputedStyle(document.body).backgroundColor]);
-  assert.deepEqual(await now(), ["light", "#ffffff", "rgb(255, 255, 255)"]);
+  const now = () => page.evaluate(() => [document.documentElement.dataset.theme, document.querySelector('meta[name="theme-color"]').content, getComputedStyle(document.documentElement).backgroundColor]);
+  // Dark for a new visitor, also one whose system is light
+  assert.deepEqual(await now(), ["dark", "#0a0d16", "rgb(10, 13, 22)"]);
   await page.locator("theme-button button").click();
-  assert.deepEqual(await now(), ["dark", "#0d1117", "rgb(13, 17, 23)"]);
+  assert.deepEqual(await now(), ["light", "#f7f8fc", "rgb(247, 248, 252)"]);
+  await page.locator("theme-button button").click();
   // Before anything of the page is drawn
   await context.addInitScript(() => {
     new MutationObserver((_, watch) => {
@@ -147,6 +149,27 @@ test("a program of the front page can be changed, taken back and opened", async 
   await page.locator('.try [data-act="reset"]').click();
   assert.equal(await page.locator(".try .cm-content").count(), 0);
   assert.ok(await page.locator(".try .tanda-program").first().isVisible());
+});
+
+test("the showcase shows one thing at a time, and a link picks it", async () => {
+  for (const path of ["/", "/es/"]) {
+    for (const width of [375, 1440]) {
+      await begin({ viewport: { width, height: 900 } });
+      await page.goto(site.url + path);
+      const shown = () => page.locator(".proofs .proof:visible");
+      assert.equal(await shown().count(), 1);
+      const labels = page.locator(".proofs fieldset label");
+      for (let i = 0; i < (await labels.count()); i++) {
+        await labels.nth(i).click();
+        assert.equal(await shown().count(), 1);
+        assert.ok(await shown().locator(".tanda-program").first().isVisible());
+        const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        assert.ok(wide <= 0, `${path} ${width}: thing ${i + 1} is ${wide} pixels too wide`);
+      }
+      await page.locator('.opening .chips a[data-proof="3"]').click();
+      assert.ok(await page.locator('.proofs input[value="3"]').isChecked());
+    }
+  }
 });
 
 test("everything of the front page can be read and picked without JavaScript", async () => {

@@ -66,7 +66,7 @@ export default {
   // Results are separated by tabs, and copying one has to give tabs.
   tabWidth: 0,
   styleOverrides: {
-    borderRadius: "0",
+    borderRadius: "0px",
     borderWidth: "0px",
     borderColor: "transparent",
     codeFontFamily: "var(--sl-font-mono)",

@@ -67,6 +67,8 @@ function component(tag) {
   const lang = attribute(tag, "lang") ?? "en";
   const list = tag.match(/only=\{(\[.*?\])\}/);
   const only = list ? JSON.parse(list[1]) : undefined;
+  if (tag.startsWith("<Proof ")) return ["", `### ${attribute(tag, "title")}`, ""];
+  if (tag.startsWith("<Evidence")) return ["", `[${lang === "es" ? "Las mediciones" : "The benchmarks"}](${lang === "es" ? "/es" : ""}/benchmarks/)`, ""];
   if (tag.startsWith("<Speed")) return ["", speedText(attribute(tag, "of"), lang, only), ""];
   if (tag.startsWith("<Roadmap")) return ["", roadmapText(lang, attribute(tag, "state")), ""];
   if (tag.startsWith("<Game ")) return gameText(attribute(tag, "name"));

@@ -19,6 +19,15 @@ hero:
       link: "#try"
       variant: secondary
 ---
+import Evidence from "../../components/Evidence.astro";
+import Proof from "../../components/Proof.astro";
+import Proofs from "../../components/Proofs.astro";
+import { Image } from "astro:assets";
+import meteors from "../../assets/games/meteors.png";
+import cube from "../../assets/games/cube.png";
+import ask from "../../assets/apps/ask.png";
+import mistakeDark from "../../assets/ide/mistake-en-dark.webp";
+import mistakeLight from "../../assets/ide/mistake-en-light.webp";
 import Builds from "../../components/Builds.astro";
 import Case from "../../components/Case.astro";
 import Compare from "../../components/Compare.astro";
@@ -36,6 +45,411 @@ import Versus from "../../components/Versus.astro";
 import Showcase from "../../components/Showcase.astro";
 
 <Showcase lang="en" />
+
+{/* proofs: start */}
+
+<Part look="wide">
+
+<div id="proofs" />
+
+## All of this is done with Tanda
+
+Every program here is run or checked with `tanda` when the site is tested.
+
+<Proofs
+  legend="Pick one"
+  labels={["Server pages", "REST API and guards", "SQL", "WebSockets", "2D games", "3D", "Desktop apps", "In the browser", "Command line", "Native speed", "IDE and editors", "Permissions and undo"]}
+>
+<Proof title="Pages with views and layouts">
+
+A view is an HTML file with a typed model, checked with the program. What a visitor typed is escaped. [Views](/views/) · [Forms](/forms/)
+
+```html title="views/layout.tanda.html"
+@view layout(title: Str, children: HtmlNode)
+<!doctype html>
+<html lang="en">
+<head><title>{title}</title></head>
+<body><nav><a href="/">Shop</a></nav><main>{children}</main></body>
+</html>
+```
+
+```html title="views/menu.tanda.html"
+@use "layout.tanda.html"
+
+@view menu(items: [(Str, Float)])
+@layout layout(title: "Menu")
+<h1>Menu</h1>
+<ul>
+@for item in items {
+  <li>{item.0}: {item.1:.2}</li>
+}
+</ul>
+```
+
+```tanda title="shop.tanda" listens
+needs listen
+import web;
+use "views/menu.tanda.html";
+
+@page("/")
+fn home() -> HtmlNode {
+  menu([("Bread", 2.5), ("Coffee <strong>", 3.0)])
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```http ask
+GET /
+```
+
+```http answer
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+
+<!doctype html>
+<html lang="en">
+<head><title>Menu</title></head>
+<body><nav><a href="/">Shop</a></nav><main><h1>Menu</h1>
+<ul>
+
+<li>Bread: 2.50</li>
+<li>Coffee &lt;strong&gt;: 3.00</li>
+</ul></main>...
+```
+
+</Proof>
+<Proof title="A REST API that closes its doors">
+
+The body is checked against the struct before your function runs, and a guard answers first. [Web APIs](/web-api/) · [Sign in and sessions](/security/)
+
+```tanda title="api.tanda" listens
+needs listen, env("API_TOKEN")
+import web;
+
+struct NewOrder { customer: Str, cents: Int }
+
+fn signed_in(req: HttpRequest) -> Option<HttpResponse> {
+  let want = "Bearer " + env("API_TOKEN").expect("a key");
+  if same_secret(req.headers.get("authorization").or(""), want) { None }
+  else { Some(http_json(401, {error: "sign in first"})) }
+}
+
+@post("/orders")
+@guard("signed_in")
+@status(201)
+fn create(order: NewOrder) -> NewOrder { order }
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```http ask
+POST /orders
+Content-Type: application/json
+
+{"customer": "Ana", "cents": 1250}
+```
+
+```http answer
+HTTP/1.1 401 Unauthorized
+
+{"error":"sign in first"}
+```
+
+```http ask
+POST /orders
+Authorization: Bearer demo
+Content-Type: application/json
+
+{"customer": "Ana", "cents": 1250}
+```
+
+```http answer
+HTTP/1.1 201 Created
+Content-Type: application/json
+
+{"customer":"Ana","cents":1250}
+```
+
+</Proof>
+<Proof title="SQLite and PostgreSQL, with typed rows">
+
+Parameters are never pasted into the SQL, and a transaction keeps all or nothing. [Databases](/databases/) · [PostgreSQL](/postgres/)
+
+```tanda title="stock.tanda"
+needs write("stock.db")
+
+struct Item { id: Int, name: Str, left: Int, note: Option<Str> }
+
+let db = sqlite("stock.db");
+db.run("create table if not exists items (id integer primary key, name text not null, left integer not null, note text)");
+db.run("delete from items");
+db.transaction(|tx| {
+  for (name, left) in [("Lamp", 3), ("Stool", 0), ("Desk", 7)] {
+    tx.run("insert into items (name, left) values (@name, @left)", {name, left});
+  }
+});
+
+db.query::<Item>("select id, name, left, note from items where left > @least order by left", {least: 0})
+```
+
+```text output
+id	name	left	note
+1	Lamp	3	
+3	Desk	7	
+```
+
+</Proof>
+<Proof title="A chat over WebSocket">
+
+One function for each connection, and rooms to send a message to everybody. [Services and state](/services/)
+
+```tanda title="chat.tanda" listens
+needs listen
+import web;
+
+@ws("/chat")
+fn chat(ws: WebSocket) {
+  ws.join("lobby");
+  while let Some(message) = ws.recv() {
+    ws.broadcast("lobby", message);
+  }
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+</Proof>
+<Proof title="Games in 2D">
+
+A window, keys, mouse, sprites and sound, on Windows and Linux. The picture is Meteors, a whole game in the repository. [Games in 2D](/games-2d/)
+
+```tanda title="ball.tanda" check
+needs window
+
+let w = window("Ball", 320, 240);
+let (mut x, mut y, mut vx, mut vy) = (40.0, 60.0, 140.0, 110.0);
+let mut dt = 0.0;
+while w.is_open() {
+  (x, y) = (x + vx * dt, y + vy * dt);
+  if x < 8.0 || x > 312.0 { vx = -vx; }
+  if y < 8.0 || y > 232.0 { vy = -vy; }
+  w.clear("#141828");
+  w.circle(x, y, 8.0, "white");
+  dt = w.show();
+}
+```
+
+<figure class="shot">
+  <Image src={meteors} alt="A small ship among gray rocks and stars, shooting" widths={[360, 720]} sizes="(max-width: 48rem) 90vw, 40rem" />
+</figure>
+
+</Proof>
+<Proof title="Games in 3D">
+
+OpenGL with meshes, textures, light, fog and text. The picture is the example with this cube, two more and a floor. [Games in 3D](/games-3d/)
+
+```tanda title="cube.tanda" check
+needs window
+
+let w = gl_open("A cube", 800, 600);
+let mut angle = 0.0;
+while gl_is_open(w) && !gl_key_held(w, "escape") {
+  gl_clear(w, 0.06, 0.08, 0.14);
+  gl_camera(w, 0.0, 1.6, 4.5, 0.0, 0.0, 0.0, 60.0);
+  gl_cube(w, 0.0, 0.0, 0.0, angle * 0.7, angle, 0.0, 1.4, 0.95, 0.42, 0.22);
+  angle += gl_show(w) * 1.4;
+}
+```
+
+<figure class="shot">
+  <Image src={cube} alt="An orange cube between a blue one and a green one over a dark floor" widths={[360, 720]} sizes="(max-width: 48rem) 90vw, 40rem" />
+</figure>
+
+</Proof>
+<Proof title="Windows of the system">
+
+It calls the libraries of Windows and Linux directly, and only those that you allow. The dialog is the one that this program opened. [Desktop apps](/desktop-apps/)
+
+```tanda title="ask.tanda" on="windows" check
+needs lib("user32"), write("prices.csv")
+
+extern "user32" {
+  fn MessageBoxW(owner: ptr, text: wstr, title: wstr, kind: u32) -> i32;
+}
+const YES_NO_QUESTION: Int = 36;
+const YES: Int = 6;
+
+struct Product { name: Str, price: Int }
+
+let old = read("prices.csv").csv::<Product>();
+let new = old.map(|p| {price: p.price * 110 / 100, ..p});
+let lines = new.map(|p| f"{p.name}: {p.price}").join("\n");
+let question = f"Save these prices?\n\n{lines}";
+if MessageBoxW(Ptr::NULL, question, "New prices", YES_NO_QUESTION) == YES {
+  write("prices.csv", new.csv());
+  "saved"
+} else {
+  "nothing was changed"
+}
+```
+
+<figure class="shot">
+  <Image src={ask} alt="A Windows dialog that asks whether to save new prices" densities={[1]} />
+</figure>
+
+</Proof>
+<Proof title="The same language as WebAssembly">
+
+`tanda wasm` puts a program into a page. The [playground](/playground/) is Tanda running in your browser. [Pages from the server](/ssr/)
+
+```tanda title="counter.tanda"
+fn view(count: Int) -> HtmlNode {
+  el("div", {:}, [
+    el("strong", {:}, [text(f"{count}")]),
+    el("button", {"type": "button", "data-tanda-click": "more"}, [text("+1")]),
+  ])
+}
+
+fn more(count: Int) -> Int { count + 1 }
+
+render_html(view(more(0)))
+```
+
+```text output
+<div><strong>1</strong><button type="button" data-tanda-click="more">+1</button></div>
+```
+
+```sh
+tanda wasm counter.tanda -o out
+```
+
+</Proof>
+<Proof title="Command-line tools">
+
+Arguments, standard input, typed CSV, JSON, YAML and TOML, and one file to hand over. [Build a program](/build/)
+
+```tanda title="totals.tanda"
+struct Sale { country: Str, amount: Float, refund: Option<Float> }
+
+let path = args().first().or("sales.csv");
+read(path).csv::<Sale>()
+  .group_by(|s| s.country).pairs()
+  .map(|(country, list)| {country, sales: list.len()})
+  .sort_by(|r| -r.sales)
+```
+
+```text output
+country	sales
+AR	3
+DE	3
+BR	2
+UY	1
+```
+
+```sh
+tanda build totals.tanda -o totals   # one file that runs without tanda
+./totals sales.csv
+```
+
+</Proof>
+<Proof title="Machine code when it matters">
+
+Native and LLVM code are off unless you ask. They do not make every program faster, and programs with routes still run in the interpreter with `--llvm`. It is not as fast as Rust: [the numbers](/benchmarks/) · [when LLVM helps](/llvm/)
+
+```tanda title="fib.tanda"
+fn fib(n: Int) -> Int {
+  if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+fib(27)
+```
+
+```text output
+196418
+```
+
+```sh
+tanda fib.tanda             # checked, then run by the interpreter
+tanda --native fib.tanda    # machine code made by tanda itself
+tanda --llvm fib.tanda      # machine code optimized by an installed clang
+```
+
+</Proof>
+<Proof title="An editor that knows the language">
+
+Tests and contracts beside the code, mistakes while you type and repairs, from one language server. [The IDE](/ide/) · [VS Code extension](/vscode/), which is being tested.
+
+```tanda title="price.tanda" test
+fn with_tax(cents: Int, percent: Int) -> Int
+  requires cents >= 0, percent >= 0
+  ensures result >= cents
+{
+  cents + cents * percent / 100
+}
+
+test "a fifth on top" { assert with_tax(1_000, 20) == 1_200; }
+test "no tax" { assert with_tax(999, 0) == 999; }
+```
+
+```text output
+2 passed, 0 failed
+```
+
+<figure class="shot">
+  <Image class="dark-only" src={mistakeDark} alt="Tanda IDE with a mistake underlined in the editor and the message under it" widths={[480, 960]} sizes="(max-width: 48rem) 90vw, 48rem" />
+  <Image class="light-only" src={mistakeLight} alt="Tanda IDE with a mistake underlined in the editor and the message under it" widths={[480, 960]} sizes="(max-width: 48rem) 90vw, 48rem" />
+</figure>
+
+</Proof>
+<Proof title="It says what it touches, and can be taken back">
+
+`needs` declares writing, programs, network and variables, and you allow them. A plan shows the diffs before anything changes. [Effects](/effects/) · [Files](/files/)
+
+```tanda title="slower.tanda" plan
+needs write("settings")
+
+for file in files("settings/*.toml") {
+  edit(file.path, "timeout = 30", "timeout = 90");
+}
+```
+
+```text output
+--- a/settings/api.toml
++++ b/settings/api.toml
+@@ -1,2 +1,2 @@
+ port = 8080
+-timeout = 30
++timeout = 90
+--- a/settings/web.toml
++++ b/settings/web.toml
+@@ -1,2 +1,2 @@
+ port = 8000
+-timeout = 30
++timeout = 90
+```
+
+```sh
+tanda plan slower.tanda   # the diffs, and nothing is written
+tanda slower.tanda        # all files change, or none
+tanda undo                # takes the run back
+```
+
+</Proof>
+</Proofs>
+
+</Part>
+
+<Part look="wide">
+
+## Fast and solid, as measured
+
+The numbers come from the benchmarks of the repository, each with its version and date.
+
+<Evidence lang="en" />
+
+</Part>
+
+{/* proofs: end */}
 
 <Try
   legend="Pick a program"
