@@ -19,7 +19,7 @@
 //! Unsafe for the same reason as `heap.rs`: a map is a block with such a form, and the words of a key are those of its type.
 use crate::call::Ready;
 use crate::convert::{retain_words, store_at, words_at};
-use crate::heap::{bytes, count, len, load, no_memory, read, retain, store, write, Heap, Shape};
+use crate::heap::{bytes, count, fetch, len, load, no_memory, read, retain, store, write, Heap, Shape, AHEAD};
 use crate::run::{Rt, Runtime};
 use crate::value::{self, error, fault, too_large, Fault};
 use std::hash::{BuildHasher, Hasher};
@@ -79,7 +79,7 @@ impl Look for Text {
     }
     unsafe fn is(&self, _: &Heap, at: *const u8) -> bool {
         let other = read::<*mut u8>(at, 0);
-        other == self.0 || bytes(other) == bytes(self.0)
+        other == self.0 || same_bytes(bytes(other), bytes(self.0))
     }
     unsafe fn keep(&self, at: *mut u8) {
         retain(self.0);
@@ -104,6 +104,28 @@ impl Look for Words<'_> {
             }
             store(at.add(part.at as usize), part.mem, *word);
         }
+    }
+}
+
+/// `a == b`, without a call for the short ones that most keys are
+#[inline]
+fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+    let n = a.len();
+    if n != b.len() {
+        return false;
+    }
+    macro_rules! ends {
+        ($word:ty, $size:literal) => {{
+            let of = |s: &[u8]| {
+                (<$word>::from_ne_bytes(*s.first_chunk::<$size>().unwrap()), <$word>::from_ne_bytes(*s.last_chunk::<$size>().unwrap()))
+            };
+            of(a) == of(b)
+        }};
+    }
+    match n {
+        4..=7 => ends!(u32, 4),
+        8..=16 => ends!(u64, 8),
+        _ => a == b,
     }
 }
 
@@ -256,6 +278,7 @@ impl Heap {
             if (slot >> 32) as u32 == hash {
                 let i = slot as u32 as usize - 1;
                 if key.is(self, first.add(i * size)) {
+                    self.last.set(i);
                     return Found::At(i, at);
                 }
             }
@@ -281,6 +304,11 @@ impl Heap {
     /// A map that nobody else has, and a key of its type, which is borrowed
     pub unsafe fn map_put(&self, p: *mut u8, key: &impl Look, most: usize) -> Result<*mut u8, Fault> {
         let n = len(p);
+        // `m[k] = m.get(k)...` looks for the same key twice. A key is in one place only, so where it is there, it is found.
+        let last = self.last.get();
+        if last < n && n <= most && key.is(self, self.entry(p, last).0) {
+            return Ok(self.entry(p, last).1);
+        }
         let (mut hash, mut at) = match self.look(p, key) {
             Found::At(..) if n > most => return Err(too_large(most)),
             Found::At(i, _) => return Ok(self.entry(p, i).1),
@@ -618,6 +646,10 @@ impl Rt<'_> {
         let map = heap.new_map(block(call.result), 0)?;
         let (from, size) = (heap.shape(list), heap.shape(list).size);
         for i in 0..len(list) {
+            // The group takes a reference of everything that the item refers to, so the heads of these blocks are written.
+            if i + AHEAD < len(list) {
+                from.ptrs.iter().for_each(|at| fetch(heap.item(list, i + AHEAD).add(*at).cast::<*const u8>().read()));
+            }
             let parts = &heap.shape(keys).parts;
             let key = words_at(heap.item(keys, i), parts);
             let added = heap.map_put(map, &Words(&key, &heap.sides(map).0.parts), usize::MAX).and_then(|place| {
