@@ -41,7 +41,7 @@ El IDE está hecho alrededor de una idea: ves qué les hace un programa a tus ar
 - Un programa que trae otros archivos con `use`, también [vistas](/es/views/), se puede planear, ejecutar, probar y depurar. Los errores de las vistas y de esos programas aparecen mientras escribís.
 - Una opción dice cuántos pedidos atiende un servidor a la vez, como [`--workers`](/es/web-api/).
 
-El IDE ejecuta los programas en su intérprete: no tiene `--native` ni [`--llvm`](/es/llvm/). Usalos en su terminal.
+El IDE ejecuta los programas en su intérprete. Después de la 0.5.1, una opción que viene apagada los ejecuta y prueba como código nativo, igual que `--native`, en un proceso aparte: Stop, los permisos, el límite de tiempo y deshacer funcionan como antes. El plan y el depurador siguen en el intérprete, y también los programas que el código nativo todavía no puede correr, como los que tienen rutas. El IDE no tiene [`--llvm`](/es/llvm/): usalo en su terminal.
 
 ## Con un agente de IA
 

@@ -50,6 +50,8 @@ pub struct Settings {
     pub run_seconds: u64,
     /// Requests that a server of a run may answer at once, as `--workers`
     pub workers: u64,
+    /// Run and test as `--native`, where Tanda can do that
+    pub native: bool,
     /// May the agents of the person read what is open in the IDE?
     pub agents: bool,
     #[serde(default = "default_ui_font")]
@@ -78,6 +80,7 @@ impl Default for Settings {
             shell: String::new(),
             run_seconds: 60,
             workers: 1,
+            native: false,
             agents: false,
             ui_font: default_ui_font(),
             code_font: default_code_font(),

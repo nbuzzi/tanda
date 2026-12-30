@@ -41,7 +41,7 @@ The IDE is made around one idea: you see what a program does to your files befor
 - A program that takes in other files with `use`, also [views](/views/), can be planned, run, tested and debugged. The mistakes of views and of such programs show while you type.
 - A setting says how many requests a server answers at once, as [`--workers`](/web-api/).
 
-The IDE runs programs in its interpreter: it has no `--native` and no [`--llvm`](/llvm/). Use them in its terminal.
+The IDE runs programs in its interpreter. After 0.5.1, a setting that is off by default runs and tests them as native code, as `--native` does, in a process of their own: Stop, permissions, the limit of time and undo work as before. Plan and the debugger stay with the interpreter, and so do programs that native code cannot run yet, such as those with routes. There is no [`--llvm`](/llvm/) in the IDE: use it in its terminal.
 
 ## With an AI agent
 

@@ -66,8 +66,13 @@ pub type Fault = (String, Json);
 
 impl Window {
     pub fn new(home: &Path) -> Window {
+        Window::with(home, None)
+    }
+
+    /// An engine that was told where the command `tanda` is.
+    pub fn with(home: &Path, tanda: Option<PathBuf>) -> Window {
         let (send, lines) = channel();
-        let options = Options { home: Some(home.into()), tanda: None };
+        let options = Options { home: Some(home.into()), tanda };
         let out = move |line: String| drop(send.send(serde_json::from_str(&line).unwrap()));
         let session = Session::new(move |events| Local::new(events, options), out);
         let window = Window { session, lines, next: Cell::new(1), events: RefCell::default(), answers: RefCell::default() };

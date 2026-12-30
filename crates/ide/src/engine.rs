@@ -27,7 +27,8 @@ const LOOK: Duration = Duration::from_millis(250);
 pub struct Options {
     /// Where settings, trust and drafts are kept. None: the usual place of this user.
     pub home: Option<PathBuf>,
-    /// The program `tanda`, which is started with `lsp` as the language server. None: the server runs on a thread of this process.
+    /// The program `tanda`, which is started with `lsp` as the language server and for runs of native code. None: the server runs on a
+    /// thread of this process, and programs run in the interpreter.
     pub tanda: Option<PathBuf>,
 }
 
@@ -179,6 +180,10 @@ impl Local {
         let weak = Arc::downgrade(&local.0);
         let _ = std::thread::Builder::new().name("look".into()).spawn(move || look(weak));
         local
+    }
+
+    pub(crate) fn tanda(&self) -> Option<&Path> {
+        self.tanda.as_deref()
     }
 
     pub fn settings(&self) -> Settings {

@@ -193,6 +193,8 @@ export interface Ended {
   /** Programs that it started. What those did is not taken back, by an error or by undo. */
   ran: string[];
   milliseconds: number;
+  /** It ran as native code, in a process of its own. Not there: in the interpreter. */
+  native?: boolean;
 }
 
 export interface Tested {
@@ -221,7 +223,7 @@ export interface ProgramCalls {
   /** Runs it. It does not do the plan again word by word: when files changed in between, its changes can be others. */
   run: Call<Program, Ended>;
   /** Each result also comes in `program.tested`. Changes of files are taken back. `problems`: the program was refused and no test ran. */
-  test: Call<Program, { tests: Tested[]; problems: Problem[] }>;
+  test: Call<Program, { tests: Tested[]; problems: Problem[]; native?: boolean }>;
   /** Takes back the last run that wrote, also one of the command `tanda`. E_NOT_FOUND: there is none. E_CHANGED: a file changed after it. */
   undo: Call<Nothing, { changes: Change[] }>;
 }
@@ -362,6 +364,8 @@ export interface Settings {
   runSeconds: number;
   /** 1 to 64: requests that a server of a run answers at once, those whose handlers change nothing. As `tanda --workers`. */
   workers?: number;
+  /** Run and test as `tanda --native`, where Tanda can do that, in a process of its own. Not there: no. Plan and debugger never. */
+  native?: boolean;
   /** May `tanda mcp --ide` show agents what is open here? Not there: no. */
   agents?: boolean;
   uiFont?: UiFont;
