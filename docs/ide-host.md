@@ -71,6 +71,9 @@ What is not obvious from the types:
 - **What runs is what the person sees.** `program.*` gets the text of the editor, saved or not. The engine checks, asks about and runs that same text. It does not read the file again in between.
 - **Several files.** `use` works as with the command: the other files are read from the open folder, as they are on disk, and from nowhere else. `program.*` and `debug.start` take the text of the editor for the program
   alone. A `Problem` in another file has it in `file`, with its line there. The debugger stops only in the program itself and steps over the files that it uses.
+- **Not there: `--native`.** The engine runs a program in its own process with the interpreter, which **Stop** can end from another thread. The limits of the machine code have no such flag, so a run of it would
+  end only with its time, and a fault in it would take the window along. Running it needs one of two decisions: a stop flag in `crates/rt` that the code looks at, or a run in a process of its own, with the permissions and
+  the changes of files passed between the two.
 - **Mistakes without the language server.** It reads no files. So for a view, `*.tanda.html`, and for a program with `use`, the screen asks `language.check`, which checks the given text together with the files that
   it uses, and runs nothing. A mistake in one of those is shown on the line with its `use`.
 - **A program that fails is an answer**, with `ok: false` and its problems. An error means that the call itself did not happen.

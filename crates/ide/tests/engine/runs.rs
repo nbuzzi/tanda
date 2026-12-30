@@ -389,3 +389,44 @@ fn the_debugger_steps_over_the_files_that_are_used() {
     let ended = window.event("debug.ended");
     assert_eq!((&ended["ok"], &ended["printed"]), (&json!(true), &json!("2\n")), "{ended}");
 }
+
+#[test]
+fn a_server_of_the_ide_answers_side_by_side_when_the_setting_says_so() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::time::{Duration, Instant};
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let place = Place::new();
+    let window = place.trusted();
+    let text = format!("needs listen(\"{port}\")\n@get(\"/slow\")\nfn slow() -> Str {{ wait(1.0); \"done\" }}\nweb_serve(\"{port}\");\n");
+    let both = |workers: u64| {
+        window.ok("settings.set", json!({"settings": {"workers": workers}}));
+        let id = window.send("program.run", of("server.tanda", &text));
+        if let Some(question) = window.event_that("permissions.asked", 2.0, |_| true) {
+            window.ok("permissions.answer", json!({"token": question["token"], "answer": "folder"}));
+        }
+        soon("the server listens", || TcpStream::connect(("127.0.0.1", port)).is_ok());
+        std::thread::sleep(Duration::from_millis(100));
+        let ask = move || {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream.write_all(b"GET /slow HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).unwrap();
+            assert!(answer.ends_with("\"done\""), "{answer}");
+        };
+        let began = Instant::now();
+        let other = std::thread::spawn(ask);
+        ask();
+        other.join().unwrap();
+        let took = began.elapsed();
+        window.cancel(id);
+        let _ = window.answer(id);
+        soon("the server is gone", || TcpStream::connect(("127.0.0.1", port)).is_err());
+        took
+    };
+    let one = both(1);
+    assert!(one >= Duration::from_millis(1900), "{one:?}");
+    let four = both(4);
+    assert!(four < Duration::from_millis(1800), "{four:?}");
+    assert_eq!(window.no("settings.set", json!({"settings": {"workers": 65}})), "E_INPUT");
+}

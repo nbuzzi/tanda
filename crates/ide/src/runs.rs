@@ -287,7 +287,9 @@ impl Local {
         let mut options = needs::options(&open.work, &wanted, &program.needs, how == How::Plan);
         options.seconds = Some(self.settings().run_seconds);
         options.programs = Some(job.programs.clone());
-        let limits = Limits { seconds: options.seconds, stop: Some(job.stop.clone()), ..Limits::default() };
+        // Only a run serves side by side, as with the command.
+        let workers = if how == How::Run { usize::try_from(self.settings().workers).unwrap_or(1) } else { 1 };
+        let limits = Limits { seconds: options.seconds, stop: Some(job.stop.clone()), workers, ..Limits::default() };
         let ready = Ready { program: &program, sources: &sources, options, limits };
         let say = |lines: Vec<&str>| going.call.events.send("program.printed", json!({"tag": tag, "lines": lines}));
         let began = Instant::now();

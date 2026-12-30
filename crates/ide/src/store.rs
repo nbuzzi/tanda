@@ -48,6 +48,8 @@ pub struct Settings {
     /// The id of a shell that we found. "": the first one.
     pub shell: String,
     pub run_seconds: u64,
+    /// Requests that a server of a run may answer at once, as `--workers`
+    pub workers: u64,
     /// May the agents of the person read what is open in the IDE?
     pub agents: bool,
     #[serde(default = "default_ui_font")]
@@ -75,6 +77,7 @@ impl Default for Settings {
             text_size: 100,
             shell: String::new(),
             run_seconds: 60,
+            workers: 1,
             agents: false,
             ui_font: default_ui_font(),
             code_font: default_code_font(),
@@ -95,6 +98,7 @@ impl Settings {
             && ["auto", "light", "dark"].contains(&&*self.theme)
             && (80..=200).contains(&self.text_size)
             && (1..=3600).contains(&self.run_seconds)
+            && (1..=64).contains(&self.workers)
             && shells.contains(&self.shell)
             && UI_FONTS.contains(&&*self.ui_font)
             && CODE_FONTS.contains(&&*self.code_font)

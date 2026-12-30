@@ -360,6 +360,8 @@ export interface Settings {
   shell: string;
   /** 1 to 3600 */
   runSeconds: number;
+  /** 1 to 64: requests that a server of a run answers at once, those whose handlers change nothing. As `tanda --workers`. */
+  workers?: number;
   /** May `tanda mcp --ide` show agents what is open here? Not there: no. */
   agents?: boolean;
   uiFont?: UiFont;

@@ -26,6 +26,7 @@ export class App {
     textSize: 100,
     shell: "",
     runSeconds: 60,
+    workers: 1,
     uiFont: "Inter",
     codeFont: "JetBrains Mono",
     ligatures: true,
