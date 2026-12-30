@@ -5,6 +5,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- `tanda --workers 4 app.tanda` lets a server work on up to 4 requests at once, for the routes whose handlers change nothing: they compute, read files, or wait for another server. A request that writes, uses a `Shared` or a database, or counts with `rate_limit` still runs alone, and requests begin in the order in which they came. It is off unless asked for. [Decision 060](docs/decisions/060-handlers-side-by-side.md)
+- **Breaking** for programs in Rust that use `tanda-embed`: `Limits` has a new field, `workers`. A `Limits { ... }` that names all fields needs `..Limits::default()`.
 - `w.sprite` takes an angle as a last argument that may be left out, and turns the picture around the middle of its place.
 - `w.camera(x, y, zoom)` moves and zooms what a 2D window draws next.
 - **Breaking:** a function of the program with the name and the arguments of a new method is no longer called as one: `w.camera(x, y, zoom)`, `w.sprite(image, part, place, flip, angle)` and `text.obj()` are the builtins now. Write `camera(w, x, y, zoom)` for your own, or give it another name.
@@ -101,6 +103,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Fixed: the time of a request (30 s, or `@limit("time", ...)`) did not count while a handler waited, in `wait`, a request of HTTP, a connection or a started program, so one such handler held up all visitors. Now the request is answered with 503 then, and a started program is stopped.
 - Fixed: when the time of a request ended inside of one operation in a `db.transaction`, the transaction stayed open and each later request that used the database failed.
 - Faster: `--native` begins sooner for a long program, because the pass that takes away checks no longer copies what it knows at every way between two blocks.
+- `--native` is faster where a program reads and then writes the same key of a map, as `count[word] = count.get(word).or(0) + 1;` does, and where long lists of texts or records are grouped or released.
 
 ## 0.3.0
 

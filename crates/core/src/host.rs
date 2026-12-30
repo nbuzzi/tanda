@@ -141,6 +141,7 @@ pub trait Host: Send + Sync {
     }
     /// A server says until when the request that it works on may take, or None when it works on none. What waits inside of `call` gives up
     /// then with R009, as at the end of the time of the run, and the run goes on. A host where nothing waits can leave this out.
+    /// Several threads may work on requests at once: one that has `own_request_time` sets and reads that one.
     fn request_until(&self, _until: Option<Instant>) {}
     /// Waits until one of these connections and listeners may have something to read, or for a moment. Too early is no harm, because the
     /// caller looks at each of them. A host that cannot wait for many together lets a little time pass.
@@ -180,6 +181,20 @@ thread_local! {
     static FAILED: RefCell<Option<Arc<AtomicUsize>>> = const { RefCell::new(None) };
     /// It was told so by `given_up`.
     static GAVE_UP: Cell<bool> = const { Cell::new(false) };
+}
+
+thread_local! {
+    /// For a thread that answers a request beside others: the time of its own request. None: the thread shares the one of the host.
+    static OWN_TIME: Cell<Option<Option<Instant>>> = const { Cell::new(None) };
+}
+
+/// Has this thread a time of its own for its request? Then `Host::request_until` on it changes only that one.
+pub fn own_request_time() -> Option<Option<Instant>> {
+    OWN_TIME.get()
+}
+/// Gives this thread a time of its own for its request, or takes it away. A thread that another one starts to do its work gets the same.
+pub fn set_own_request_time(time: Option<Option<Instant>>) {
+    OWN_TIME.set(time);
 }
 
 /// For `par_map`: this thread works for a list whose first failed item is in `failed`, or no longer.

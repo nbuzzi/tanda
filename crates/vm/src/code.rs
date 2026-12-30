@@ -630,6 +630,8 @@ pub struct Does {
     pub shares: bool,
     /// Only a few simple steps: not worth a thread
     pub light: bool,
+    /// Changes something that another request could see, or may: a server runs no other request beside it. See `beside.rs`.
+    pub alone: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -824,6 +826,31 @@ impl Code {
             }
         }
         true
+    }
+
+    /// For each function: may a server run it for one request while it runs others? Not when it, what it calls, or a function that it may
+    /// be given could change something that another request sees. `beside.rs` says what that is.
+    pub fn beside(&self) -> Vec<bool> {
+        let consts = self.consts.iter().filter_map(|value| match value {
+            Value::Func(any) => any.downcast_ref::<Closure>().map(|f| f.func),
+            _ => None,
+        });
+        // All that a program can hold as a value. A call of a value may be any of them.
+        let values: Vec<u32> = self.lambdas.iter().map(|(func, _)| *func).chain(consts).collect();
+        let mut beside: Vec<bool> = self.protos.iter().map(|proto| !proto.does.alone).collect();
+        loop {
+            let any_value = values.iter().all(|func| beside[*func as usize]);
+            let mut changed = false;
+            for (at, proto) in self.protos.iter().enumerate() {
+                let does = &proto.does;
+                if beside[at] && !(does.calls.iter().all(|func| beside[*func as usize]) && (any_value || !does.unknown)) {
+                    (beside[at], changed) = (false, true);
+                }
+            }
+            if !changed {
+                return beside;
+            }
+        }
     }
 
     /// Whether several threads may run this function at once. A `try` that takes back changes to files would also take back those of

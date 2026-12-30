@@ -5,6 +5,7 @@ use crate::values::{error, fault, Fault};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::{Builder, Scope};
+use tanda_core::clock::Instant;
 use tanda_core::{host, Value};
 
 /// Room for one thread. The system only gives what is used.
@@ -79,7 +80,8 @@ impl Vm<'_> {
             error: Mutex::new(None),
             results: Mutex::new(vec![]),
         };
-        std::thread::scope(|scope| job.work(scope, threads - 1));
+        let time = host::own_request_time();
+        std::thread::scope(|scope| job.work(scope, threads - 1, time));
         host::works_for(None);
         let mut results = job.results.into_inner().unwrap_or_else(PoisonError::into_inner);
         if let Some(failed) = job.error.into_inner().unwrap_or_else(PoisonError::into_inner) {
@@ -101,10 +103,12 @@ impl Vm<'_> {
 
 impl Job<'_, '_> {
     /// Each thread starts the next one before it takes work, so a short list is done before many of them exist.
-    fn work<'s>(&'s self, scope: &'s Scope<'s, '_>, more: usize) {
+    fn work<'s>(&'s self, scope: &'s Scope<'s, '_>, more: usize, time: Option<Option<Instant>>) {
+        // What a request waits for on another thread still ends with the time of that request.
+        host::set_own_request_time(time);
         if more > 0 && self.next.load(Ordering::Relaxed) < self.items.len() {
             // When the system has no thread to give, those that run do all the work.
-            let _ = Builder::new().stack_size(STACK).spawn_scoped(scope, move || self.work(scope, more - 1));
+            let _ = Builder::new().stack_size(STACK).spawn_scoped(scope, move || self.work(scope, more - 1, time));
         }
         let mut vm = Vm::new(self.vm.code, self.vm.host, self.vm.limits, self.vm.until);
         vm.depth = self.vm.depth;

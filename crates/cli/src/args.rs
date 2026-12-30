@@ -121,6 +121,8 @@ pub struct Settings {
     pub steps: Option<u64>,
     /// In MB. None is no limit.
     pub memory: Option<u64>,
+    /// Requests that a server may work on at once. 0 and 1 are one at a time.
+    pub workers: usize,
     /// What stands after `--`, for the program
     pub args: Vec<String>,
     /// Runs programs as code of the processor. Not in the help yet: it is only tried here and there.
@@ -154,6 +156,7 @@ impl Default for Settings {
             seconds: Some(60),
             steps: None,
             memory: Some(4096),
+            workers: 0,
             args: vec![],
             native: false,
             watch: false,
@@ -186,6 +189,7 @@ const OPTIONS: &[&str] = &[
     "--steps",
     "--watch",
     "--memory",
+    "--workers",
     "--ide",
     "-o",
     "--out",
@@ -237,6 +241,7 @@ Other options:
   --watch              start again when a file of the program is saved; pages that are open follow. No time limit
   --steps N            limit on calls, turns of loops and work on big data, the same on every computer
   --memory MB          limit on all that the program holds (default 4096); 0 is none
+  --workers N          a server may answer N requests at once, those whose handlers change nothing (default 1)
 
 With tanda build, the options above say what the built program may do. It cannot get more later, and NAME --tanda-needs shows it.
   -o NAME              the file to make; for Windows it ends in .exe
@@ -318,6 +323,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
                 let text = needs("a number")?;
                 let steps = text.parse().ok().filter(|n| *n > 0).ok_or(format!("--steps needs a whole number from 1, not {text}"))?;
                 set.steps = Some(steps);
+            }
+            "--workers" => {
+                let text = needs("a number")?;
+                let workers = text.parse().ok().filter(|n| (1..=64).contains(n));
+                set.workers = workers.ok_or(format!("--workers needs a whole number from 1 to 64, not {text}"))?;
             }
             "--memory" => {
                 let text = needs("a number of MB")?;
@@ -460,6 +470,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     if set.native && !matches!(command, Command::Run(_) | Command::Test(_)) {
         return Err("--native goes with running or testing a program".into());
     }
+    if set.workers > 0 && (!matches!(command, Command::Run(_)) || set.watch || set.steps.is_some()) {
+        return Err("--workers goes with running a program, and not with --watch or --steps".into());
+    }
     if set.watch {
         if !matches!(command, Command::Run(Source::File(_))) || set.plan || set.json {
             return Err("--watch goes with running a FILE, and not with --plan or --json".into());
@@ -599,6 +612,10 @@ mod tests {
             (&["--seconds"], "needs a number"),
             (&["--steps", "0", "a"], "from 1"),
             (&["--steps=many", "a"], "not many"),
+            (&["--workers", "0", "a"], "from 1 to 64"),
+            (&["--workers", "65", "a"], "from 1 to 64"),
+            (&["--workers=4", "--steps", "5", "a"], "not with"),
+            (&["--workers=4", "test", "a"], "running a program"),
             (&["--root"], "needs a folder"),
             (&["-e"], "needs the text"),
             (&["-e", "1", "-e", "2"], "once"),

@@ -17,6 +17,7 @@ mod slow_clients;
 mod tests;
 mod tokens;
 mod views;
+mod workers;
 
 use serde_json::{json, Value as Json};
 use std::io::{BufRead, BufReader, Write};

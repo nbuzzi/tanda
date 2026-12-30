@@ -1,0 +1,419 @@
+{
+ "processors": 12,
+ "system": "Linux",
+ "machine": "x86_64",
+ "seconds": 3.0,
+ "rounds": 5,
+ "load_before": 6.6,
+ "load_after": 7.6,
+ "rows": [
+  {
+   "case": "a handler that does nothing",
+   "build": "after",
+   "workers": 1,
+   "clients": 64,
+   "per_second": 24473,
+   "rounds_per_second": [
+    13948,
+    40810,
+    45053,
+    21310,
+    24473
+   ],
+   "p50_ms": 1.25,
+   "p99_ms": 22.58,
+   "processor_us": 29.3
+  },
+  {
+   "case": "a handler that does nothing",
+   "build": "after",
+   "workers": 4,
+   "clients": 64,
+   "per_second": 29743,
+   "rounds_per_second": [
+    7337,
+    29743,
+    30857,
+    33182,
+    15474
+   ],
+   "p50_ms": 1.5,
+   "p99_ms": 11.5,
+   "processor_us": 39.7
+  },
+  {
+   "case": "a handler that does nothing",
+   "build": "after",
+   "workers": 12,
+   "clients": 64,
+   "per_second": 21423,
+   "rounds_per_second": [
+    12577,
+    28179,
+    21423,
+    31334,
+    15513
+   ],
+   "p50_ms": 1.83,
+   "p99_ms": 17.56,
+   "processor_us": 48.6
+  },
+  {
+   "case": "a handler that does nothing",
+   "build": "before",
+   "workers": 1,
+   "clients": 64,
+   "per_second": 27332,
+   "rounds_per_second": [
+    23060,
+    35736,
+    27332,
+    40663,
+    24998
+   ],
+   "p50_ms": 1.13,
+   "p99_ms": 23.28,
+   "processor_us": 31.5
+  },
+  {
+   "case": "a handler that computes",
+   "build": "after",
+   "workers": 1,
+   "clients": 32,
+   "per_second": 590,
+   "rounds_per_second": [
+    548,
+    590,
+    742,
+    447,
+    600
+   ],
+   "p50_ms": 39.63,
+   "p99_ms": 277.86,
+   "processor_us": 1445.5
+  },
+  {
+   "case": "a handler that computes",
+   "build": "after",
+   "workers": 4,
+   "clients": 32,
+   "per_second": 1568,
+   "rounds_per_second": [
+    1568,
+    1253,
+    1546,
+    1773,
+    1587
+   ],
+   "p50_ms": 13.36,
+   "p99_ms": 142.88,
+   "processor_us": 1703.8
+  },
+  {
+   "case": "a handler that computes",
+   "build": "after",
+   "workers": 12,
+   "clients": 32,
+   "per_second": 1463,
+   "rounds_per_second": [
+    1386,
+    1463,
+    871,
+    1818,
+    1870
+   ],
+   "p50_ms": 13.99,
+   "p99_ms": 135.04,
+   "processor_us": 1835.7
+  },
+  {
+   "case": "a handler that computes",
+   "build": "before",
+   "workers": 1,
+   "clients": 32,
+   "per_second": 710,
+   "rounds_per_second": [
+    652,
+    720,
+    724,
+    710,
+    701
+   ],
+   "p50_ms": 39.65,
+   "p99_ms": 135.2,
+   "processor_us": 1321.3
+  },
+  {
+   "case": "a handler that waits 10 ms",
+   "build": "after",
+   "workers": 1,
+   "clients": 32,
+   "per_second": 70,
+   "rounds_per_second": [
+    98,
+    61,
+    67,
+    77,
+    70
+   ],
+   "p50_ms": 462.24,
+   "p99_ms": 936.52,
+   "processor_us": 1534.7
+  },
+  {
+   "case": "a handler that waits 10 ms",
+   "build": "after",
+   "workers": 4,
+   "clients": 32,
+   "per_second": 291,
+   "rounds_per_second": [
+    362,
+    312,
+    291,
+    273,
+    200
+   ],
+   "p50_ms": 100.25,
+   "p99_ms": 292.63,
+   "processor_us": 1315.5
+  },
+  {
+   "case": "a handler that waits 10 ms",
+   "build": "after",
+   "workers": 12,
+   "clients": 32,
+   "per_second": 684,
+   "rounds_per_second": [
+    999,
+    892,
+    684,
+    681,
+    621
+   ],
+   "p50_ms": 33.12,
+   "p99_ms": 345.11,
+   "processor_us": 667.3
+  },
+  {
+   "case": "a handler that waits 10 ms",
+   "build": "before",
+   "workers": 1,
+   "clients": 32,
+   "per_second": 82,
+   "rounds_per_second": [
+    88,
+    89,
+    75,
+    82,
+    75
+   ],
+   "p50_ms": 395.67,
+   "p99_ms": 815.67,
+   "processor_us": 844.4
+  },
+  {
+   "case": "password_hash",
+   "build": "after",
+   "workers": 1,
+   "clients": 16,
+   "per_second": 42,
+   "rounds_per_second": [
+    32,
+    42,
+    33,
+    53,
+    51
+   ],
+   "p50_ms": 391.99,
+   "p99_ms": 703.99,
+   "processor_us": 23840.0
+  },
+  {
+   "case": "password_hash",
+   "build": "after",
+   "workers": 4,
+   "clients": 16,
+   "per_second": 97,
+   "rounds_per_second": [
+    83,
+    90,
+    97,
+    124,
+    147
+   ],
+   "p50_ms": 155.85,
+   "p99_ms": 360.1,
+   "processor_us": 26689.7
+  },
+  {
+   "case": "password_hash",
+   "build": "after",
+   "workers": 12,
+   "clients": 16,
+   "per_second": 124,
+   "rounds_per_second": [
+    92,
+    88,
+    124,
+    125,
+    151
+   ],
+   "p50_ms": 100.14,
+   "p99_ms": 468.28,
+   "processor_us": 34150.9
+  },
+  {
+   "case": "password_hash",
+   "build": "before",
+   "workers": 1,
+   "clients": 16,
+   "per_second": 29,
+   "rounds_per_second": [
+    24,
+    20,
+    31,
+    29,
+    44
+   ],
+   "p50_ms": 549.5,
+   "p99_ms": 1288.92,
+   "processor_us": 34456.5
+  },
+  {
+   "case": "waits, and 1 of 10 runs alone",
+   "build": "after",
+   "workers": 1,
+   "clients": 32,
+   "per_second": 114,
+   "rounds_per_second": [
+    89,
+    114,
+    114,
+    115,
+    116
+   ],
+   "p50_ms": 292.69,
+   "p99_ms": 604.35,
+   "processor_us": 469.2
+  },
+  {
+   "case": "waits, and 1 of 10 runs alone",
+   "build": "after",
+   "workers": 4,
+   "clients": 32,
+   "per_second": 339,
+   "rounds_per_second": [
+    268,
+    339,
+    336,
+    360,
+    360
+   ],
+   "p50_ms": 90.0,
+   "p99_ms": 215.14,
+   "processor_us": 746.3
+  },
+  {
+   "case": "waits, and 1 of 10 runs alone",
+   "build": "after",
+   "workers": 12,
+   "clients": 32,
+   "per_second": 623,
+   "rounds_per_second": [
+    463,
+    600,
+    747,
+    728,
+    623
+   ],
+   "p50_ms": 46.45,
+   "p99_ms": 161.27,
+   "processor_us": 503.6
+  },
+  {
+   "case": "waits, and 1 of 10 runs alone",
+   "build": "before",
+   "workers": 1,
+   "clients": 32,
+   "per_second": 109,
+   "rounds_per_second": [
+    87,
+    108,
+    116,
+    114,
+    109
+   ],
+   "p50_ms": 296.38,
+   "p99_ms": 597.92,
+   "processor_us": 496.2
+  },
+  {
+   "case": "a quick request beside others that wait",
+   "build": "after",
+   "workers": 1,
+   "clients": 32,
+   "per_second": 166,
+   "rounds_per_second": [
+    166,
+    164,
+    157,
+    197,
+    178
+   ],
+   "p50_ms": 176.99,
+   "p99_ms": 408.05,
+   "processor_us": 319.1
+  },
+  {
+   "case": "a quick request beside others that wait",
+   "build": "after",
+   "workers": 4,
+   "clients": 32,
+   "per_second": 688,
+   "rounds_per_second": [
+    710,
+    625,
+    687,
+    732,
+    688
+   ],
+   "p50_ms": 40.3,
+   "p99_ms": 115.59,
+   "processor_us": 517.3
+  },
+  {
+   "case": "a quick request beside others that wait",
+   "build": "after",
+   "workers": 12,
+   "clients": 32,
+   "per_second": 1712,
+   "rounds_per_second": [
+    1712,
+    1782,
+    1688,
+    1792,
+    1665
+   ],
+   "p50_ms": 10.42,
+   "p99_ms": 99.21,
+   "processor_us": 374.1
+  },
+  {
+   "case": "a quick request beside others that wait",
+   "build": "before",
+   "workers": 1,
+   "clients": 32,
+   "per_second": 176,
+   "rounds_per_second": [
+    134,
+    179,
+    176,
+    160,
+    186
+   ],
+   "p50_ms": 164.88,
+   "p99_ms": 412.34,
+   "processor_us": 502.8
+  }
+ ]
+}
