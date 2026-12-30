@@ -560,7 +560,16 @@ impl LocalHost {
         }
     }
 
+    /// What `tanda` runs as it finds it: no program may touch it.
+    fn check_made_code(&self, path: &Path) -> Result<(), Error> {
+        match tanda_core::made_code::is_in(path) {
+            true => Err(refused(format!("{} holds code that tanda made, and no program may use it", self.shown(path)))),
+            false => Ok(()),
+        }
+    }
+
     fn check_read(&self, path: &Path) -> Result<(), Error> {
+        self.check_made_code(path)?;
         if paths::inside(path, &self.root) {
             return Ok(());
         }
@@ -568,6 +577,7 @@ impl LocalHost {
     }
 
     fn check_write(&self, path: &Path) -> Result<(), Error> {
+        self.check_made_code(path)?;
         let shown = self.shown(path);
         if self.options.read_only && paths::inside(path, &self.root) {
             let named = self.declared().write.names(|folder| paths::inside(path, folder));

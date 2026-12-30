@@ -639,6 +639,14 @@ holes is a literal. `m.iter()` of a map is `m.pairs()`. `[x; n]` is `(0..n).map(
 
 The limit of **calls inside of each other** counts what is a call here, and nothing else. So `xs.map(|x| f(x))` is one call deep, and `xs.map(f)` as well.
 
+**Release mode** (`--llvm --release`, to run a program or with `tanda build`; off unless asked for) gives up two things for speed, and nothing else:
+
+- **Steps are not counted.** `--steps` cannot be given with it, and the number of steps that a run reports says nothing. `--seconds` still holds: a run that takes longer ends as if it was stopped, with exit code 1 and `it took more than N s`
+  on the error output, and not as an R009 with a place in the program.
+- **Which bits a NaN has is not said.** A NaN is still a NaN to every operation and is shown and written as always, but `Bytes` made from the bits of a number may differ from those of the interpreter, and from one build to the next.
+
+Overflow, division by zero, bounds, depth of calls, the limits of memory and of values, and permissions hold as without it.
+
 ## 8. Codes
 
 `P0xx` parser: P001 something else was expected, P002 bracket not closed, P003 text or comment not closed, P004 unknown character or escape, P005 number too large, P006 nested too deep,
@@ -653,6 +661,7 @@ same. How it runs the program is not said and may change. [Decision 026](docs/de
 
 - The program is checked when it is built. What is wrong is said as by `tanda check`, with exit code 2. No file is written then, and none when `needs` names more than the options allow: that is R011, with exit code 1.
 - The same program, files, options, icon, name and runtime give the same file, byte by byte. Nothing in it is compressed or hidden, and who has the file can read the program.
+- With `--llvm` the file also has the code that an installed `clang` made of the program, and who runs it needs no `clang`. It is for the system that builds it only, and it is larger. With another `clang` the bytes may differ.
 - **What it may do** is fixed when it is built, with the options of the command: `--allow-read`, `--allow-write`, `--read-only`, `--allow-exec`, `--allow-net`, `--allow-env`, `--allow-lib`, `--seconds` (60 without it), `--steps` and `--memory`. `app --tanda-needs`, as the first argument,
   shows it and runs nothing. **This limits mistakes and is no protection:** who has the file can change it.
 - Every other argument is for `args()`, also those that begin with `-`, and `--`.

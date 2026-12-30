@@ -174,6 +174,11 @@ pub struct Seen {
 
 /// Runs a function of the module in the interpreter and as machine code. `Err` has the difference. `Ok(false)`: it takes too long.
 pub fn compare(module: &Module, loaded: &Loaded, func: usize, args: &[u64]) -> Result<bool, String> {
+    compare_with(module, func, args, |context| unsafe { loaded.call(module, context, func, args) })
+}
+
+/// The same for code from anywhere: `code` calls it with this context, and gives its results, the status first.
+pub fn compare_with(module: &Module, func: usize, args: &[u64], code: impl FnOnce(*mut u8) -> Vec<u64>) -> Result<bool, String> {
     const STEPS: i64 = 20_000;
     let kinds = &module.funcs[func].results;
     let mut run = Run::new(module, fake::table())?;
@@ -187,7 +192,7 @@ pub fn compare(module: &Module, loaded: &Loaded, func: usize, args: &[u64]) -> R
     let want = seen(&mut fake, kinds, &results);
     let mut fake = Fake::new(module, STEPS);
     *fake.word(abi::FUNCTIONS) = strict().table.as_ptr() as u64;
-    let results = unsafe { loaded.call(module, fake.context(), func, args) };
+    let results = code(fake.context());
     let got = seen(&mut fake, kinds, &results);
     if want == got {
         return Ok(true);

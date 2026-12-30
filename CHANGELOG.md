@@ -5,6 +5,10 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Faster: with `--native`, a sum such as `total += 1` in a loop is no longer checked for overflow when the turns of the loop are too few for one.
+- `tanda --llvm app.tanda` runs a program as machine code that `clang` 16 or newer optimizes, on Linux and Windows x86-64. It is off unless asked for, and does what `tanda --native` does, errors and limits included. The code is kept, so only the first run of a program pays for making it.
+- `tanda build --llvm` puts that code into the program, which runs without `clang`.
+- `--release`, with `--llvm`, does not count steps and does not say which bits a NaN has. Everything else is checked as before.
 - Editors: completion and hover know the annotations, `@` then `get`, `guard`, `limit` and the others. Before, `@get` was described as the HTTP client `get`.
 - Fixed in editors: renaming a function that `@guard("...")`, `@middleware`, `@interceptor` or `@filter` names was refused. The name in the text is changed with it now, and go to definition and hover work there.
 - Editors: annotations, `use`, `trait` and `impl` have colors, and the IDE opens the list of annotations when `@` is typed.
@@ -18,7 +22,6 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 - `tanda --workers 4 app.tanda` lets a server work on up to 4 requests at once, for the routes whose handlers change nothing: they compute, read files, or wait for another server. A request that writes, uses a `Shared` or a database, or counts with `rate_limit` still runs alone, and requests begin in the order in which they came. It is off unless asked for. [Decision 060](docs/decisions/060-handlers-side-by-side.md)
 - **Breaking** for programs in Rust that use `tanda-embed`: `Limits` has a new field, `workers`. A `Limits { ... }` that names all fields needs `..Limits::default()`.
-- Faster: with `--native`, a sum such as `total += 1` in a loop is no longer checked for overflow when the turns of the loop are too few for one.
 - `w.sprite` takes an angle as a last argument that may be left out, and turns the picture around the middle of its place.
 - `w.camera(x, y, zoom)` moves and zooms what a 2D window draws next.
 - **Breaking:** a function of the program with the name and the arguments of a new method is no longer called as one: `w.camera(x, y, zoom)`, `w.sprite(image, part, place, flip, angle)` and `text.obj()` are the builtins now. Write `camera(w, x, y, zoom)` for your own, or give it another name.

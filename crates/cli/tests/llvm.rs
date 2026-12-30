@@ -1,0 +1,138 @@
+//! `--llvm` runs a `clang`: which one, what it leaves behind, and what `--llvm-auto` keeps of it for the next run.
+#![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn tanda(folder: &Path, path: &str, clang: Option<&str>, temp: &Path) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tanda"));
+    command.args(["--llvm", "-e", "1 + 2"]).current_dir(folder).env("PATH", path).env("TMPDIR", temp).env_remove("TANDA_CLANG");
+    if let Some(clang) = clang {
+        command.env("TANDA_CLANG", clang);
+    }
+    command.output().unwrap()
+}
+
+fn said(out: &Output) -> String {
+    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+}
+
+/// A `clang` that only says that it ran
+fn planted(folder: &Path) {
+    let clang = folder.join("clang");
+    std::fs::write(&clang, "#!/bin/sh\necho ran > \"$(dirname \"$0\")/ran\"\nexit 1\n").unwrap();
+    std::fs::set_permissions(&clang, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn without_clang_it_is_an_error_that_says_so() {
+    let (folder, empty, temp) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let out = tanda(folder.path(), empty.path().to_str().unwrap(), None, temp.path());
+    assert!(!out.status.success(), "{}", said(&out));
+    assert!(said(&out).contains("R009") && said(&out).contains("needs clang"), "{}", said(&out));
+    let out = tanda(folder.path(), "", Some("clang"), temp.path());
+    assert!(said(&out).contains("full path"), "{}", said(&out));
+}
+
+/// What the program may write into is not looked through, and neither are names that depend on where one stands.
+#[test]
+fn a_clang_of_the_project_is_not_run() {
+    let (folder, temp) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let project = folder.path().canonicalize().unwrap();
+    std::fs::create_dir(project.join("bin")).unwrap();
+    planted(&project);
+    planted(&project.join("bin"));
+    let path = format!("{}:{}:.:bin:", project.display(), project.join("bin").display());
+    let out = tanda(&project, &path, None, temp.path());
+    assert!(said(&out).contains("needs clang"), "{}", said(&out));
+    assert!(!project.join("ran").exists() && !project.join("bin/ran").exists());
+}
+
+#[test]
+fn nothing_is_left_in_the_folder_for_temporary_files() {
+    let (folder, temp) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    // One that fails, and the real one when it is named
+    let tools = tempfile::tempdir().unwrap();
+    planted(tools.path());
+    let out = tanda(folder.path(), tools.path().to_str().unwrap(), None, temp.path());
+    assert!(said(&out).contains("could not make the code"), "{}", said(&out));
+    assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
+    if let Ok(clang) = std::env::var("TANDA_CLANG") {
+        let out = tanda(folder.path(), "/usr/bin:/bin", Some(&clang), temp.path());
+        assert_eq!(said(&out), "3\n");
+        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+    }
+}
+
+/// Runs `program` in `folder` with a folder for caches of its own, and gives what it printed.
+fn auto(folder: &Path, caches: &Path, path: &str, program: &str, more: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_tanda"))
+        .args(more)
+        .args(["--llvm-auto", "-e", program])
+        .current_dir(folder)
+        .env("PATH", path)
+        .env("XDG_CACHE_HOME", caches)
+        .env_remove("TANDA_CLANG")
+        .env("TANDA_CLANG", std::env::var_os("TANDA_CLANG").filter(|_| path != "/nowhere").unwrap_or_default())
+        .output()
+        .unwrap();
+    said(&out)
+}
+
+fn kept(caches: &Path) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(caches.join("tanda/code")).map_or_else(|_| vec![], |all| all.map(|f| f.unwrap().path()).collect())
+}
+
+#[test]
+fn auto_without_clang_runs_the_same_and_says_nothing() {
+    let (folder, caches) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    assert_eq!(auto(folder.path(), caches.path(), "/nowhere", "1 + 2", &[]), "3\n");
+    assert!(kept(caches.path()).is_empty());
+}
+
+/// A program that takes long enough for `clang` to end. Without `TANDA_CLANG` nothing is run.
+const LONG: &str = "let mut x = 42; for _ in 0..200_000_000 { x = x * 16807 % 2147483647; } x";
+
+#[test]
+fn auto_keeps_the_code_of_a_long_run_and_loads_only_what_nobody_could_write() {
+    if std::env::var_os("TANDA_CLANG").is_none() {
+        println!("TANDA_CLANG is not set: nothing was run");
+        return;
+    }
+    let (folder, caches) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let run = || auto(folder.path(), caches.path(), "/usr/bin:/bin", LONG, &["--seconds", "0"]);
+    // A short one ends before `clang` does.
+    assert_eq!(auto(folder.path(), caches.path(), "/usr/bin:/bin", "1 + 2", &[]), "3\n");
+    assert!(kept(caches.path()).is_empty(), "{:?}", kept(caches.path()));
+    let first = run();
+    let files = kept(caches.path());
+    assert_eq!(files.len(), 1, "{files:?}: {first}");
+    let code = &files[0];
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+    assert_eq!((mode(code), mode(code.parent().unwrap())), (0o400, 0o700));
+    assert_eq!(run(), first);
+    // What somebody could write is not loaded: here it is no library at all, and it is made again over it.
+    std::fs::set_permissions(code, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::write(code, "not a library").unwrap();
+    assert_eq!(run(), first);
+    assert_eq!((mode(code), std::fs::read(code).unwrap().starts_with(b"tandacode1\n")), (0o400, true));
+}
+
+/// Also a program that may write anywhere cannot touch the folder, as what lies there is run.
+#[test]
+fn no_program_may_read_or_write_the_kept_code() {
+    let (folder, caches) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let inside = caches.path().join("tanda/code/x.so");
+    std::fs::create_dir_all(inside.parent().unwrap()).unwrap();
+    std::fs::write(&inside, "kept").unwrap();
+    let all = caches.path().to_str().unwrap();
+    let allow = ["--allow-read", all, "--allow-write", all];
+    let at = inside.to_str().unwrap();
+    let write = format!("needs write({at:?})\nwrite({at:?}, \"planted\")");
+    for program in [write, format!("needs read({at:?})\nread({at:?})")] {
+        let said = auto(folder.path(), caches.path(), "/nowhere", &program, &allow);
+        assert!(said.contains("no program may use it"), "{program}: {said}");
+    }
+    assert_eq!(std::fs::read(&inside).unwrap(), b"kept");
+}
