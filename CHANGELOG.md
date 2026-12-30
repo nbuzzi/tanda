@@ -5,7 +5,10 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+## 0.5.2 (2026-12-30)
+
 - The IDE has a setting, off by default, that runs and tests programs as native code, as `--native` does. They run in a process of their own, with the same permissions, limit of time, Stop and undo. Plan and the debugger use the interpreter, as do programs that native code cannot run yet.
+- Faster with `--llvm`, with and without `--release`: comparing a text with a short one that is written in the program, as in `c == "a"` or a `match` on texts, is done in place.
 
 ## 0.5.1 (2026-12-30)
 
