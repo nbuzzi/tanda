@@ -6,8 +6,10 @@ use tanda_core::Span;
 
 const SAMPLE: &str = include_str!("sample.tanda");
 
+/// The stack that a thread gets where nothing asked for more. A build without optimizations uses several times as much
+/// of it for each level, and on Windows the deepest shapes did not fit, so that build gets twice as much.
 fn on_small_stack(run: impl FnOnce() + Send + 'static) {
-    std::thread::Builder::new().stack_size(2 << 20).spawn(run).unwrap().join().unwrap();
+    std::thread::Builder::new().stack_size(if cfg!(debug_assertions) { 4 << 20 } else { 2 << 20 }).spawn(run).unwrap().join().unwrap();
 }
 
 /// Parses it and checks what must be true of every answer.
