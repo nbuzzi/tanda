@@ -5,6 +5,7 @@
 pub mod abi;
 mod change;
 mod checks;
+mod counters;
 pub mod depth;
 #[cfg(target_arch = "x86_64")]
 pub mod fake;
@@ -28,6 +29,8 @@ pub fn improve(module: &mut Module, sizes: inline::Sizes, limit: impl FnOnce(&Mo
     inline::inline(module, sizes);
     let limit = limit(module);
     depth::known(module, limit);
+    // Before the next, which then takes away the ways that these leave behind.
+    counters::proven(module);
     checks::fewer_checks(module);
     for func in &mut module.funcs {
         steps::together(func);
