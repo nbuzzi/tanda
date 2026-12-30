@@ -57,6 +57,11 @@ pub fn complete(doc: &Doc, at: usize, trigger: Option<&str>, snippets: bool) -> 
         _ => Place::Value,
     });
     let called = src[end..].starts_with('(');
+    if before == "@" {
+        let mut list = List { doc, range: doc.span(Span::new(start, end)), snippets: snippets && !called, items: vec![] };
+        list.annotations();
+        return Value::Array(list.items);
+    }
     let mut list = List { doc: &marked, range: doc.span(Span::new(start, end)), snippets: snippets && !called, items: vec![] };
     let piece = marked.piece_at(start);
     match place {
@@ -544,6 +549,13 @@ impl List<'_> {
             let (text, _) = show::builtin_text(b, None, false);
             let new = self.call(b.name, &tanda_core::types::signature(b.sig).params);
             self.add(b.name, 3, &text, &show::builtin_help(b), "4", new);
+        }
+    }
+
+    fn annotations(&mut self) {
+        for (name, written, help) in show::ANNOTATIONS {
+            let text = if self.snippets { written.to_string() } else { name.to_string() };
+            self.add(name, 14, &show::annotation_text(written), help, "1", text);
         }
     }
 

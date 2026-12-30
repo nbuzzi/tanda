@@ -1,4 +1,4 @@
-use crate::client::{cursor, edited, Client, URI};
+use crate::client::{cursor, edited, Client, CURSOR, URI};
 use serde_json::{json, Value};
 
 const ROWS: &str = "struct Row { name: Str, size: Int }\nenum Shape { Circle(Float), Square(Int, Int), Empty }\nconst LIMIT = 10;\n\
@@ -463,4 +463,65 @@ fn type_parameters() {
     proposed("fn one<T>(xs: [T]) -> [T] { xs }\nrows.¦", &["one", "filter"], &["area"]);
     proposed("fn one<Item: ¦>(xs: [Item]) -> Int { 1 }", &["Ordered", "Number", "Key", "Data", "Row"], &["Int"]);
     proposed("fn one<Item>(xs: ¦) -> Int { 1 }", &["Item", "Int", "Row"], &[]);
+}
+
+// ---- annotations ----
+
+/// The functions that annotations name in a text
+const HOOKS: &str = "fn signed(req: HttpRequest) -> Option<HttpResponse> { None }\n\
+                     fn log(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse { next(req) }\n";
+
+#[test]
+fn a_function_that_an_annotation_names_is_found_and_renamed_with_it() {
+    let route = "@guard(\"signed\")\n@middleware(\"log\")\n@get(\"/a\")\nfn one() -> Str { \"a\" }\n";
+    for (name, new) in [("signed", "may"), ("log", "trace")] {
+        let program = format!("{HOOKS}{route}").replacen(&format!("\"{name}\""), &format!("\"{CURSOR}{name}\""), 1);
+        let places = Client::new().at("textDocument/definition", &program);
+        assert_eq!(places.as_array().map(Vec::len), Some(1), "{name}: {places}");
+        let (text, _) = cursor(&program);
+        let renamed = text.replace(&format!("fn {name}("), &format!("fn {new}(")).replace(&format!("\"{name}\""), &format!("\"{new}\""));
+        assert_eq!(rename(&program, new), Ok(renamed.clone()));
+        // And from the function itself
+        let from_fn = text.replacen(&format!("fn {name}("), &format!("fn {CURSOR}{name}("), 1);
+        assert_eq!(rename(&from_fn, new), Ok(renamed));
+    }
+    // On a place with a prefix, too
+    let program = format!("{HOOKS}@controller(\"/api\")\n@guard(\"sig{CURSOR}ned\")\nstruct Api {{}}\n");
+    let found = Client::new().at("textDocument/hover", &program);
+    assert!(found["contents"]["value"].as_str().is_some_and(|t| t.contains("fn signed(req: HttpRequest)")), "{found}");
+    // A text that only looks like a name stays a text.
+    let program = format!("{HOOKS}@get(\"/signed\")\nfn one() -> Str {{ \"sig{CURSOR}ned\" }}\n");
+    assert_eq!(Client::new().at("textDocument/definition", &program), json!([]));
+}
+
+#[test]
+fn after_an_at_sign_stand_the_annotations() {
+    for program in ["@¦\nfn one() -> Int { 1 }\n", "@gu¦\nfn one() -> Int { 1 }\n", "@¦", "@controller(\"/a\")\n@¦\nstruct A {}\n"] {
+        let list = Client::new().at("textDocument/completion", program);
+        let all = labels(&list);
+        for want in ["get", "post", "ws", "page", "action", "guard", "middleware", "controller", "limit", "singleton"] {
+            assert!(all.contains(&want), "{program}: {want} is not in {all:?}");
+        }
+        for no in ["read", "max", "let", "one"] {
+            assert!(!all.contains(&no), "{program}: {no} is in {all:?}");
+        }
+    }
+    // They are exactly those that the checker knows.
+    let mut c = Client::new();
+    c.open("@zzzzzz\nfn f() {}\n");
+    let message = c.messages()[0]["message"].as_str().unwrap().to_string();
+    let known = message.split("known annotations: ").nth(1).expect(&message).split(['\n', '(', ';']).next().unwrap();
+    let mut known: Vec<&str> = known.split(", ").map(str::trim).collect();
+    let list = Client::new().at("textDocument/completion", "@¦");
+    let mut offered = labels(&list);
+    known.sort();
+    offered.sort();
+    assert_eq!(offered, known);
+}
+
+#[test]
+fn an_annotation_is_not_the_function_with_its_name() {
+    let found = Client::new().at("textDocument/hover", "@ge¦t(\"/a\")\nfn one() -> Str { \"a\" }\n");
+    let text = found["contents"]["value"].as_str().unwrap();
+    assert!(text.contains("@get(\"/path\")") && !text.contains("Resp"), "{text}");
 }

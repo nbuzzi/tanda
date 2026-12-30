@@ -297,6 +297,46 @@ fn literal(e: &Expr) -> Option<String> {
     })
 }
 
+/// The annotations that the checker knows: the name, what an editor writes, and what it does.
+pub const ANNOTATIONS: &[(&str, &str, &str)] = &[
+    ("get", "get(\"${1:/path}\")$0", "A route: the function below answers GET requests for this path. `:id` in the path is the parameter `id`."),
+    ("post", "post(\"${1:/path}\")$0", "A route for POST requests. A struct among the parameters is the body, as JSON or as a form."),
+    ("put", "put(\"${1:/path}\")$0", "A route for PUT requests."),
+    ("patch", "patch(\"${1:/path}\")$0", "A route for PATCH requests."),
+    ("delete", "delete(\"${1:/path}\")$0", "A route for DELETE requests."),
+    ("head", "head(\"${1:/path}\")$0", "A route for HEAD requests."),
+    ("options", "options(\"${1:/path}\")$0", "A route for OPTIONS requests."),
+    ("ws", "ws(\"${1:/path}\")$0", "A WebSocket: the function below takes a `WebSocket`."),
+    ("page", "page(\"${1:/path}\", \"${2:Title}\")$0", "A page: a GET route that gives an `HtmlNode`. The title may be left out."),
+    ("action", "action(\"${1:/path}\")$0", "A POST route that a form of a page calls. It gives an `HtmlNode` or a response."),
+    ("guard", "guard(\"${1:signed_in}\")$0", "Asks a function before the handler. None goes on, and a response is sent instead. More texts are given to the function."),
+    ("middleware", "middleware(\"${1:log}\")$0", "A function that runs around the handler and calls what is further inside."),
+    ("interceptor", "interceptor(\"${1:envelope}\")$0", "A function that changes what the handler gave."),
+    ("filter", "filter(\"${1:problem}\")$0", "A function that makes the answer for an error."),
+    ("limit", "limit(\"${1:body}\", \"${2:5 MB}\")$0", "The most bytes of a `body`, or the `time` for a request, such as \"2 s\"."),
+    ("status", "status(${1:201})$0", "The status of the answer, when the handler gives data."),
+    ("controller", "controller(\"${1:/api}\")$0", "A prefix of paths. On a struct, its guards, filters and limits hold for every path below."),
+    ("singleton", "singleton", "A service that is made once: whoever has a parameter of its type gets it."),
+    ("scoped", "scoped", "A service that is made once for each request."),
+    ("component", "component", "A part of a page: the checker insists that the function gives an `HtmlNode`."),
+    ("api", "api", "A mark for readers and tools. It changes nothing."),
+    ("service", "service(\"${1:Name}\")$0", "A mark with a name. It takes one text."),
+];
+
+/// The snippet of an annotation as it is read: `@get("/path")`.
+pub fn annotation_text(written: &str) -> String {
+    let mut out = String::from("@");
+    let mut rest = written.strip_suffix("$0").unwrap_or(written);
+    while let Some(at) = rest.find("${") {
+        out.push_str(&rest[..at]);
+        let inside = &rest[at + 2..];
+        let end = inside.find('}').unwrap_or(inside.len());
+        out.push_str(inside[..end].split_once(':').map_or("", |(_, label)| label));
+        rest = inside.get(end + 1..).unwrap_or("");
+    }
+    out + rest
+}
+
 /// What a word of the language does, in one line
 pub fn word_help(word: &str) -> Option<&'static str> {
     Some(match word {
