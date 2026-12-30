@@ -3,7 +3,8 @@
 import { behind, modes, nameOf, number, words } from "../lib/speed.mjs";
 import Conditions from "./Conditions.astro";
 
-const { lang, of } = Astro.props as { lang: "en" | "es"; of: string };
+/** `short`: only in how many programs each way wins and loses */
+const { lang, of, short = false } = Astro.props as { lang: "en" | "es"; of: string; short?: boolean };
 const w = words[lang];
 const { all, others, tallies, cold, first } = modes(of, lang);
 const show = (time?: { median: number }) => (time ? number(lang, time.median) : "–");
@@ -24,6 +25,7 @@ const show = (time?: { median: number }) => (time ? number(lang, time.median) : 
       </tbody>
     </table>
   </div>
+  {!short && <>
   <div class="roll" tabindex="0" role="region" aria-label={w.every}>
     <table>
       <caption>{w.every}</caption>
@@ -61,8 +63,9 @@ const show = (time?: { median: number }) => (time ? number(lang, time.median) : 
       </table>
     </div>
   )}
+  </>}
 </div>
-<Conditions all={all} />
+<Conditions all={all} short={short} />
 
 <style>
   .roll {
