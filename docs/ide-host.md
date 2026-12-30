@@ -71,9 +71,7 @@ What is not obvious from the types:
 - **What runs is what the person sees.** `program.*` gets the text of the editor, saved or not. The engine checks, asks about and runs that same text. It does not read the file again in between.
 - **Several files.** `use` works as with the command: the other files are read from the open folder, as they are on disk, and from nowhere else. `program.*` and `debug.start` take the text of the editor for the program
   alone. A `Problem` in another file has it in `file`, with its line there. The debugger stops only in the program itself and steps over the files that it uses.
-- **Not there: `--native`.** The engine runs a program in its own process with the interpreter, which **Stop** can end from another thread. The limits of the machine code have no such flag, so a run of it would
-  end only with its time, and a fault in it would take the window along. Running it needs one of two decisions: a stop flag in `crates/rt` that the code looks at, or a run in a process of its own, with the permissions and
-  the changes of files passed between the two.
+- **Native code** is the setting `native`, off until the person turns it on. See [Native code](#native-code).
 - **Mistakes without the language server.** It reads no files. So for a view, `*.tanda.html`, and for a program with `use`, the screen asks `language.check`, which checks the given text together with the files that
   it uses, and runs nothing. A mistake in one of those is shown on the line with its `use`.
 - **A program that fails is an answer**, with `ok: false` and its problems. An error means that the call itself did not happen.
@@ -116,9 +114,22 @@ What is not obvious from the types:
 
 The checks always come in this order: known, built, folder open, folder trusted, input.
 
+## Native code
+
+With the setting `native`, `program.run` and `program.test` run as `tanda --native` does, and the answer says `native: true`. Native code has no flag that stops it, and a fault in it ends the process that it runs in, so it does
+not run in the engine: the engine starts `tanda --ide-run`, one process for each run or test (`crates/ide/src/apart.rs`).
+
+- **Before it starts, all is as always:** trust, the check of the program, the question about permissions and the token. A plan and the debugger never use native code.
+- **What runs is what was checked.** The other process gets the text of the editor, the text of the files that it uses as the engine read them, and what the person allowed. It reads no program from the disk.
+- **It runs it as the engine would:** the same host with the same permissions and limit of time, the same limit on what is printed, the same journal for undo.
+- **Stop,** cancelling, closing the folder and taking trust away tell it to stop. It takes back what the run changed and did not save, ends the programs that it started, and ends. When that takes over 90 s, the engine ends it.
+  The same happens when its input ends, so it does not outlive a killed server.
+- **A crash of it** is an answer with `ok: false` and R009, and the window goes on. What the run wrote before it started a program or with `save()` stays then, as after a killed `tanda`, and undo takes it back. The list `ran` is empty then.
+- **The interpreter runs the program** when native code cannot: routes and `Shared`, or another processor than x86-64. The answer has no `native` then. When the `tanda` that came with the window does not start, the interpreter runs it too, and a printed line says so.
+
 ## The wire
 
-A program that is not written in Rust starts `tanda ide-server`, without other arguments. `tanda --help` does not list it, because people have no use for it.
+A program that is not written in Rust starts `tanda ide-server`, without other arguments. `tanda --help` does not list it, because people have no use for it, and neither `--ide-run`, which only the engine starts.
 
 - Standard input and output carry one JSON object per line, in UTF-8, ended by `\n`. Empty lines are ignored. Nothing else ever goes to standard output. Standard error has text for a log.
 - A call: `{"id": 7, "method": "files.read", "params": {"path": "src/a.tanda"}}`. `id` is a whole number from 0 to 2^53 - 1 that no open call has.

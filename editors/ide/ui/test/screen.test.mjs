@@ -555,6 +555,20 @@ test("no ruled-paper stripes, ghost text works with Tab, fonts and opacity updat
   assert.deepEqual(complaints, []);
 });
 
+test("native code is a setting that is off until the person turns it on", { skip }, async () => {
+  for (const [language, label] of /** @type {["en" | "es", string][]} */ ([["en", "Run and test as native code (--native)"], ["es", "Ejecutar y probar como código nativo (--native)"]])) {
+    const { page, run, complaints } = await browser.open({ trusted: true }, { language });
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Control+,");
+    const box = page.getByRole("checkbox", { name: label });
+    assert.equal(await box.isChecked(), false);
+    await box.check();
+    await until(page, `control.calls.some((call) => call.method === "settings.set")`);
+    assert.equal(await run(`return (await host.settings.get({})).settings.native`), true);
+    assert.deepEqual(complaints, []);
+  }
+});
+
 const axe = readFileSync(fileURLToPath(new URL("../node_modules/axe-core/axe.min.js", import.meta.url)), "utf8");
 for (const [language, dark, width, textSize] of /** @type {["en" | "es", boolean, number, number][]} */ ([["en", false, 1200, 100], ["es", true, 1200, 100], ["es", false, 700, 150], ["en", true, 700, 100]])) {
   test(`accessible: ${language}, ${dark ? "dark" : "light"}, ${width} px, text ${textSize} %`, { skip }, async () => {

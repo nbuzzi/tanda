@@ -15,11 +15,13 @@
 //! | `files`, `search`, `watch` | files, search, and what others change |
 //! | `store` | what is kept outside of all folders: settings, trust, permissions, drafts |
 //! | `runs`, `needs` | plan, run, test, undo; from what a program declares to what the person is asked |
+//! | `apart` | a run of native code, in a process of its own |
 //! | `terminal`, `language` | shells, and the language server |
 //! | `agents` | what the agents of the person get: settings for them, and a look at what is open |
 //! | `basic` | an engine that has only the texts, for tests and for a window that needs no more |
 mod agents;
 mod ai;
+mod apart;
 mod basic;
 mod debug;
 mod disk;
@@ -41,6 +43,7 @@ mod tree;
 mod watch;
 
 pub use agents::window_of;
+pub use apart::{run_apart, WORD as RUN_WORD};
 pub use basic::Basic;
 pub use engine::{keep_pipes, Local, Options};
 pub use protocol::Fault;

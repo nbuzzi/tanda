@@ -5,6 +5,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- The IDE has a setting, off by default, that runs and tests programs as native code, as `--native` does. They run in a process of their own, with the same permissions, limit of time, Stop and undo. Plan and the debugger use the interpreter, as do programs that native code cannot run yet.
+
 ## 0.5.1 (2026-12-30)
 
 - Faster with `--llvm`: programs that compute with floats take less time, without `--release` too, and `clang` needs less time for them. With `--release`, `clang` now tries harder (`-O3`, with vectors).

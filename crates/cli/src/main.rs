@@ -41,6 +41,12 @@ fn main() {
     if let Some(code) = built::main() {
         std::process::exit(code);
     }
+    // One run of native code for the engine of the IDE, which starts this and nobody else.
+    if std::env::args_os().nth(1).is_some_and(|word| word == tanda_ide::RUN_WORD) {
+        tanda_ide::keep_pipes();
+        tanda_ide::run_apart();
+        return;
+    }
     let words = std::env::args_os().skip(1).map(|arg| arg.into_string());
     let code = words
         .collect::<Result<Vec<_>, _>>()
