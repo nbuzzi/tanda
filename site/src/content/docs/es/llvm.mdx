@@ -62,7 +62,7 @@ El desborde, la división por cero, los índices, la profundidad de llamadas, lo
 
 ## `--llvm-auto`
 
-Ejecuta el código guardado cuando lo hay. Si no, ejecuta como con `--native`, mientras `clang` hace el código al costado para la próxima. Sin `clang` es `--native`, y no dice nada.
+Ejecuta el código guardado cuando lo hay. Si no, ejecuta como con `--native`, mientras `clang` hace el código al costado para la próxima, y empieza recién cuando la ejecución lleva 100 ms. Sin `clang` es `--native`, y no dice nada.
 
 Un programa que termina antes que `clang` no guarda nada, así que uno corto puede no tener nunca su código. Necesita al menos dos procesadores, y no va con `tanda build`. No aparece en `tanda --help`: se está probando como posible opción por defecto, y puede cambiar.
 
@@ -71,6 +71,6 @@ Un programa que termina antes que `clang` no guarda nada, así que uno corto pue
 - **La primera ejecución es más lenta**, en un programa corto mucho más lenta, porque `clang` tiene que hacer el código. En Windows tarda más que en Linux.
 - **Con el código guardado**, los programas que pasan su tiempo en bucles, llamadas y cuentas pueden ganar mucho, y algunos quedan cerca del mismo programa en Rust.
 - **Otros ganan poco o nada, o son más lentos que con `--native`.** Un programa que sobre todo lee archivos, o trabaja con textos y JSON, gasta el tiempo en otro lado.
-- **No es tan rápido como Rust.** Algunos programas, como los que cambian una y otra vez campos de records en una lista, quedan muy atrás, también con `--release`.
+- **No es tan rápido como Rust.** Algunos programas, como los que cambian una y otra vez campos con decimales de records en una lista, quedan atrás, también con `--release`.
 
 Los tiempos se tomaron en una máquina con Linux que no estaba tranquila, y casi nada en Windows. Están en la <Repo path="blob/main/docs/decisions/061-llvm.md">decisión 061</Repo>, junto con lo que impide que esto sea lo predeterminado. <Repo path="tree/main/bench/speed">`bench/speed`</Repo> también mide `tanda --llvm`: probá tu propio programa antes de contar con esto.

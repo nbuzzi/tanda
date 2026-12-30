@@ -62,7 +62,7 @@ Overflow, division by zero, bounds, depth of calls, the limits of memory and of 
 
 ## `--llvm-auto`
 
-It runs the kept code when there is some. Otherwise it runs as with `--native`, while `clang` makes the code beside it for the next time. Without a `clang` it is `--native`, and says nothing.
+It runs the kept code when there is some. Otherwise it runs as with `--native`, while `clang` makes the code beside it for the next time, starting once the run has lasted 100 ms. Without a `clang` it is `--native`, and says nothing.
 
 A program that ends before `clang` does keeps nothing, so a short program may never get its code. It needs at least two processors, and does not go with `tanda build`. It is not listed in `tanda --help`: it is being tried as a possible default, and may change.
 
@@ -71,6 +71,6 @@ A program that ends before `clang` does keeps nothing, so a short program may ne
 - **The first run is slower**, for a short program much slower, because `clang` has to make the code. It takes longer on Windows than on Linux.
 - **With the code kept**, programs that spend their time in loops, calls and arithmetic can gain much, and some come close to the same program in Rust.
 - **Others gain little or nothing, or are slower than with `--native`.** A program that mostly reads files, or works on texts and JSON, spends its time elsewhere.
-- **It is not as fast as Rust.** Some programs, such as those that change fields of records in a list over and over, stay far behind, also with `--release`.
+- **It is not as fast as Rust.** Some programs, such as those that change float fields of records in a list over and over, stay behind, also with `--release`.
 
 The times were taken on a Linux machine that was not quiet, and hardly on Windows. They are in <Repo path="blob/main/docs/decisions/061-llvm.md">decision 061</Repo>, with what stands in the way of making this the default. <Repo path="tree/main/bench/speed">`bench/speed`</Repo> measures `tanda --llvm` too: try your own program before you count on it.
