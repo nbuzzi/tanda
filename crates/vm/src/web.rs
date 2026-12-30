@@ -8,7 +8,8 @@
 //! Incoming HTTP and WebSocket connections are multiplexed in a single non-blocking polling loop. Each upgraded `@ws` handler runs
 //! as a cooperative fiber that yields on `ws.recv()` when no frame is ready, so multiple clients stay connected concurrently and
 //! receive broadcasts only for rooms they have joined.
-use crate::code::{Closure, CompiledRoute};
+use crate::beside::{Job, Pool, Setup};
+use crate::code::{Closure, CompiledRoute, Op};
 use crate::exec::{too_deep, RunOutcome, Suspended, Vm};
 use crate::parts::{self, Waiting};
 use crate::shield;
@@ -17,7 +18,7 @@ use crate::watch;
 use crate::way::Table;
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tanda_core::net::{file_mark, FILE_HEADER};
 use tanda_core::open::Kind;
@@ -33,6 +34,8 @@ use tanda_web::route::Found;
 
 const READ_CHUNK: i64 = 64 * 1024;
 const WAIT_SLICE: f64 = 0.05;
+/// While threads work, so long the server sleeps at most before it looks at the connections again.
+const BUSY_SLICE: Duration = Duration::from_micros(500);
 const REQ_WAIT: Duration = Duration::from_secs(5);
 /// So long nobody looks whether the program has to stop, or whether a connection was silent for too long.
 const IDLE: Duration = Duration::from_millis(50);
@@ -119,6 +122,10 @@ pub(crate) enum WsRecvOutcome {
 }
 
 struct PendingHttp {
+    /// Its own, for an answer that another thread makes
+    id: u64,
+    /// Its request is with a thread, or waits for one. Nothing more of it is read until that one is answered.
+    busy: bool,
     tcp: Value,
     parser: Parser,
     pending: Vec<u8>,
@@ -146,8 +153,10 @@ struct Rest {
 }
 
 impl PendingHttp {
-    fn new(tcp: Value, body_limit: BodyLimit) -> PendingHttp {
+    fn new(id: u64, tcp: Value, body_limit: BodyLimit) -> PendingHttp {
         PendingHttp {
+            id,
+            busy: false,
             tcp,
             parser: Parser::with_body_limit(HttpLimits::default(), body_limit),
             pending: Vec::new(),
@@ -164,7 +173,7 @@ impl PendingHttp {
 
     /// For a server that ends since then: whether nothing is under way on this connection, after a moment for one more request.
     fn done(&self, since: Instant) -> bool {
-        self.request_end.is_none() && self.out.is_empty() && self.rest.is_none() && since.elapsed() >= LINGER
+        !self.busy && self.request_end.is_none() && self.out.is_empty() && self.rest.is_none() && since.elapsed() >= LINGER
     }
 }
 
@@ -222,17 +231,190 @@ impl Vm<'_> {
         clock::paused(|| self.host.print(&format!("listening http://{display_host}:{port}")));
 
         self.host.serves(true);
-        let result = self.serve_loop(stack, base, &listener, &table);
+        let result = self.serve_all(stack, base, &listener, &table);
         let _ = clock::paused(|| self.host.call("open.close", &[listener], &[]));
         clock::paused(|| self.host.serves(false));
         result
     }
 
-    fn serve_loop(&mut self, stack: &mut Vec<Value>, base: usize, listener: &Value, table: &Arc<Table>) -> Result<Value, Fault> {
+    /// Why `workers` cannot be used for this run, or nothing
+    fn one_at_a_time(&self) -> Option<&'static str> {
+        if cfg!(all(target_family = "wasm", target_os = "unknown")) {
+            Some("there are no threads here")
+        } else if self.limits.steps != u64::MAX {
+            Some("with a limit of steps, requests are answered one at a time")
+        } else if self.code.debug || self.watch.is_some() || self.host.watched().is_some() {
+            Some("a program that is watched or debugged answers one at a time")
+        } else if self.code.routes.iter().any(|route| route.method == "WS") {
+            Some("the program has @ws routes")
+        } else if self.code.ops.iter().any(|op| matches!(op, Op::Later { .. })) {
+            Some("the program has pages with parts that come later")
+        } else if self.is_alone() {
+            Some("web_serve is inside of a par_map")
+        } else {
+            None
+        }
+    }
+
+    /// Serves with the threads that `workers` asks for, when they can be used.
+    fn serve_all(&mut self, stack: &mut Vec<Value>, base: usize, listener: &Value, table: &Arc<Table>) -> Result<Value, Fault> {
+        if self.limits.workers < 2 {
+            return self.serve_loop(stack, base, listener, table, None);
+        }
+        if let Some(why) = self.one_at_a_time() {
+            clock::paused(|| self.host.print(&format!("workers are not used: {why}")));
+            return self.serve_loop(stack, base, listener, table, None);
+        }
+        let setup = Setup {
+            code: self.code,
+            host: self.host,
+            limits: self.limits,
+            until: self.until,
+            depth: self.depth,
+            maps: self.maps,
+            way: self.way.for_thread(),
+            table: table.clone(),
+        };
+        let jobs = Mutex::new(None);
+        std::thread::scope(|scope| {
+            // It goes when this is left, and with it the threads end.
+            let mut pool = Pool::start(scope, &setup, &jobs);
+            if let Some(pool) = &pool {
+                let routes = self.code.routes.iter();
+                let beside =
+                    routes.filter(|r| Method::from_name(&r.method).is_some_and(|m| table.beside(self.code, &pool.beside, m, &r.path)));
+                let line =
+                    format!("{} workers: {} of {} routes can run beside others", pool.threads, beside.count(), self.code.routes.len());
+                clock::paused(|| self.host.print(&line));
+            }
+            self.serve_loop(stack, base, listener, table, pool.as_mut())
+        })
+    }
+
+    /// Takes the answers of the threads, and begins what waits, as far as the order allows. True when something happened, and the second
+    /// is whether the server has to stop.
+    fn turn(&mut self, stack: &mut Vec<Value>, base: usize, table: &Table, pool: &mut Pool, pending: &mut [PendingHttp]) -> (bool, bool) {
+        let mut progressed = false;
+        while let Some(done) = pool.take() {
+            progressed = true;
+            self.told_origin |= done.told_origin;
+            let answer = done.answer.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            // A connection that is busy is not taken away.
+            let Some(conn) = pending.iter_mut().find(|conn| conn.id == done.conn) else { continue };
+            conn.busy = false;
+            let Ok(response) = answer else { return (true, true) };
+            self.answer(conn, &done.request, response, VecDeque::new());
+        }
+        while let Some(&(id, _, beside)) = pool.waiting.front() {
+            if !beside && pool.running > 0 {
+                break;
+            }
+            if self.host.going().is_err() {
+                return (progressed, true);
+            }
+            progressed = true;
+            let Some((_, request, _)) = pool.waiting.pop_front() else { break };
+            let Some(conn) = pending.iter_mut().find(|conn| conn.id == id) else { continue };
+            if beside {
+                pool.give(Job { conn: id, request, origins: self.origins.clone(), told_origin: self.told_origin });
+            } else {
+                conn.busy = false;
+                if self.handle(stack, base, table, conn, request) {
+                    return (true, true);
+                }
+            }
+        }
+        (progressed, false)
+    }
+
+    /// Gives a request to a thread or puts it in line, or gives it back for this thread to answer now.
+    fn hand_on(&self, table: &Table, pool: &mut Pool, conn: &mut PendingHttp, request: Request) -> Option<Request> {
+        let changes = !matches!(request.method, Method::Get | Method::Head | Method::Options);
+        // A refused one is said only once, which this thread knows.
+        let welcome = !changes || shield::stranger(&request, &self.origins).is_none();
+        let beside = welcome && table.beside(self.code, &pool.beside, request.method, &request.path);
+        if beside && pool.waiting.is_empty() {
+            pool.give(Job { conn: conn.id, request, origins: self.origins.clone(), told_origin: self.told_origin });
+        } else if !beside && pool.waiting.is_empty() && pool.running == 0 {
+            return Some(request);
+        } else {
+            pool.waiting.push_back((conn.id, request, beside));
+        }
+        conn.busy = true;
+        None
+    }
+
+    /// Answers a request on this thread. True when the server has to stop.
+    fn handle(&mut self, stack: &mut Vec<Value>, base: usize, table: &Table, conn: &mut PendingHttp, request: Request) -> bool {
+        let watched = self.host.watched();
+        self.later.open(request.method == Method::Get);
+        let served = match watched.filter(|_| request.path.starts_with(watch::HERE)) {
+            Some(watched) => Ok(watch::news(watched, &request, self.host)),
+            None => self.serve(stack, base, table, request.clone()),
+        };
+        let mut waiting = self.later.close();
+        let Ok(mut response) = served else {
+            conn.closed = true;
+            return true;
+        };
+        if !waiting.is_empty() {
+            // The handler may have made parts that it did not use.
+            let page = String::from_utf8_lossy(&response.body);
+            waiting.retain(|one| parts::find(&page, one.number).is_some());
+            if !parts::may_wait(&request) || !parts::fits(&response) {
+                self.fill(stack, base, &mut response, &mut waiting);
+            }
+        }
+        let response = if watched.is_some() { watch::with_script(response, &request) } else { response };
+        self.answer(conn, &request, response, waiting);
+        false
+    }
+
+    /// Sends the answer of a handler, with what every answer gets.
+    fn answer(&mut self, conn: &mut PendingHttp, request: &Request, response: Response, waiting: VecDeque<Waiting>) {
+        let response = shield::finish(response, request, &self.origins);
+        let mut ctx = Context::of(request).at(now());
+        // The other side learns with the answer that no other request can follow.
+        ctx.keep_alive &= !self.host.closing();
+        if !waiting.is_empty() {
+            match Vm::begin(request, response, &ctx, waiting) {
+                Some((first, rest)) => {
+                    conn.rest = Some(rest);
+                    self.queue(conn, first);
+                }
+                None => conn.closed = true,
+            }
+            return;
+        }
+        match response.to_bytes(&ctx) {
+            Ok(written) => {
+                conn.last = !written.keep_alive;
+                self.queue(conn, written.bytes);
+                conn.deadline = Instant::now() + REQ_WAIT;
+            }
+            Err(err) => {
+                let fallback = Response::text(500, &format!("Internal Server Error: {err}\n"));
+                if let Ok(written) = fallback.to_bytes(&Context::closing().at(now())) {
+                    self.queue(conn, written.bytes);
+                }
+                conn.last = true;
+            }
+        }
+    }
+
+    fn serve_loop(
+        &mut self,
+        stack: &mut Vec<Value>,
+        base: usize,
+        listener: &Value,
+        table: &Arc<Table>,
+        mut pool: Option<&mut Pool>,
+    ) -> Result<Value, Fault> {
         let bodies = table.clone();
         let body_limit = BodyLimit(Arc::new(move |method, path| bodies.body(method, path)));
         let mut pending_http: Vec<PendingHttp> = Vec::new();
         let mut fibers: Vec<WsFiber> = Vec::new();
+        let mut connections = 0u64;
         // Since when it takes nobody new, because it has to end
         let mut ending: Option<Instant> = None;
 
@@ -277,7 +459,10 @@ impl Vm<'_> {
                     }
                     progressed = true;
                     match clock::paused(|| self.host.call("listener.accept", std::slice::from_ref(listener), &[])) {
-                        Ok(tcp) => pending_http.push(PendingHttp::new(tcp, body_limit.clone())),
+                        Ok(tcp) => {
+                            connections += 1;
+                            pending_http.push(PendingHttp::new(connections, tcp, body_limit.clone()));
+                        }
                         Err(_) if self.host.going().is_err() => return Ok(Value::Unit),
                         Err(e) => {
                             clock::paused(|| self.host.print(&format!("accept error: {}", e.msg)));
@@ -296,6 +481,14 @@ impl Vm<'_> {
                     ending = Some(Instant::now());
                 }
 
+                if let Some(pool) = pool.as_deref_mut() {
+                    let (worked, stop) = self.turn(stack, base, table, pool, &mut pending_http);
+                    if stop {
+                        return Ok(Value::Unit);
+                    }
+                    progressed |= worked;
+                }
+
                 // 2. Poll pending HTTP / upgrade connections non-blockingly.
                 // One question for all of them: asking each one costs a call to the system each time round.
                 let open: Vec<Value> = pending_http.iter().map(|conn| conn.tcp.clone()).collect();
@@ -309,7 +502,8 @@ impl Vm<'_> {
                     if self.host.going().is_err() {
                         return Ok(Value::Unit);
                     }
-                    let (did_work, upgraded, stop) = self.poll_http(stack, base, &mut pending_http[i], table, &mut fibers);
+                    let (did_work, upgraded, stop) =
+                        self.poll_http(stack, base, &mut pending_http[i], table, &mut fibers, pool.as_deref_mut());
                     if stop {
                         return Ok(Value::Unit);
                     }
@@ -389,7 +583,7 @@ impl Vm<'_> {
                     // What waits to be sent is looked at again soon: nothing tells when there is room.
                     let mut waits = !self.ws_leaving.is_empty();
                     let mut open = if full || ending.is_some() { Vec::new() } else { vec![listener.clone()] };
-                    for conn in &pending_http {
+                    for conn in pending_http.iter().filter(|conn| !conn.busy) {
                         match conn.out.is_empty() {
                             true => open.push(conn.tcp.clone()),
                             false => waits = true,
@@ -401,7 +595,11 @@ impl Vm<'_> {
                             false => waits = true,
                         }
                     }
-                    clock::paused(|| self.host.wait_any(&open, if waits { Duration::from_millis(2) } else { IDLE }));
+                    match pool.as_deref_mut().filter(|pool| pool.running > 0) {
+                        // A thread that is done wakes this one. A connection is looked at again soon.
+                        Some(pool) => pool.sleep(BUSY_SLICE),
+                        None => clock::paused(|| self.host.wait_any(&open, if waits { Duration::from_millis(2) } else { IDLE })),
+                    }
                 }
             }
         })();
@@ -429,7 +627,11 @@ impl Vm<'_> {
         conn: &mut PendingHttp,
         table: &Arc<Table>,
         fibers: &mut Vec<WsFiber>,
+        mut pool: Option<&mut Pool>,
     ) -> (bool, bool, bool) {
+        if conn.busy {
+            return (false, false, self.host.going().is_err());
+        }
         let mut progressed = false;
         // An answer goes out before the next request is looked at, so a connection that does not read has one answer here and no more.
         if !conn.out.is_empty() {
@@ -495,7 +697,7 @@ impl Vm<'_> {
         }
 
         let mut offset = 0usize;
-        while !conn.closed && !conn.last && conn.out.is_empty() && offset < conn.pending.len() {
+        while !conn.closed && !conn.last && !conn.busy && conn.out.is_empty() && offset < conn.pending.len() {
             match conn.parser.feed(&conn.pending[offset..]) {
                 Ok(Step::More) => {
                     offset = conn.pending.len();
@@ -542,53 +744,18 @@ impl Vm<'_> {
                             return (progressed, upgraded, stop);
                         }
                     }
-                    let watched = self.host.watched();
-                    self.later.open(request.method == Method::Get);
-                    let served = match watched.filter(|_| request.path.starts_with(watch::HERE)) {
-                        Some(watched) => Ok(watch::news(watched, &request, self.host)),
-                        None => self.serve(stack, base, table, request.clone()),
+                    let request = match pool.as_deref_mut() {
+                        Some(pool) => match self.hand_on(table, pool, conn, request) {
+                            Some(request) => request,
+                            None => continue,
+                        },
+                        None => request,
                     };
-                    let mut waiting = self.later.close();
-                    let Ok(mut response) = served else {
-                        conn.closed = true;
+                    if self.handle(stack, base, table, conn, request) {
                         return (progressed, false, true);
-                    };
-                    if !waiting.is_empty() {
-                        // The handler may have made parts that it did not use.
-                        let page = String::from_utf8_lossy(&response.body);
-                        waiting.retain(|one| parts::find(&page, one.number).is_some());
-                        if !parts::may_wait(&request) || !parts::fits(&response) {
-                            self.fill(stack, base, &mut response, &mut waiting);
-                        }
                     }
-                    let response = if watched.is_some() { watch::with_script(response, &request) } else { response };
-                    let response = shield::finish(response, &request, &self.origins);
-                    let mut ctx = Context::of(&request).at(now());
-                    // The other side learns with the answer that no other request can follow.
-                    ctx.keep_alive &= !self.host.closing();
-                    if !waiting.is_empty() {
-                        match Vm::begin(&request, response, &ctx, waiting) {
-                            Some((first, rest)) => {
-                                conn.rest = Some(rest);
-                                self.queue(conn, first);
-                            }
-                            None => conn.closed = true,
-                        }
+                    if conn.rest.is_some() {
                         break;
-                    }
-                    match response.to_bytes(&ctx) {
-                        Ok(written) => {
-                            conn.last = !written.keep_alive;
-                            self.queue(conn, written.bytes);
-                            conn.deadline = Instant::now() + REQ_WAIT;
-                        }
-                        Err(err) => {
-                            let fallback = Response::text(500, &format!("Internal Server Error: {err}\n"));
-                            if let Ok(written) = fallback.to_bytes(&Context::closing().at(now())) {
-                                self.queue(conn, written.bytes);
-                            }
-                            conn.last = true;
-                        }
                     }
                 }
                 Err(refusal) => {
@@ -1489,7 +1656,7 @@ fn now() -> u64 {
 
 /// Which connection makes room for a new one: one that has no answer under way, and waited longest for a request.
 fn longest_waiting(pending: &[PendingHttp]) -> Option<usize> {
-    let waiting = pending.iter().enumerate().filter(|(_, conn)| conn.out.is_empty() && conn.rest.is_none());
+    let waiting = pending.iter().enumerate().filter(|(_, conn)| !conn.busy && conn.out.is_empty() && conn.rest.is_none());
     waiting.min_by_key(|(_, conn)| conn.since).map(|(at, _)| at)
 }
 

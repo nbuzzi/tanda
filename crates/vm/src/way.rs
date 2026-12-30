@@ -77,6 +77,41 @@ impl Table {
         (0..self.places.len()).filter(|i| covers(&self.places[*i])).collect()
     }
 
+    /// May this request be answered while others are? `beside` is what `Code::beside` says. All that could run for it has to be so: what
+    /// stands around the handler, its filters, and the services that are made for each request.
+    pub fn beside(&self, code: &Code, beside: &[bool], method: Method, path: &str) -> bool {
+        let route = match self.http.find(method, path) {
+            Found::Match { value, .. } => Some(&code.routes[*value]),
+            _ => None,
+        };
+        let places = self.around(path).into_iter().map(|i| &code.places[i].around);
+        let arounds: Vec<_> = places.chain(route.map(|route| &route.around)).collect();
+        if !arounds.iter().flat_map(|around| around.funcs()).chain(route.map(|route| route.func)).all(|func| beside[func as usize]) {
+            return false;
+        }
+        let params = route.into_iter().flat_map(|route| &route.params).filter_map(|param| match param.from {
+            RouteFrom::Service(at) => Some(at),
+            _ => None,
+        });
+        let mut services: Vec<u32> =
+            arounds.iter().flat_map(|around| around.hooks()).flat_map(|hook| hook.services.iter().copied()).chain(params).collect();
+        let mut seen = vec![false; code.services.len()];
+        while let Some(at) = services.pop() {
+            let service = &code.services[at as usize];
+            // A @singleton was made before the server listened.
+            if !std::mem::replace(&mut seen[at as usize], true) && service.scoped {
+                if !beside[service.func as usize] {
+                    return false;
+                }
+                services.extend(service.params.iter().filter_map(|asks| match asks {
+                    Asks::Service(other) => Some(*other),
+                    Asks::Request => None,
+                }));
+            }
+        }
+        true
+    }
+
     /// The most bytes of a body for this method and path: what the nearest `@limit` says, that of the route or of the place that is deepest
     /// inside.
     pub fn body(&self, method: Method, path: &str) -> usize {

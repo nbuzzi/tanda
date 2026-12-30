@@ -439,7 +439,7 @@ The annotations look like the decorators of NestJS, and there is much less behin
 
 ## What to know before you use it
 
-- **One handler at a time.** Many connections can be open together, WebSockets too, and none of them blocks the others while it waits. But there is one thread, so a slow handler holds up everybody.
+- **One handler at a time.** Many connections can be open together, WebSockets too, and none of them blocks the others while it waits. But there is one thread, so a slow handler holds up everybody. `tanda --workers 4 app.tanda` runs up to 4 at once, for the handlers that change nothing: they compute, read files or wait for another server. One that writes, uses a `Shared` or a database still runs alone.
 - **It ends in order.** After Ctrl+C or a signal it takes nobody new, answers the requests that it has and ends. After 8 seconds, or 2 on Windows, it cuts what is left. A second Ctrl+C ends it at once.
 - **Passwords and sessions** are on a page of their own: [Protect an app](/security/).
 - **No encryption.** Put a server such as Caddy or nginx in front of it for HTTPS.

@@ -402,9 +402,14 @@ impl LocalHost {
     /// The time that is left, or None when there is no limit: of the run, and of the request that a server works on, whichever ends
     /// first. It is an error when the time is over and when the run was stopped. Whoever waits for something asks here before, and again
     /// every now and then, at least 20 times a second.
+    /// Until when the request of this thread may take
+    fn request_end(&self) -> Option<Instant> {
+        tanda_core::host::own_request_time().unwrap_or_else(|| *self.request.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
     fn left(&self) -> Result<Option<Duration>, Error> {
         let run = self.run_left()?;
-        let Some(end) = *self.request.read().unwrap_or_else(|e| e.into_inner()) else { return Ok(run) };
+        let Some(end) = self.request_end() else { return Ok(run) };
         if let Some(error) = self.late() {
             return Err(error);
         }
@@ -414,13 +419,13 @@ impl LocalHost {
 
     /// The error for a request whose time is over
     fn late(&self) -> Option<Error> {
-        let end = (*self.request.read().unwrap_or_else(|e| e.into_inner()))?;
+        let end = self.request_end()?;
         (Instant::now() >= end).then(|| Error::new("R009", "the request took too long"))
     }
 
     /// As `late`, for something that gave up: a system may end a wait a moment before the time that it was given.
     fn gave_up_late(&self) -> Option<Error> {
-        let end = (*self.request.read().unwrap_or_else(|e| e.into_inner()))?;
+        let end = self.request_end()?;
         let left = end.saturating_duration_since(Instant::now());
         if left > Duration::from_millis(20) {
             return None;
@@ -1075,7 +1080,11 @@ impl Host for LocalHost {
     }
 
     fn request_until(&self, until: Option<Instant>) {
-        *self.request.write().unwrap_or_else(|e| e.into_inner()) = until;
+        if tanda_core::host::own_request_time().is_some() {
+            tanda_core::host::set_own_request_time(Some(until));
+        } else {
+            *self.request.write().unwrap_or_else(|e| e.into_inner()) = until;
+        }
     }
 
     fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
