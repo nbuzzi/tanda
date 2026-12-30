@@ -125,6 +125,9 @@ impl Host for Door<'_> {
     fn commit(&self) -> Result<Vec<Change>, Error> {
         self.host.commit()
     }
+    fn request_until(&self, until: Option<std::time::Instant>) {
+        self.host.request_until(until);
+    }
     fn print(&self, line: &str) {
         lock(self.paper).line(line);
     }

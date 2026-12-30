@@ -35,7 +35,7 @@ Not covered: whoever has the computer of the server or its account, whoever list
 | A08 Integrity failures | JSON is read as data and into types | The same, and `hmac_sha256` for webhooks | |
 | A09 Logging | `500` and the message on a line | A line cannot be forged by what a visitor sent | Who did what and when: program, and the hooks of the backend |
 | A10 Exceptional conditions | An error took back the files of its request, and told the visitor its message | The visitor reads `internal error`, and the message stays in the output | |
-| API4 Resource consumption | 1 MB for a body, 32 KB for headers | The same, and `rate_limit` | One handler runs at a time, so a slow one keeps the others waiting |
+| API4 Resource consumption | 1 MB for a body, 32 KB for headers | The same, and `rate_limit` | One handler runs at a time, so a slow one keeps the others waiting until its time is over: [060](060-handlers-side-by-side.md) |
 | API7 Requests to inside (SSRF), API10 | `needs net` and `--allow-net` name the hosts | The same | A host that is allowed is allowed with every path |
 | API9 Inventory | | | A list of all routes: OpenAPI, planned by the backend |
 
