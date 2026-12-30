@@ -73,7 +73,15 @@ impl Spot {
     /// The same place once more. Its steps are done, see `Cx::steady`.
     pub fn again(&self) -> Spot {
         let walks = self.walks.iter().map(|(walk, ty)| (walk.clone(), ty.clone())).collect();
-        Spot { slot: self.slot, root: self.root.clone(), walks, spans: self.spans.clone(), ty: self.ty.clone(), span: self.span, problem: None }
+        Spot {
+            slot: self.slot,
+            root: self.root.clone(),
+            walks,
+            spans: self.spans.clone(),
+            ty: self.ty.clone(),
+            span: self.span,
+            problem: None,
+        }
     }
 }
 
@@ -1607,7 +1615,15 @@ impl Cx<'_> {
                     }
                     Some(diag)
                 };
-                return Some(Spot { slot: local.slot, root: local.ty.clone(), walks: vec![], spans: vec![span], ty: local.ty, span, problem });
+                return Some(Spot {
+                    slot: local.slot,
+                    root: local.ty.clone(),
+                    walks: vec![],
+                    spans: vec![span],
+                    ty: local.ty,
+                    span,
+                    problem,
+                });
             }
             A::Field(e, name) => {
                 let spot = self.spot(e)?;
