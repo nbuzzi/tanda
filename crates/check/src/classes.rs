@@ -7,7 +7,7 @@
 //! reaches.
 use crate::expr::Walk;
 use crate::methods::widened;
-use crate::typing::ex;
+use crate::typing::{ex, plain_type};
 use crate::Cx;
 use std::collections::{HashMap, HashSet};
 use tanda_core::ast::{self, *};
@@ -52,6 +52,14 @@ pub struct Class {
 impl Classes {
     pub fn get(&self, name: &str) -> Option<&Class> {
         self.map.get(name)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    pub fn is_abstract(&self, name: Option<&str>) -> bool {
+        name.and_then(|n| self.map.get(n)).is_some_and(|c| c.is_abstract)
     }
 
     /// The class whose text the function with this number is
@@ -213,7 +221,9 @@ impl<'a> Making<'a> {
             while let Some(&(parent, _, span)) = self.parents.get(at) {
                 if !seen.insert(parent) || seen.len() > DEEPEST {
                     if seen.len() <= DEEPEST {
-                        self.error("C023", span, format!("{} extends itself, through {parent}", c.name.text));
+                        // `parent` is in the circle, which the class where this began need not be.
+                        let next = self.parents.get(parent).map_or(parent, |p| p.0);
+                        self.error("C023", span, format!("{parent} extends itself, through {next}"));
                         self.parents.remove(at);
                     } else {
                         // Those below it are too deep for the same reason: one message.
@@ -308,6 +318,19 @@ impl<'a> Making<'a> {
         }
         for has in &made.methods {
             let text = has.name.as_str();
+            let def = &has.defs[has.defs.len() - 1];
+            if def.private && def.class != name {
+                let faces = c.supers.iter().map(|s| &s.0).filter(|t| !self.decls.contains_key(word(t)));
+                if let Some(face) = faces.into_iter().find(|t| self.asks(word(t), text)) {
+                    let msg = format!(
+                        "{} asks for {text}, which is private in {}: leave out private there, or {} here",
+                        word(face),
+                        def.class,
+                        word(face)
+                    );
+                    self.error("C023", face.span, msg);
+                }
+            }
             if let Some(field) = made.fields.iter().find(|f| f.name.text == text) {
                 let at = self.p.funcs[has.defs[has.defs.len() - 1].func].name.span;
                 // A field and a method of the same class are reported for the struct that is made of it.
@@ -385,11 +408,7 @@ impl<'a> Making<'a> {
             return;
         }
         let known = above.methods.iter().position(|h| h.name == text);
-        let in_face = made.interfaces.iter().any(|t| {
-            p.funcs
-                .iter()
-                .any(|g| g.name.text == text && g.owner.as_ref().is_some_and(|o| o.interface && self.stands_for(word(t), &o.name.text)))
-        });
+        let in_face = made.interfaces.iter().any(|t| self.asks(word(t), text));
         if member.private && in_face {
             self.error("C023", f.name.span, format!("{text} is asked for by an interface, which anybody may call: leave out private"));
         }
@@ -447,6 +466,12 @@ impl<'a> Making<'a> {
             self.error("C050", first.span, msg);
         }
         made.methods[at].defs.push(def);
+    }
+
+    /// Does the interface ask for a method of this name?
+    fn asks(&self, face: &str, method: &str) -> bool {
+        let asked = |g: &FnDecl| g.owner.as_ref().is_some_and(|o| o.interface && self.stands_for(face, &o.name.text));
+        self.p.funcs.iter().any(|g| g.name.text == method && asked(g))
     }
 
     /// Does the interface `a` stand for `b` too?
@@ -528,6 +553,42 @@ impl<'a> Making<'a> {
             body: Block { stmts, tail: Some(Box::new(record)), span },
             span,
         }
+    }
+
+    /// What looks at the conditions of a class again, after a method that changed an object of it: `C^kept(self)` reads the fields, and
+    /// `C^held` has the conditions, so that a broken one is reported as at the constructor.
+    fn kept(&mut self, c: &'a ClassDecl) -> [FnDecl; 2] {
+        let name = c.name.text.as_str();
+        let mut params: Vec<(Name, TypeExpr)> = vec![];
+        let mut requires: Vec<Expr> = vec![];
+        for decl in self.chain(name).iter().filter_map(|a| self.decls.get(a)) {
+            requires.extend(decl.requires.iter().cloned());
+            for p in &decl.params {
+                if !params.iter().any(|(n, _)| n.text == p.name.text) {
+                    params.push((p.name.clone(), p.ty.clone()));
+                }
+            }
+        }
+        let span = c.name.span;
+        let args = c.generics.iter().map(|g| named(&g.name.text, vec![], g.name.span)).collect();
+        let this = Name { text: "object".into(), span };
+        let fields = params.iter().map(|(n, _)| expr(ExprKind::Field(Box::new(own_name("object", span)), n.clone()), span)).collect();
+        let held = expr(ExprKind::Call { func: Box::new(own_name(&format!("{name}^held"), span)), types: vec![], args: fields }, span);
+        let function = |word: &str, params, requires, tail| FnDecl {
+            attrs: vec![],
+            owner: None,
+            name: Name { text: format!("{name}^{word}"), span },
+            generics: c.generics.clone(),
+            params,
+            defaults: vec![],
+            result: Some(named("Bool", vec![], span)),
+            requires,
+            ensures: vec![],
+            body: Block { stmts: vec![], tail: Some(Box::new(tail)), span },
+            span: c.span,
+        };
+        let yes = expr(ExprKind::Bool(true), span);
+        [function("held", params, requires, yes), function("kept", vec![(this, named(&format!("{name}^"), args, span))], vec![], held)]
     }
 
     /// The method as `class` has it: the text of the definition `at`, for a `self` of this class
@@ -616,6 +677,11 @@ pub fn expand(p: &Program) -> Option<(Program, Classes, Vec<Diag>)> {
         .map(|n| n.text.as_str())
         .collect();
     for c in &p.classes {
+        let name = c.name.text.as_str();
+        if plain_type(name).is_some() || matches!(name, "Option" | "Result" | "Shared") {
+            errors.push(Diag::new("C011", c.name.span, format!("{name} is a type of the language: take another name")));
+            continue;
+        }
         if types.contains(c.name.text.as_str()) {
             errors.push(Diag::new("C011", c.name.span, format!("{} is defined twice", c.name.text)));
             continue;
@@ -745,9 +811,18 @@ pub fn expand(p: &Program) -> Option<(Program, Classes, Vec<Diag>)> {
         if !c.is_abstract {
             classes.makers.push((name.to_string(), number));
         }
+        let mut changes = false;
         for has in &made.methods {
             let top = has.defs.len() - 1;
-            out.funcs.push(m.copy(c, has, top, has.name.clone()));
+            let mut copy = m.copy(c, has, top, has.name.clone());
+            // Only here, and not for what `super` reaches: the method that calls it may not be done yet.
+            if checked && copy.owner.as_ref().is_some_and(|o| o.receiver == Receiver::Change && !o.bare) {
+                changes = true;
+                let at = copy.name.span;
+                let func = Box::new(own_name(&format!("{name}^kept"), at));
+                copy.ensures.push(expr(ExprKind::Call { func, types: vec![], args: vec![own_name("self", at)] }, at));
+            }
+            out.funcs.push(copy);
             classes.inside.push(Some(has.defs[top].class.clone()));
             for (at, def) in has.defs.iter().enumerate().take(top) {
                 if !p.funcs[def.func].owner.as_ref().is_some_and(|o| o.bare) {
@@ -757,6 +832,12 @@ pub fn expand(p: &Program) -> Option<(Program, Classes, Vec<Diag>)> {
             }
             if open {
                 out.funcs.push(m.stub(name, has));
+                classes.inside.push(Some(name.to_string()));
+            }
+        }
+        if changes {
+            for f in m.kept(c) {
+                out.funcs.push(f);
                 classes.inside.push(Some(name.to_string()));
             }
         }
@@ -792,6 +873,29 @@ impl<'a> Cx<'a> {
         classes.map.get_key_value(name).map(|(name, _)| name.as_str())
     }
 
+    /// When values of classes come together, and one of these classes is above all the others: its type. So `[R(), Q()]` is what
+    /// `[Q(), R()]` is, when R extends Q.
+    pub fn common_class(&mut self, types: &[Type], span: Span) -> Option<Type> {
+        let first = types.first()?;
+        if types.iter().all(|t| t == first) {
+            return None;
+        }
+        let classes: &'a Classes = self.classes;
+        let found: Vec<&str> = types.iter().map(|t| if let Type::Own(_) = t { None } else { self.class_of(t) }).collect::<Option<_>>()?;
+        let top = found.iter().find(|top| found.iter().all(|c| classes.is_a(c, top)))?;
+        let class = classes.get(top)?;
+        match class.open {
+            true => self.named(&class.sum, span),
+            // A class that nothing extends has one type.
+            false => None,
+        }
+    }
+
+    /// Is it a class that extends another one? Then its type says too little about the next value of a list.
+    pub fn extends(&self, ty: &Type) -> bool {
+        self.class_of(ty).and_then(|c| self.classes.get(c)).is_some_and(|c| c.parent.is_some())
+    }
+
     /// Reports the use of a private field or method outside of its class. True when it was one.
     pub fn private_use(&mut self, ty: &Type, member: &str, span: Span) -> bool {
         let Some(class) = self.class_of(ty) else { return false };
@@ -802,13 +906,13 @@ impl<'a> Cx<'a> {
         true
     }
 
-    /// The fields of a class with `requires` are only changed by its own methods, or its conditions would mean nothing.
-    pub fn kept_field(&self, ty: &Type, field: &str, span: Span) -> Option<Diag> {
+    /// The fields of a class with `requires` are only changed through `self`, in a method with `mut self`, after which the conditions are
+    /// looked at again. Or they would mean nothing.
+    pub fn kept_field(&self, ty: &Type, field: &str, this: bool, span: Span) -> Option<Diag> {
         let class = self.class_of(ty)?;
-        let classes: &'a Classes = self.classes;
-        let own = self.inside.is_some_and(|inside| classes.is_a(inside, class) || classes.is_a(class, inside));
-        (classes.get(class)?.checked && !own).then(|| {
-            let msg = format!("{class} checks its fields when one is made, so {field} is changed only by its methods with mut self");
+        let own = this && self.inside.is_some();
+        (self.classes.get(class)?.checked && !own).then(|| {
+            let msg = format!("{class} checks its fields, so {field} is changed only through self, in a method of {class} with mut self");
             Diag::new("C030", span, msg)
         })
     }

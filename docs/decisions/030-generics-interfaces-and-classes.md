@@ -130,12 +130,12 @@ What building it has shown:
 Where this page did not say, the stricter way was taken. Each of these can be opened later without breaking a program:
 
 1. A class with type parameters neither extends, is extended nor is abstract.
-2. No class is read from data (`json::<T>`, CSV, rows, forms, bodies, values from a program in Rust), and one with private fields is not written as data either. `print` shows every field.
+2. No class is read from data (`json::<T>`, CSV, rows, forms, bodies, values from a program in Rust), and one with private fields is not written as data, and not shown as text either, so `print` does not give away what `to_json` keeps.
 3. Only the constructor makes a class: no literal, `..base` or record stands for one.
-4. A class with `requires`, its own or inherited, has fields that only its methods with `mut self` change.
+4. `requires` is checked again after every method with `mut self`, so a method that breaks what it says fails. Between two steps of a method it need not hold, as with the invariants of Eiffel. A class with `requires`, its own or inherited, has fields that are changed only through `self`, in such a method.
 5. A value that may be of several classes has fields that are read, and changed only by a method with `mut self`.
 6. An `override` has the same head, gives no values to parameters and adds no `requires`. It keeps `requires` and `ensures` of what it replaces. Methods of interfaces need no `override`.
-7. A private method satisfies no interface. An `override` of a private method is private.
+7. A private method satisfies no interface, also not one that only a class below declares. An `override` of a private method is private.
 8. No `impl` adds to a class, and there is no `protected`.
 9. A name for a class that others extend (`Product(p)`) stands only at the top of a pattern, and an arm that the ones above already take is an error.
 10. `self.f()` in a text of a class cannot mean what only a subclass has.
@@ -143,6 +143,8 @@ Where this page did not say, the stricter way was taken. Each of these can be op
 12. A class as a bound gives methods and no fields, and a class that nothing extends is no bound.
 13. A function without `self` is not inherited.
 14. `Self` is the class where the text stands. So an interface whose methods say `Self` is not for classes that extend or are extended.
+15. Values that come together take the type of the class among theirs that is above the others. Two classes next to each other need the type written, and so do lists, options and tuples of classes: a `[Discounted]` is not a `[Product]`.
+16. In a class that extends or is extended, a method cannot put another object in the place of `self`.
 
 ## How others do it
 

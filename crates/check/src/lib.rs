@@ -260,7 +260,7 @@ impl<'a> Cx<'a> {
         let made = if self.errors.is_empty() {
             let rest = [&mut main].into_iter().chain(tests.iter_mut().map(|(_, f)| f)).collect();
             let resolver = self.resolver();
-            mono::make(&self.sigs, &self.uses, &self.plain, &resolver, funcs, rest)
+            mono::make(&self.sigs, &self.uses, &self.plain, (&resolver, self.classes), funcs, rest)
         } else {
             Err(vec![])
         };
@@ -540,6 +540,7 @@ impl<'a> Cx<'a> {
                     }
                     Some(ty) if count == 0 || ty == Type::Never => ty,
                     Some(_) => {
+                        let name = name.trim_end_matches('!');
                         self.error("C022", t.span, format!("{name} takes no types, found {count}"));
                         Type::Never
                     }

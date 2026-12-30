@@ -79,6 +79,11 @@ impl Cx<'_> {
                 _ if class_in(want, &ty).is_some() => {
                     let (class, private) = class_in(want, &ty).unwrap_or_default();
                     let msg = match private {
+                        true if want == Want::Show => {
+                            format!(
+                                "{class} has private fields, so it is not shown as text: write a method that gives the text, and show that"
+                            )
+                        }
                         true => format!(
                             "{class} has private fields, so it is not written as data: write a method that gives back what others may see"
                         ),
@@ -182,7 +187,7 @@ impl Cx<'_> {
 fn class_in(want: Want, ty: &Type) -> Option<(String, bool)> {
     let least = match want {
         Want::Read | Want::ReadRow | Want::DbRow | Want::DbRows | Want::Fields => Guard::Class,
-        Want::Data | Want::Row | Want::Params | Want::ManyParams => Guard::Hidden,
+        Want::Data | Want::Row | Want::Params | Want::ManyParams | Want::Show => Guard::Hidden,
         _ => return None,
     };
     let found = std::cell::RefCell::new(None);

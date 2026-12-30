@@ -72,7 +72,7 @@ a.add(50);
 ```
 
 - **`private`** deja un campo o un método para la clase y las que la extienden. No hay `protected` ni `public`.
-- **`requires`** se comprueba cada vez que se crea un objeto, también para las clases que extienden esta. Los campos de una clase así solo los cambian sus métodos, así que lo comprobado sigue valiendo.
+- **`requires`** se comprueba cada vez que se crea un objeto, también para las clases que extienden esta. Se vuelven a comprobar después de cada método con `mut self`, y los campos de una clase así se cambian solo a través de `self`: lo que se comprobó se mantiene.
 - Un literal como `Account { owner: "Ana", cents: -1 }` se rechaza: solo el constructor crea uno.
 
 ## Qué clase es
@@ -112,7 +112,8 @@ Una `abstract class` puede tener métodos sin cuerpo, que las clases de abajo ti
 
 - **No lleva [reglas](/es/validation/) antes de sus campos.** Una clase comprueba con `requires`; `@email` y las demás van en el `struct` que se lee.
 - **No se lee de datos.** `json::<T>()`, CSV, filas de una base, formularios y cuerpos de pedidos crean structs. Leé un struct y creá el objeto a partir de él, así se comprueban sus reglas.
-- **Con campos privados tampoco se escribe como datos:** escribí un método que devuelva lo que otros pueden ver. `print` muestra todos los campos.
+- **Con campos privados tampoco se escribe como datos:** ni lo muestran `print`, `str` o un f-string. Escribí un método que devuelva lo que otros pueden ver.
 - **Una clase con parámetros de tipo** (`class Stack<T>(...)`) no extiende ni se extiende. Dale una interfaz.
 - **Una clase no guarda adentro objetos de su propia familia,** como un árbol de nodos. Guardá posiciones en una lista.
+- **Una lista de una clase no es una lista de otra.** Un `[Rect]` no es un `[Shape]`: escribí `[Shape]` donde se crea la lista. Los valores que se juntan, como en `[Square(1.0), Dot()]`, piden el tipo escrito cuando ninguna clase está por encima de la otra.
 - **Como límite,** `fn first<T: Product>` da los métodos de una clase que otras extienden. Para sus campos, pedí un `Product`.

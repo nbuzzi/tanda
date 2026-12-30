@@ -414,6 +414,7 @@ impl Cx<'_> {
             let args = args.into_iter().zip(&params).map(|(a, (_, t))| self.arg(a, t)).chain(left).collect();
             return ex(ExprKind::Call(index, args), result, span);
         }
+        let args = self.classes_together(args, &params);
         // Values say the types, and then lambdas know what they get.
         let mut done: Vec<Option<Expr>> = args.iter().map(|_| None).collect();
         let (values, functions): (Vec<_>, Vec<_>) = args.into_iter().enumerate().partition(|(i, _)| !matches!(params[*i].1, Type::Fn(..)));
@@ -426,6 +427,52 @@ impl Cx<'_> {
         self.solve_faces();
         let args = done.into_iter().flatten().chain(left).collect();
         ex(ExprKind::Call(number, args), result, span)
+    }
+
+    /// `two<T>(a: T, b: T)` with objects of two classes, one above the other: T is the one above, whichever comes first.
+    fn classes_together<'e>(&mut self, mut args: Vec<Arg<'e>>, params: &[(String, Type)]) -> Vec<Arg<'e>> {
+        if self.classes.is_empty() {
+            return args;
+        }
+        let mut shared: Vec<(Type, Vec<usize>)> = vec![];
+        for (i, arg) in args.iter().enumerate() {
+            let lambda = matches!(arg, Arg::Ast(e) if matches!(e.kind, A::Lambda { .. }));
+            let ty = self.shallow(&params[i].1);
+            if lambda || !matches!(ty, Type::Var(_)) {
+                continue;
+            }
+            match shared.iter_mut().find(|(t, _)| *t == ty) {
+                Some((_, at)) => at.push(i),
+                None => shared.push((ty, vec![i])),
+            }
+        }
+        for (var, places) in shared.into_iter().filter(|(_, at)| at.len() > 1) {
+            let (mut types, mut seen) = (vec![], None);
+            for i in places {
+                let done = match std::mem::replace(&mut args[i], Arg::Left(Value::Unit, Span::new(0, 0))) {
+                    Arg::Ast(e) => self.expr(e, seen.as_ref()),
+                    Arg::Done(e) => e,
+                    left => {
+                        args[i] = left;
+                        continue;
+                    }
+                };
+                let ty = self.shallow(&done.ty);
+                if seen.is_none() && !matches!(ty, Type::Never | Type::Int | Type::Range | Type::Var(_)) && !self.extends(&ty) {
+                    seen = Some(ty.clone());
+                }
+                types.push(ty);
+                let span = done.span;
+                args[i] = Arg::Done(done);
+                if let Some(common) = self.common_class(&types, span) {
+                    types = vec![common];
+                }
+            }
+            if let Some(ty) = types.first().filter(|t| self.class_of(t).is_some()) {
+                self.unify(&var, &ty.clone());
+            }
+        }
+        args
     }
 
     /// A function of a library. What it writes into has to be a variable, and one only it writes into.
@@ -712,6 +759,7 @@ impl Cx<'_> {
                 return bad(span);
             }
         }
+        let written = recv;
         let root_name = root(recv);
         let changes = is_changing(&name.text) || self.table.changing.contains(name.text.split('^').next().unwrap_or(""));
         let place = changes && is_place(recv) && self.peek(&root_name).is_some();
@@ -721,11 +769,11 @@ impl Cx<'_> {
             None => Recv::Value(self.expr(recv, wants_json(&name.text).then_some(&Type::Json))),
         };
         let types = types.iter().map(|t| self.type_of(t, true)).collect();
-        if let (Some(inside), "self") = (self.inside, root_name.as_str()) {
+        if let (Some(inside), A::Name(this)) = (self.inside, &written.kind) {
             // A method does the same for every class that has it, so `self.f()` cannot mean a method that only some of them have.
             let ty = self.shallow(recv.ty());
-            if let Some(class) = self.class_of(&ty).filter(|c| *c != inside) {
-                if !self.classes.has(inside, &name.text) && self.classes.has(class, &name.text) && self.class_of(&ty) != Some(inside) {
+            if let Some(class) = self.class_of(&ty).filter(|c| this == "self" && *c != inside) {
+                if !self.classes.has(inside, &name.text) && self.classes.has(class, &name.text) {
                     let msg = format!(
                         "{} is a method or field of {class} only, and {inside} says this text for all that extend it: give {inside} one, or write the function without self.",
                         name.text

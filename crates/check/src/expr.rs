@@ -668,7 +668,8 @@ impl Cx<'_> {
             let e = make(self, Some(want), false);
             return self.coerce(e, want);
         }
-        let hint = if join.json { Some(&Type::Json) } else { join.seen.as_ref() };
+        let seen = join.seen.as_ref().filter(|t| !self.extends(t));
+        let hint = if join.json { Some(&Type::Json) } else { seen };
         let e = make(self, hint, false);
         let ty = self.shallow(&e.ty);
         // Int and Range may still become Float and a list, so they say nothing about the next value.
@@ -695,6 +696,9 @@ impl Cx<'_> {
             return (items, ty);
         }
         let Some(first) = types.first() else { return (items, Type::Never) };
+        if let Some(target) = self.common_class(&types, items[0].span) {
+            return (items.into_iter().map(|e| self.coerce(e, &target)).collect(), target);
+        }
         let number = |t: &Type| matches!(t, Type::Int | Type::Float | Type::Var(_));
         let mut target = if types.contains(&Type::Json) {
             Type::Json
@@ -1399,6 +1403,10 @@ impl Cx<'_> {
             let (l, r) = (self.coerce(l, &Type::Json), self.coerce(r, &Type::Json));
             return build(l, r, Type::Bool);
         }
+        if let Some(common) = self.common_class(&[a.clone(), b.clone()], span).filter(|_| equals) {
+            let (l, r) = (self.coerce(l, &common), self.coerce(r, &common));
+            return build(l, r, Type::Bool);
+        }
         let (l, r) = match (&a, &b) {
             (Type::Range, Type::List(_)) => (self.coerce(l, &b), r),
             (Type::List(_), Type::Range) => {
@@ -1729,7 +1737,7 @@ impl Cx<'_> {
                             let msg = format!("this may be one of several classes: change {} in a method with mut self", name.text);
                             Some(Diag::new("C030", span, msg))
                         }
-                        Some(_) => self.kept_field(&ty, &name.text, span),
+                        Some(_) => self.kept_field(&ty, &name.text, matches!(&e.kind, A::Name(n) if n == "self"), span),
                         None => None,
                     };
                 }
@@ -1783,6 +1791,21 @@ impl Cx<'_> {
         };
         let ty = self.known(&spot.ty);
         let value = match op {
+            None if matches!(&place.kind, A::Name(n) if n == "self") && self.inside.is_some() => {
+                let value = self.expr(value, Some(&ty));
+                let have = self.shallow(&value.ty);
+                match (self.class_of(&ty), self.class_of(&have)) {
+                    (Some(mine), Some(_)) if have != ty => {
+                        let mine = self.inside.unwrap_or(mine);
+                        let msg = format!(
+                            "self is an object of {mine} or of a class that extends it, and another object cannot take its place: change its fields"
+                        );
+                        self.error("C023", value.span, msg);
+                        bad(span)
+                    }
+                    _ => self.coerce(value, &ty),
+                }
+            }
             None => self.check(value, &ty),
             Some(op) => {
                 let value = self.expr(value, Some(&ty));

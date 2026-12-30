@@ -331,8 +331,11 @@ impl Cx<'_> {
             if self.classes.get(&ty).is_some_and(|c| c.is_abstract) {
                 continue;
             }
-            let Some((_, args)) = self.table.faces.get(&ty).and_then(|f| f.iter().find(|(n, _)| n.text == name)).cloned() else { continue };
-            let Some(of) = self.named(&ty, Span::default()).filter(|t| *t != Type::Never) else { continue };
+            let Some((face, args)) = self.table.faces.get(&ty).and_then(|f| f.iter().find(|(n, _)| n.text == name)).cloned() else {
+                continue;
+            };
+            // A type that keeps its own interface inside is reported where it says that it has it.
+            let Some(of) = self.named(&ty, face.span).filter(|t| *t != Type::Never) else { continue };
             // `struct Shelf<T>: Store<T>` is a `Shelf<Int>` in a `Store<Int>`.
             let mine = owns(&of);
             let place =

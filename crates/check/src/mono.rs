@@ -1,5 +1,6 @@
 //! One function for each use of a generic function with other types. After this no type parameter is left, so nothing behind the checker
 //! knows that there were any.
+use crate::classes::Classes;
 use crate::generics::{retyped, Use, GENERIC};
 use crate::methods::{case, looks, widened, Found, Resolver, WIDEN};
 use crate::wants::{holds, Want};
@@ -31,6 +32,7 @@ struct Mono<'a> {
     uses: &'a [Use],
     plain: &'a Plain,
     resolver: &'a Resolver,
+    classes: &'a Classes,
     all: Vec<Func>,
     numbers: Vec<Option<u32>>,
     out: Vec<Option<Func>>,
@@ -62,7 +64,7 @@ pub fn make(
     sigs: &[Sig],
     uses: &[Use],
     plain: &Plain,
-    resolver: &Resolver,
+    (resolver, classes): (&Resolver, &Classes),
     all: Vec<Func>,
     rest: Vec<&mut Func>,
 ) -> Result<Made, Vec<Diag>> {
@@ -78,7 +80,8 @@ pub fn make(
         return Ok(Made { funcs: all, generics: vec![], numbers });
     }
     let out = (0..count).map(|_| None).collect();
-    let mut m = Mono { sigs, uses, plain, resolver, slots: 0, all, numbers, out, done: HashMap::new(), queue: vec![], errors: vec![] };
+    let mut m =
+        Mono { sigs, uses, plain, resolver, classes, slots: 0, all, numbers, out, done: HashMap::new(), queue: vec![], errors: vec![] };
     let nothing = At { own: &[], types: &[], from: None };
     for func in rest {
         m.func(func, &nothing);
@@ -212,7 +215,9 @@ impl Mono<'_> {
                     widened(inner, &from, of, slot)
                 }
                 // An object of an abstract class: there is none, so this is never reached.
-                (Type::Record(s), None) if s.guard != tanda_core::types::Guard::Open && at.from.is_some() => crate::methods::never(e.span),
+                (Type::Record(s), None) if at.from.is_some() && self.classes.is_abstract(s.name.as_deref()) => {
+                    crate::methods::never(e.span)
+                }
                 (ty, None) => {
                     let msg = format!("a {ty} can be the type parameter of a function, and not a value of the type {}", e.ty);
                     self.errors.push(Diag::new("C023", at.from.unwrap_or(e.span), msg));
@@ -239,7 +244,14 @@ fn size(ty: &Type) -> usize {
     fn walk(ty: &Type, left: &mut usize) {
         if *left > 0 {
             *left -= 1;
-            ty.parts().into_iter().for_each(|t| walk(t, left));
+            // What is in a type with a name follows from the name and its type arguments, and only those can grow without end. A
+            // class that many others extend is large, and does not get any larger.
+            let parts = match ty {
+                Type::Record(s) if s.name.is_some() => s.args.iter().collect(),
+                Type::Enum(e) => e.args.iter().collect(),
+                _ => ty.parts(),
+            };
+            parts.into_iter().for_each(|t| walk(t, left));
         }
     }
     let mut left = LARGEST + 1;

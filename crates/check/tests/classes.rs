@@ -46,6 +46,9 @@ fn one_mistake_in_an_inherited_method_is_one_message() {
     assert!(e.starts_with("C010"), "{e}");
     let e = error("class A(x: Int) requires y > 0 { }\nclass B(): A(1) { }");
     assert!(e.starts_with("C010"), "{e}");
+    // What looks at the conditions again after a method does not say it a second time.
+    let e = error("class A(n: Int) requires n > \"x\" { fn f(mut self) { self.n += 1; } }\nclass B(): A(1) { }");
+    assert!(e.starts_with("C023"), "{e}");
     let e = error("class A(x: Nope) { fn f(self) -> Int { 1 } }\nclass B(): A(1) { }");
     assert!(e.starts_with("C010"), "{e}");
 }
