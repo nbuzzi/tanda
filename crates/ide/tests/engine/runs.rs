@@ -430,3 +430,56 @@ fn a_server_of_the_ide_answers_side_by_side_when_the_setting_says_so() {
     assert!(four < Duration::from_millis(1800), "{four:?}");
     assert_eq!(window.no("settings.set", json!({"settings": {"workers": 65}})), "E_INPUT");
 }
+
+#[test]
+fn without_a_tanda_to_run_native_code_the_interpreter_runs_and_says_so() {
+    let place = Place::new();
+    let window = place.trusted();
+    window.ok("settings.set", json!({"settings": {"native": true}}));
+    let ran = window.ok("program.run", of("main.tanda", "print(1 + 1);\n"));
+    assert_eq!(ran["ok"], true, "{ran}");
+    let printed = ran["printed"].as_str().unwrap();
+    assert!(printed.ends_with("2\n") && ran.get("native").is_none(), "{ran}");
+    // On other processors there is no native code to speak of.
+    assert_eq!(printed.contains("native code could not be started"), cfg!(target_arch = "x86_64"), "{ran}");
+}
+
+#[test]
+fn stop_reaches_the_interpreter_after_a_tanda_that_could_not_run_native_code() {
+    let place = Place::new();
+    // This program of tests refuses the word, as a `tanda` of before would.
+    let window = Window::with(place.home.path(), Some(std::env::current_exe().unwrap()));
+    window.open(place.folder.path());
+    window.trust();
+    window.ok("settings.set", json!({"settings": {"native": true}}));
+    let id = window.send("program.run", of("main.tanda", "print(\"waiting\");\nwait(50.0);\n"));
+    assert!(window.event_that("program.printed", 20.0, |data| data["lines"].to_string().contains("waiting")).is_some());
+    let began = std::time::Instant::now();
+    window.cancel(id);
+    assert_eq!(window.answer(id).unwrap_err().0, "E_CANCELLED");
+    // Much sooner than the limit of time of a run, which is 60 s.
+    assert!(began.elapsed() < std::time::Duration::from_secs(20), "{:?}", began.elapsed());
+}
+
+/// The other process is gone without a word after it was told to stop: that was the stop, and no mistake of the program.
+#[cfg(all(unix, target_arch = "x86_64"))]
+#[test]
+fn a_stop_that_ends_the_other_process_before_it_answers_is_a_stop() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Place::new();
+    // It takes the program, waits for the stop and says nothing.
+    let tanda = place.home.path().join("tanda");
+    let got = place.home.path().join("got");
+    let script =
+        format!("#!/bin/sh\necho '{{\"ready\":\"{}\"}}'\nread order\n: > '{}'\nread stop\n", env!("CARGO_PKG_VERSION"), got.display());
+    std::fs::write(&tanda, script).unwrap();
+    std::fs::set_permissions(&tanda, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let window = Window::with(place.home.path(), Some(tanda));
+    window.open(place.folder.path());
+    window.trust();
+    window.ok("settings.set", json!({"settings": {"native": true}}));
+    let id = window.send("program.run", of("main.tanda", "1\n"));
+    soon("it has the program", || got.exists());
+    window.cancel(id);
+    assert_eq!(window.answer(id).unwrap_err().0, "E_CANCELLED");
+}

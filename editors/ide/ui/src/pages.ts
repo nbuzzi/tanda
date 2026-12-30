@@ -270,8 +270,8 @@ export class SettingsPage {
       input.addEventListener("change", set);
       return h("div", { class: "setting" }, h("label", { for: `set-${name}` }, label), input, note ? h("p", { class: "soft", id: `note-${name}` }, note) : null);
     };
-    const toggle = (name: "ligatures" | "blur" | "inlineSuggestions", label: string, note = "") => {
-      const checked = Boolean(settings[name] ?? (name === "blur" ? false : true));
+    const toggle = (name: "ligatures" | "blur" | "inlineSuggestions" | "native", label: string, note = "") => {
+      const checked = Boolean(settings[name] ?? (name !== "blur" && name !== "native"));
       const input = h("input", {
         type: "checkbox",
         id: `set-${name}`,
@@ -418,6 +418,7 @@ export class SettingsPage {
         app.shells.length ? choice("shell", t.shell, app.shells.map(({ id, name }) => [id, name])) : null,
         number("runSeconds", t.runSeconds, 1, 3600, 1, t.runSecondsNote),
         number("workers", t.workers, 1, 64, 1, t.workersNote),
+        toggle("native", t.native, t.nativeNote),
         folder && app.can("trust.ask", "trust.forget")
           ? h(
               "section",

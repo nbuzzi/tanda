@@ -80,7 +80,8 @@ impl Drop for Server {
 }
 
 fn soon(what: &str, f: impl Fn() -> bool) {
-    let end = Instant::now() + Duration::from_secs(30);
+    // Long, because a machine that builds and tests other things at once can take that long to end a process.
+    let end = Instant::now() + Duration::from_secs(120);
     while !f() {
         assert!(Instant::now() < end, "still not: {what}");
         std::thread::sleep(Duration::from_millis(30));
