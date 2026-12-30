@@ -249,17 +249,37 @@ pub fn def_text(p: &Program, def: &Def, ty: Option<&Type>) -> String {
             let list = p.enums.get(i).map_or(vec![], |e| e.variants.iter().map(|v| variant(&v.0.text, &v.1)).collect());
             braces("enum", &with_params(&def.name, p.enums.get(i).map_or(&[], |e| &e.generics)), list)
         }
+        Kind::Class(i) => p.classes.get(i).map_or(def.name.clone(), |c| class_head(c)),
         Kind::Variant(i, j) => {
             let e = p.enums.get(i);
             let text = e.and_then(|e| e.variants.get(j)).map_or(def.name.clone(), |v| variant(&v.0.text, &v.1));
             format!("{}::{text}", e.map_or("", |e| &e.name.text))
         }
         Kind::Field(i, j) => {
-            let s = p.structs.get(i);
-            let ty = s.and_then(|s| s.fields.get(j)).map_or("_".into(), |f| type_text(&f.1));
-            format!("{}.{}: {ty}", s.map_or("", |s| &s.name.text), def.name)
+            let (of, ty) = match p.structs.get(i) {
+                Some(s) => (Some(&s.name), s.fields.get(j).map(|f| &f.1)),
+                None => {
+                    let c = i.checked_sub(p.structs.len()).and_then(|i| p.classes.get(i));
+                    (c.map(|c| &c.name), c.and_then(|c| c.params.iter().chain(&c.fields).nth(j)).map(|f| &f.ty))
+                }
+            };
+            format!("{}.{}: {}", of.map_or("", |n| &n.text), def.name, ty.map_or("_".into(), type_text))
         }
     })
+}
+
+/// `class Discounted(name: Str, percent: Int): Product`
+pub fn class_head(c: &ClassDecl) -> String {
+    let value = |e: &Option<Expr>| e.as_ref().map_or(String::new(), |e| format!(" = {}", default_text(e)));
+    let param = |f: &ClassField| {
+        let private = if f.private { "private " } else { "" };
+        format!("{private}{}: {}{}", f.name.text, type_text(&f.ty), value(&f.value))
+    };
+    let params: Vec<String> = c.params.iter().map(param).collect();
+    let supers: Vec<String> = c.supers.iter().map(|s| type_text(&s.0)).collect();
+    let after = if supers.is_empty() { String::new() } else { format!(": {}", supers.join(", ")) };
+    let head = if c.is_abstract { "abstract class" } else { "class" };
+    format!("{head} {}({}){after}", with_params(&c.name.text, &c.generics), params.join(", "))
 }
 
 fn variant(name: &str, types: &[TypeExpr]) -> String {

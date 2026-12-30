@@ -207,6 +207,13 @@ impl Doctor<'_> {
                 return param.bounds.retain(|b| b.span != at);
             }
         }
+        // A mistake in the head of a class: what it says there is taken out, and the pieces are looked at without it.
+        for c in &mut p.classes {
+            if c.name.span == at {
+                return new(&mut c.name);
+            }
+            c.requires.retain(|e| !self.here(e.span));
+        }
         for s in &mut p.structs {
             if s.name.span == at {
                 return new(&mut s.name);

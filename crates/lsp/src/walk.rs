@@ -133,6 +133,22 @@ pub fn move_spans(p: &mut Program, to: &dyn Fn(Span) -> Span) {
             move_node(Node::Type(ty), to);
         }
     }
+    for c in &mut p.classes {
+        c.name.span = to(c.name.span);
+        c.span = to(c.span);
+        move_params(&mut c.generics, to);
+        for field in c.params.iter_mut().chain(&mut c.fields) {
+            field.name.span = to(field.name.span);
+            move_node(Node::Type(&mut field.ty), to);
+            field.value.iter_mut().for_each(|e| move_node(Node::Expr(e), to));
+        }
+        for (face, args) in &mut c.supers {
+            move_node(Node::Type(face), to);
+            args.iter_mut().flatten().for_each(|e| move_node(Node::Expr(e), to));
+        }
+        c.requires.iter_mut().for_each(|e| move_node(Node::Expr(e), to));
+        c.methods.iter_mut().for_each(|m| m.name.span = to(m.name.span));
+    }
     for e in &mut p.enums {
         e.name.span = to(e.name.span);
         move_params(&mut e.generics, to);
