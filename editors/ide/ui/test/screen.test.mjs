@@ -444,7 +444,8 @@ test("formats when the language server can", { skip: skip || noTanda }, async (o
 test("autocomplete triggers cleanly while typing dot completions with real lsp", { skip: skip || noTanda }, async () => {
   const { page, run, complaints } = await browser.open({ files: { "a.tanda": 'let x = "hi";\n' }, trusted: true, server: true });
   await run(`await screen.open({ path: "a.tanda" }); screen.focus()`);
-  await page.waitForTimeout(300);
+  // The language server has read the file; on a busy computer a fixed wait was too short for that.
+  await until(page, `control.calls.some((call) => call.method === "language.send" && call.input.message.method === "textDocument/didOpen")`);
   await page.keyboard.press("Control+End");
   await page.keyboard.type("x.");
   await page.locator(".cm-tooltip-autocomplete").waitFor({ timeout: 5000 });
