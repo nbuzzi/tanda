@@ -102,3 +102,16 @@ test("the time of a first run has to be a number", () => {
   assert.equal(status, 1);
   assert.match(stderr, /first_ms.median is slow, and not a number/);
 });
+
+test("the measurement on Linux shows every way of running, and what a first run with LLVM costs", async () => {
+  process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
+  const { modes, modesText } = await import("../../src/lib/speed.mjs");
+  const found = modes("linux", "en");
+  assert.deepEqual(found.tandas, ["tanda", "tanda-native", "tanda-llvm", "tanda-llvm-release"]);
+  assert.deepEqual(found.cold, ["tanda-llvm", "tanda-llvm-release"]);
+  for (const lang of ["en", "es"]) {
+    const text = modesText("linux", lang);
+    for (const flag of ["tanda --native", "tanda --llvm", "tanda --llvm --release"]) assert.ok(text.includes(flag), `${lang} ${flag}`);
+    assert.doesNotMatch(text, /undefined|NaN/);
+  }
+});

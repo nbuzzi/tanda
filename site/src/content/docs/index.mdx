@@ -32,6 +32,7 @@ import State from "../../components/State.astro";
 import Steps from "../../components/Steps.astro";
 import Try from "../../components/Try.astro";
 import Versus from "../../components/Versus.astro";
+import Modes from "../../components/Modes.astro";
 
 import Showcase from "../../components/Showcase.astro";
 
@@ -193,7 +194,11 @@ These are the 14 programs that we measure, and Tanda beside one language at a ti
 
 <Versus lang="en" of="linux" />
 
-Today an interpreter runs the programs. Native code <State of="native" lang="en" brackets /> is an experiment: on Windows it [runs some of these programs many times faster](/benchmarks/#native-code-on-windows), and some of them slower.
+That is the interpreter, which runs programs unless you ask for more. `tanda --native` turns them into machine code first <State of="native" lang="en" brackets />, and with an installed `clang`, `--llvm` and `--llvm --release` optimize that code. All three are off by default, a first run with `--llvm` waits for `clang`, and not every program gains:
+
+<Modes lang="en" of="linux" short />
+
+[The time of every program in each way](/benchmarks/#machine-code).
 
 </Part>
 
