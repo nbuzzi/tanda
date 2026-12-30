@@ -23,6 +23,7 @@ pub fn shape(fields: &[(&str, Type)]) -> Type {
         args: vec![],
         fields: fields.iter().map(|(n, t)| (Arc::from(*n), t.clone())).collect(),
         defaults: Default::default(),
+        guard: Default::default(),
     }))
 }
 

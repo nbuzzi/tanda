@@ -142,7 +142,7 @@ impl Walk<'_> {
                     let file = match found {
                         Found::File(file) => Some(file),
                         // A link to a file counts as a file. One to a folder is not entered: what is there has its own path.
-                        _ => match dunce::canonicalize(&path) {
+                        _ => match paths::real(&path) {
                             Ok(target) if (self.scope.may_read)(&target) => match tree.find(&target)? {
                                 Found::File(file) => Some(file),
                                 _ => None,

@@ -57,6 +57,17 @@ fn pairs(m: {Str: Int}, f: fn(Str, Int) -> Bool) -> [(Str, Int)] {
     out
 }
 
+abstract class Base(id: Int, private tag: Str = "b"): Named requires id >= 0 {
+    private seen: Int = 0
+    fn title(self) -> Str;
+    override fn name(self) -> Str { self.title() }
+}
+
+class Item(id: Int, size: Int): Base(id) requires size > 0 {
+    override fn title(self) -> Str { f"{super.name()} {self.size}" }
+    private fn grow(mut self) { self.size += 1; }
+}
+
 test "ñandú: areas" {
     assert area(Shape::Circle(1.0)) > 3.0, "a circle";
     assert_eq!(classify(-1), "negative");

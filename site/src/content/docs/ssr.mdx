@@ -56,7 +56,7 @@ Each node holds its HTML from the moment it is made, so a page grows from the in
 - `br`, `img`, `input` and the others that have no end get none.
 - For HTML that your program has already, and only for that, there is `HtmlNode { node: "<b>...</b>" }`. It goes in as it is, so never put into it what a visitor wrote.
 
-`render_html(node)` gives the text of a node. `http_page(title, node)` puts the rest of a document around it: `<head>`, a small style for light and dark, and a script of some 150 lines. A function with `@page` that gives an `HtmlNode` gets the same, with the title of `@page("/", "Tasks")`.
+`render_html(node)` gives the text of a node. `http_page(title, node)` puts the rest of a document around it: `<head>`, a small style for light and dark, and a script of some 280 lines. A function with `@page` that gives an `HtmlNode` gets the same, with the title of `@page("/", "Tasks")`.
 
 ### 4. The browser shows it
 
@@ -64,7 +64,7 @@ The answer is a whole page. It can be read before any script has run, and a sear
 
 ### 5. A click asks for a part
 
-`"on:click": "/tasks/toggle"` in the attributes becomes `data-tanda-action="/tasks/toggle"`. The script of the page waits for clicks on such elements, and for forms with `on:submit`. Then it
+`"on:click": "/tasks/toggle"` in the attributes becomes `data-tanda-action="/tasks/toggle"`. The script of the page waits for clicks on such elements, and for forms with `on:submit` (fields have [`on:input` and `on:change`](/forms/#while-somebody-types)). Then it
 
 1. sends a POST to that address, with a JSON of the `data-...` attributes of the button, or of the fields of the form,
 2. gets HTML from the function with `@action("/tasks/toggle")`. The JSON is its parameter, a struct, and the text `"1"` is an Int there when the struct says so,
@@ -318,7 +318,7 @@ Content-Type: text/html; charset=utf-8
 <!DOCTYPE html><html lang="es"><head><title>Hola</title><link rel="stylesheet" href="/style.css"></head><body><h1>Hola</h1><script>...
 ```
 
-Only the script for `on:click` and `on:submit` is added, at the end of the `<body>`. `document` is a function as any other, so every page of an app can use it: that is a layout.
+Only the script for the `on:` attributes is added, at the end of the `<body>`. `document` is a function as any other, so every page of an app can use it: that is a layout.
 
 ## Components that run in the browser
 
@@ -385,7 +385,7 @@ The programs, the rules and the raw results are in <Repo path="tree/main/bench/s
 
 ## What to know before you use it
 
-- **Without JavaScript only forms work.** A button with `on:click` does nothing then. For what has to work always, use a form with `on:submit`.
+- **Without JavaScript only forms work.** A button with `on:click`, and a field with `on:input` or `on:change`, does nothing then. For what has to work always, use a form with `on:submit`.
 - **An action does not know by itself who asks.** Take the request as a parameter, and [`session(req)`](/security/) says it. A form on another site that sends to yours is refused with 403, and everything else that matters needs a [guard](/web-api/#guards) of your own.
 - **Texts inside of `<style>` and `<script>` are escaped too**, which breaks them. Give them an address of their own, like `/style.css` above, or a whole folder with [`http_file`](/forms/#files-of-the-site).
 - It runs one handler at a time, as [every server in Tanda](/web-api/#what-to-know-before-you-use-it).

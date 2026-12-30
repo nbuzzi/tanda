@@ -1,6 +1,7 @@
 //! What a signature cannot say about its types, such as "these can be put in order". Checked when every type is known.
 use crate::generics::own_holds;
 use crate::Cx;
+use tanda_core::types::Guard;
 use tanda_core::Type;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -17,6 +18,8 @@ pub enum Want {
     Show,
     /// JSON can hold it
     Data,
+    /// Leaves the program as data: what it ends in, and the body of `http_json`. Only private fields keep a type from that.
+    Told,
     /// What `shared` keeps. A function in it could hold the place that it is in, and the memory would never be free again.
     Kept,
     /// Read from JSON, YAML or TOML
@@ -51,7 +54,7 @@ impl Cx<'_> {
         let found = std::cell::RefCell::new(vec![]);
         for (want, ty, span) in std::mem::take(&mut self.f.wants) {
             let ty = self.full(&ty);
-            if let (Want::Same | Want::Show, Some(index), true) = (want, self.index, ty.is_generic()) {
+            if let (Want::Same | Want::Show | Want::Told, Some(index), true) = (want, self.index, ty.is_generic()) {
                 let plain = self.plain.entry(index).or_default();
                 ty.any(&|t| {
                     if let Type::Own(own) = t {
@@ -75,6 +78,21 @@ impl Cx<'_> {
                 continue;
             }
             let (code, msg) = match want {
+                _ if class_in(want, &ty).is_some() => {
+                    let (class, private) = class_in(want, &ty).unwrap_or_default();
+                    let msg = match private {
+                        true if want == Want::Show => {
+                            format!(
+                                "{class} has private fields, so it is not shown as text: write a method that gives the text, and show that"
+                            )
+                        }
+                        true => not_written(&class),
+                        false => {
+                            format!("{class} is a class, which only its constructor makes: read a struct, and make the {class} from it")
+                        }
+                    };
+                    ("C023", msg)
+                }
                 Want::Number => ("C023", format!("{ty} cannot be added up: only Int and Float can, use .map(|x| ...) first")),
                 Want::Adds => ("C023", format!("+= does not work on {ty}")),
                 Want::Ordered => {
@@ -88,6 +106,8 @@ impl Cx<'_> {
                 }
                 Want::Key => ("C023", format!("{ty} cannot be a key of a map: keys are Bool, Int, Str or tuples of these")),
                 Want::Same => ("C023", format!("{ty} cannot be compared: functions are never equal")),
+                // Only a class with private fields is refused here, which is said above.
+                Want::Told => continue,
                 Want::Show => ("C023", format!("{ty} cannot be shown as text")),
                 Want::Data => {
                     let hint = if has(&ty, &|t| *t == Type::Bytes) { ": turn the bytes into text with .text() or .base64()" } else { "" };
@@ -165,6 +185,33 @@ impl Cx<'_> {
     }
 }
 
+fn not_written(class: &str) -> String {
+    format!("{class} has private fields, so it is not written as data: write a method that gives back what others may see")
+}
+
+/// What to say when a value of this type would be written out with the private fields of a class in it
+pub(crate) fn told(ty: &Type) -> Option<String> {
+    class_in(Want::Told, ty).map(|(class, _)| not_written(&class))
+}
+
+/// The class in `ty` that keeps it from being read or written as data, and whether its private fields are why
+fn class_in(want: Want, ty: &Type) -> Option<(String, bool)> {
+    let least = match want {
+        Want::Read | Want::ReadRow | Want::DbRow | Want::DbRows | Want::Fields => Guard::Class,
+        Want::Data | Want::Told | Want::Row | Want::Params | Want::ManyParams | Want::Show => Guard::Hidden,
+        _ => return None,
+    };
+    let found = std::cell::RefCell::new(None);
+    has(ty, &|t| match t {
+        Type::Record(s) if s.guard == Guard::Hidden || s.guard == Guard::Class && least == Guard::Class => {
+            *found.borrow_mut() = Some((s.name.as_deref().unwrap_or("").to_string(), s.guard == Guard::Hidden && least == Guard::Hidden));
+            true
+        }
+        _ => false,
+    });
+    found.into_inner()
+}
+
 fn has(ty: &Type, test: &dyn Fn(&Type) -> bool) -> bool {
     test(ty)
         || match ty {
@@ -193,6 +240,9 @@ pub(crate) fn holds(want: Want, ty: &Type) -> bool {
     if let Type::Own(own) = ty {
         return own_holds(want, own);
     }
+    if class_in(want, ty).is_some() {
+        return false;
+    }
     let own = |t: &Type, want| matches!(t, Type::Own(own) if !own_holds(want, own));
     let no_function = |ty| !has(ty, &|t| matches!(t, Type::Fn(..)));
     match want {
@@ -207,6 +257,7 @@ pub(crate) fn holds(want: Want, ty: &Type) -> bool {
             Type::Tuple(items) => items.iter().all(|t| holds(want, t)),
             _ => matches!(ty, Type::Int | Type::Str | Type::Bool),
         },
+        Want::Told => true,
         Want::Same | Want::Show => no_function(ty),
         Want::Kept => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Shared(_)) || own(t, want)),
         Want::Data => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Ptr | Type::Open(_) | Type::Shared(_)) || own(t, want)),

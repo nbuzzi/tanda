@@ -315,7 +315,7 @@ mod tests {
             "f\"{a\"",
             "''' ",
             ") ] }",
-            "class A { }",
+            "class A( { }",
         ] {
             let text = format!("struct Row {{ a: Int }}\nlet first = 1;\n{bad}\n\nfn after() -> Int {{\n  let deep = 2;\n  deep\n}}\n");
             let read = read(&text, None);

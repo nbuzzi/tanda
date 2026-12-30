@@ -115,6 +115,7 @@ impl Database {
             name: None,
             args: [].into(),
             defaults: Default::default(),
+            guard: Default::default(),
             fields: ["name", "hash", "ran"].map(|n| (Arc::from(n), Type::Str)).into(),
         };
         let rows =

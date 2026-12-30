@@ -466,9 +466,9 @@
    "es": "Métodos y tipos genéricos propios",
    "cells": {
     "tanda": {
-     "mark": "part",
-     "until": "classes", "en": "Methods, interfaces, generics. No classes.",
-     "es": "Métodos, interfaces, genéricos. Sin clases."
+     "mark": "yes",
+     "en": "Classes, interfaces, generics. Objects are values.",
+     "es": "Clases, interfaces, genéricos. Los objetos son valores."
     },
     "python": {
      "mark": "yes",

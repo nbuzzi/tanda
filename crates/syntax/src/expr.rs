@@ -580,6 +580,11 @@ impl<'a> Parser<'a> {
     fn named(&mut self, name: &'a str) -> P<Expr> {
         let span = self.span();
         match (name, self.peek(1)) {
+            // `new Account("Ana")` of other languages, for a class of the program only
+            ("new", Tok::Name(of)) if self.is_class(of) && !self.ahead(1).nl => {
+                self.bump();
+                return self.named(of);
+            }
             ("True" | "False", _) => {
                 self.bump();
                 return Ok(expr(ExprKind::Bool(name == "True"), span));

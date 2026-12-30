@@ -37,6 +37,20 @@ fn area(s: Shape) -> Float {
   }
 }
 
+abstract class Base(id: Int, private tag: Str = "b") requires id >= 0 {
+  private seen: Int = 0
+  fn title(self) -> Str;
+  fn head(self) -> Str { f"{self.title()} {self.id} {self.tag} {self.seen}" }
+}
+class Item(id: Int, size: Int): Base(id) requires size > 0 {
+  override fn title(self) -> Str { f"item {self.size}" }
+  fn grow(mut self) { self.size += 1; }
+}
+class Big(id: Int): Item(id, 100) {
+  override fn title(self) -> Str { "big " + super.title() }
+}
+fn heads(all: [Base]) -> [Str] { all.map(|b| match b { Big(x) => x.head(), Item(i) => i.title(), _ => b.head() }) }
+
 let mut count = {"a": 1, "é": 2};
 let rows = read("sizes.json").json::<[Row]>();
 for (i, row) in rows.enumerate() {
@@ -47,6 +61,7 @@ let {name, size, ..} = first;
 println!("{} {name:>8} {:?}", size, first);
 write("reports/big.json", big(rows, LIMIT).to_json());
 let data = try { r"{}".json().a["b"][0] };
+test "heads" { assert heads([Item(1, 2), Big(2)]).len() == 2 }
 test "areas" { assert area(Shape::Square(2, 3)) == 6.0, "six"; }
 f"{rows.len()} rows {count.pairs().map(|(k, v)| f'{k}={v}').join(",")}"
 "#;

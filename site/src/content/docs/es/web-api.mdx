@@ -244,7 +244,10 @@ El verificador averigua de dónde viene cada parámetro, por su tipo y su nombre
 | Se llama como una parte de la ruta, como `id` para `/:id` | La ruta. Str, Int, Float o Bool |
 | Otro Str, Int, Float o Bool, o un `Option` de uno | Lo que va después de `?` con ese nombre |
 | Un struct, una lista o cualquier otra cosa | El cuerpo, como JSON o como formulario. Uno solo |
+| `Bytes` | El cuerpo tal como se mandó, de cualquier tipo: una imagen, un mensaje firmado |
 | `HttpRequest` | Todo a mano: `method`, `path`, `body`, `params`, `query` y `headers`, con sus nombres en minúsculas |
+
+`body` de un `HttpRequest` es un texto. Un pedido cuyo cuerpo no es UTF-8 se contesta con 400 antes de que tu programa lo vea, porque un texto solo podría tenerlo cambiado. Para recibir un cuerpo así, dale al handler un parámetro de `Bytes`. En esa ruta `req.body` está vacío y los bytes están en el parámetro. Un guard que mirara el texto vacío dejaría pasar todo, así que Tanda no arranca (C023) cuando el handler, un guard, un middleware u otra función de la ruta lee `req.body`, o guarda, imprime o devuelve el pedido. Revisá los bytes en el handler. Los archivos de un formulario (`multipart/form-data`) no se separan.
 
 ### Qué da
 
@@ -421,7 +424,7 @@ Las annotations se parecen a los decoradores de NestJS, y detrás hay mucho meno
 
 | En NestJS | En Tanda hoy |
 |---|---|
-| `@Controller()`, `@Get()`, `@Post()` | `@controller`, `@get`, `@post`. El prefijo se escribe en cada función, porque no hay clases. Lo que comparten va en un `struct` con `@controller` |
+| `@Controller()`, `@Get()`, `@Post()` | `@controller`, `@get`, `@post`. El prefijo se escribe en cada función, porque las anotaciones no van en una clase. Lo que comparten va en un `struct` con `@controller` |
 | `@Param()`, `@Query()`, `ParseIntPipe` | Parámetros con tipos: `id: Int`, `page: Int = 1` |
 | `@Body()` con un DTO y `ValidationPipe` | Un struct como parámetro. Revisa campos, tipos y reglas como `@min(3)`: [Reglas, OpenAPI y tests](/es/validation/) |
 | `@HttpCode()`, `NotFoundException` | `@status(201)`, None de un `Option`, o un `HttpResponse`. Un error que nadie atrapó es 500 |

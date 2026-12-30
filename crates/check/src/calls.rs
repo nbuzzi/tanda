@@ -183,6 +183,15 @@ impl Cx<'_> {
                 let Some(id) = builtin("print") else { return bad(span) };
                 self.call_builtin(id, None, vec![Arg::Done(line)], vec![], hint, span)
             }
+            A::Name(name) if self.peek(name).is_none() && self.classes.get(name).is_some_and(|c| c.is_abstract) => {
+                let below = self.classes.below(name);
+                let hint = match below.is_empty() {
+                    true => "write a class that extends it".to_string(),
+                    false => format!("make a {}", below.join(" or a ")),
+                };
+                self.error("C023", span, format!("{name} is abstract, so there is no object of only it: {hint}"));
+                self.visit(args.iter().map(|arg| Arg::Ast(without_name(arg))).collect(), span)
+            }
             A::Name(name) => {
                 let local = self.peek(name).map(|l| l.ty.clone()).map(|t| self.known(&t));
                 let known = self.funcs.contains_key(name.as_str())
@@ -197,6 +206,15 @@ impl Cx<'_> {
                         self.error("C022", span, format!("{name} takes no types"));
                     }
                     let types = types.iter().map(|t| self.type_of(t, true)).collect();
+                    // The value of a class that others extend may be any of them, so that is its type.
+                    let classes = self.classes;
+                    if let Some(class) = classes.get(name).filter(|c| c.open) {
+                        let made = self.call_func(index, given, types, None, span);
+                        return match self.named(&class.sum, span) {
+                            Some(sum) => self.coerce(made, &sum),
+                            None => made,
+                        };
+                    }
                     return self.call_func(index, given, types, hint, span);
                 }
                 if let Some(&index) = self.externs.get(name.as_str()) {
@@ -396,6 +414,7 @@ impl Cx<'_> {
             let args = args.into_iter().zip(&params).map(|(a, (_, t))| self.arg(a, t)).chain(left).collect();
             return ex(ExprKind::Call(index, args), result, span);
         }
+        let args = self.classes_together(args, &params);
         // Values say the types, and then lambdas know what they get.
         let mut done: Vec<Option<Expr>> = args.iter().map(|_| None).collect();
         let (values, functions): (Vec<_>, Vec<_>) = args.into_iter().enumerate().partition(|(i, _)| !matches!(params[*i].1, Type::Fn(..)));
@@ -408,6 +427,52 @@ impl Cx<'_> {
         self.solve_faces();
         let args = done.into_iter().flatten().chain(left).collect();
         ex(ExprKind::Call(number, args), result, span)
+    }
+
+    /// `two<T>(a: T, b: T)` with objects of two classes, one above the other: T is the one above, whichever comes first.
+    fn classes_together<'e>(&mut self, mut args: Vec<Arg<'e>>, params: &[(String, Type)]) -> Vec<Arg<'e>> {
+        if self.classes.is_empty() {
+            return args;
+        }
+        let mut shared: Vec<(Type, Vec<usize>)> = vec![];
+        for (i, arg) in args.iter().enumerate() {
+            let lambda = matches!(arg, Arg::Ast(e) if matches!(e.kind, A::Lambda { .. }));
+            let ty = self.shallow(&params[i].1);
+            if lambda || !matches!(ty, Type::Var(_)) {
+                continue;
+            }
+            match shared.iter_mut().find(|(t, _)| *t == ty) {
+                Some((_, at)) => at.push(i),
+                None => shared.push((ty, vec![i])),
+            }
+        }
+        for (var, places) in shared.into_iter().filter(|(_, at)| at.len() > 1) {
+            let (mut types, mut seen) = (vec![], None);
+            for i in places {
+                let done = match std::mem::replace(&mut args[i], Arg::Left(Value::Unit, Span::new(0, 0))) {
+                    Arg::Ast(e) => self.expr(e, seen.as_ref()),
+                    Arg::Done(e) => e,
+                    left => {
+                        args[i] = left;
+                        continue;
+                    }
+                };
+                let ty = self.shallow(&done.ty);
+                if seen.is_none() && !matches!(ty, Type::Never | Type::Int | Type::Range | Type::Var(_)) && !self.extends(&ty) {
+                    seen = Some(ty.clone());
+                }
+                types.push(ty);
+                let span = done.span;
+                args[i] = Arg::Done(done);
+                if let Some(common) = self.common_class(&types, span) {
+                    types = vec![common];
+                }
+            }
+            if let Some(ty) = types.first().filter(|t| self.class_of(t).is_some()) {
+                self.unify(&var, &ty.clone());
+            }
+        }
+        args
     }
 
     /// A function of a library. What it writes into has to be a variable, and one only it writes into.
@@ -511,7 +576,19 @@ impl Cx<'_> {
             ("Option", "Some") | ("Result", "Ok" | "Err") => return self.wrap(&name.text, args, hint, span),
             _ => {}
         }
-        if let Some(&index) = self.table.methods.get(&(of.text.clone(), name.text.clone())) {
+        if let Some(&(mut index)) = self.table.methods.get(&(of.text.clone(), name.text.clone())) {
+            // `Product::price(p)` takes what `p.price()` takes: any object of the class.
+            let classes = self.classes;
+            if let Some(class) = classes.get(&of.text) {
+                if classes.hidden(&of.text, &name.text, self.inside).is_some() {
+                    let msg = format!("{} is private in {}", name.text, of.text);
+                    self.error("C020", name.span, msg);
+                    return self.visit(args, span);
+                }
+                if class.open && self.sigs[index as usize].receiver != Receiver::None {
+                    index = self.table.methods.get(&(class.sum.clone(), name.text.clone())).copied().unwrap_or(index);
+                }
+            }
             let sig = &self.sigs[index as usize];
             if sig.receiver == Receiver::Change {
                 let msg = format!("{} changes its variable: call it as x.{}(...)", sig.name, name.text);
@@ -561,7 +638,11 @@ impl Cx<'_> {
     }
 
     fn enum_names(&self) -> Vec<String> {
-        self.types.iter().filter(|(_, t)| matches!(t, crate::Named::Done(Type::Enum(_)))).map(|(n, _)| n.to_string()).collect()
+        self.types
+            .iter()
+            .filter(|(n, t)| !n.ends_with('!') && matches!(t, crate::Named::Done(Type::Enum(_))))
+            .map(|(n, _)| n.to_string())
+            .collect()
     }
 
     /// `len(xs)` is a method here, and other names may be typing mistakes.
@@ -586,7 +667,7 @@ impl Cx<'_> {
         }
         let mut names: Vec<&str> = self.funcs.keys().chain(self.externs.keys()).copied().collect();
         names.extend(builtins::ALL.iter().map(|b| b.name).filter(|n| !n.contains('.') && !is_mathematics(name)));
-        names.retain(|other| mistaken(name, other));
+        names.retain(|other| !other.ends_with('^') && mistaken(name, other));
         names.sort_unstable();
         let names: Vec<String> = names.into_iter().map(String::from).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -642,6 +723,18 @@ impl Cx<'_> {
         hint: Option<&Type>,
         span: Span,
     ) -> Expr {
+        if matches!(&recv.kind, A::Name(n) if n == "super") && self.peek("super").is_none() {
+            return match self.above(name, span) {
+                Some(word) => {
+                    let this = ast::Expr { kind: A::Name("self".into()), span: recv.span };
+                    self.method(&this, &word, types, args, hint, span)
+                }
+                None => {
+                    args.iter().for_each(|a| drop(self.expr(a, None)));
+                    bad(span)
+                }
+            };
+        }
         // `Memory.open()`, as in C# and TypeScript
         if let Some(of) = self.type_before(recv) {
             return self.call_path(&of, name, args.iter().map(Arg::Ast).collect(), hint, span);
@@ -666,15 +759,59 @@ impl Cx<'_> {
                 return bad(span);
             }
         }
-        let changes = is_changing(&name.text) || self.table.changing.contains(&name.text);
-        let place = changes && is_place(recv) && self.peek(&root(recv)).is_some();
+        let written = recv;
+        let root_name = root(recv);
+        let changes = is_changing(&name.text) || self.table.changing.contains(name.text.split('^').next().unwrap_or(""));
+        let place = changes && is_place(recv) && self.peek(&root_name).is_some();
         let spot = if place { self.spot(recv) } else { None };
         let recv = match spot {
             Some(spot) => Recv::Place(spot),
             None => Recv::Value(self.expr(recv, wants_json(&name.text).then_some(&Type::Json))),
         };
         let types = types.iter().map(|t| self.type_of(t, true)).collect();
+        if let (Some(inside), A::Name(this)) = (self.inside, &written.kind) {
+            // A method does the same for every class that has it, so `self.f()` cannot mean a method that only some of them have.
+            let ty = self.shallow(recv.ty());
+            if let Some(class) = self.class_of(&ty).filter(|c| this == "self" && *c != inside) {
+                if !self.classes.has(inside, &name.text) && self.classes.has(class, &name.text) {
+                    let msg = format!(
+                        "{} is a method or field of {class} only, and {inside} says this text for all that extend it: give {inside} one, or write the function without self.",
+                        name.text
+                    );
+                    self.error("C021", name.span, msg);
+                }
+            }
+        }
         self.method_on(recv, name, types, args.iter().map(Arg::Ast).collect(), hint, span)
+    }
+
+    /// `super.price` of a method: the name under which this object has the one above the class of the text
+    fn above(&mut self, name: &Name, span: Span) -> Option<Name> {
+        let classes = self.classes;
+        let this = self.peek("self").map(|l| l.ty.clone());
+        let (Some(inside), Some(this)) = (self.inside, this) else {
+            self.error("C010", span, "super is for the methods of a class that extends another one");
+            return None;
+        };
+        let Some(parent) = classes.get(inside).and_then(|c| c.parent.as_deref()) else {
+            self.error("C021", span, format!("{inside} extends no class, so there is nothing above its {}", name.text));
+            return None;
+        };
+        let get = |cx: &Self, of: &str, word: &str| cx.table.methods.get(&(of.to_string(), word.to_string())).copied();
+        let found = get(self, parent, &name.text).filter(|i| self.sigs[*i as usize].receiver != Receiver::None);
+        let Some((found, by)) = found.and_then(|i| Some((i, classes.inside(i as usize)?))) else {
+            self.error("C021", name.span, format!("no class above {inside} has a method \"{}\"", name.text));
+            return None;
+        };
+        if self.bare.contains(&found) {
+            self.error("C021", name.span, format!("{} has no body in {by}, so there is nothing for super to run", name.text));
+            return None;
+        }
+        let this = self.shallow(&this);
+        let class = self.class_of(&this)?;
+        let mine = get(self, class, &name.text).and_then(|i| classes.inside(i as usize));
+        let text = if mine == Some(by) { name.text.clone() } else { format!("{}^{by}", name.text) };
+        Some(Name { text, span: name.span })
     }
 
     pub fn has_method(&self, ty: &Type, name: &str) -> bool {
@@ -703,6 +840,9 @@ impl Cx<'_> {
             }
         }
         if let Some(method) = self.method_of(&ty, word) {
+            if self.private_use(&ty, word, name.span) {
+                return self.visit(args, span);
+            }
             return self.call_method(method, recv, args, types, hint, span);
         }
         if let Some(id) = method_of(prefix(&ty), word, args.len()) {
@@ -1198,6 +1338,7 @@ impl Cx<'_> {
             "list.contains" | "list.index_of" | "list.unique" => (Want::Same, 'T'),
             "print" | "str" => (Want::Show, 'T'),
             "to_json" | "to_json_pretty" | "to_yaml" | "jwt_sign" => (Want::Data, 'T'),
+            "http_json" => (Want::Told, 'T'),
             "shared" => (Want::Kept, 'T'),
             "tcp.write" | "udp.send_to" | "udp.reply" => (Want::Sent, 'T'),
             "form" => (Want::Fields, 'T'),

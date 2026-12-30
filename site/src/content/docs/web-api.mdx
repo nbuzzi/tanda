@@ -244,7 +244,10 @@ The checker finds out where each parameter comes from, by its type and its name:
 | Has the name of a part of the path, as `id` for `/:id` | The path. Str, Int, Float or Bool |
 | Another Str, Int, Float or Bool, or an `Option` of one | What stands after `?` with this name |
 | A struct, a list or anything else | The body, as JSON or as a form. Only one |
+| `Bytes` | The body as it was sent, of any kind: a picture, a signed message |
 | `HttpRequest` | Everything by hand: `method`, `path`, `body`, `params`, `query` and `headers`, whose names are in small letters |
+
+`body` of an `HttpRequest` is a text. A request whose body is not UTF-8 is answered with 400 before your program sees it, because a text could only hold it changed. To take such a body, give the handler a parameter of `Bytes`. In that route `req.body` is empty and the bytes are in the parameter. A guard that looked at the empty text would let everything through, so Tanda refuses to start (C023) when the handler, a guard, middleware or another function of the route reads `req.body`, or stores, prints or returns the request. Check the bytes in the handler. Files of a form (`multipart/form-data`) are not taken apart.
 
 ### What it gives
 
@@ -421,7 +424,7 @@ The annotations look like the decorators of NestJS, and there is much less behin
 
 | In NestJS | In Tanda today |
 |---|---|
-| `@Controller()`, `@Get()`, `@Post()` | `@controller`, `@get`, `@post`. The prefix is written on each function, because there are no classes. What is shared stands on a `struct` with `@controller` |
+| `@Controller()`, `@Get()`, `@Post()` | `@controller`, `@get`, `@post`. The prefix is written on each function, because an annotation does not stand on a class. What is shared stands on a `struct` with `@controller` |
 | `@Param()`, `@Query()`, `ParseIntPipe` | Parameters with types: `id: Int`, `page: Int = 1` |
 | `@Body()` with a DTO and `ValidationPipe` | A struct as a parameter. It checks fields, types and rules such as `@min(3)`: [Rules, OpenAPI and tests](/validation/) |
 | `@HttpCode()`, `NotFoundException` | `@status(201)`, None of an `Option`, or an `HttpResponse`. An error that nobody caught is 500 |

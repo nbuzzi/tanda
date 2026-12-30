@@ -327,8 +327,15 @@ impl Cx<'_> {
         let own = self.owners(name);
         let mut variants = vec![];
         for ty in self.table.types.clone() {
-            let Some((_, args)) = self.table.faces.get(&ty).and_then(|f| f.iter().find(|(n, _)| n.text == name)).cloned() else { continue };
-            let Some(of) = self.named(&ty, Span::default()).filter(|t| *t != Type::Never) else { continue };
+            // No object is of an abstract class.
+            if self.classes.get(&ty).is_some_and(|c| c.is_abstract) {
+                continue;
+            }
+            let Some((face, args)) = self.table.faces.get(&ty).and_then(|f| f.iter().find(|(n, _)| n.text == name)).cloned() else {
+                continue;
+            };
+            // A type that keeps its own interface inside is reported where it says that it has it.
+            let Some(of) = self.named(&ty, face.span).filter(|t| *t != Type::Never) else { continue };
             // `struct Shelf<T>: Store<T>` is a `Shelf<Int>` in a `Store<Int>`.
             let mine = owns(&of);
             let place =
@@ -403,6 +410,7 @@ impl Cx<'_> {
         let types = self.types_with_methods(ty);
         let mut names: Vec<String> =
             self.table.methods.keys().filter(|(of, _)| types.contains(&of.as_str())).map(|(_, n)| n.clone()).collect();
+        names.retain(|n| !n.contains('^'));
         names.sort_unstable();
         names.dedup();
         names
@@ -530,6 +538,8 @@ impl Cx<'_> {
                         self.unify(&of.variants[index].1[0].clone(), have);
                         index as u32
                     }
+                    // The text of an abstract class is checked for an object that there never is.
+                    None if self.classes.get(name).is_some_and(|c| c.is_abstract) => return Some(never(span)),
                     None => {
                         let msg = format!(
                             "a {} can be the type parameter of a function, and not a value of the type {}: {} does not say what stands for its own type parameters",
@@ -614,8 +624,16 @@ impl Cx<'_> {
                             let have = self.sigs[own as usize].head(&types);
                             if !have.fits(&want) {
                                 let at = p.funcs[own as usize].name.span;
-                                let msg =
+                                let mut msg =
                                     format!("{} asks for {}, and this is {}", face.text, want.text(&f.name.text), have.text(&f.name.text));
+                                // In a family of classes `Self` is the class where the text stands, not the one that has it.
+                                let family = self.classes.get(&name).is_some_and(|c| c.open || c.parent.is_some());
+                                if family && format!("{:?}{:?}", f.params.get(1..), f.result).contains("\"Self\"") {
+                                    msg = format!(
+                                        "{} says Self in {}, which a class that extends another, or is extended, cannot have: use a struct",
+                                        face.text, f.name.text
+                                    );
+                                }
                                 self.error("C023", at, msg);
                             }
                         }

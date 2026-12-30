@@ -153,3 +153,27 @@ fn contracts_defaults_and_effects() {
     // One mistake gives one message.
     assert_eq!(errors("fn f<T>(x: Tt) -> T { x }\nf(1)").len(), 1);
 }
+
+/// A type with fields of its own type parameter holds that type twice, as an argument and as a field. Counted by its arguments alone, it
+/// grew by one part a call while all other work doubled, and the check never ended.
+#[test]
+fn a_type_that_holds_itself_twice_is_refused_in_time() {
+    for made in [
+        "struct W<T> { v: T }\nfn g<T>(x: T) -> W<T> { W { v: x } }",
+        "class W<T>(v: T) { }\nfn g<T>(x: T) -> W<T> { W(x) }",
+        "enum W<T> { A(T), B }\nfn g<T>(x: T) -> W<T> { W::A(x) }",
+    ] {
+        has(
+            &format!("{made}\nfn f<X>(x: X, n: Int) -> Int {{ if n == 0 {{ 0 }} else {{ f(g(x), n - 1) }} }}\nf(1, 3)"),
+            &["C023", "without end"],
+        );
+    }
+}
+
+/// Nothing grows here, but each struct holds the next one twice: a generic function made a copy that walked all of the 2^20 parts, again and again.
+#[test]
+fn a_type_with_too_many_parts_is_refused_in_time() {
+    let structs: String = (0..20).map(|i| format!("struct A{i} {{ x: A{}, y: A{} }}\n", i + 1, i + 1)).collect();
+    let used = "struct A20 { v: Int }\nfn id<T>(x: T) -> T { x }\nfn f(a: A0) -> A0 { id(a) }\n1";
+    has(&(structs + used), &["C023", "id takes a type with too many parts"]);
+}

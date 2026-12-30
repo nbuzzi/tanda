@@ -5,7 +5,7 @@ it runs, and the files it changes are written all together when it ends well. Af
 
 `tanda FILE`, `tanda -e 'CODE'`, `tanda -` (stdin). `tanda plan FILE` shows the diffs and writes nothing, `tanda check` only checks, `tanda test` runs the tests, `tanda undo` takes
 back the last run that wrote files, `tanda builtins WORD` finds functions. `tanda build FILE -o app` makes one file that
-runs without `tanda`, with what the `--allow` options say.
+runs without `tanda`, with its `--allow` options.
 
 ## A program
 
@@ -27,7 +27,7 @@ big(rows, 1000)
 - `fn f(a: Str, n: Int = 2)`: called `f("x")`, `f("x", 3)` or `f("x", n: 3)`. `struct Job { name: Str, times: Int = 1 }` may leave out `times`, and data that is read may too. `type Id = Int;`.
 - `fn largest<T: Ordered>(xs: [T]) -> Option<T>`, `struct Page<T> { items: [T] }`, `enum`: the types are found at the call, or written: `load::<Row>(s)`. Bounds: `Ordered` (`<`, sort), `Number`, `Key` (of a map), `Data` (JSON),
   `Row` (CSV). Every `T` can be compared with `==` and shown.
-- `struct Mem: Store { rows: [Str], fn get(self, i: Int) -> Str { self.rows[i] } fn add(mut self, s: Str) { self.rows.push(s); } }`. `interface Store { fn get(self, i: Int) -> Str; }` is a bound and a type. No classes.
+- `struct Mem: Store { rows: [Str], fn get(self, i: Int) -> Str { self.rows[i] } fn add(mut self, s: Str) { self.rows.push(s); } }`. `interface Store { fn get(self, i: Int) -> Str; }` is a bound and a type. `class B(n: Int): A(n) { override fn f(self) {} }`: values too.
 - `use "lib/a.tanda";` brings the `fn struct enum const extern` of another file of the project. The path begins at the file that has the `use`. Such a file has declarations only.
 - `needs` says what a program touches: `write("folder or file")`, `exec("git")`, `net("api.github.com")`, `env("HOME")`, `lib("user32")`. Without arguments it covers everything the user allows.
   Reading inside the project needs nothing. The error shows the line to add.
@@ -56,7 +56,7 @@ search("src/**", r"fn \w+")
 - `edit(path, old, new)`: `old` has to be there exactly once, line ends do not matter. When it is not, the error shows the most similar lines or where it repeats.
 - `search(glob, regex)` gives `[Hit]` with `path line text`; `files(glob)` gives `[File]` with `path name ext size modified dir`. Both skip what git ignores.
 - `append`, `remove`, `remove_all`, `rename`, `copy`, `patch(diff)`, `exists`, `stat`, `read_bytes`, `write_bytes`. The program sees its own changes at once.
-- `"""` text is raw: no escapes, and the indentation of the closing `"""` is taken off. For text that comes from a file, `edit` with parts of `read(path)` avoids copying it.
+- `"""` text is raw: no escapes, and the indentation of the closing `"""` is taken off. For text of a file, `edit` parts of `read(path)` instead of copying it.
 
 ## Data
 
@@ -103,7 +103,7 @@ db.update("users", {id: 2, name: "Bea"}, "id");   // db.insert(table, value) too
 
 ## What may be missing, and errors
 
-There is no null. What may be missing is an `Option`, `Int?`: `x ?? 0`, `x ?? return`, `.expect("message")`, `match`, `if let Some(x) = e && x > 1 { }`. What can go wrong needs nothing: a builtin that fails ends the
+No null: what may be missing is an `Option`, `Int?`: `x ?? 0`, `x ?? return`, `.expect("message")`, `match`, `if let Some(x) = e && x > 1 { }`. What can go wrong needs nothing: a builtin that fails ends the
 program with its message and place, and no file changes. Use `try { }` only to go on; it gives `Result<T, Str>`, and takes back what the block changed.
 
 ```tanda
@@ -165,7 +165,7 @@ let r = {name: longest, area: area(Circle(1.5))};
 
 - Lists `[1, 2]` and `[..xs, 3]`, maps `{"a": 1}` and `{:}`, records `{a: 1}` or `Row { a: 1 }`, tuples `(1, "x")`, ranges `0..10`. `xs[-1]` is the last, `s[0..5]` a part.
 - A lambda takes copies of outside variables and cannot change them: use `for` or `fold`.
-- `if`, `match` and blocks have a value; `match` covers every case. `par_map` runs several at once, for `get` and `exec`.
+- `if`, `match` and blocks have a value; `match` covers all cases. `par_map` runs several at once, for `get`, `exec`.
 - f-strings: `{x:.2}`, `{n:>8}`, `{n:05}`. In a regex use raw text: `r"(\w+)@"`.
 
 ## Not as in Rust
@@ -175,5 +175,5 @@ Values are copied when needed: `&`, `clone()`, `iter()`, `collect()` do nothing.
 ## What comes back
 
 Text as it is; a list of records as a table with tabs; a list of simple values one per line; other values as compact JSON; `ok` when there is nothing to show. Then the changed files:
-`~ src/a.rs +3 -1`, `+ new.txt +10`, `- old.txt -4`. More than 200 lines or 16 KB is cut: ask for less with `filter`, `take` or `skip`. An error is `CODE line:column message`, then that line
+`~ src/a.rs +3 -1`, `+ new.txt +10`, `- old.txt -4`. Over 200 lines or 16 KB is cut: use `filter`, `take`, `skip`. An error is `CODE line:column message`, then that line
 of the program. `P` is the parser and `C` the checker (nothing ran), `R` is an error while running (nothing was written).

@@ -286,7 +286,9 @@ impl Making<'_> {
             Type::Enum(face) if face.interface => {
                 let all: Vec<Json> =
                     face.variants.iter().filter_map(|(_, args)| args.first()).map(|ty| Json(self.schema(ty, &[]))).collect();
-                Obj::new().maybe("oneOf", Some(all).filter(|all| !all.is_empty()))
+                // What extends a class has all of its fields, so an answer may fit several of the schemas of a family.
+                let word = if face.name.ends_with('!') { "anyOf" } else { "oneOf" };
+                Obj::new().maybe(word, Some(all).filter(|all| !all.is_empty()))
             }
             Type::Enum(of_type) => {
                 let bare = of_type.variants.iter().filter(|(_, args)| args.is_empty());

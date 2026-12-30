@@ -1,5 +1,6 @@
 //! Names, types and effects: from the tree of the parser to the one that the machine runs. What passes here cannot mix up types.
 mod calls;
+mod classes;
 mod consts;
 mod effects;
 mod expr;
@@ -14,13 +15,14 @@ use routes::On;
 mod settle;
 mod sql;
 mod typing;
+mod unread;
 mod waiting;
 mod wants;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tanda_core::ast::{self, Receiver, TypeExpr, TypeKind};
-use tanda_core::types::{Defaults, EnumType, Own, Shape};
+use tanda_core::types::{Defaults, EnumType, Guard, Own, Shape};
 use tanda_core::{builtins, closest, hir, Diag, Extern, Sources, Span, Type, Value};
 use typing::Fun;
 
@@ -46,7 +48,11 @@ pub fn check_all(program: &ast::Program, sources: &Sources) -> Result<hir::Progr
 
 /// Checks on the caller stack. Call only from a thread that already has a large stack (e.g. 256 MB).
 pub fn check_here(program: &ast::Program, sources: &Sources) -> Result<hir::Program, Vec<Diag>> {
-    Cx::new(sources).program(program)
+    let none = classes::Classes::default();
+    let Some((program, classes, errors)) = classes::expand(program) else { return Cx::new(sources, &none).program(program) };
+    let mut cx = Cx::new(sources, &classes);
+    cx.errors = errors;
+    cx.program(&program)
 }
 
 /// A function of the program as its callers see it.
@@ -99,6 +105,13 @@ pub(crate) struct Cx<'a> {
     pub foreign: Vec<Foreign>,
     /// Methods and interfaces
     pub table: methods::Table,
+    /// What is known about the classes of the program
+    pub classes: &'a classes::Classes,
+    /// The functions that have a head and no body
+    pub bare: HashSet<u32>,
+    /// The class whose text is checked now, and whether it is the function that makes it
+    pub inside: Option<&'a str>,
+    pub making: bool,
     pub errors: Vec<Diag>,
     /// The type parameters that have a meaning here
     pub own: Vec<Arc<Own>>,
@@ -127,7 +140,7 @@ pub(crate) struct Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
-    fn new(files: &'a Sources<'a>) -> Self {
+    fn new(files: &'a Sources<'a>, classes: &'a classes::Classes) -> Self {
         Cx {
             source: files.text(),
             files,
@@ -139,6 +152,10 @@ impl<'a> Cx<'a> {
             externs: HashMap::new(),
             foreign: vec![],
             table: methods::Table::default(),
+            classes,
+            bare: HashSet::new(),
+            inside: None,
+            making: false,
             errors: vec![],
             own: vec![],
             own_places: vec![],
@@ -156,6 +173,8 @@ impl<'a> Cx<'a> {
     }
 
     fn program(mut self, p: &'a ast::Program) -> Result<hir::Program, Vec<Diag>> {
+        let bare = |(_, f): &(usize, &ast::FnDecl)| f.owner.as_ref().is_some_and(|o| o.bare);
+        self.bare = p.funcs.iter().enumerate().filter(bare).map(|(i, _)| i as u32).collect();
         self.declare(p);
         self.declare_methods(p);
         for i in &p.interfaces {
@@ -188,7 +207,8 @@ impl<'a> Cx<'a> {
             });
             // How many there are has to be known before the first call is looked at.
             let defaults = vec![(Value::Unit, "...".into()); f.defaults.len()];
-            let name = f.owner.as_ref().map_or(f.name.text.clone(), |o| format!("{}::{}", o.name.text, f.name.text));
+            let word = f.name.text.split('^').next().unwrap_or_default();
+            let name = f.owner.as_ref().map_or(word.to_string(), |o| format!("{}::{word}", o.name.text.trim_end_matches('!')));
             let receiver = f.owner.as_ref().map_or(Receiver::None, |o| o.receiver);
             let face = f.owner.as_ref().filter(|o| o.interface).map(|o| (o.name.text.clone(), f.name.text.clone(), o.generics));
             self.sigs.push(Sig { name, generics, params, defaults, result, receiver, face });
@@ -215,8 +235,10 @@ impl<'a> Cx<'a> {
         for (i, f) in p.funcs.iter().enumerate() {
             self.index = Some(i as u32);
             let generics = self.sigs[i].generics.clone();
+            let classes = self.classes;
+            (self.inside, self.making) = (classes.inside(i), classes.made.contains_key(&(i as u32)));
             let func = self.within(&generics, |cx| cx.func(f, i));
-            self.index = None;
+            (self.index, self.inside, self.making) = (None, None, false);
             uses.funcs.push(std::mem::take(&mut self.f.touch));
             funcs.push(func);
         }
@@ -239,7 +261,7 @@ impl<'a> Cx<'a> {
         let made = if self.errors.is_empty() {
             let rest = [&mut main].into_iter().chain(tests.iter_mut().map(|(_, f)| f)).collect();
             let resolver = self.resolver();
-            mono::make(&self.sigs, &self.uses, &self.plain, &resolver, funcs, rest)
+            mono::make(&self.sigs, &self.uses, &self.plain, (&resolver, self.classes), funcs, rest)
         } else {
             Err(vec![])
         };
@@ -259,6 +281,21 @@ impl<'a> Cx<'a> {
             for service in &mut services {
                 service.func = numbers[service.func as usize].unwrap_or(0);
             }
+            // Each function once, however many routes it stands around.
+            let mut told = std::collections::HashSet::new();
+            for route in &routes {
+                let above: Vec<_> =
+                    places.iter().filter(|place| routes::may_cover(&place.path, &route.path)).map(|place| &place.around).collect();
+                for (span, why) in unread::readers(route, &above, &services, &funcs) {
+                    if told.insert(span.start) {
+                        self.errors.push(Diag::new("C023", span, why));
+                    }
+                }
+            }
+            if !self.errors.is_empty() {
+                self.errors.sort_by_key(|d| d.span.start);
+                return Err(self.errors);
+            }
             let externs = self.foreign.into_iter().map(|f| f.what).collect();
             return Ok(hir::Program { needs, funcs, generics, externs, routes, places, services, rules, main, tests });
         }
@@ -276,7 +313,9 @@ impl<'a> Cx<'a> {
             .chain(p.enums.iter().map(|e| &e.name))
             .chain(p.interfaces.iter().map(|i| &i.name))
             .chain(p.aliases.iter().map(|a| &a.name));
-        let names = names.chain(p.funcs.iter().filter(|f| f.owner.is_none()).map(|f| &f.name));
+        let made = &self.classes.made;
+        let own = |(i, f): &(usize, &ast::FnDecl)| f.owner.is_none() && !made.contains_key(&(*i as u32));
+        let names = names.chain(p.funcs.iter().enumerate().filter(own).map(|(_, f)| &f.name));
         let names = names.chain(p.externs.iter().map(|f| &f.name));
         for name in names {
             if let Some(other) = seen.insert(&name.text, name.span) {
@@ -294,8 +333,12 @@ impl<'a> Cx<'a> {
         for c in &p.consts {
             self.consts.insert(&c.name.text, Constant::Todo(c));
         }
-        for (i, f) in p.funcs.iter().enumerate().filter(|(_, f)| f.owner.is_none()) {
+        let classes = self.classes;
+        for (i, f) in p.funcs.iter().enumerate().filter(|(i, f)| f.owner.is_none() && !classes.made.contains_key(&(*i as u32))) {
             self.funcs.insert(&f.name.text, i as u32);
+        }
+        for (name, number) in &classes.makers {
+            self.funcs.insert(name, *number);
         }
         for (i, f) in p.externs.iter().enumerate() {
             self.externs.insert(&f.name.text, i as u32);
@@ -343,12 +386,18 @@ impl<'a> Cx<'a> {
             Named::Open => {
                 let open = |face: &&String| matches!(self.types.get(face.as_str()), Some(Named::Open));
                 let msg = match self.table.interfaces.keys().filter(open).min() {
+                    Some(face) if face.ends_with('!') => {
+                        let face = face.trim_end_matches('!');
+                        format!("a {face}, or what extends it, cannot keep a {face} inside, not even through other types: keep positions in a list instead")
+                    }
                     Some(face) => {
                         format!("a type that has the interface {face} cannot keep a {face} inside: write a type parameter, as in struct Logged<S: {face}>")
                     }
                     None => format!("{name} contains itself, and its size would have no end: keep positions in a list instead"),
                 };
-                self.error("C023", span, msg);
+                if !self.errors.iter().any(|d| d.msg == msg) {
+                    self.error("C023", span, msg);
+                }
                 Type::Never
             }
             Named::Alias(decl) => {
@@ -384,7 +433,8 @@ impl<'a> Cx<'a> {
                     false => vec![],
                 };
                 let args = own.into_iter().map(Type::Own).collect();
-                Type::Record(Arc::new(Shape { name: Some(Arc::from(name)), args, fields, defaults: Defaults(defaults) }))
+                let guard = self.classes.get(name).map_or(Guard::Open, |c| c.guard);
+                Type::Record(Arc::new(Shape { name: Some(Arc::from(name)), args, fields, defaults: Defaults(defaults), guard }))
             }
             Named::Enum(decl) => {
                 let decl = *decl;
@@ -429,7 +479,7 @@ impl<'a> Cx<'a> {
                     }
                     out.push((Arc::from(&*name.text), self.type_of(ty, open)));
                 }
-                Type::Record(Arc::new(Shape { name: None, args: vec![], fields: out, defaults: Defaults::default() }))
+                Type::Record(Arc::new(Shape { name: None, args: vec![], fields: out, defaults: Defaults::default(), guard: Guard::Open }))
             }
             TypeKind::Tuple(items) if items.is_empty() => Type::Unit,
             TypeKind::Tuple(items) => Type::Tuple(items.iter().map(|t| self.type_of(t, open)).collect()),
@@ -443,10 +493,16 @@ impl<'a> Cx<'a> {
                 Type::Never
             }
             TypeKind::Name(name, args) => {
+                // `Product^` is exactly a Product, and `Product` also what extends it.
+                let classes = self.classes;
+                let name = match name.strip_suffix('^') {
+                    Some(exact) => exact,
+                    None => classes.get(name).filter(|c| c.open).map_or(name.as_str(), |c| c.sum.as_str()),
+                };
                 let mut args: Vec<Type> = args.iter().map(|t| self.type_of(t, open)).collect();
                 let count = args.len();
                 let mut next = || Box::new(args.remove(0));
-                match (name.as_str(), count) {
+                match (name, count) {
                     ("Option", 1) => return Type::Option(next()),
                     ("Shared", 1) => {
                         let inside = next();
@@ -470,13 +526,13 @@ impl<'a> Cx<'a> {
                     }
                     _ => {}
                 }
-                if let Some(own) = self.own.iter().find(|o| *o.name == **name).cloned() {
+                if let Some(own) = self.own.iter().find(|o| *o.name == *name).cloned() {
                     if count > 0 {
                         self.error("C022", t.span, format!("{name} takes no types, found {count}"));
                     }
                     return Type::Own(own);
                 }
-                let found = if self.types.contains_key(name.as_str()) { self.named(name, t.span) } else { typing::plain_type(name) };
+                let found = if self.types.contains_key(name) { self.named(name, t.span) } else { typing::plain_type(name) };
                 let found = found.or_else(|| self.named(name, t.span));
                 let own = found.as_ref().map_or(vec![], |ty| self.owns_of(name, ty));
                 match found {
@@ -500,11 +556,12 @@ impl<'a> Cx<'a> {
                     }
                     Some(ty) if count == 0 || ty == Type::Never => ty,
                     Some(_) => {
+                        let name = name.trim_end_matches('!');
                         self.error("C022", t.span, format!("{name} takes no types, found {count}"));
                         Type::Never
                     }
                     None => {
-                        let own: Vec<&str> = self.types.keys().copied().collect();
+                        let own: Vec<&str> = self.types.keys().copied().filter(|n| !n.ends_with('!')).collect();
                         let known = [
                             "Int",
                             "Float",
@@ -691,6 +748,7 @@ impl<'a> Cx<'a> {
     /// The statements outside of functions, or `fn main()` when there are none.
     fn main(&mut self, p: &ast::Program) -> hir::Func {
         let mut func = self.body("main", &p.main, p.main.span, None);
+        let mut ends = p.main.tail.as_ref().map_or(p.main.span, |e| e.span);
         if p.main.stmts.is_empty() && p.main.tail.is_none() {
             // A `main` of another file is a function like any other.
             let own = |index: &&u32| self.files.other(p.funcs[**index as usize].name.span).is_none();
@@ -699,6 +757,7 @@ impl<'a> Cx<'a> {
                 if sig.params.is_empty() && sig.generics.is_empty() {
                     let span = p.funcs[index as usize].span;
                     func.result = sig.result.clone();
+                    ends = p.funcs[index as usize].name.span;
                     func.body = hir::Expr { kind: hir::ExprKind::Call(index, vec![]), ty: func.result.clone(), span };
                     self.f.touch.calls.push(index);
                 } else {
@@ -709,6 +768,10 @@ impl<'a> Cx<'a> {
                     );
                 }
             }
+        }
+        // What the program ends in is shown, as data.
+        if let Some(why) = wants::told(&func.result) {
+            self.error("C023", ends, why);
         }
         func
     }

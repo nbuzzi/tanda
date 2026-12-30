@@ -19,6 +19,8 @@ pub struct Program {
     pub interfaces: Vec<InterfaceDecl>,
     /// `impl Store for Memory`: the type, and the interface that it has. The methods are in `funcs`.
     pub impls: Vec<(Name, TypeExpr)>,
+    /// The checker makes structs, interfaces and functions of them. Their methods are in `funcs`.
+    pub classes: Vec<ClassDecl>,
     /// Methods too, see `FnDecl::owner`
     pub funcs: Vec<FnDecl>,
     /// The functions of every `extern` block, in the order of the text
@@ -98,6 +100,39 @@ pub struct AliasDecl {
     pub ty: TypeExpr,
 }
 
+/// `class Discounted(name: Str, percent: Int): Product(name), Priced requires percent <= 100 { }`
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClassDecl {
+    pub name: Name,
+    pub is_abstract: bool,
+    pub generics: Vec<TypeParam>,
+    /// The constructor, in the head of the class. Each one is a field.
+    pub params: Vec<ClassField>,
+    /// The fields that stand in the body. Each one has a value.
+    pub fields: Vec<ClassField>,
+    /// What stands after `:`, and the arguments of the one that is a class
+    pub supers: Vec<(TypeExpr, Option<Vec<Expr>>)>,
+    pub requires: Vec<Expr>,
+    pub methods: Vec<Member>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClassField {
+    pub name: Name,
+    pub ty: TypeExpr,
+    pub value: Option<Expr>,
+    pub private: bool,
+}
+
+/// What stands before a method of a class. The method itself is in `Program::funcs`, and `name` is where it is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Member {
+    pub name: Name,
+    pub private: bool,
+    pub overrides: bool,
+}
+
 /// `interface Store: Reader { fn find(self, id: Int) -> Str; }`
 #[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceDecl {
@@ -117,7 +152,9 @@ pub struct Owner {
     /// How many of the type parameters stand at the type. The others belong to the method.
     pub generics: usize,
     pub receiver: Receiver,
-    /// A method of an interface that has only a head: its body is empty.
+    /// It stands in the body of a class
+    pub class: bool,
+    /// A method of an interface or of an abstract class that has only a head: its body is empty.
     pub bare: bool,
 }
 

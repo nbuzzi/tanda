@@ -68,7 +68,11 @@ pub(crate) fn arguments(
             RouteFrom::Body => match of_form(&param.ty) {
                 Some(inner) => checked(route, request, inner, rules)?,
                 None => {
-                    let value = body(route, request, &param.ty)?;
+                    let value = match &param.ty {
+                        // As it was sent, of whatever kind.
+                        Type::Bytes => Value::Bytes(Arc::new(request.body.clone())),
+                        ty => body(route, request, ty)?,
+                    };
                     let errors = rules::mistakes(rules, &value).map_err(|e| (500, e.msg))?;
                     if !errors.is_empty() {
                         return Err(No::Rules(form(route, request, &param.ty, errors)));
