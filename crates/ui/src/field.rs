@@ -138,17 +138,19 @@ impl Ui {
         // One pixel more, for a cursor behind the last letter that fits
         canvas.clip(Some(Rect::new(inner.x, rect.y + t.border, inner.width + 1.0, rect.height - 2.0 * t.border)));
         canvas.text(left, top, t.text_size, &value, ink);
+        // Letters have widths of any fraction, and a cursor between two pixels would be two pale ones.
+        let pixel = |x: f64| (left + x).round();
         if touch.focused {
             let (first, last) = (s.cursor.min(s.anchor), s.cursor.max(s.anchor));
             if first != last {
-                let (from, to) = (left + before(&value, t.text_size, first), left + before(&value, t.text_size, last));
+                let (from, to) = (pixel(before(&value, t.text_size, first)), pixel(before(&value, t.text_size, last)));
                 let from = from.max(inner.x);
                 let to = to.min(inner.x + inner.width + 1.0);
                 canvas.rect(Rect::new(from, top - 2.0, to - from, t.text_size + 4.0), t.accent);
                 canvas.clip(Some(Rect::new(from, rect.y + t.border, to - from, rect.height - 2.0 * t.border)));
                 canvas.text(left, top, t.text_size, &value, t.on_accent);
             } else if s.blink < t.blink {
-                canvas.rect(Rect::new(left + at, top - 2.0, 1.0, t.text_size + 4.0), ink);
+                canvas.rect(Rect::new(pixel(at), top - 2.0, 1.0, t.text_size + 4.0), ink);
             }
         }
         canvas.clip(None);

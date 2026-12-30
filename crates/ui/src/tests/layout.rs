@@ -38,9 +38,9 @@ fn a_row_puts_controls_beside_each_other_and_is_as_high_as_the_highest() {
         ui.end(canvas);
         ui.progress(canvas, 0.0);
     });
-    // The button is 6 wide with 12 on each side, and 24 high
+    // The letter is 6.2 wide, which counts as 7, with 12 on each side, and the button is 24 high
     assert!(bar(&mut d, 6, 6, 50) && bar(&mut d, 62, 6, 180) && bar(&mut d, 6, 36, 308));
-    assert_eq!((d.pixel(248, 6), d.pixel(277, 29), d.pixel(278, 29)), (light().line, light().line, light().background));
+    assert_eq!((d.pixel(248, 6), d.pixel(278, 29), d.pixel(279, 29)), (light().line, light().line, light().background));
 }
 
 #[test]
@@ -256,10 +256,12 @@ fn a_label_is_drawn_in_the_color_of_text_and_cut_at_its_place() {
         ui.label(canvas, "pale");
         ui.enable(true);
         ui.at(Rect::new(100.0, 100.0, 12.0, 24.0));
-        ui.label(canvas, &"W".repeat(1_000_000));
+        ui.label(canvas, &"H".repeat(1_000_000));
     });
     // Two lines of 12 from 12 on, then the next label at 48 with its text from 54 on
     assert!(inked(&mut d, 6..40, 12..24, t.text) && inked(&mut d, 6..80, 24..36, t.text));
     assert!(inked(&mut d, 6..40, 54..66, t.dim) && !inked(&mut d, 6..40, 54..66, t.text));
-    assert!(inked(&mut d, 100..112, 106..118, t.text) && !inked(&mut d, 112..320, 100..124, t.text));
+    assert!(inked(&mut d, 100..112, 106..118, t.text));
+    // Not even the pale edge of a letter is behind the place
+    assert!((112..320).all(|x| (100..124).all(|y| d.pixel(x, y) == t.background)));
 }
