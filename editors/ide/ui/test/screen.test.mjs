@@ -454,6 +454,26 @@ test("autocomplete triggers cleanly while typing dot completions with real lsp",
   assert.deepEqual(complaints, []);
 });
 
+test("a view shows its mistake, and a program with use shows none that only the language server would see", { skip: skip || noTanda }, async () => {
+  const wrong = { if: "nme", code: "C020", message: "no field nme", line: 2, column: 11, fix: "name" };
+  const { page, run, complaints } = await browser.open({ files: { "views/a.tanda.html": "@view row(item: Str)\n<li>{item.nme}</li>\n", "lib.tanda": "const A: Int = 1;\n", "main.tanda": 'use "lib.tanda";\nA\n' }, checks: { "views/a.tanda.html": [wrong] }, trusted: true, server: true });
+  await run(`await screen.open({ path: "views/a.tanda.html" }); screen.focus()`);
+  await page.locator(".cm-lintRange-error").waitFor();
+  assert.equal(await page.locator(".cm-lintRange-error").textContent(), "nme");
+  await sees(page, "1 problem");
+  // Written right, it goes away.
+  await run(`await screen.open({ path: "views/a.tanda.html", line: 2, column: 11 }); screen.focus()`);
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Delete");
+  await page.keyboard.type("name");
+  await page.locator(".cm-lintRange-error").waitFor({ state: "detached" });
+  // The language server reads no files and would say that there are none here.
+  await run(`await screen.open({ path: "main.tanda" }); screen.focus()`);
+  await page.waitForTimeout(1000);
+  assert.equal(await page.locator(".cm-lintRange-error").count(), 0);
+  await sees(page, "No problems");
+  assert.deepEqual(complaints, []);
+});
+
 test("an at sign opens the list of annotations of the real language server", { skip: skip || noTanda }, async () => {
   const { page, run, complaints } = await browser.open({ files: { "a.tanda": "let x = 1;\n" }, trusted: true, server: true });
   await run(`await screen.open({ path: "a.tanda" }); screen.focus()`);

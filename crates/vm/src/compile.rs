@@ -515,6 +515,10 @@ impl<'e> Compiler<'e> {
         if span.start == 0 && span.end == 0 {
             return;
         }
+        // `source` is the program itself. The files that it uses lie behind it, and a debugger steps over them.
+        if span.start as usize > source.len() {
+            return;
+        }
         let (line, col) = span.place(source);
         let id = self.out.stops.len() as u32;
         self.out.stops.push(StopInfo { span, line, col, func: self.fn_name.clone(), vars: self.vars.clone() });

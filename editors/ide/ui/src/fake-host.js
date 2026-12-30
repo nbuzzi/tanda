@@ -447,6 +447,7 @@ export function fakeHost(options = {}) {
       return {};
     },
     "language.stop": () => ((language = false), {}),
+    "language.check": ({ path, text }) => ({ problems: (options.checks?.[path] ?? []).filter((one) => text.includes(one.if)).map(({ if: _, ...problem }) => problem) }),
 
     // It repeats what is written, as a terminal does, and knows `exit`.
     "terminal.open": ({ columns, rows, path }) => {

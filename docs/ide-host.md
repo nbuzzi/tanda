@@ -55,7 +55,7 @@ Every call takes one object and gives a promise. It ends exactly once, with a re
 | Debugger | `debug.start`, `debug.breakpoints`, `debug.continue`, `debug.stepOver`, `debug.stepIn`, `debug.stepOut`, `debug.stop` | `debug.stopped`, `debug.ended` |
 | Permissions | `permissions.answer`, `permissions.list`, `permissions.forget` | `permissions.asked`, `permissions.closed` |
 | Trust | `trust.ask`, `trust.answer`, `trust.forget` | `folder.changed` |
-| Language server | `language.start`, `language.send`, `language.stop` | `language.message`, `language.ended` |
+| Language server and mistakes | `language.start`, `language.send`, `language.stop`, `language.check` | `language.message`, `language.ended` |
 | Terminal | `terminal.open`, `terminal.write`, `terminal.resize`, `terminal.taken`, `terminal.close` | `terminal.data`, `terminal.ended` |
 | Agents | `agents.list`, `agents.show`, `agents.write`, `agents.look` | |
 | Settings | `settings.get`, `settings.set` | `settings.changed` |
@@ -69,6 +69,10 @@ What is not obvious from the types:
   which then takes its place. The rights of the old file stay, and so do its line ends and its mark, because `text` and `mark` carry them.
 - **Drafts.** The screen saves one after a short pause in the typing, and drops it after saving the file. So a crash of the window or of the engine costs a few seconds of typing at most. They are outside of the folder, where only this user can read. The engine writes a draft to the disk before it answers.
 - **What runs is what the person sees.** `program.*` gets the text of the editor, saved or not. The engine checks, asks about and runs that same text. It does not read the file again in between.
+- **Several files.** `use` works as with the command: the other files are read from the open folder, as they are on disk, and from nowhere else. `program.*` and `debug.start` take the text of the editor for the program
+  alone. A `Problem` in another file has it in `file`, with its line there. The debugger stops only in the program itself and steps over the files that it uses.
+- **Mistakes without the language server.** It reads no files. So for a view, `*.tanda.html`, and for a program with `use`, the screen asks `language.check`, which checks the given text together with the files that
+  it uses, and runs nothing. A mistake in one of those is shown on the line with its `use`.
 - **A program that fails is an answer**, with `ok: false` and its problems. An error means that the call itself did not happen.
 - **A plan is not a promise.** `program.run` runs the program again. When files or answers from the network changed in between, its changes can be others. The screen shows what the run really changed, with undo beside it.
 - **A plan starts nothing and sends no POST**, so a program that does ends there with R011. It does read files, variables and pages, so it needs trust and asks for permissions, though not for `exec`.
