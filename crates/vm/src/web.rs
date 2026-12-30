@@ -1514,23 +1514,19 @@ fn ws_closed() -> tanda_core::Error {
 }
 
 pub(crate) fn route_pattern(route: &CompiledRoute) -> String {
-    let path: String = route
-        .path
-        .split('/')
+    format!("{} {}", route.method, route_pattern_of(&route.path))
+}
+
+/// `/cats/:id` as people write it: `/cats/{id}`
+pub(crate) fn route_pattern_of(path: &str) -> String {
+    path.split('/')
         .map(|seg| if let Some(name) = seg.strip_prefix(':') { format!("{{{name}}}") } else { seg.to_string() })
         .collect::<Vec<_>>()
-        .join("/");
-    format!("{} {path}", route.method)
+        .join("/")
 }
 
 pub(crate) fn ws_route_pattern(route: &CompiledRoute) -> String {
-    let path: String = route
-        .path
-        .split('/')
-        .map(|seg| if let Some(name) = seg.strip_prefix(':') { format!("{{{name}}}") } else { seg.to_string() })
-        .collect::<Vec<_>>()
-        .join("/");
-    format!("GET {path}")
+    format!("GET {}", route_pattern_of(&route.path))
 }
 
 fn display_host(addr: &str) -> &str {

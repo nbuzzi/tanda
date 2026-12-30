@@ -1,0 +1,242 @@
+---
+title: Reglas, OpenAPI y tests
+description: Decí qué puede traer un pedido junto a los campos de un struct en Tanda, dejá que el servidor describa su propia API, y probala entera sin abrir un puerto y con otra base de datos.
+---
+import Features from "../../../components/Features.astro";
+
+Después de esta página tu API rechaza lo que no tiene sentido, les cuenta a otros cómo se usa, y tiene tests que tardan un instante. Conviene conocer los handlers de [Hacer una API web](/es/web-api/) y qué es un [service](/es/services/).
+
+<Features lang="es" only={["validation", "services"]} />
+
+**Más nuevo que la descarga 0.5.1:** todo lo de esta página está en la rama principal, así que [compilá Tanda](/es/install/) o esperá la próxima versión.
+
+## Reglas junto a los campos
+
+Un tipo dice que `units` es un número entero. Una regla dice que nadie pide 0 de algo:
+
+```tanda title="orders.tanda" listens
+needs listen
+import web;
+
+struct Line {
+  @filled product: Str,
+  @min(1) @max(100) units: Int,
+}
+
+@check("dates")
+struct NewOrder {
+  @email mail: Str,
+  @min(1, "order something") lines: [Line],
+  @pattern("[A-Z]{3}-[0-9]+") coupon: Option<Str>,
+  from: Int,
+  to: Int,
+}
+
+fn dates(order: NewOrder) -> {Str: Str} {
+  if order.to < order.from { {"to": "it is before the first day"} } else { {:} }
+}
+
+/// Orders something
+///
+/// The order is sent when all of it is there.
+@post("/orders")
+@status(201)
+fn order(new: NewOrder) -> Int {
+  new.lines.map(|line| line.units).sum()
+}
+
+@get("/openapi.json")
+fn description() -> Json { openapi("Orders", "1.0") }
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```http ask
+POST /orders
+Content-Type: application/json
+
+{"mail": "ana", "lines": [{"product": "lamp", "units": 0}], "coupon": null, "from": 1, "to": 2}
+```
+
+```http answer
+HTTP/1.1 422 Unprocessable Content
+Content-Type: application/json
+
+{"error":"mail: it is no e-mail address; lines[0].units: it is less than 1","errors":{"mail":"it is no e-mail address","lines[0].units":"it is less than 1"}}
+```
+
+El handler no corrió. La respuesta trae cada error con su lugar, así una página puede mostrar cada uno junto a su campo.
+
+| Regla | Para | Pide |
+|---|---|---|
+| `@min(1)`, `@max(100)` | Int, Float | el valor |
+| | Str, listas, mapas | cuántos caracteres o elementos |
+| `@pattern("[A-Z]+")` | Str | una [regex](/es/files/) que cumple todo el texto |
+| `@filled` | Str | algo más que espacios |
+| `@email`, `@url` | Str | la forma de una dirección. `@url` acepta solo `http` y `https` |
+
+- **Un último texto es tu propio mensaje:** `@min(1, "order something")`.
+- **Un `Option` puede faltar.** Si está, sus reglas cuentan.
+- **Un campo con un valor también puede faltar:** `@min(1) units: Int = 1`.
+- **Una regla que no puede ser correcta es un error antes de que corra el programa:** `@email` antes de un Int, o un patrón que no es una regex.
+
+## Reglas para el valor entero
+
+`@check("dates")` nombra una función que recibe el valor y dice qué está mal, por el nombre del campo. Corre cuando todos los campos están bien:
+
+```http ask
+POST /orders
+Content-Type: application/json
+
+{"mail": "ana@example.com", "lines": [{"product": "lamp", "units": 2}], "coupon": null, "from": 3, "to": 2}
+```
+
+```http answer
+HTTP/1.1 422 Unprocessable Content
+Content-Type: application/json
+
+{"error":"to: it is before the first day","errors":{"to":"it is before the first day"}}
+```
+
+Si un nombre ya está usado no es una regla de estas. Entre que mirás la base y hacés el `insert`, otro puede tomarlo. Dejá que la tabla diga `unique`, y contestá con 409.
+
+## Tu propia respuesta
+
+- Un [formulario](/es/forms/) recibe `Result<Signup, Form>`. Lo que no cumple una regla está en `form.errors`, junto a lo que no es un número.
+- Para una API entera, un [`@filter`](/es/middleware/) con un `Form` arma la respuesta:
+
+```tanda
+import web;
+struct Signup { @min(1) @max(8) seats: Int }
+
+fn invalid(form: Form, req: HttpRequest) -> HttpResponse {
+  http_json(422, {title: "Some fields do not fit", fields: form.errors})
+}
+
+@controller("/")
+@filter("invalid")
+struct Everywhere {}
+
+@post("/signup")
+fn sign_up(new: Signup) -> Int { new.seats }
+
+print(web_ask("POST", "/signup", "seats=9", {"content-type": "application/x-www-form-urlencoded"}).body);
+```
+
+```text output
+{"title":"Some fields do not fit","fields":{"seats":"it is more than 8"}}
+```
+
+:::caution
+Las reglas son para lo que entra con un pedido. Un `Line { product: "", units: 0 }` que crea tu programa es un valor como cualquier otro, y una fila de una base de datos también. Donde importe, preguntá con `mistakes(value)`: da el mismo mapa.
+:::
+
+## La API se describe sola
+
+`openapi("Orders", "1.0")` da una descripción en OpenAPI 3.1, la forma que leen los generadores de clientes y herramientas como Swagger UI y Postman. Sale de los handlers, así que nunca queda vieja:
+
+```sh
+curl -s localhost:8080/openapi.json
+```
+
+```json
+{
+  "openapi": "3.1.0",
+  "info": { "title": "Orders", "version": "1.0" },
+  "paths": {
+    "/orders": {
+      "post": {
+        "operationId": "order",
+        "summary": "Orders something",
+        "description": "The order is sent when all of it is there.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NewOrder" } } } },
+        "responses": { "201": { "...": "..." }, "400": { "...": "..." }, "422": { "...": "..." } }
+      }
+    }
+  }
+}
+```
+
+- El comentario con `///` antes de un handler es su texto. La primera línea es la corta.
+- También están las reglas: `units` tiene `"minimum": 1` y `"maximum": 100`.
+- Un handler que da un tipo tuyo queda descripto entero. De un `HttpResponse` nadie sabe qué tiene adentro antes de que corra.
+- No dice quién puede pedir una ruta. Escribilo en el comentario.
+- Está en una dirección solo si la ponés ahí, como hace `description` más arriba. Con un `@guard` antes, la ven solo algunos.
+
+## Tests con otra base de datos
+
+`web_ask` manda un pedido por todo el recorrido, sin abrir un puerto. Antes, `web_use` pone un valor en el lugar de un [service](/es/services/):
+
+```tanda test
+needs write("shop.db")
+import web;
+
+struct Item { id: Int, name: Str }
+struct NewItem { @filled name: Str }
+struct User { name: Str }
+
+@singleton
+fn database() -> Db { with_tables(sqlite("shop.db")) }
+
+fn with_tables(db: Db) -> Db {
+  db.run("create table if not exists items (id integer primary key, name text not null)");
+  db
+}
+
+@scoped
+fn who(req: HttpRequest) -> Result<User, HttpError> {
+  Err(HttpError { status: 401, code: "sign_in", message: "sign in first" })
+}
+
+@post("/items")
+@status(201)
+fn add(new: NewItem, user: User, db: Db) -> Option<Item> {
+  db.one("insert into items (name) values (@name) returning id, name", new)
+}
+
+fn send(name: Str) -> HttpResponse {
+  web_ask("POST", "/items", NewItem { name }.to_json(), {"content-type": "application/json"})
+}
+
+test "only for who is signed in" {
+  web_use(with_tables(sqlite(":memory:")));
+  assert send("lamp").status == 401;
+
+  web_use(User { name: "Ana" });
+  assert send("lamp").body.json::<Item>() == Item { id: 1, name: "lamp" };
+  assert send(" ").status == 422;
+}
+
+test "the rules alone" {
+  assert mistakes(NewItem { name: "" }) == {"name": "it is empty"};
+}
+```
+
+```text output
+2 passed, 0 failed
+```
+
+- La función de un service que reemplazaste no corre nunca, así que no hace falta el archivo, la clave o la dirección de verdad.
+- Un `@singleton` se reemplaza antes del primer `web_ask` que lo necesita. Uno `@scoped`, en cualquier momento.
+- Cada `test` empieza con los de verdad. Lo que varios tests tienen en común puede ir en una función que ellos llaman.
+- Fuera de los tests, `web_use` es un error antes de que corra el programa.
+
+## Una API entera
+
+La carpeta <Repo path="tree/main/examples/shop">examples/shop</Repo> junta todo: cuentas con contraseña, tokens, productos y pedidos en SQLite, una sola forma para los errores, su descripción y sus tests.
+
+```sh
+tanda test examples/shop/app.tanda
+```
+
+## Al lado de otros
+
+| Tanda | NestJS | ASP.NET Core |
+|---|---|---|
+| `@min(1)`, `@email` | `@Min(1)`, `@IsEmail()` de `class-validator`, con un `ValidationPipe` | `[Range]`, `[EmailAddress]` |
+| `@check("dates")` | un decorator tuyo | `IValidatableObject` |
+| `openapi("Shop", "1.0")` | `@nestjs/swagger`, con `@ApiProperty()` | `AddOpenApi()` |
+| `web_ask` | `supertest` | `WebApplicationFactory` |
+| `web_use(value)` | `overrideProvider(Db).useValue(...)` | `ConfigureTestServices` |
+
+Los dos tienen una página para probar la API en el navegador, y reglas con nombre que se usan en muchos lugares. Tanda no tiene ninguna de las dos cosas. <Repo path="blob/main/docs/decisions/037-rules-openapi-and-tests.md">La decisión 037</Repo> tiene los motivos.

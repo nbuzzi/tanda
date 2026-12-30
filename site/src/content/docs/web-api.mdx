@@ -423,14 +423,14 @@ The annotations look like the decorators of NestJS, and there is much less behin
 |---|---|
 | `@Controller()`, `@Get()`, `@Post()` | `@controller`, `@get`, `@post`. The prefix is written on each function, because an annotation does not stand on a class. What is shared stands on a `struct` with `@controller` |
 | `@Param()`, `@Query()`, `ParseIntPipe` | Parameters with types: `id: Int`, `page: Int = 1` |
-| `@Body()` with a DTO and `ValidationPipe` | A struct as a parameter. It checks fields and types, and has no rules such as "at least 3 letters" |
+| `@Body()` with a DTO and `ValidationPipe` | A struct as a parameter. It checks fields, types and rules such as `@min(3)`: [Rules, OpenAPI and tests](/validation/) |
 | `@HttpCode()`, `NotFoundException` | `@status(201)`, None of an `Option`, or an `HttpResponse`. An error that nobody caught is 500 |
 | `@UseGuards()` | `@guard("signed_in")` |
 | Interceptors, middleware, filters | `@interceptor`, `@middleware`, `@filter`: [Around your handlers](/middleware/) |
-| Providers and injection | Missing. A handler calls functions, and [`use`](/functions/) brings them from other files |
+| Providers and injection | `@singleton` and `@scoped`: [Services and state](/services/) |
 | Modules | Files of the project |
 | WebSocket gateways | `@ws`, with rooms: `ws.join`, `ws.leave` and `ws.broadcast` |
-| OpenAPI | Missing |
+| `@nestjs/swagger` | [`openapi("Shop", "1.0")`](/validation/) |
 | Testing module | `test`, with values, or with `web_ask` through the whole way |
 
 ## What to know before you use it

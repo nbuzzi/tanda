@@ -688,6 +688,8 @@ class A(n: Int): C { fn dup(self) -> Self { self } }
 class B(): A(1) {}
 B().dup()
 --- 2
+C023 2:25 C says Self in dup, which a class that extends another, or is extended, cannot have: use a struct
+class A(n: Int): C { fn dup(self) -> Self { self } }
 
 === private written as data through the type of the parent
 class A() { }
@@ -695,6 +697,8 @@ class B(private k: Str = "key"): A() { }
 let a: A = B();
 print(a.to_json());
 --- 2
+C023 4:7 B has private fields, so it is not written as data: write a method that gives back what others may see
+print(a.to_json());
 
 === private made Json where Json is expected
 class A() { }
@@ -703,3 +707,110 @@ let a: A = B();
 let j: Json = [a];
 print(j);
 --- 2
+C023 4:15 B has private fields, so it is not written as data: write a method that gives back what others may see
+let j: Json = [a];
+
+=== a service of a class, another one in a test, and one behind an interface
+class Repo(prefix: Str) { fn find(self, id: Int) -> Str { f"{self.prefix}{id}" } }
+class Fake(): Repo("fake ") { }
+interface Mail { fn send(self, to: Str) -> Str; }
+class Smtp(): Mail { fn send(self, to: Str) -> Str { "smtp " + to } }
+class Memory(): Smtp() { override fn send(self, to: Str) -> Str { "kept " + to } }
+@singleton fn repo() -> Repo { Repo("db ") }
+@singleton fn mail() -> Mail { Smtp() }
+@get("/u/:id") fn user(id: Int, r: Repo, m: Mail) -> Str { r.find(id) + ", " + m.send("ana") }
+print(web_ask("GET", "/u/1", "", {:}).body);
+test "fakes" {
+  let other: Repo = Fake();
+  let mail: Mail = Memory();
+  web_use(other);
+  web_use(mail);
+  assert web_ask("GET", "/u/2", "", {:}).body == "\"fake 2, kept ana\"";
+}
+--- 0
+"db 1, smtp ana"
+
+=== rules of a struct and the methods of a class work side by side
+struct NewItem { @filled name: Str, @min(1) units: Int }
+class Item(name: Str, units: Int) requires units > 0 { fn title(self) -> Str { f"{self.units} x {self.name}" } }
+@post("/items") fn add(body: NewItem) -> Str { Item(body.name, body.units).title() }
+print(web_ask("POST", "/items", "{\"name\": \"mate\", \"units\": 2}", {:}).body);
+print(web_ask("POST", "/items", "{\"name\": \"\", \"units\": 0}", {:}).status);
+print(mistakes(NewItem { name: "", units: 3 }));
+--- 0
+"2 x mate"
+422
+{"name":"it is empty"}
+
+=== the description of an API with classes as answers
+class Item(id: Int) { }
+class Sale(id: Int, percent: Int): Item(id) { }
+@get("/items") fn all() -> [Item] { [Item(1), Sale(2, 10)] }
+@get("/one") fn one() -> Sale { Sale(3, 5) }
+let api = openapi("Shop", "1.0");
+print(api.paths["/items"].get.responses);
+print(api.paths["/one"].get.responses);
+print(api.components.schemas.Item);
+print(web_ask("GET", "/items", "", {:}).body);
+--- 0
+{"200":{"description":"The value","content":{"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Item"}}}}}}
+{"200":{"description":"The value","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Sale"}}}}}
+{"anyOf":[{"$ref":"#/components/schemas/Item_"},{"$ref":"#/components/schemas/Sale"}]}
+[{"id":1},{"id":2,"percent":10}]
+
+=== refused: a rule before a field of a class
+class A(@min(1) x: Int) { }
+--- 2
+P009 1:9 rules stand before the fields of a `struct`, and annotations before functions outside of a type: a class checks with `requires`
+class A(@min(1) x: Int) { }
+
+=== refused: a rule before a field in the body of a class
+class A() { @filled name: Str = "" }
+--- 2
+P009 1:13 rules stand before the fields of a `struct`, and annotations before functions outside of a type: a class checks with `requires`
+class A() { @filled name: Str = "" }
+
+=== refused: check before a class
+@check("dates")
+class A(x: Int) { }
+--- 2
+P009 1:1 annotations only go before `fn`, `struct` or `enum`
+@check("dates")
+
+=== refused: a struct and a class with one name
+struct A { x: Int }
+class A(y: Int) { }
+--- 2
+C011 2:7 A is defined twice
+class A(y: Int) { }
+
+=== refused: a class with type parameters and an interface with one name
+interface A { fn f(self) -> Int; }
+class A<T>(x: T) { }
+--- 2
+C011 2:7 A is defined twice
+class A<T>(x: T) { }
+
+=== refused: a class as the body of a route
+class Item(id: Int) { }
+@post("/i") fn one(item: Item) -> Int { item.id }
+--- 2
+C023 2:16 @post handler one: item would be the body, and Item cannot be read from JSON
+@post("/i") fn one(item: Item) -> Int { item.id }
+
+=== refused: a class with the name of a struct
+struct A { x: Int }
+class A(y: Int) { }
+--- 2
+C011 2:7 A is defined twice
+class A(y: Int) { }
+
+=== refused: the class of a service where another one is put
+class Repo() { fn n(self) -> Int { 1 } }
+class Fake(): Repo() { override fn n(self) -> Int { 2 } }
+@singleton fn repo() -> Repo { Repo() }
+@get("/n") fn n(r: Repo) -> Int { r.n() }
+test "t" { web_use(Fake()); }
+--- 2
+C023 5:12 the service is a Repo, so give it one: let other: Repo = ...; web_use(other)
+test "t" { web_use(Fake()); }

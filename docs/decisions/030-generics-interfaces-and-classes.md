@@ -159,7 +159,7 @@ Where this page did not say, the stricter way was taken. Each of these can be op
 
 ## What it costs
 
-- **The description of the MCP tool** (at most 2,900 characters, paid for in every conversation) got 41 characters: `fn f<T: Ordered>(x: [T]), struct P<T>.` Classes got 28 more: `class B(n: Int): A(n) {}.` When the limit is reached its text becomes shorter elsewhere; the limit stays.
+- **The description of the MCP tool** (at most 2,900 characters, paid for in every conversation) got 41 characters: `fn f<T: Ordered>(x: [T]), struct P<T>.` Classes got 6 more, `struct/class P<T>`: the rest is in the guide, because the limit was reached. When the limit is reached its text becomes shorter elsewhere; the limit stays.
 - **`GUIDE.md`** (at most 9,000 characters) lost the words that there are no generics, and got one point about them.
 - **Time to check:** a program without generics does nothing new. With them, each use with other types is one more function to make, not to check again.
 - **Below the checker:** nothing. `crates/check/src/mono.rs` makes the functions, and the second checker of the tests looks at every one of them. The tests that compare the machine with native code run the same programs with type parameters.

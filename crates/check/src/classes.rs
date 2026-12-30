@@ -608,7 +608,18 @@ pub fn expand(p: &Program) -> Option<(Program, Classes, Vec<Diag>)> {
     let mut order: Vec<&ClassDecl> = vec![];
     let mut decls: HashMap<&str, &ClassDecl> = HashMap::new();
     let mut errors = vec![];
+    // A class with the name of another type is left out: one message, and nothing that follows from it.
+    let types: HashSet<&str> = (p.structs.iter().map(|s| &s.name))
+        .chain(p.enums.iter().map(|e| &e.name))
+        .chain(p.interfaces.iter().map(|i| &i.name))
+        .chain(p.aliases.iter().map(|a| &a.name))
+        .map(|n| n.text.as_str())
+        .collect();
     for c in &p.classes {
+        if types.contains(c.name.text.as_str()) {
+            errors.push(Diag::new("C011", c.name.span, format!("{} is defined twice", c.name.text)));
+            continue;
+        }
         match decls.get(c.name.text.as_str()) {
             Some(_) => errors.push(Diag::new("C011", c.name.span, format!("{} is defined twice", c.name.text))),
             None => {
@@ -660,7 +671,7 @@ pub fn expand(p: &Program) -> Option<(Program, Classes, Vec<Diag>)> {
         if in_class(&f) {
             continue;
         }
-        if let Some(owner) = &f.owner {
+        if let Some(owner) = f.owner.as_ref().filter(|o| !o.interface) {
             if m.decls.contains_key(owner.name.text.as_str()) {
                 // For `impl Interface for Class` that is said already.
                 if !p.impls.iter().any(|(name, _)| name.text == owner.name.text) {
@@ -688,7 +699,15 @@ pub fn expand(p: &Program) -> Option<(Program, Classes, Vec<Diag>)> {
         interfaces.extend(made.interfaces.iter().cloned());
         let fields: Vec<(Name, TypeExpr)> = made.fields.iter().map(|f| (f.name.clone(), f.ty.clone())).collect();
         let defaults = vec![None; fields.len()];
-        out.structs.push(StructDecl { attrs: vec![], name: c.name.clone(), generics: c.generics.clone(), interfaces, fields, defaults });
+        out.structs.push(StructDecl {
+            attrs: vec![],
+            name: c.name.clone(),
+            generics: c.generics.clone(),
+            interfaces,
+            fields,
+            defaults,
+            rules: vec![],
+        });
         if open {
             let mut parents = above;
             parents.extend(made.interfaces.iter().cloned());

@@ -132,6 +132,48 @@ La respuesta no dice nada del cuerpo roto, porque los services se crean antes de
 - Los handlers los reciben en cualquier lugar. Las funciones de `@middleware`, `@guard`, `@interceptor` y `@filter`, después de sus propios parámetros, y un handler de `@ws`, después de su `WebSocket`.
 - Un `@singleton` también puede dar un `Result`. Con un `Err` el servidor no arranca, y dice por qué.
 
+## Detrás de una interfaz
+
+Un handler puede pedir una [interfaz](/es/interfaces/) en vez de un struct. Así no sabe cuál recibe, y un test le da otro:
+
+```tanda test
+needs write("outbox")
+import web;
+
+interface Mail { fn send(self, to: Str, text: Str); }
+
+struct Outbox: Mail {
+  folder: Str,
+  fn send(self, to: Str, text: Str) { write(f"{self.folder}/{to}.txt", text); }
+}
+
+/// Para tests: solo recuerda
+struct Remembered: Mail {
+  sent: Shared<[Str]>,
+  fn send(self, to: Str, text: Str) { self.sent.push(f"{to}: {text}"); }
+}
+
+@singleton
+fn mail() -> Mail { Outbox { folder: "outbox" } }
+
+@post("/welcome/:name")
+fn welcome(name: Str, mail: Mail) { mail.send(name, "Welcome!"); }
+
+test "welcomes by mail" {
+  let sent = shared([]);
+  let other: Mail = Remembered { sent };
+  web_use(other);
+  assert web_ask("POST", "/welcome/ana", "", {:}).status == 204;
+  assert sent.get() == ["ana: Welcome!"];
+}
+```
+
+```text output
+1 passed, 0 failed
+```
+
+`web_use` pone un valor en el lugar de un service por el resto de un test. Es más nuevo que la descarga 0.5.1. [Reglas, OpenAPI y tests](/es/validation/) cuenta más.
+
 ## Lo que encuentra el verificador
 
 Un service que vive tanto como el servidor no se puede crear a partir de uno que es de un visitante. Si no, el primer visitante quedaría con la sesión iniciada para todos:
@@ -205,7 +247,8 @@ print(same.get());
 | `@scoped` | `Scope.REQUEST` | `AddScoped<User>()` |
 | llamar a la función | `Scope.TRANSIENT` | `AddTransient<Id>()` |
 | un parámetro con el tipo | el constructor de una clase | el constructor, o un parámetro del endpoint |
+| `@singleton fn mail() -> Mail`, con una interfaz | `{ provide: MAIL, useClass: Outbox }` | `AddSingleton<IMail, Outbox>()` |
 | lo encuentra el verificador | se encuentra cuando arranca el servidor | se encuentra al arrancar o en el primer pedido |
 | `shared(0)` | un campo de un provider | un campo de un singleton, con un lock tuyo |
 
-Lo que los dos tienen y Tanda todavía no: un service detrás de una interfaz, y poner otro en su lugar en un test. Las dos cosas están planeadas. <Repo path="blob/main/docs/decisions/036-services-and-state.md">La decisión 036</Repo> tiene los motivos.
+<Repo path="blob/main/docs/decisions/036-services-and-state.md">La decisión 036</Repo> tiene los motivos.

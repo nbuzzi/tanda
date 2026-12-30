@@ -249,7 +249,7 @@ pub fn def_text(p: &Program, def: &Def, ty: Option<&Type>) -> String {
             let list = p.enums.get(i).map_or(vec![], |e| e.variants.iter().map(|v| variant(&v.0.text, &v.1)).collect());
             braces("enum", &with_params(&def.name, p.enums.get(i).map_or(&[], |e| &e.generics)), list)
         }
-        Kind::Class(i) => p.classes.get(i).map_or(def.name.clone(), |c| class_head(c)),
+        Kind::Class(i) => p.classes.get(i).map_or(def.name.clone(), class_head),
         Kind::Variant(i, j) => {
             let e = p.enums.get(i);
             let text = e.and_then(|e| e.variants.get(j)).map_or(def.name.clone(), |v| variant(&v.0.text, &v.1));
@@ -350,9 +350,24 @@ pub const ANNOTATIONS: &[(&str, &str, &str)] = &[
     ),
     ("singleton", "singleton", "A service that is made once: whoever has a parameter of its type gets it."),
     ("scoped", "scoped", "A service that is made once for each request."),
+    (
+        "check",
+        "check(\"${1:rules}\")$0",
+        "On a struct: a function that looks at the whole value of a body, after the rules of its fields, and says what is wrong.",
+    ),
     ("component", "component", "A part of a page: the checker insists that the function gives an `HtmlNode`."),
     ("api", "api", "A mark for readers and tools. It changes nothing."),
     ("service", "service(\"${1:Name}\")$0", "A mark with a name. It takes one text."),
+];
+
+/// Those that stand before a field of a struct, and say what fits it in the body of a request
+pub const RULES: &[(&str, &str, &str)] = &[
+    ("min", "min(${1:1})$0", "The least value of a number, or the fewest characters or items. A last text is the message."),
+    ("max", "max(${1:100})$0", "The most, as `@min` is the least."),
+    ("pattern", "pattern(\"${1:[A-Z]+}\")$0", "A regex that all of the text fits."),
+    ("filled", "filled", "A text with something other than spaces."),
+    ("email", "email", "The form of an e-mail address."),
+    ("url", "url", "An address with `http://` or `https://`."),
 ];
 
 /// The snippet of an annotation as it is read: `@get("/path")`.
@@ -617,6 +632,17 @@ mod tests {
         assert!(case.contains("Waiting"), "{case}");
         let named = items("show(st");
         assert!(named.contains("\"state:\""), "{named}");
+    }
+
+    #[test]
+    fn places_that_change() {
+        // What stands before the dot has a type there too.
+        let source = "struct A { rows: [Int], at: Int }\nlet mut all = [A { rows: [], at: 1 }];\nall[0].at = 2;\nall[0].at += 1;\nall[0].rows.push(1);\nall[0].rows.len() + all[0].at";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert_eq!(doc.rename(source.find("at:").unwrap(), "size").unwrap().len(), 5);
+        assert_eq!(doc.rename(source.find("rows").unwrap(), "size").unwrap().len(), 4);
+        let hover = crate::help::hover(&doc, source.find("at +=").unwrap()).unwrap().to_string();
+        assert!(hover.contains("A.at: Int"), "{hover}");
     }
 
     #[test]

@@ -175,6 +175,8 @@ pub struct Route {
     /// The type in the `Err`, for `RouteFails::Typed`
     pub error: Option<Type>,
     pub around: Around,
+    /// The lines with `///` before it
+    pub about: String,
     pub span: Span,
 }
 
@@ -193,6 +195,8 @@ pub struct Program {
     pub places: Vec<Area>,
     /// What they can ask for by its type. Each one is after those that it is made from.
     pub services: Vec<Service>,
+    /// What the structs ask of values that come from outside
+    pub rules: Vec<crate::rules::Rules>,
     /// The statements outside of functions. Its value is what the program gives back.
     pub main: Func,
     pub tests: Vec<(String, Func)>,
@@ -481,6 +485,8 @@ pub struct Place {
     pub slot: u32,
     pub path: Vec<Step>,
     pub span: Span,
+    /// What stands before each step in the text, and its type. Only editors ask for it.
+    pub before: Vec<(Span, Type)>,
 }
 
 #[derive(Debug, Clone)]

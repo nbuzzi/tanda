@@ -19,6 +19,7 @@ mod maps;
 mod obj;
 mod read;
 mod regexes;
+pub mod rules;
 mod scan;
 mod show;
 pub mod ssr;

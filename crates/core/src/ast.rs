@@ -75,6 +75,8 @@ pub struct StructDecl {
     /// `struct Memory: Store`
     pub interfaces: Vec<TypeExpr>,
     pub fields: Vec<(Name, TypeExpr)>,
+    /// `@min(1)` and others before a field, with its position
+    pub rules: Vec<(usize, Attr)>,
     /// The values of fields that may be left out: `y: Int = 0`. As many as there are fields.
     pub defaults: Vec<Option<Expr>>,
 }
