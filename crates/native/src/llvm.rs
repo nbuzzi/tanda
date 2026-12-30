@@ -294,7 +294,8 @@ mod real {
         let Ok(all) = std::fs::read_dir(folder) else { return };
         let day = Duration::from_secs(24 * 60 * 60);
         for entry in all.flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with("tanda-llvm-")) {
-            let old = entry.metadata().is_ok_and(|about| about.is_dir() && about.modified().is_ok_and(|at| at.elapsed().is_ok_and(|t| t > day)));
+            let old =
+                entry.metadata().is_ok_and(|about| about.is_dir() && about.modified().is_ok_and(|at| at.elapsed().is_ok_and(|t| t > day)));
             if old {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
