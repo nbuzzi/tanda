@@ -485,3 +485,28 @@ fn a_camera_and_a_turned_sprite() {
         fails(&p, "R001 a camera has a place and a zoom above 0", "window.camera", &args);
     }
 }
+
+#[test]
+fn a_mesh_wears_a_picture() {
+    let p = held(|o| o.seconds = None);
+    let tuple = |of: &[f64]| Value::Tuple(Arc::new(of.iter().map(|x| f(*x)).collect()));
+    let points = Value::list(vec![tuple(&[0.0, 0.0, 0.0]), tuple(&[1.0, 0.0, 0.0]), tuple(&[0.0, 1.0, 0.0])]);
+    let uvs = Value::list(vec![tuple(&[0.0, 0.0]), tuple(&[1.0, 0.0]), tuple(&[0.0, 1.0])]);
+    let image = |width: i64| {
+        let bytes = Value::Bytes(vec![255; width as usize * 8].into());
+        ok(&p, "image", &[Value::Int(width), Value::Int(2), bytes])
+    };
+    let picture = image(2);
+    let mesh = ok(&p, "gl_textured_mesh", &[points.clone(), uvs.clone(), picture.clone()]);
+    let w = ok(&p, "gl_open", &[s("g"), Value::Int(320), Value::Int(240)]);
+    let draw = [w.clone(), mesh, f(0.0), f(0.0), f(0.0), f(0.0), f(0.0), f(0.0), f(1.0)];
+    assert_eq!(ok(&p, "gl_draw", &draw), Value::Unit);
+    ok(&p, "gl_show", one(&w));
+    let none = Value::list(vec![]);
+    fails(&p, "R001 triangles with a picture need the same number", "gl_textured_mesh", &[points.clone(), none, picture]);
+    let wrong = "R001 a picture on a shape has sides that are powers of two from 1 to 1024";
+    fails(&p, wrong, "gl_textured_mesh", &[points.clone(), uvs.clone(), image(3)]);
+    let corners = Value::list(vec![tuple(&[0.0, 0.0, 0.0]); 300_003]);
+    let many = "R001 at most 100000 triangles in a mesh, not 100001";
+    fails(&p, many, "gl_textured_mesh", &[corners, uvs, image(2)]);
+}

@@ -126,6 +126,11 @@ impl Image {
     pub fn height(&self) -> u32 {
         self.height
     }
+
+    /// Four bytes for each pixel, as `from_rgba` takes them
+    pub(crate) fn rgba(&self) -> &[u8] {
+        &self.rgba
+    }
 }
 
 /// A rectangle: its left upper corner and its size

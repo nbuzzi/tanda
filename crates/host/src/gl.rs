@@ -31,7 +31,9 @@ impl Thing for GlPane {
 
 struct Shape {
     mesh: Mesh,
+    /// For its corners, and for the picture on them
     _room: Room,
+    _picture: Option<Room>,
 }
 
 impl Thing for Shape {}
@@ -53,6 +55,15 @@ fn sides(args: &[Value], from: usize) -> Result<(u32, u32), Error> {
         return Err(Error::new("R001", format!("a window of {width} by {height} is too big: at most {MAX_PIXELS} pixels together")));
     }
     Ok((width, height))
+}
+
+fn uv_list(value: Option<&Value>) -> Result<Vec<[f32; 2]>, Error> {
+    let Some(Value::List(items)) = value else { return Err(wrong()) };
+    let place = |item: &Value| match item {
+        Value::Tuple(two) if two.len() == 2 => Ok([f32_arg(two, 0)?, f32_arg(two, 1)?]),
+        _ => Err(wrong()),
+    };
+    items.iter().map(place).collect()
 }
 
 fn vec3_list(value: Option<&Value>) -> Result<Vec<[f32; 3]>, Error> {
@@ -108,7 +119,22 @@ impl LocalHost {
         }
         let mesh = Mesh::new(vec3_list(args.first())?, vec3_list(args.get(1))?).map_err(failed)?;
         let room = self.room((mesh.triangles() as u32 * 3, 7))?;
-        self.keep("Mesh", Shape { mesh, _room: room })
+        self.keep("Mesh", Shape { mesh, _room: room, _picture: None })
+    }
+
+    /// As `gl_mesh`, with 8 numbers for each corner, and the pixels of the picture once more for each mesh.
+    fn gl_textured_mesh(&self, args: &[Value]) -> Result<Value, Error> {
+        if let Some(Value::List(points)) = args.first() {
+            if points.len() > MAX_TRIANGLES * 3 {
+                return Err(Error::new("R001", format!("at most {MAX_TRIANGLES} triangles in a mesh, not {}", points.len().div_ceil(3))));
+            }
+        }
+        let (points, uvs) = (vec3_list(args.first())?, uv_list(args.get(1))?);
+        let texture = self.texture(args.get(2))?;
+        let picture = self.room(texture.size())?;
+        let mesh = Mesh::textured(points, uvs, texture).map_err(failed)?;
+        let room = self.room((mesh.triangles() as u32 * 3, 8))?;
+        self.keep("Mesh", Shape { mesh, _room: room, _picture: Some(picture) })
     }
 
     pub(crate) fn gl_call(&self, name: &str, args: &[Value]) -> Result<Value, Error> {
@@ -117,6 +143,9 @@ impl LocalHost {
         }
         if name == "gl_mesh" {
             return self.gl_mesh(args);
+        }
+        if name == "gl_textured_mesh" {
+            return self.gl_textured_mesh(args);
         }
         let pane = args.first().and_then(|value| self.windows.get::<GlPane>(value)).ok_or_else(wrong)?;
         if name == "gl_is_open" {

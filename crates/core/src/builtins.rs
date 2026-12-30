@@ -165,6 +165,12 @@ pub const ALL: &[Builtin] = &[
         "gl_mesh(points, colors): triangles made once and drawn often",
     ),
     host(
+        "gl_textured_mesh",
+        "([(Float, Float, Float)], [(Float, Float)], Image) -> Mesh",
+        Read,
+        "gl_textured_mesh(points, uvs, image): a mesh with a picture on it, sides 1, 2, 4... to 1024; (0.0, 0.0) is left below",
+    ),
+    host(
         "gl_draw",
         "(GlWindow, Mesh, Float, Float, Float, Float, Float, Float, Float)",
         Read,
@@ -337,7 +343,7 @@ pub const ALL: &[Builtin] = &[
     pure("str.jsonl", "(Str) -> [T]", "reads JSON, one value per line"),
     pure("str.yaml", "(Str) -> T", "reads YAML"),
     pure("str.toml", "(Str) -> T", "reads TOML"),
-    pure("str.obj", "(Str) -> Obj", "reads an OBJ model: Obj {points materials}, 3 points and one material name for each triangle"),
+    pure("str.obj", "(Str) -> Obj", "reads an OBJ model: Obj {points materials uvs}, 3 points and one material name for each triangle"),
     pure("str.csv", "(Str) -> [T]", "reads CSV with a header; without T every field is text"),
     pure("to_json", "(T) -> Str", "compact JSON"),
     pure("to_json_pretty", "(T) -> Str", "JSON with 2 spaces"),

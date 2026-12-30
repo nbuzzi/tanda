@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 341 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 342 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 341. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 342. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -176,7 +176,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-str-jsonl">Str.<b>jsonl</b>() <i>-&#62;</i> [T]</code> | Lee un valor JSON de cada línea y saltea las vacías. `"1\n\n2\n".jsonl::<Int>()` da `[1, 2]`. Error R004 con el número de la línea. Un texto vacío da una lista vacía. |
 | <code id="fn-str-yaml">Str.<b>yaml</b>() <i>-&#62;</i> T</code> | Lee un documento YAML 1.2, como un tipo o como Json. Ahí `no`, `007` y las fechas son texto, y no otros valores. Funcionan las anclas y `<<`; un segundo documento, más de 256 niveles y más de 10 millones de valores son error R004. Un texto vacío es null. |
 | <code id="fn-str-toml">Str.<b>toml</b>() <i>-&#62;</i> T</code> | Lee TOML, como un tipo o como Json. Las fechas pasan a texto. `"port = 80".toml().port.int()` da `80`. Para cambiar un valor y conservar los comentarios del archivo, usá `edit`. |
-| <code id="fn-str-obj">Str.<b>obj</b>() <i>-&#62;</i> Obj</code> | Lee la forma de un modelo 3D desde el texto de un archivo OBJ: `read("ship.obj").obj()` es `Obj {points, materials}`, con tres puntos y un nombre de material por triángulo, listo para `gl_mesh`. El archivo de materiales, los lugares en una imagen y las direcciones para la luz se pasan por alto. Una cara con más puntas se corta alrededor de la primera. Error R004 con el número de línea. |
+| <code id="fn-str-obj">Str.<b>obj</b>() <i>-&#62;</i> Obj</code> | Lee la forma de un modelo 3D desde el texto de un archivo OBJ: `read("ship.obj").obj()` es `Obj {points, materials, uvs}`, con tres puntos y un nombre de material por triángulo, listo para `gl_mesh`. `uvs` tiene el lugar de cada punto en una imagen, para `gl_textured_mesh`, y queda vacío si alguna punta no nombra ninguno. El archivo de materiales y las direcciones para la luz se pasan por alto. Una cara con más puntas se corta alrededor de la primera. Error R004 con el número de línea. |
 | <code id="fn-str-csv">Str.<b>csv</b>() <i>-&#62;</i> [T]</code> | Lee CSV con comas y encabezado. Sin un tipo, cada fila es un mapa de textos: `"a,b\n1,2\n".csv()[0]["b"]` da `"2"`. Con `csv::<Row>()`, cada campo se lee como el tipo del campo de ese nombre, y uno vacío es None o `""`. Error R004 si una fila tiene otra cantidad de campos, falta una columna o un valor no corresponde. Un texto vacío da una lista vacía. |
 
 ## Int
@@ -436,6 +436,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-gl_cube"><b>gl_cube</b>(GlWindow, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Encola un cubo sombreado rotado y escalado (12 triángulos) en `(x, y, z)` con rotación en radianes `(rx, ry, rz)`, `size` positivo y color RGB (0.0 a 1.0). |
 | <code id="fn-gl_triangles"><b>gl_triangles</b>(GlWindow, [(Float, Float, Float)], [(Float, Float, Float)])</code> | `read` | Encola triángulos con color desde listas iguales de vértices y colores RGB `(Float, Float, Float)` (múltiplo de 3 vértices, hasta 100.000 triángulos por cuadro). |
 | <code id="fn-gl_mesh"><b>gl_mesh</b>([(Float, Float, Float)], [(Float, Float, Float)]) <i>-&#62;</i> Mesh</code> | `read` | Una forma 3D hecha de triángulos, que se arma una sola vez: una lista de vértices y otra de colores (rojo, verde y azul de 0.0 a 1.0), tres por triángulo. No necesita ventana y tiene como máximo 100.000 triángulos. Error R001 si las listas no corresponden. |
+| <code id="fn-gl_textured_mesh"><b>gl_textured_mesh</b>([(Float, Float, Float)], [(Float, Float)], Image) <i>-&#62;</i> Mesh</code> | `read` | Una forma 3D con una imagen encima: `gl_textured_mesh(points, uvs, image)`. `uvs` tiene para cada punto un lugar de la imagen, con `(0.0, 0.0)` abajo a la izquierda y `(1.0, 1.0)` arriba a la derecha; más allá la imagen se repite. Los lados de la imagen son potencias de dos de 1 a 1024, como 64 o 256. Se dibuja con `gl_draw`; la luz y la niebla funcionan como con `gl_mesh`. La transparencia no se usa. Error R001 si las listas no corresponden o la imagen tiene otros lados. |
 | <code id="fn-gl_draw"><b>gl_draw</b>(GlWindow, Mesh, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Pone una malla en el cuadro: `gl_draw(w, mesh, x, y, z, rx, ry, rz, size)`. Los giros van en radianes. La misma malla se puede dibujar muchas veces. |
 | <code id="fn-gl_light"><b>gl_light</b>(GlWindow, Float, Float, Float, Float)</code> | `read` | Dónde está el sol, y la parte de cada color que se ve sin él, de 0.0 a 1.0. Es para las mallas y queda hasta que se cambie. |
 | <code id="fn-gl_fog"><b>gl_fog</b>(GlWindow, Float, Float)</code> | `read` | Desde la primera distancia hasta la segunda, las mallas van tomando el color de `gl_clear`. Llamá a `gl_clear` y a `gl_camera` antes que a `gl_draw`. |
@@ -478,7 +479,7 @@ Son registros comunes, con nombre.
 | <span id="record-httpresponse">`HttpResponse`</span> | `status: Int, body: Str, headers: {Str: Str}` |
 | <span id="record-httperror">`HttpError`</span> | `status: Int, code: Str, message: Str` |
 | <span id="record-htmlnode">`HtmlNode`</span> | `node: Json` |
-| <span id="record-obj">`Obj`</span> | `points: [(Float, Float, Float)], materials: [Str]` |
+| <span id="record-obj">`Obj`</span> | `points: [(Float, Float, Float)], materials: [Str], uvs: [(Float, Float)]` |
 | <span id="record-form">`Form`</span> | `values: {Str: Str}, errors: {Str: Str}` |
 
 ## Nombres de otros lenguajes

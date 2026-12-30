@@ -1,0 +1,32 @@
+needs window, read("examples/models")
+
+// Crates with a picture on them, on a floor that repeats it. Left and right walk around them, escape ends it.
+// tanda --seconds 0 --allow-window examples/texture_view.tanda
+
+let wood = picture(read_bytes("examples/models/crate.png"));
+let model = read("examples/models/crate.obj").obj();
+// `uvs` says for each point where in the picture it lies
+let box = gl_textured_mesh(model.points, model.uvs, wood);
+
+// A floor of 12 by 12 squares, each with the whole picture. They are small so that the fog, which is worked out at the corners, is even.
+let squares = (0..144).map(|i| ((i % 12).float() - 6.0, (i / 12).float() - 6.0));
+let floor = gl_textured_mesh(
+  squares.flat_map(|(x, z)| [(x, 0.0, z + 1.0), (x + 1.0, 0.0, z + 1.0), (x + 1.0, 0.0, z), (x, 0.0, z + 1.0), (x + 1.0, 0.0, z), (x, 0.0, z)]),
+  squares.flat_map(|_| [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0), (1.0, 1.0), (0.0, 1.0)]),
+  wood);
+
+let w = gl_open("Crates", 640, 480);
+gl_light(w, 0.4, 0.8, 0.6, 0.35);
+gl_fog(w, 5.0, 13.0);
+let mut around = 0.5;
+while gl_is_open(w) && !gl_key_pressed(w, "escape") {
+  let speed = if gl_key_held(w, "left") { -1.5 } else if gl_key_held(w, "right") { 1.5 } else { 0.3 };
+  gl_clear(w, 0.55, 0.66, 0.8);
+  gl_camera(w, 4.2 * around.sin(), 2.4, 4.2 * around.cos(), 0.0, 0.5, 0.0, 50.0);
+  gl_draw(w, floor, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+  gl_draw(w, box, -0.6, 0.5, 0.0, 0.0, 0.0, 0.0, 1.0);
+  gl_draw(w, box, 0.7, 0.4, 0.3, 0.0, 0.6, 0.0, 0.8);
+  gl_draw(w, box, -0.5, 1.35, 0.0, 0.0, 0.3, 0.0, 0.7);
+  around += speed * min(gl_show(w), 0.05);
+}
+"done"

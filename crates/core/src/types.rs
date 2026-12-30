@@ -308,7 +308,7 @@ pub const RECORDS: &[(&str, &str)] = &[
     ("HttpResponse", "status: Int, body: Str, headers: {Str: Str}"),
     ("HttpError", "status: Int, code: Str, message: Str"),
     ("HtmlNode", "node: Json"),
-    ("Obj", "points: [(Float, Float, Float)], materials: [Str]"),
+    ("Obj", "points: [(Float, Float, Float)], materials: [Str], uvs: [(Float, Float)]"),
     ("Form", "values: {Str: Str}, errors: {Str: Str}"),
 ];
 

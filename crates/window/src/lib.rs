@@ -30,6 +30,9 @@ mod keys;
 mod mesh;
 mod pad;
 mod pointer;
+#[cfg(any(windows, target_os = "linux"))]
+#[allow(unsafe_code)]
+mod skin;
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]
@@ -52,7 +55,7 @@ pub use canvas::{text_size, Canvas, Color, Image, Rect, MAX_CORNERS, MAX_PIXELS,
 pub use gl::{GlWindow, Mat4, Vec3, MAX_TRIANGLES};
 pub use input::{Button, Event, Input};
 pub use keys::Key;
-pub use mesh::Mesh;
+pub use mesh::{Mesh, Texture, MAX_TEXTURE_SIDE};
 pub use pad::{Gamepad, Pads, PADS, PAD_BUTTONS};
 #[cfg(windows)]
 pub use window::on_session_end;

@@ -1,8 +1,46 @@
-//! Shapes that are made once and drawn many times in 3D, with light and fog, and text as triangles. Only numbers: no `unsafe` code, and
+//! Shapes that are made once and drawn many times in 3D, with light and fog, pictures for their surfaces, and text as triangles. Only numbers: no `unsafe` code, and
 //! nothing of a system, so what a program sees is the same everywhere and is tested without a screen.
+use crate::canvas::Image;
 use crate::font;
-use crate::gl::{validate_triangles, Mat4, Vec3};
+use crate::gl::{validate_triangles, Mat4, Vec3, MAX_TRIANGLES};
 use crate::Error;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::Arc;
+
+/// The longest side of a picture on a shape: what every OpenGL takes, also the one of Windows without a driver for its card.
+pub const MAX_TEXTURE_SIDE: u32 = 1024;
+
+/// A picture as it is laid on shapes: without transparency, and its lowest row first, so that places in it go to the right and up.
+#[derive(Debug, PartialEq)]
+pub struct Texture {
+    /// By which the thread of a window knows one that it has seen before
+    pub(crate) id: u64,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    /// Three bytes for each pixel
+    pub(crate) rgb: Vec<u8>,
+}
+
+impl Texture {
+    /// The sides of the picture have to be powers of two: OpenGL 1.1 takes no others, and nothing is made bigger or smaller unasked.
+    pub fn new(image: &Image) -> Result<Arc<Texture>, Error> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let (width, height) = (image.width(), image.height());
+        let fits = |side: u32| side.is_power_of_two() && side <= MAX_TEXTURE_SIDE;
+        if !(fits(width) && fits(height)) {
+            return Err(Error::Limit(format!(
+                "a picture on a shape has sides that are powers of two from 1 to {MAX_TEXTURE_SIDE}, such as 64 or 256, and this one is {width} by {height}"
+            )));
+        }
+        let rows = image.rgba().chunks_exact(width as usize * 4).rev();
+        let rgb = rows.flat_map(|row| row.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, _]| [r, g, b])).collect();
+        Ok(Arc::new(Texture { id: NEXT.fetch_add(1, Relaxed), width, height, rgb }))
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+}
 
 /// Triangles with a color at each corner. Their light is worked out from the side that they show: the one where the corners go against
 /// the clock.
@@ -12,6 +50,8 @@ pub struct Mesh {
     pub(crate) colors: Vec<[f32; 3]>,
     /// One for each triangle, of length 1, or 0 for one without a surface
     pub(crate) normals: Vec<Vec3>,
+    /// The picture on it, and where in it each corner lies
+    pub(crate) skin: Option<(Arc<Texture>, Vec<[f32; 2]>)>,
 }
 
 impl Mesh {
@@ -34,7 +74,29 @@ impl Mesh {
                 }
             })
             .collect();
-        Ok(Mesh { points, colors, normals })
+        Ok(Mesh { points, colors, normals, skin: None })
+    }
+
+    /// A shape with a picture on it: for each corner a place in the picture, with (0, 0) left and below and (1, 1) right and above.
+    /// Outside of that the picture begins again.
+    pub fn textured(points: Vec<[f32; 3]>, uvs: Vec<[f32; 2]>, texture: Arc<Texture>) -> Result<Mesh, Error> {
+        if points.len() != uvs.len() {
+            let (points, uvs) = (points.len(), uvs.len());
+            return Err(Error::Limit(format!(
+                "triangles with a picture need the same number of points ({points}) and places in the picture ({uvs})"
+            )));
+        }
+        if points.len() > MAX_TRIANGLES * 3 {
+            return Err(Error::Limit(format!("at most {MAX_TRIANGLES} triangles in a mesh, not {}", points.len().div_ceil(3))));
+        }
+        if !uvs.iter().flatten().all(|v| v.is_finite()) {
+            return Err(Error::Limit("places in a picture must be finite numbers".into()));
+        }
+        // White: a color of the mesh is what the picture is multiplied with.
+        let white = vec![[1.0; 3]; points.len()];
+        let mut mesh = Mesh::new(points, white)?;
+        mesh.skin = Some((texture, uvs));
+        Ok(mesh)
     }
 
     pub fn triangles(&self) -> usize {
@@ -69,6 +131,46 @@ pub(crate) struct Look {
 impl Look {
     /// Adds the triangles of a mesh, turned by `turn` (without a size or a place), `size` times as big, at `at`.
     pub fn add(&self, mesh: &Mesh, at: Vec3, turn: &Mat4, size: f32, points: &mut Vec<[f32; 3]>, colors: &mut Vec<[f32; 3]>) {
+        self.place(mesh, at, turn, size, points, colors, |lit, haze, color| {
+            *color = match haze {
+                None => lit.map(|c| c.clamp(0.0, 1.0)),
+                Some(haze) => std::array::from_fn(|k| (lit[k] + (self.sky[k] - lit[k]) * haze).clamp(0.0, 1.0)),
+            };
+        });
+    }
+
+    /// The same for a mesh with a picture. The card multiplies the picture with a color, so the haze cannot be a part of it: `colors`
+    /// gets what is left of the picture, and `haze` what is added to it afterwards. Together they are what `add` does with a color.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_textured(
+        &self,
+        mesh: &Mesh,
+        at: Vec3,
+        turn: &Mat4,
+        size: f32,
+        points: &mut Vec<[f32; 3]>,
+        colors: &mut Vec<[f32; 3]>,
+        haze: &mut Vec<[f32; 3]>,
+    ) {
+        self.place(mesh, at, turn, size, points, colors, |lit, far, color| {
+            let far = far.unwrap_or(0.0);
+            *color = lit.map(|c| (c * (1.0 - far)).clamp(0.0, 1.0));
+            haze.push(self.sky.map(|c| c * far));
+        });
+    }
+
+    /// Puts the corners in their places, and calls `paint` for each with its color in this light and how much of the fog hides it.
+    #[allow(clippy::too_many_arguments)]
+    fn place(
+        &self,
+        mesh: &Mesh,
+        at: Vec3,
+        turn: &Mat4,
+        size: f32,
+        points: &mut Vec<[f32; 3]>,
+        colors: &mut Vec<[f32; 3]>,
+        mut paint: impl FnMut([f32; 3], Option<f32>, &mut [f32; 3]),
+    ) {
         // A turn has no place and no perspective: nine products are all of it.
         let m = &turn.0;
         let turned = |[x, y, z]: [f32; 3]| {
@@ -87,14 +189,8 @@ impl Look {
                 let p = corners[i];
                 let p = turned([p[0] * size, p[1] * size, p[2] * size]).add(at);
                 to_points[i] = [p.x, p.y, p.z];
-                let lit = own[i].map(|c| c * shine);
-                to_colors[i] = match self.fog {
-                    None => lit.map(|c| c.clamp(0.0, 1.0)),
-                    Some(fog) => {
-                        let haze = ((p.sub(self.eye).length() - fog.from) / (fog.to - fog.from)).clamp(0.0, 1.0);
-                        std::array::from_fn(|k| (lit[k] + (self.sky[k] - lit[k]) * haze).clamp(0.0, 1.0))
-                    }
-                };
+                let far = self.fog.map(|fog| ((p.sub(self.eye).length() - fog.from) / (fog.to - fog.from)).clamp(0.0, 1.0));
+                paint(own[i].map(|c| c * shine), far, &mut to_colors[i]);
             }
         }
     }
@@ -202,6 +298,55 @@ mod tests {
         assert_eq!(seen(&look(1.0, 9.0), &Mat4::identity(), 1.0).1[0], [0.0, 0.0, 1.0]);
         let c = seen(&look(5.0, 15.0), &Mat4::identity(), 1.0).1[0];
         assert!(near(c[0], 0.5) && near(c[1], 0.25) && near(c[2], 0.5), "{c:?}");
+    }
+
+    fn picture(width: u32, height: u32) -> Image {
+        Image::from_rgba(width, height, vec![255; (width * height * 4) as usize]).unwrap()
+    }
+
+    #[test]
+    fn a_picture_for_a_shape_has_sides_that_are_powers_of_two() {
+        for (width, height) in [(1, 1), (2, 8), (1024, 1)] {
+            assert_eq!(Texture::new(&picture(width, height)).unwrap().size(), (width, height));
+        }
+        for (width, height) in [(3, 4), (4, 100), (2048, 2)] {
+            let wrong = Texture::new(&picture(width, height)).unwrap_err().to_string();
+            assert!(wrong.contains("powers of two from 1 to 1024") && wrong.ends_with(&format!("{width} by {height}")), "{wrong}");
+        }
+        // The lowest row first, and no transparency
+        let two = Image::from_rgba(1, 2, vec![1, 2, 3, 0, 4, 5, 6, 0]).unwrap();
+        assert_eq!(Texture::new(&two).unwrap().rgb, [4, 5, 6, 1, 2, 3]);
+        assert_ne!(Texture::new(&two).unwrap().id, Texture::new(&two).unwrap().id);
+    }
+
+    #[test]
+    fn a_shape_with_a_picture_has_a_place_in_it_for_each_corner() {
+        let texture = Texture::new(&picture(2, 2)).unwrap();
+        let points = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, -1.0]];
+        let textured = |uvs: Vec<[f32; 2]>| Mesh::textured(points.clone(), uvs, texture.clone());
+        assert_eq!(textured(vec![[0.0, 0.0], [5.0, 0.0], [-1.0, 1.0]]).unwrap().triangles(), 1);
+        let wrong = textured(vec![]).unwrap_err().to_string();
+        assert!(wrong.contains("points (3) and places in the picture (0)"), "{wrong}");
+        assert!(textured(vec![[f32::NAN, 0.0]; 3]).is_err());
+        assert!(Mesh::textured(vec![[0.0; 3]; 2], vec![[0.0; 2]; 2], texture.clone()).is_err());
+    }
+
+    #[test]
+    fn fog_and_light_over_a_picture_add_up_to_those_over_a_color() {
+        let sun = Light { to: Vec3::new(0.0, 1.0, 0.0), rest: 0.4 };
+        let look = Look { light: Some(sun), fog: Some(Fog { from: 5.0, to: 15.0 }), ..PLAIN };
+        let turn = Mat4::rotate_x(std::f32::consts::FRAC_PI_3);
+        let white = Mesh::new(floor().points, vec![[1.0; 3]; 3]).unwrap();
+        let (mut points, mut colors) = (vec![], vec![]);
+        look.add(&white, Vec3::new(10.0, 0.0, 0.0), &turn, 1.0, &mut points, &mut colors);
+        let (mut same, mut left, mut haze) = (vec![], vec![], vec![]);
+        look.add_textured(&white, Vec3::new(10.0, 0.0, 0.0), &turn, 1.0, &mut same, &mut left, &mut haze);
+        assert_eq!(same, points);
+        for ((color, left), haze) in colors.iter().zip(&left).zip(&haze) {
+            // Over a white picture, what is left of it and what is added give the color
+            assert!((0..3).all(|k| near(color[k], left[k] + haze[k])), "{color:?} {left:?} {haze:?}");
+        }
+        assert!(haze[0][2] > 0.0 && haze[0][0] == 0.0, "{haze:?}");
     }
 
     #[test]

@@ -45,7 +45,15 @@ In `crates/cli/src/tools.rs`, `gl_*` builtins are grouped under `is_of_windows`,
 - **`gl_text`** makes triangles from the strokes of the letters of decision 011. They are drawn after the scene, with their places on the screen and the nearest depth. So there is no second way to draw letters, and no texture.
 - **`gl_key_pressed`** is counted where the events of the system come in. A key that goes down and up between two frames is not lost, which a program that compares `gl_key_held` with the frame before cannot see.
 
-What was left out: smooth light over several triangles, textures, transparency, shadows and shaders. Textures and shaders need a newer OpenGL and are a decision of their own.
+What was left out: smooth light over several triangles, transparency, shadows and shaders. Shaders need a newer OpenGL and are a decision of their own.
+
+## Pictures on meshes
+
+- **`gl_textured_mesh(points, uvs, image)`** and no second set of calls: `gl_draw`, light and fog are those of any mesh, and the old builtins do what they did.
+- **OpenGL 1.1 has textures**, so nothing newer is needed. It takes only sides that are powers of two, and the driver of Windows that comes without one for the card takes at most 1024. Both are errors and nothing is resized, because a program would not see that its picture was changed.
+- **Fog** of a mesh is mixed into the color of each corner, in Rust. A picture is multiplied with that color by the card, so the haze is drawn in a second pass and added to it, a little closer than the triangles, so that only what is in front gets it, and only once. What is seen is the same as for a color.
+- **One source for both systems:** `crates/window/src/skin.rs` draws for WGL and GLX, which only find the functions in different ways. The pixels were read and compared with Xvfb and Mesa in software. Nothing of it has run on Windows or on a real card.
+- **No smoothing and no smaller copies** (mipmaps): the nearest pixel. A fine picture far away flickers.
 
 ## Mouse and gamepad
 

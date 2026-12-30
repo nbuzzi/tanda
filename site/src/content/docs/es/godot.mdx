@@ -68,8 +68,8 @@ test "a slow frame gives more steps, and a very slow one stops at five" {
 
 | | Godot | Tanda |
 |---|---|---|
-| Formas | modelos, cajas y más | cubos y triángulos. Modelos que el programa arma una vez, o su forma leída de un archivo OBJ |
-| Modelos desde archivos | glTF, Blender, FBX, Collada, OBJ | OBJ: forma y nombres de los materiales |
+| Formas | modelos, cajas y más | cubos y triángulos. Modelos que el programa arma una vez, con colores o con una imagen, o su forma leída de un archivo OBJ |
+| Modelos desde archivos | glTF, Blender, FBX, Collada, OBJ | OBJ: forma, nombres de los materiales y lugares en una imagen |
 | Material | color, metal, rugosidad, mapas de normales y más | un color por punta |
 | Luz | sol, lámparas, focos, áreas, y luz que rebota | un sol y niebla. Sin sombras |
 | Shaders | un lenguaje propio, y un editor para armarlos | ninguno. Con `extern` podés llamar a OpenGL por tu cuenta |
@@ -98,7 +98,7 @@ El orden es por lo que un juego chico gana con el trabajo, y cada línea sirve s
 
 1. **Una biblioteca para juegos, escrita en Tanda:** una cámara, un reloj de pasos fijos, choques de cajas y círculos, movimientos con principio y final suaves, animaciones y bloques. Un juego la toma con `use`, y la lee como código propio.
 2. **Música desde archivos Ogg.** Una canción en WAV pesa diez veces más.
-3. **Texturas y bordes suaves en 3D**, que necesitan un OpenGL más nuevo que el que se usa ahora.
+3. **Bordes suaves y shaders en 3D**, que necesitan un OpenGL más nuevo que el que se usa ahora.
 4. **Modelos desde archivos glTF**, primero los que están quietos.
 
 **No pronto, y quizás nunca:** un editor de escenas, un motor de física con cuerpos que se empujan, luz que rebota, celulares y consolas. Cada uno es el trabajo de años de mucha gente, y Godot ya lo hizo. Una copia chica sería peor que el original.
