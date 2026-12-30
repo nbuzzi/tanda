@@ -213,7 +213,7 @@ not. Records written in a list have the same fields.
   Names of parameters do not matter. Interfaces may have type parameters: `struct Users: Repo<User>`.
   - As a bound, `T: Store`, the interface allows its methods on `T`, and is asked of the type at the call: C023. It can be joined with the other bounds.
   - As a type, `Store` is a value of any type that names it, and a value of such a type fits where a `Store` is expected, or an interface that `Store` names. Only its methods can be called. `match x { Memory(m) => ..., Disk(d) => ... }` finds out which type it is, and has to cover all of the program. It is compared, shown and written as JSON as the value that it is, and is never read from JSON (C023).
-  - A type, or the interface itself, that would keep such a value inside of itself is C012, as for any other type. It takes the inner one as a type parameter.
+  - A type, or the interface itself, that would keep such a value inside of itself is C023, as for any other type. It takes the inner one as a type parameter.
   - What a call through an interface touches (section 5) is what the methods of all types that have it touch.
   - Accepted for programs from other languages: `trait`, `impl Store for Memory { }`, `impl Memory { }`, `impl<T> Page<T> { }`, `&self`, `&mut self`, `implements` and `extends`, `dyn Store`, `impl Store` as a type, `Box<dyn Store>` and `Box::new(x)`.
 - `Ptr` is an address that a library gave, or `Ptr::NULL` (section 5). It can be kept, compared with `==`, and given back to a library. There is no arithmetic with it, no order, no JSON, and no way

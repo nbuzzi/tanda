@@ -485,6 +485,8 @@ pub struct Place {
     pub slot: u32,
     pub path: Vec<Step>,
     pub span: Span,
+    /// What stands before each step in the text, and its type. Only editors ask for it.
+    pub before: Vec<(Span, Type)>,
 }
 
 #[derive(Debug, Clone)]
