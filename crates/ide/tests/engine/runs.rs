@@ -460,3 +460,26 @@ fn stop_reaches_the_interpreter_after_a_tanda_that_could_not_run_native_code() {
     // Much sooner than the limit of time of a run, which is 60 s.
     assert!(began.elapsed() < std::time::Duration::from_secs(20), "{:?}", began.elapsed());
 }
+
+/// The other process is gone without a word after it was told to stop: that was the stop, and no mistake of the program.
+#[cfg(all(unix, target_arch = "x86_64"))]
+#[test]
+fn a_stop_that_ends_the_other_process_before_it_answers_is_a_stop() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Place::new();
+    // It takes the program, waits for the stop and says nothing.
+    let tanda = place.home.path().join("tanda");
+    let got = place.home.path().join("got");
+    let script =
+        format!("#!/bin/sh\necho '{{\"ready\":\"{}\"}}'\nread order\n: > '{}'\nread stop\n", env!("CARGO_PKG_VERSION"), got.display());
+    std::fs::write(&tanda, script).unwrap();
+    std::fs::set_permissions(&tanda, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let window = Window::with(place.home.path(), Some(tanda));
+    window.open(place.folder.path());
+    window.trust();
+    window.ok("settings.set", json!({"settings": {"native": true}}));
+    let id = window.send("program.run", of("main.tanda", "1\n"));
+    soon("it has the program", || got.exists());
+    window.cancel(id);
+    assert_eq!(window.answer(id).unwrap_err().0, "E_CANCELLED");
+}

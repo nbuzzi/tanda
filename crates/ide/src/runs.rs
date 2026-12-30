@@ -34,6 +34,8 @@ pub struct Job {
     active: Mutex<Option<Arc<LocalHost>>>,
     /// The same, also after the run
     seen: Mutex<Option<Arc<LocalHost>>>,
+    /// What the runs before that one started: of the tests of one program
+    ran_before: Mutex<Vec<String>>,
     /// The last step is done: what had to be written is written.
     finished: AtomicBool,
     /// The process that runs the program, when it is not this one
@@ -51,7 +53,9 @@ impl Job {
         let mut active = lock(&self.active);
         self.check()?;
         *active = Some(host.clone());
-        *lock(&self.seen) = Some(host.clone());
+        if let Some(before) = lock(&self.seen).replace(host.clone()) {
+            lock(&self.ran_before).extend(started(&before));
+        }
         Ok(())
     }
     /// What must not be interrupted: `stop` waits for it, and after `stop` it is not done.
@@ -106,7 +110,11 @@ impl Job {
     }
     /// The programs that the run started
     pub(crate) fn ran(&self) -> Vec<String> {
-        lock(&self.seen).as_deref().map(started).unwrap_or_default()
+        let mut ran = lock(&self.seen).as_deref().map(started).unwrap_or_default();
+        ran.extend(lock(&self.ran_before).iter().cloned());
+        ran.sort();
+        ran.dedup();
+        ran
     }
 }
 
@@ -385,6 +393,11 @@ impl Local {
                     End::Stopped { ran } => return Err(cancelled(&ran)),
                     End::Done(done) if job.stopped() && (how == How::Test || done.get("ok").is_none()) => {
                         return Err(cancelled(&ran_of(&done)))
+                    }
+                    // The stop ended it before it could say anything, so nothing is known about what it did.
+                    End::Died(_) if job.stopped() => {
+                        let why = "it was stopped. What it wrote before it started a program can be taken back with undo";
+                        return Err(Fault::new("E_CANCELLED", why).data(json!({"ran": []})));
                     }
                     End::Done(done) if how == How::Test => match done.get("tests") {
                         Some(tests) => json!({"tests": tests, "problems": []}),

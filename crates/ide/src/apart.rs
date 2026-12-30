@@ -180,8 +180,9 @@ fn next(output: &mut BufReader<ChildStdout>) -> Option<Json> {
 
 fn tell(message: Json) {
     let mut out = io::stdout().lock();
+    // On a line of its own, whatever a library that the program calls has written there before.
     // Nobody reading means that the engine is gone, and the end of the input says that too.
-    let _ = writeln!(out, "{message}").and_then(|()| out.flush());
+    let _ = writeln!(out, "\n{message}").and_then(|()| out.flush());
 }
 
 /// The other process: one run, and then it is over.
@@ -208,6 +209,8 @@ pub fn run_apart() {
         }
     });
     let done = work(&order, &job);
+    // Before the answer: `exit` drops nothing, and what the run started must not go on after it.
+    job.programs().stop();
     tell(json!({ "done": done }));
     if job.stopped() {
         let _ = stopper.join();

@@ -323,3 +323,45 @@ fn stop_ends_the_programs_of_native_code_and_takes_back_what_they_saw() {
     let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
     assert!(state.is_empty() || state.contains(") Z "), "it still runs: {state}");
 }
+
+/// As with the interpreter: nothing that a run started is still there when its answer is.
+#[cfg(all(unix, target_arch = "x86_64"))]
+#[test]
+fn what_native_code_left_running_is_ended_before_the_answer() {
+    let mut window = Window::new(&[], true);
+    let text = "needs write, exec(\"sh\")\nexec(\"sh\", [\"-c\", \"(while :; do echo . >> log; sleep 0.01; done) >/dev/null 2>&1 & sleep 0.2\"]);\n";
+    let id = window.send("program.run", program(text));
+    let ran = window.allow(id).unwrap();
+    assert_eq!((&ran["ok"], native(&ran)), (&json!(true), true), "{ran}");
+    let size = || std::fs::metadata(window.path("log")).unwrap().len();
+    let at_the_answer = size();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(at_the_answer > 0 && size() == at_the_answer, "{at_the_answer} {}", size());
+}
+
+#[test]
+fn stopping_native_tests_names_what_the_tests_before_started() {
+    let (shell, flag) = if cfg!(windows) { ("cmd", "/c") } else { ("sh", "-c") };
+    let mut window = Window::new(&[], true);
+    let text = format!(
+        "needs exec(\"{shell}\")\ntest \"one\" {{ exec(\"{shell}\", [\"{flag}\", \"exit 0\"]); }}\n\
+         test \"two\" {{ let mut n = 0; while true {{ n = (n + 1) % 1000; }} }}\n"
+    );
+    let id = window.send("program.test", program(&text));
+    let token = window.event("permissions.asked")["token"].clone();
+    window.ok("permissions.answer", json!({"token": token, "answer": "once"}));
+    window.event("program.tested");
+    // The second one is running now.
+    std::thread::sleep(Duration::from_millis(500));
+    window.cancel(id);
+    let error = window.answer(id).unwrap_err();
+    assert_eq!((&error["code"], &error["data"]["ran"]), (&json!("E_CANCELLED"), &json!([shell])), "{error}");
+}
+
+/// A line that something else began on the output must not take a message with it.
+#[test]
+fn each_message_of_the_other_process_begins_a_line() {
+    let out = Command::new(env!("CARGO_BIN_EXE_tanda")).arg("--ide-run").stdin(Stdio::null()).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.starts_with("\n{\"ready\""), "{text:?}");
+}

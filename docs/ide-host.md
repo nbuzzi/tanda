@@ -125,6 +125,8 @@ not run in the engine: the engine starts `tanda --ide-run`, one process for each
 - **Stop,** cancelling, closing the folder and taking trust away tell it to stop. It takes back what the run changed and did not save, ends the programs that it started, and ends. When that takes over 90 s, the engine ends it.
   The same happens when its input ends, so it does not outlive a killed server.
 - **A crash of it** is an answer with `ok: false` and R009, and the window goes on. What the run wrote before it started a program or with `save()` stays then, as after a killed `tanda`, and undo takes it back. The list `ran` is empty then.
+- **`tanda --ide-run` asks nothing.** It runs the program that comes on its input, with the permissions that come with it. It does not try to tell the engine from another caller: whoever can start it can also start
+  `tanda --allow-exec`, and a word or a variable that the engine gives is one that another caller can give. Do not list it among the commands that an agent may start without asking.
 - **The interpreter runs the program** when native code cannot: routes and `Shared`, or another processor than x86-64. The answer has no `native` then. When the `tanda` that came with the window does not start, the interpreter runs it too, and a printed line says so.
 
 ## The wire
