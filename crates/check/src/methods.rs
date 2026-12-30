@@ -617,8 +617,16 @@ impl Cx<'_> {
                             let have = self.sigs[own as usize].head(&types);
                             if !have.fits(&want) {
                                 let at = p.funcs[own as usize].name.span;
-                                let msg =
+                                let mut msg =
                                     format!("{} asks for {}, and this is {}", face.text, want.text(&f.name.text), have.text(&f.name.text));
+                                // In a family of classes `Self` is the class where the text stands, not the one that has it.
+                                let family = self.classes.get(&name).is_some_and(|c| c.open || c.parent.is_some());
+                                if family && format!("{:?}{:?}", f.params.get(1..), f.result).contains("\"Self\"") {
+                                    msg = format!(
+                                        "{} says Self in {}, which a class that extends another, or is extended, cannot have: use a struct",
+                                        face.text, f.name.text
+                                    );
+                                }
                                 self.error("C023", at, msg);
                             }
                         }

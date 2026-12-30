@@ -237,4 +237,4 @@ When a method fails inside of `try`, the variable is as it was before the call.
 - **An interface cannot hold itself.** A `Logged` that keeps another `Store` inside takes it as a type parameter: `struct Logged<S: Store>: Store { inner: S }`.
 - **JSON.** A value whose type is an interface is written as what it is. It cannot be read back, because nothing says which type it was.
 - **From other languages** these are accepted: `trait` for `interface`, `impl Store for Memory { }` and `impl Memory { }` after the type, `&self` and `&mut self`, `implements` and `extends` for `:`, `Self`, `dyn Store` and `Box<dyn Store>`.
-- **What is not there yet:** classes and inheritance. They are [being built](/roadmap/).
+- **To build on a type,** its fields and its methods, there are [classes](/classes/).

@@ -5,6 +5,9 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Classes and inheritance: `class Product(name: Str, cents: Int)`, with the constructor in the head, `private`, `requires`, one parent class with `override` and `super`, `abstract class`, and `match` on which class it is. Objects are values that are copied. See [classes](https://tandalang.dev/classes/).
+- Editors: names, hovers, completion, rename and the outline know classes, and they have colors.
+
 ## 0.5.1 (2026-12-30)
 
 - Faster with `--llvm`: programs that compute with floats take less time, without `--release` too, and `clang` needs less time for them. With `--release`, `clang` now tries harder (`-O3`, with vectors).

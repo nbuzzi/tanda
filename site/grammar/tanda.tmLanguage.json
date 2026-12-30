@@ -60,6 +60,20 @@
           "match": "^\\s*(interface|trait|impl|type)\\s+([A-Z]\\w*)",
           "captures": { "1": { "name": "storage.type.tanda" }, "2": { "name": "entity.name.type.tanda" } }
         },
+        {
+          "match": "^\\s*(?:(abstract)\\s+)?(class)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "storage.modifier.tanda" },
+            "2": { "name": "storage.type.tanda" },
+            "3": { "name": "entity.name.type.tanda" }
+          }
+        },
+        {
+          "match": "\\b(private|override|abstract)(?=\\s+(fn|override|private|abstract)\\b)",
+          "captures": { "1": { "name": "storage.modifier.tanda" } }
+        },
+        { "match": "\\b(private)(?=\\s+[A-Za-z_]\\w*\\s*:)", "name": "storage.modifier.tanda" },
+        { "match": "\\b(super)(?=\\.)", "name": "variable.language.super.tanda" },
         { "match": "^\\s*(use)(?=\\s+[\"A-Za-z_])", "captures": { "1": { "name": "keyword.other.use.tanda" } } },
         { "match": "\\b(test)(?=\\s+\")", "name": "storage.type.test.tanda" },
         { "match": "\\b(extern)(?=\\s+\")", "name": "storage.type.extern.tanda" },

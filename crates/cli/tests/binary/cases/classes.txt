@@ -681,3 +681,25 @@ class M(e: Int): N(e) { override fn down(self) -> Int { super.down() + 1 } }
 print((M(3).down(), [N(2), M(2)].par_map(|n| n.down())));
 --- 0
 [1,[0,1]]
+
+=== refused: Self of an interface in a family of classes
+interface C { fn dup(self) -> Self; }
+class A(n: Int): C { fn dup(self) -> Self { self } }
+class B(): A(1) {}
+B().dup()
+--- 2
+
+=== private written as data through the type of the parent
+class A() { }
+class B(private k: Str = "key"): A() { }
+let a: A = B();
+print(a.to_json());
+--- 2
+
+=== private made Json where Json is expected
+class A() { }
+class B(private k: Str = "key"): A() { }
+let a: A = B();
+let j: Json = [a];
+print(j);
+--- 2

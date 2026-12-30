@@ -421,7 +421,7 @@ The annotations look like the decorators of NestJS, and there is much less behin
 
 | In NestJS | In Tanda today |
 |---|---|
-| `@Controller()`, `@Get()`, `@Post()` | `@controller`, `@get`, `@post`. The prefix is written on each function, because there are no classes. What is shared stands on a `struct` with `@controller` |
+| `@Controller()`, `@Get()`, `@Post()` | `@controller`, `@get`, `@post`. The prefix is written on each function, because an annotation does not stand on a class. What is shared stands on a `struct` with `@controller` |
 | `@Param()`, `@Query()`, `ParseIntPipe` | Parameters with types: `id: Int`, `page: Int = 1` |
 | `@Body()` with a DTO and `ValidationPipe` | A struct as a parameter. It checks fields and types, and has no rules such as "at least 3 letters" |
 | `@HttpCode()`, `NotFoundException` | `@status(201)`, None of an `Option`, or an `HttpResponse`. An error that nobody caught is 500 |

@@ -421,7 +421,7 @@ Las annotations se parecen a los decoradores de NestJS, y detrás hay mucho meno
 
 | En NestJS | En Tanda hoy |
 |---|---|
-| `@Controller()`, `@Get()`, `@Post()` | `@controller`, `@get`, `@post`. El prefijo se escribe en cada función, porque no hay clases. Lo que comparten va en un `struct` con `@controller` |
+| `@Controller()`, `@Get()`, `@Post()` | `@controller`, `@get`, `@post`. El prefijo se escribe en cada función, porque las anotaciones no van en una clase. Lo que comparten va en un `struct` con `@controller` |
 | `@Param()`, `@Query()`, `ParseIntPipe` | Parámetros con tipos: `id: Int`, `page: Int = 1` |
 | `@Body()` con un DTO y `ValidationPipe` | Un struct como parámetro. Revisa campos y tipos, y no tiene reglas como "al menos 3 letras" |
 | `@HttpCode()`, `NotFoundException` | `@status(201)`, None de un `Option`, o un `HttpResponse`. Un error que nadie atrapó es 500 |

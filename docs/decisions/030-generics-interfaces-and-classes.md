@@ -1,6 +1,6 @@
 # 030: Generics, interfaces and classes
 
-**Status: parts 1 (generics) and 2 (methods, interfaces) built. Part 3 (classes, inheritance) proposed: the owner chooses how a class feels before it is merged.**
+**Status: accepted and built: generics, methods and interfaces, classes and inheritance.** The owner chose how a class feels as part 3 describes it.
 
 **Question.** The roadmap said that generics and traits are not planned, because short programs do not need them. Tanda now also has to carry web backends: services, repositories, middlewares, pages with models. There, the same code works on many types, and one service stands for another.
 The owner asked for generics, inheritance and object-oriented programming. How do they fit into a language where values are copied, nothing is null, and everything is checked before it runs?
@@ -96,7 +96,7 @@ What building it has shown:
 - **An interface is an enum with one case for each type,** and a call on it is a function with one `match`. A step more than a direct call, and no table of addresses.
 - **A type that keeps its own interface inside** (a decorator, a tree of nodes) contains itself, which no type can yet. The way out is a type parameter, `struct Logged<S: Store>: Store { inner: S }`, which costs nothing when it runs and covers what services need. The message says so. Types that contain themselves are a piece of their own.
 
-## Part 3: classes and inheritance (proposed)
+## Part 3: classes and inheritance
 
 ```rust
 class Product(name: Str, cents: Int): Priced {
@@ -122,6 +122,28 @@ cart.map(|p| p.label())                       // ["Mate: 500", "Yerba: 800"]
 6. **Objects are values too.** `let b = a;` gives a copy, and `mut self` changes the variable. This is the largest difference to C#, Java and TypeScript, and the reason is the rest of the language: a function that gets an object cannot change it behind the back of its caller, `try` can take changes back, and `par_map` needs no locks.
    State that has to be shared, such as a cache of a server, needs a name of its own, as `Tcp` has: something that the host keeps, where a copy refers to the same thing. That is for the decision about services and state.
 
+What building it has shown:
+
+- **A class is made of what was there.** Each one becomes a struct with all of its fields, a function that makes it and its own copy of every method that it has. A class that others extend also gives an interface that stands for all of them, so a call on it is the `match` of part 2. Nothing below the checker changed.
+- **Copies cost size, not time.** `super` and a method that is not replaced call directly. The limits are 32 classes on top of each other and 10,000 methods with those that are inherited.
+
+Where this page did not say, the stricter way was taken. Each of these can be opened later without breaking a program:
+
+1. A class with type parameters neither extends, is extended nor is abstract.
+2. No class is read from data (`json::<T>`, CSV, rows, forms, bodies, values from a program in Rust), and one with private fields is not written as data either. `print` shows every field.
+3. Only the constructor makes a class: no literal, `..base` or record stands for one.
+4. A class with `requires`, its own or inherited, has fields that only its methods with `mut self` change.
+5. A value that may be of several classes has fields that are read, and changed only by a method with `mut self`.
+6. An `override` has the same head, gives no values to parameters and adds no `requires`. It keeps `requires` and `ensures` of what it replaces. Methods of interfaces need no `override`.
+7. A private method satisfies no interface. An `override` of a private method is private.
+8. No `impl` adds to a class, and there is no `protected`.
+9. A name for a class that others extend (`Product(p)`) stands only at the top of a pattern, and an arm that the ones above already take is an error.
+10. `self.f()` in a text of a class cannot mean what only a subclass has.
+11. A method without a body has no contracts.
+12. A class as a bound gives methods and no fields, and a class that nothing extends is no bound.
+13. A function without `self` is not inherited.
+14. `Self` is the class where the text stands. So an interface whose methods say `Self` is not for classes that extend or are extended.
+
 ## How others do it
 
 | | C# | TypeScript | Kotlin | Rust | Tanda |
@@ -137,7 +159,7 @@ cart.map(|p| p.label())                       // ["Mate: 500", "Yerba: 800"]
 
 ## What it costs
 
-- **The description of the MCP tool** (at most 2,900 characters, paid for in every conversation) got 41 characters: `fn f<T: Ordered>(x: [T]), struct P<T>.` Classes will need a line too. When the limit is reached its text becomes shorter elsewhere; the limit stays.
+- **The description of the MCP tool** (at most 2,900 characters, paid for in every conversation) got 41 characters: `fn f<T: Ordered>(x: [T]), struct P<T>.` Classes got 28 more: `class B(n: Int): A(n) {}.` When the limit is reached its text becomes shorter elsewhere; the limit stays.
 - **`GUIDE.md`** (at most 9,000 characters) lost the words that there are no generics, and got one point about them.
 - **Time to check:** a program without generics does nothing new. With them, each use with other types is one more function to make, not to check again.
 - **Below the checker:** nothing. `crates/check/src/mono.rs` makes the functions, and the second checker of the tests looks at every one of them. The tests that compare the machine with native code run the same programs with type parameters.
@@ -147,5 +169,5 @@ cart.map(|p| p.label())                       // ["Mate: 500", "Yerba: 800"]
 
 1. Generics, alone, merged first. Built.
 2. Methods and interfaces. Built.
-3. Classes, after the owner has chosen.
+3. Classes, after the owner has chosen. Built.
 4. Types that contain themselves. Planned as the second step, and moved: a type parameter covers what a decorator needs, and services do not wait for trees.

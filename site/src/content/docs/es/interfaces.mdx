@@ -237,4 +237,4 @@ Cuando un método falla dentro de un `try`, la variable queda como estaba antes 
 - **Una interfaz no puede guardarse a sí misma.** Un `Logged` que tiene otro `Store` adentro lo recibe como parámetro de tipo: `struct Logged<S: Store>: Store { inner: S }`.
 - **JSON.** Un valor cuyo tipo es una interfaz se escribe como lo que es. No se puede volver a leer, porque nada dice qué tipo era.
 - **De otros lenguajes** se acepta: `trait` por `interface`, `impl Store for Memory { }` e `impl Memory { }` después del tipo, `&self` y `&mut self`, `implements` y `extends` por `:`, `Self`, `dyn Store` y `Box<dyn Store>`.
-- **Lo que todavía no hay:** clases y herencia. Se están [construyendo](/es/roadmap/).
+- **Para construir sobre un tipo,** sus campos y sus métodos, están las [clases](/es/classes/).
