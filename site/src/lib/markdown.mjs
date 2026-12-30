@@ -6,7 +6,7 @@ import { buildsText, feature, featuresText, roadmapText, stateWords } from "./fe
 import { galleryText } from "./gallery.mjs";
 import { gameText } from "./games.mjs";
 import { shotsText } from "./shots.mjs";
-import { speedText, tallyText } from "./speed.mjs";
+import { modesText, speedText, tallyText } from "./speed.mjs";
 import { settle } from "./switch.mjs";
 
 const BASE = (import.meta.env?.BASE_URL ?? "/").replace(/\/$/, "");
@@ -67,6 +67,7 @@ function component(tag) {
   const lang = attribute(tag, "lang") ?? "en";
   const list = tag.match(/only=\{(\[.*?\])\}/);
   const only = list ? JSON.parse(list[1]) : undefined;
+  if (tag.startsWith("<Modes")) return ["", modesText(attribute(tag, "of"), lang), ""];
   if (tag.startsWith("<Speed")) return ["", speedText(attribute(tag, "of"), lang, only), ""];
   if (tag.startsWith("<Roadmap")) return ["", roadmapText(lang, attribute(tag, "state")), ""];
   if (tag.startsWith("<Game ")) return gameText(attribute(tag, "name"));

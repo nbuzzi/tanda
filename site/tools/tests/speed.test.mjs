@@ -94,3 +94,24 @@ test("a small difference names no winner", async () => {
   assert.equal(compare(time(120, 11), time(100, 10)).word, "same");
   assert.equal(compare({ wall_ms: { median: 110 } }, { wall_ms: { median: 100 } }).word, "slower");
 });
+
+test("the time of a first run has to be a number", () => {
+  const all = good();
+  all.programs[0].languages.tanda.first_ms = { median: "slow" };
+  const { status, stderr } = convert(all);
+  assert.equal(status, 1);
+  assert.match(stderr, /first_ms.median is slow, and not a number/);
+});
+
+test("the measurement on Linux shows every way of running, and what a first run with LLVM costs", async () => {
+  process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
+  const { modes, modesText } = await import("../../src/lib/speed.mjs");
+  const found = modes("linux", "en");
+  assert.deepEqual(found.tandas, ["tanda", "tanda-native", "tanda-llvm", "tanda-llvm-release"]);
+  assert.deepEqual(found.cold, ["tanda-llvm", "tanda-llvm-release"]);
+  for (const lang of ["en", "es"]) {
+    const text = modesText("linux", lang);
+    for (const flag of ["tanda --native", "tanda --llvm", "tanda --llvm --release"]) assert.ok(text.includes(flag), `${lang} ${flag}`);
+    assert.doesNotMatch(text, /undefined|NaN/);
+  }
+});

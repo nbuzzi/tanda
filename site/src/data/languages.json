@@ -8,6 +8,12 @@
    "name": "Native Tanda",
    "es": "Tanda nativo"
   },
+  "tanda-llvm": {
+   "name": "Tanda LLVM"
+  },
+  "tanda-llvm-release": {
+   "name": "LLVM --release"
+  },
   "python": {
    "name": "Python"
   },

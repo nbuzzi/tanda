@@ -38,6 +38,16 @@ export const words = {
     interpreter: "Its interpreter",
     times: "Time in ms: the median, and below it the middle half of the runs or the smallest",
     peaks: "Memory in MB: the most in use at one moment, median",
+    mode: "Way to run",
+    modes: { tanda: "tanda", "tanda-native": "tanda --native", "tanda-llvm": "tanda --llvm", "tanda-llvm-release": "tanda --llvm --release" },
+    against: "Compared with",
+    outcome: (n) => `${n.faster} faster, ${n.slower} slower, ${n.same} about the same`,
+    tallies: "In how many programs each way of running Tanda is faster or slower",
+    every: "Time in ms of a whole process, median. Marked: slower than the interpreter. For --llvm, with the code already kept",
+    behind: "slower than the interpreter",
+    first: "Time in ms of a first run, when clang has to make the code, and of a later one that finds it",
+    cold: "first run",
+    warm: "later runs",
     scale: "Shorter is better. Each group of bars starts at zero and has its own scale: compare bars inside of a group.",
     axis: "Each step of the scale is a factor of four. The same scale for every language.",
   },
@@ -69,6 +79,16 @@ export const words = {
     interpreter: "Su intérprete",
     times: "Tiempo en ms: la mediana y, debajo, la mitad central de las corridas o el mínimo",
     peaks: "Memoria en MB: la máxima en uso en un momento, mediana",
+    mode: "Forma de correr",
+    modes: { tanda: "tanda", "tanda-native": "tanda --native", "tanda-llvm": "tanda --llvm", "tanda-llvm-release": "tanda --llvm --release" },
+    against: "Comparado con",
+    outcome: (n) => `${n.faster} más rápido, ${n.slower} más lento, ${n.same} casi igual`,
+    tallies: "En cuántos programas cada forma de correr Tanda es más rápida o más lenta",
+    every: "Tiempo en ms de un proceso entero, mediana. Marcado: más lento que el intérprete. En --llvm, con el código ya guardado",
+    behind: "más lento que el intérprete",
+    first: "Tiempo en ms de una primera corrida, cuando clang tiene que generar el código, y de una posterior que lo encuentra",
+    cold: "primera corrida",
+    warm: "las siguientes",
     scale: "Más corta es mejor. Cada grupo de barras empieza en cero y tiene su propia escala: compará barras dentro de un grupo.",
     axis: "Cada paso de la escala es un factor de cuatro. La escala es la misma para todos los lenguajes.",
   },
@@ -135,7 +155,7 @@ export function report(id, lang, own = "tanda", only) {
     memory: all.programs.some(({ languages }) => Object.values(languages).some((cell) => "peak_mb" in cell)),
     conditions: [
       `${w.machine(all.system)}.`,
-      `${used.filter((language) => language !== "tanda-native").map((language) => `${nameOf(language, lang)} ${all.versions[language].split(" ").at(-1)}`).join(", ")}.`,
+      `${[...used.filter((language) => language === "tanda" || !language.startsWith("tanda")).map((language) => `${nameOf(language, lang)} ${all.versions[language].split(" ").at(-1)}`), ...(all.versions.clang ? [`clang ${all.versions.clang}`] : [])].join(", ")}.`,
       `${w.runs(all.settings)}, ${all.date}.`,
       all.quiet ? w.quiet(share) : w.busy(share),
       ...(all.preliminary === false ? [] : [w.preliminary(all)]),
@@ -153,6 +173,52 @@ export function report(id, lang, own = "tanda", only) {
       }),
     ),
   };
+}
+
+/**
+ * Every way of running Tanda beside each other and beside the other languages. `tallies` compares each with the interpreter and with
+ * each other language, and `first` has the programs whose first run with LLVM was timed.
+ */
+export function modes(id, lang) {
+  const all = report(id, lang);
+  const tandas = all.used.filter((language) => language.startsWith("tanda"));
+  const others = all.used.filter((language) => !language.startsWith("tanda"));
+  const tallies = tandas.map((mode) => ({
+    mode,
+    against: ["tanda", ...others].map((other) => {
+      if (mode === other) return null;
+      const found = all.programs.filter(({ cells }) => ran(cells[mode]) && ran(cells[other])).map(({ cells }) => compare(cells[mode], cells[other]).word);
+      return { other, ...Object.fromEntries(["faster", "slower", "same"].map((word) => [word, found.filter((one) => one === word).length])) };
+    }),
+  }));
+  const cold = tandas.filter((mode) => all.programs.some(({ cells }) => cells[mode]?.first_ms));
+  return { all, tandas, others, tallies, cold, first: all.programs.filter(({ cells }) => cold.some((mode) => cells[mode]?.first_ms)) };
+}
+
+/** Is this way of running slower in this program than the interpreter? */
+export const behind = (cells, mode) => mode !== "tanda" && ran(cells[mode]) && ran(cells.tanda) && compare(cells[mode], cells.tanda).word === "slower";
+
+/** The same as Markdown. */
+export function modesText(id, lang) {
+  const w = words[lang];
+  const { all, others, tallies, cold, first } = modes(id, lang);
+  const row = (cells) => `| ${cells.join(" | ")} |`;
+  const table = (head, rows) => [row(head), row(head.map(() => "---")), ...rows.map(row)].join("\n");
+  const heads = [w.interpreter, ...others.map((other) => nameOf(other, lang))];
+  return [
+    w.tallies,
+    table([w.mode, ...heads], tallies.map(({ mode, against }) => [w.modes[mode], ...against.map((one) => (one ? w.outcome(one) : "–"))])),
+    ...(cold.length
+      ? [
+          w.first,
+          table(
+            [w.program, ...cold.flatMap((mode) => [`${w.modes[mode]}, ${w.cold}`, `${w.modes[mode]}, ${w.warm}`])],
+            first.map(({ name, cells }) => [name, ...cold.flatMap((mode) => [cells[mode]?.first_ms, cells[mode]?.wall_ms].map((time) => (time ? number(lang, time.median) : "–")))]),
+          ),
+        ]
+      : []),
+    speedText(id, lang),
+  ].join("\n\n");
 }
 
 /** `3.2× slower`. The number stays where the difference is too small to call. */
