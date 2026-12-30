@@ -5,6 +5,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Faster: with `--native`, a sum such as `total += 1` in a loop is no longer checked for overflow when the turns of the loop are too few for one.
 - `w.sprite` takes an angle as a last argument that may be left out, and turns the picture around the middle of its place.
 - `w.camera(x, y, zoom)` moves and zooms what a 2D window draws next.
 - **Breaking:** a function of the program with the name and the arguments of a new method is no longer called as one: `w.camera(x, y, zoom)`, `w.sprite(image, part, place, flip, angle)` and `text.obj()` are the builtins now. Write `camera(w, x, y, zoom)` for your own, or give it another name.

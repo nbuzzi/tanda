@@ -40,3 +40,18 @@ fn many_loops_with_uneven_steps_are_all_looked_at() {
         assert_eq!(loads(30), loads(2), "{step}");
     }
 }
+
+/// A sum that goes up at most so often as a loop turns has no check of overflow. One that the loop does not bound keeps it.
+#[test]
+fn a_sum_that_the_turns_bound_is_not_checked() {
+    let checked = |source: &str| improved(source).matches("add.over").count();
+    assert_eq!(checked("let mut even = 0;\nfor i in 0..1000 {\n  if i % 2 == 0 {\n    even += 1;\n  }\n}\neven"), 0);
+    assert_eq!(checked("let xs = [1, 2];\nlet mut n = 0;\nfor x in xs {\n  n += 1;\n}\nn"), 0);
+    assert_eq!(checked("let mut s = 0;\nfor i in 0..1000 {\n  s += i % 7;\n}\ns"), 0);
+    // What is added may be anything.
+    assert_eq!(checked("let xs = [1, 2];\nlet mut s = 0;\nfor x in xs {\n  s += x;\n}\ns"), 1);
+    // The loop does not bound its turns.
+    assert_eq!(checked("let mut s = 0;\nlet mut x = 7;\nwhile x > 1 {\n  x = x / 2;\n  s += 1;\n}\ns"), 1);
+    // The sum goes on through an outer loop, which this does not follow.
+    assert!(checked("let mut s = 0;\nfor j in 0..3 {\n  for i in 0..5 {\n    s += 1;\n  }\n}\ns") >= 1);
+}
