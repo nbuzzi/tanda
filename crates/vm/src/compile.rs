@@ -421,8 +421,27 @@ impl<'e> Compiler<'e> {
                 self.does.writes |= matches!(effect, Effect::Write | Effect::Exec);
                 self.does.host = true;
                 self.does.light = false;
+                self.does.alone |= !crate::beside::only_looks(self.out.calls[call as usize].builtin.name);
             }
+            Op::Shared { .. }
+            | Op::Later { .. }
+            | Op::CacheGet { .. }
+            | Op::CachePut { .. }
+            | Op::CacheForget { .. }
+            | Op::WebServe { .. }
+            | Op::WebAsk { .. }
+            | Op::WebAllowOrigin { .. }
+            | Op::ServiceRun { .. }
+            | Op::WsRecv { .. }
+            | Op::WsSend { .. }
+            | Op::WsJoin { .. }
+            | Op::WsLeave { .. }
+            | Op::WsBroadcast { .. }
+            | Op::WsClose { .. }
+            | Op::Begin { .. }
+            | Op::End { .. } => self.does.alone = true,
             Op::Foreign { .. } => {
+                self.does.alone = true;
                 self.does.writes = true;
                 self.does.light = false;
             }
