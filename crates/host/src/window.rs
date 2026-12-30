@@ -5,11 +5,11 @@
 use crate::grants::{not_allowed_at_all, refused, Scope};
 use crate::{lock, record, text, wrong, LocalHost};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tanda_core::open::Thing;
 use tanda_core::window::Word;
 use tanda_core::{Effect, Error, Value};
-use tanda_window::{Button, Color, Image, Key, Options, Rect, Window, MAX_CORNERS, MAX_SIDE, PADS};
+use tanda_window::{Button, Color, Image, Key, Options, Rect, Texture, Window, MAX_CORNERS, MAX_SIDE, PADS};
 
 /// So many windows may be open at once in one run.
 pub const MAX_WINDOWS: usize = 16;
@@ -60,6 +60,8 @@ impl Thing for Pane {
 
 struct Picture {
     image: Image,
+    /// The picture as shapes wear it, made when the first one asks. All of them have the same one.
+    texture: OnceLock<Arc<Texture>>,
     _room: Room,
 }
 
@@ -227,7 +229,7 @@ impl LocalHost {
         }
         let room = self.room((width, height))?;
         let image = Image::from_rgba(width, height, bytes.to_vec()).map_err(failed)?;
-        self.keep("Image", Picture { image, _room: room })
+        self.keep("Image", Picture { image, texture: OnceLock::new(), _room: room })
     }
 
     /// A picture from the bytes of a file. It may be no bigger than what is left for this run, which is known before its pixels are made.
@@ -243,7 +245,17 @@ impl LocalHost {
         let size = (picture.width(), picture.height());
         let room = self.room(size)?;
         let image = Image::from_rgba(size.0, size.1, picture.into_rgba()).map_err(failed)?;
-        self.keep("Image", Picture { image, _room: room })
+        self.keep("Image", Picture { image, texture: OnceLock::new(), _room: room })
+    }
+
+    /// What `gl_textured_mesh` lays on its triangles. It stays when the image is closed.
+    pub(crate) fn texture(&self, value: Option<&Value>) -> Result<Arc<Texture>, Error> {
+        let picture = value.and_then(|value| self.open.get::<Picture>(value)).ok_or_else(wrong)??;
+        if let Some(texture) = picture.texture.get() {
+            return Ok(texture.clone());
+        }
+        let texture = Texture::new(&picture.image).map_err(failed)?;
+        Ok(picture.texture.get_or_init(|| texture).clone())
     }
 
     pub(crate) fn image_size(&self, args: &[Value]) -> Result<Value, Error> {
