@@ -32,6 +32,8 @@ Now each triangle goes from Rust to the card in each frame, with a color for eac
 2. **OpenGL 3.3** beside it, with the shapes in the memory of the card. Textures, smooth edges, shadows and shaders become possible, and scenes of a hundred times the size. Windows without a driver of its maker has only 1.1, so the old way stays as a second one, and both have to be tested.
 3. **Vulkan, Direct3D and Metal**, as Godot does. Three times the work, and the only good way to macOS.
 
+**The owner chose 3**, with phones in view: [decision 067](067-own-renderer.md) has the plan. What follows was the recommendation before that.
+
 **Recommendation: 2**, after the library of A, because the games so far are not held back by the card. It needs a computer with a real one to be tested, which no session has had yet.
 
 ## C. A tree of scenes with signals?

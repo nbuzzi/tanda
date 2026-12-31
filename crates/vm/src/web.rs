@@ -24,7 +24,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tanda_core::net::{file_mark, FILE_HEADER};
 use tanda_core::open::Kind;
 use tanda_core::value::{Key, Map, Record};
-use tanda_core::{clock, Value};
+use tanda_core::{clock, Host, Value};
 use tanda_web::conn::{Connection, Event, Out, NO_KEY};
 use tanda_web::cookie::SET_COOKIE;
 use tanda_web::frame::{Role, MAX_MESSAGE};
@@ -178,6 +178,52 @@ impl PendingHttp {
     }
 }
 
+/// What is left to do for an answer that a thread began to send
+pub(crate) struct Sent {
+    /// What the connection did not take without waiting
+    rest: Vec<u8>,
+    /// No other request follows on this connection.
+    last: bool,
+    /// The other side is not there anymore.
+    gone: bool,
+}
+
+/// The bytes of an answer, with what every answer gets, and whether the connection ends after it.
+fn encode(response: Response, request: &Request, origins: &[String], closing: bool) -> (Vec<u8>, bool) {
+    let response = shield::finish(response, request, origins);
+    let mut ctx = Context::of(request).at(now());
+    // The other side learns with the answer that no other request can follow.
+    ctx.keep_alive &= !closing;
+    match response.to_bytes(&ctx) {
+        Ok(written) => (written.bytes, !written.keep_alive),
+        Err(err) => (unwritable(&err), true),
+    }
+}
+
+/// What is sent when an answer cannot be written.
+fn unwritable(err: &dyn std::fmt::Display) -> Vec<u8> {
+    let fallback = Response::text(500, &format!("Internal Server Error: {err}\n"));
+    fallback.to_bytes(&Context::closing().at(now())).map_or_else(|_| Vec::new(), |written| written.bytes)
+}
+
+/// Writes an answer on the thread that made it, as far as the connection takes it without waiting. The thread of the server does the rest.
+pub(crate) fn send_now(host: &dyn Host, tcp: &Value, response: Response, request: &Request, origins: &[String]) -> Sent {
+    let (mut rest, last) = encode(response, request, origins, host.closing());
+    let gone = match clock::paused(|| host.write_now(tcp, &rest)) {
+        Some(Ok(taken)) => {
+            rest.drain(..taken);
+            false
+        }
+        Some(Err(_)) => {
+            // Some of it may be out, and how much is not said.
+            rest.clear();
+            true
+        }
+        None => false,
+    };
+    Sent { rest, last, gone }
+}
+
 enum FiberState {
     Starting { func: u32 },
     WaitingRecv { saved: Suspended },
@@ -229,9 +275,9 @@ impl Vm<'_> {
             }
         };
         let display_host = display_host(&addr_text);
-        clock::paused(|| self.host.print(&format!("listening http://{display_host}:{port}")));
-
+        // Before the first line, so that also that one holds up no server.
         self.host.serves(true);
+        clock::paused(|| self.host.print(&format!("listening http://{display_host}:{port}")));
         let result = self.serve_all(stack, base, &listener, &table);
         let _ = clock::paused(|| self.host.call("open.close", &[listener], &[]));
         clock::paused(|| self.host.serves(false));
@@ -303,8 +349,13 @@ impl Vm<'_> {
             // A connection that is busy is not taken away.
             let Some(conn) = pending.iter_mut().find(|conn| conn.id == done.conn) else { continue };
             conn.busy = false;
-            let Ok(response) = answer else { return (true, true) };
-            self.answer(conn, &done.request, response, VecDeque::new());
+            let Ok(sent) = answer else { return (true, true) };
+            conn.closed |= sent.gone;
+            conn.last = sent.last;
+            if !sent.rest.is_empty() {
+                self.queue(conn, sent.rest);
+            }
+            conn.deadline = Instant::now() + REQ_WAIT;
         }
         while let Some(&(id, _, beside)) = pool.waiting.front() {
             if pool.job_waits || !beside && pool.running > 0 {
@@ -317,7 +368,7 @@ impl Vm<'_> {
             let Some((_, request, _)) = pool.waiting.pop_front() else { break };
             let Some(conn) = pending.iter_mut().find(|conn| conn.id == id) else { continue };
             if beside {
-                pool.give(Job { conn: id, request, origins: self.origins.clone(), told_origin: self.told_origin });
+                pool.give(self.for_thread(conn, request));
             } else {
                 conn.busy = false;
                 if self.handle(stack, base, table, conn, request) {
@@ -335,7 +386,7 @@ impl Vm<'_> {
         let welcome = !changes || shield::stranger(&request, &self.origins).is_none();
         let beside = welcome && table.beside(self.code, &pool.beside, request.method, &request.path);
         if beside && pool.waiting.is_empty() && !pool.job_waits {
-            pool.give(Job { conn: conn.id, request, origins: self.origins.clone(), told_origin: self.told_origin });
+            pool.give(self.for_thread(conn, request));
         } else if !beside && pool.waiting.is_empty() && pool.running == 0 {
             return Some(request);
         } else {
@@ -343,6 +394,11 @@ impl Vm<'_> {
         }
         conn.busy = true;
         None
+    }
+
+    /// A request for a thread, with what it needs to answer it.
+    fn for_thread(&self, conn: &PendingHttp, request: Request) -> Job {
+        Job { conn: conn.id, tcp: conn.tcp.clone(), request, origins: self.origins.clone(), told_origin: self.told_origin }
     }
 
     /// Answers a request on this thread. True when the server has to stop.
@@ -373,11 +429,10 @@ impl Vm<'_> {
 
     /// Sends the answer of a handler, with what every answer gets.
     fn answer(&mut self, conn: &mut PendingHttp, request: &Request, response: Response, waiting: VecDeque<Waiting>) {
-        let response = shield::finish(response, request, &self.origins);
-        let mut ctx = Context::of(request).at(now());
-        // The other side learns with the answer that no other request can follow.
-        ctx.keep_alive &= !self.host.closing();
         if !waiting.is_empty() {
+            let response = shield::finish(response, request, &self.origins);
+            let mut ctx = Context::of(request).at(now());
+            ctx.keep_alive &= !self.host.closing();
             match Vm::begin(request, response, &ctx, waiting) {
                 Some((first, rest)) => {
                     conn.rest = Some(rest);
@@ -387,20 +442,10 @@ impl Vm<'_> {
             }
             return;
         }
-        match response.to_bytes(&ctx) {
-            Ok(written) => {
-                conn.last = !written.keep_alive;
-                self.queue(conn, written.bytes);
-                conn.deadline = Instant::now() + REQ_WAIT;
-            }
-            Err(err) => {
-                let fallback = Response::text(500, &format!("Internal Server Error: {err}\n"));
-                if let Ok(written) = fallback.to_bytes(&Context::closing().at(now())) {
-                    self.queue(conn, written.bytes);
-                }
-                conn.last = true;
-            }
-        }
+        let (bytes, last) = encode(response, request, &self.origins, self.host.closing());
+        conn.last = last;
+        self.queue(conn, bytes);
+        conn.deadline = Instant::now() + REQ_WAIT;
     }
 
     fn serve_loop(
@@ -803,6 +848,8 @@ impl Vm<'_> {
     fn queue(&mut self, conn: &mut PendingHttp, bytes: Vec<u8>) {
         conn.out.push(bytes);
         if self.flush(&conn.tcp, &mut conn.out).is_err() {
+            // As in `send_now`: what is left must not be written again.
+            conn.out = Outbox::default();
             conn.closed = true;
         }
     }

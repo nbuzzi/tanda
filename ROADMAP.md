@@ -16,7 +16,7 @@ Decided by the owner on 2026-12-28. Each front has its own decisions and checkpo
 | **Templates** | 1. Files with HTML, a model and layouts: in `main`. 2. Components and forms. 3. Pages that are sent while they are made, and a cache | 045 to 049 |
 | **Deployment** | Docker, WSL, a small server of your own, and the large clouds, each tried before it is written down | 050 to 054 |
 | **Security** | JWT, OAuth and the other standards, and what protects data and sessions without being asked | 055 to 059 |
-| **Games** | The order is in [decision 028](docs/decisions/028-games-and-godot.md) | 028 |
+| **Games** | The order is in [decision 028](docs/decisions/028-games-and-godot.md). 3D gets a renderer of its own, DirectX 12 first: [decision 067](docs/decisions/067-own-renderer.md) | 028, 067 |
 
 How they depend on each other: services and stores become shorter with generics and interfaces, and no front waits for them. Sessions need state. OAuth needs sessions. A form checks its fields with the same rules as an API.
 

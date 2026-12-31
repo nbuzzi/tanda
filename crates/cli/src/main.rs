@@ -20,11 +20,12 @@ mod watch;
 use args::{Command, Settings, Source};
 use output::Cut;
 use run::{Failure, Job, Jobs, Problem, Script};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tanda_core::{Error, Sources, Span};
+use tanda_host::outlet::{self, Stream};
 
 const GUIDE: &str = include_str!("../../../GUIDE.md");
 
@@ -35,11 +36,11 @@ fn main() {
     // A panic inside of a run is shown as an error of that run.
     std::panic::set_hook(Box::new(|info| {
         if std::env::var_os("RUST_BACKTRACE").is_some() {
-            eprintln!("{info}\n{}", std::backtrace::Backtrace::force_capture());
+            outlet::say(Stream::Err, format!("{info}\n{}\n", std::backtrace::Backtrace::force_capture()).into_bytes());
         }
     }));
     if let Some(code) = built::main() {
-        std::process::exit(code);
+        end(code);
     }
     // One run of native code for the engine of the IDE, which starts this and nobody else.
     if std::env::args_os().nth(1).is_some_and(|word| word == tanda_ide::RUN_WORD) {
@@ -55,20 +56,26 @@ fn main() {
         .map_err(|msg| Stop(2, msg))
         .and_then(|(command, settings)| start(command, settings))
         .unwrap_or_else(|Stop(code, msg)| {
-            write(std::io::stderr(), &format!("tanda: {msg}"));
+            write(Stream::Err, &format!("tanda: {msg}"));
             code
         });
-    std::process::exit(code)
+    end(code)
 }
 
 /// Writes and ends the line. Nobody reading any more is not an error, and gives false.
-fn write(mut to: impl Write, text: &str) -> bool {
+fn write(to: Stream, text: &str) -> bool {
     let end = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
-    to.write_all(text.as_bytes()).and_then(|()| to.write_all(end.as_bytes())).and_then(|()| to.flush()).is_ok()
+    outlet::say(to, [text, end].concat().into_bytes())
+}
+
+/// Ends the process. What a server still had to write gets a moment.
+fn end(code: i32) -> ! {
+    outlet::drain();
+    std::process::exit(code)
 }
 
 fn show(text: &str) -> bool {
-    write(std::io::stdout().lock(), text)
+    write(Stream::Out, text)
 }
 
 /// Gives the exit code: 0 well, 1 error while running, 2 refused by the parser or the checker.
@@ -105,7 +112,7 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
         Command::Wasm { file, out, runtime } => {
             let (code, err) = wasm::bundle(&file, &out, runtime.as_deref(), &set).map_err(|(c, m)| Stop(c, m))?;
             if let Some(msg) = err {
-                write(std::io::stderr(), &msg);
+                write(Stream::Err, &msg);
                 return Ok(code);
             }
             if set.json {
@@ -226,8 +233,10 @@ fn stop(ours: &Job, name: &str, how: Cut, why: &str, code: i32) {
             text.push('\n');
             text.push_str(&more);
         }
-        write(std::io::stderr(), &text);
-        std::process::exit(code);
+        // Also a program that is no server must end here, when nobody reads this.
+        outlet::begin();
+        write(Stream::Err, &text);
+        end(code);
     }
 }
 
@@ -288,13 +297,13 @@ fn refuse(failure: &Failure, set: &Settings) -> i32 {
 fn say(failure: &Failure, set: &Settings) -> bool {
     match set.json {
         true => show(&output::failed_json(failure).to_string()),
-        false => write(std::io::stderr(), &output::failed(failure)),
+        false => write(Stream::Err, &output::failed(failure)),
     }
 }
 
 /// A line at a time, also when nobody reads any more: that is no reason to end a service.
 fn live(line: &str) {
-    let _ = std::io::stdout().lock().write_all(format!("{line}\n").as_bytes());
+    outlet::line(Stream::Out, format!("{line}\n").into_bytes());
 }
 
 /// `stdin` is false when the program itself came from there.
@@ -319,10 +328,10 @@ fn run(script: &Script, set: &Settings, stdin: bool) -> Result<i32, Stop> {
         unless_stopped(&job);
         let (text, error) = output::text(&report, set.plan, how);
         show(&text);
-        write(std::io::stderr(), &error);
+        write(Stream::Err, &error);
         // Beside the result, so that stdout stays what the program gave.
         if let Some(trace) = &report.trace {
-            write(std::io::stderr(), &output::trace(trace, how));
+            write(Stream::Err, &output::trace(trace, how));
         }
         report.end.map(|_| ())
     };
@@ -336,7 +345,7 @@ fn build(script: &Script, set: &Settings) -> Result<i32, Stop> {
         Ok(made) => made,
     };
     for note in &made.notes {
-        write(std::io::stderr(), &format!("note: {note}"));
+        write(Stream::Err, &format!("note: {note}"));
     }
     let (file, target) = (made.file.display().to_string(), made.target.name());
     show(&if set.json {
@@ -369,7 +378,7 @@ fn check(from: &Source, set: &Settings) -> Result<i32, Stop> {
             fix::replace(path, &format!("{mark}{fixed}")).map_err(|e| Stop(1, format!("{}: {e}", path.display())))?;
             script.text = fixed;
             if !set.json {
-                write(std::io::stderr(), &format!("repaired {}", path.display()));
+                write(Stream::Err, &format!("repaired {}", path.display()));
             }
         }
     }
@@ -468,7 +477,7 @@ fn test(from: &[Source], set: &Settings) -> Result<i32, Stop> {
         show(&output::tested_json(&list, &refused).to_string());
     } else {
         for failure in &refused {
-            write(std::io::stderr(), &output::failed(failure));
+            write(Stream::Err, &output::failed(failure));
         }
         show(&output::tested(&list, refused.len()));
     }

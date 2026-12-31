@@ -184,6 +184,17 @@ for (const job of jobs) {
 const version = (name) => JSON.parse(readFileSync(join(here, "node_modules", name, "package.json"), "utf8")).version;
 const release = Object.fromEntries(readFileSync("/etc/os-release", "utf8").split("\n").filter(Boolean).map((line) => line.replaceAll('"', "").split("=")));
 const git = (...list) => execFileSync("git", ["-C", here, ...list], { encoding: "utf8" }).trim();
+const tandaVersion = execFileSync(tanda, ["--version"], { encoding: "utf8" }).trim().replace(/^tanda /, "");
+/** The commit of the release when the sources here are those of its tag, else the commit that is checked out */
+function source() {
+  try {
+    const tag = `v${tandaVersion}`;
+    git("diff", "--quiet", tag, "--", ":/crates", ":/Cargo.toml", ":/Cargo.lock");
+    return { commit: git("rev-parse", "--short", `${tag}^{commit}`), released: true };
+  } catch {
+    return { commit: git("rev-parse", "--short", "HEAD"), released: false };
+  }
+}
 const result = {
   format: 1,
   date: new Date().toISOString().slice(0, 10),
@@ -191,7 +202,7 @@ const result = {
   busy: { before, after },
   system: { processor: cpus()[0].model, cores: cpus().length, memory_gb: Math.round(totalmem() / 2 ** 30), os: release.PRETTY_NAME, virtual_machine: /hypervisor/.test(readFileSync("/proc/cpuinfo", "utf8")) },
   versions: {
-    tanda: execFileSync(tanda, ["--version"], { encoding: "utf8" }).trim().replace(/^tanda /, ""), commit: git("rev-parse", "--short", "HEAD"), node: process.versions.node,
+    tanda: tandaVersion, ...source(), node: process.versions.node,
     react: version("react-dom"), preact: version("preact"), vue: version("vue"), svelte: version("svelte"), solid: version("solid-js"), angular: version("@angular/core"),
   },
   settings: { runs, serves, warm, seconds },

@@ -116,9 +116,14 @@ pub fn finish(mut response: Response, request: &Request, origins: &[String]) -> 
     response
 }
 
+/// Is it a mark that shows a text in another order than it has?
+pub fn turns(c: char) -> bool {
+    matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 /// For the output, where a line of a visitor must not look like one of the server.
 pub fn one_line(text: &str) -> String {
-    text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+    text.chars().map(|c| if c.is_control() || turns(c) { ' ' } else { c }).collect()
 }
 
 #[cfg(test)]
@@ -232,5 +237,6 @@ mod tests {
     #[test]
     fn a_line_of_the_output_is_one_line() {
         assert_eq!(one_line("a\r\n500 b\x1b[2J"), "a  500 b [2J");
+        assert_eq!(one_line("a\u{202e}b\u{2067}c\u{200f}"), "a b c ");
     }
 }

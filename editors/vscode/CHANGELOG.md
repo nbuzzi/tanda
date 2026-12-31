@@ -2,6 +2,10 @@
 
 From 0.5.0 the extension has the number of the Tanda that it is made for. What changed in the language is in the changelog of Tanda.
 
+## 0.9.0
+
+- The number follows Tanda 0.9.0. Nothing changed in the extension.
+
 ## 0.8.0
 
 - With Tanda 0.8.0: `@every`, `web_tick`, `session_file` and the `log_` functions are known.

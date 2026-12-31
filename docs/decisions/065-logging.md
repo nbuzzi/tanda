@@ -13,4 +13,16 @@
 5. **The level is in the program,** and `env` lets who runs it choose. An option of the command would be one more thing that a server is started with.
 6. **No need to declare anything,** as with `print`.
 
-The lines of `print`, and those of the server about failed requests and jobs, stay as they were.
+The text of the lines of `print`, and of those of the server about failed requests and jobs, stays as it was, but for the marks that turn the direction of text, which these lines of the server no longer show.
+
+## A server does not wait for who reads
+
+A pipe that nobody reads is full after some kilobytes, and the next write waits for good. A server that writes from the thread that answers then answers nobody, and a stop waits for that thread.
+
+7. **From `web_serve` on, a thread of its own writes,** one for standard output and one for standard error, so that one that hangs takes nothing from the other. Up to 1 MB waits for each. It stays so until the process ends.
+8. **What does not fit is dropped and counted,** and not waited for: a lost line costs less than a server that answers nobody. `note: N lines for standard output were left out, ...` comes on standard error when there is room again. After the first such line, half of the room has to be free, so that not every other line is a note. A line that comes when nothing waits is taken however long it is.
+9. **The order of the two is kept** as long as both are read, because they often end in the same place. One that hangs for 0.1 s is not waited for.
+10. **At the end, and at a stop, what waits has 1 s.** A stop of any program gives its last message no longer than that.
+11. **A command loses no line.** Without a server every line is written at once and the program waits for its reader, as programs in a pipe do.
+
+What a program does before `web_serve` is written as by a command: there a full pipe still holds it up. `service_run` and servers that a program makes itself from `listen` are not covered. A file that is read slowly, such as a full disk that blocks, counts as nobody reading.

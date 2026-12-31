@@ -1,0 +1,39 @@
+needs listen, read("data.json")
+import web;
+
+struct User { id: Int, name: Str, email: Str, active: Bool, tags: [Str] }
+struct Product { id: Int, name: Str, price_cents: Int, stock: Int }
+struct Catalog { users: [User], products: [Product] }
+
+struct Line {
+  @min(1) @max(100) product: Int,
+  @min(1) @max(100) quantity: Int,
+}
+struct NewOrder {
+  @pattern("[^@\\s]+@[^@\\s]+\\.[^@\\s]+") customer: Str,
+  @min(1) @max(20) items: [Line],
+  @max(200) note: Option<Str>,
+}
+struct Order { customer: Str, lines: Int, total_cents: Int }
+
+@singleton
+fn catalog() -> Catalog { read("data.json").json::<Catalog>() }
+
+@get("/users/:id")
+fn user(id: Int, known: Catalog) -> Option<User> {
+  if id < 1 { None } else { known.users.get(id - 1) }
+}
+
+@get("/products")
+fn products(known: Catalog, limit: Int = 20) -> [Product] {
+  known.products.take(limit)
+}
+
+@post("/orders")
+@status(201)
+fn add_order(new: NewOrder, known: Catalog) -> Order {
+  let total = new.items.map(|line| known.products[line.product - 1].price_cents * line.quantity).sum();
+  Order { customer: new.customer, lines: new.items.len(), total_cents: total }
+}
+
+web_serve("127.0.0.1:0")

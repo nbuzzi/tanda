@@ -377,6 +377,7 @@ Lo que hay que saber de estos números:
 
 - **Dejan afuera lo que los demás hacen en el navegador.** Ahí, React, Vue, Angular y los otros cambian una página sin preguntarle al servidor. Tanda pregunta cada vez. Estos números dicen cuánto trabaja el servidor, y no cómo se siente una app.
 - **Los demás corren de su forma más rápida,** sin las marcas para la hidratación cuando se puede. Un sitio que hidrata las necesita, y manda los datos por segunda vez.
+- **Tanda no es el más rápido.** Svelte y Node.js a mano arman las dos páginas en menos tiempo que Tanda, también con vistas. Con `el` y `text`, Tanda tarda además más que Solid y Preact. Cuando importa el tiempo de una página, usá [vistas](/es/views/).
 - **Tanda arranca rápido y usa poca memoria,** porque no tiene un compilador que calentar. En un servidor que corre semanas, de las dos cosas solo importa la memoria.
 - **"Node.js a mano"** no es un framework. Junta textos, y muestra qué queda cuando un framework no cuesta nada.
 - **Next.js, Nuxt y similares no están medidos.** Agregan rutas, cachés y streaming alrededor de los mismos renderers.
@@ -388,4 +389,4 @@ Los programas, las reglas y los resultados sin procesar están en <Repo path="tr
 - **Sin JavaScript solo funcionan los formularios.** Un botón con `on:click`, y un campo con `on:input` u `on:change`, no hacen nada en ese caso. Para lo que tiene que andar siempre, usá un formulario con `on:submit`.
 - **Una acción no sabe sola quién pregunta.** Recibí el pedido como parámetro, y [`session(req)`](/es/security/) te lo dice. Un formulario de otro sitio que manda al tuyo se rechaza con 403, y todo lo demás que importa necesita un [guard](/es/web-api/#guards) tuyo.
 - **Los textos dentro de `<style>` y `<script>` también se escapan**, y eso los rompe. Dales una dirección propia, como `/style.css` más arriba, o una carpeta entera con [`http_file`](/es/forms/#archivos-del-sitio).
-- Ejecuta un handler por vez, como [todo servidor en Tanda](/es/web-api/#lo-que-conviene-saber-antes-de-usarlo).
+- Ejecuta un handler por vez, salvo que pidas más con `--workers`, como [todo servidor en Tanda](/es/web-api/#lo-que-conviene-saber-antes-de-usarlo).

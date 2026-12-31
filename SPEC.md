@@ -103,6 +103,8 @@ Every answer gets `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-or
 
 **Logs.** `log_debug(text)`, `log_info`, `log_warn` and `log_error` write one line, `2026-12-31T12:00:00.000Z INFO text`, with the time in UTC, to standard error. Where the output of a run is collected for the caller (the MCP server, an editor, a program that embeds Tanda, a page), the line is among those of `print` instead; in a page it has no time, and `debug` is left out there. Lines below the level of `log_level(name)` are left out; `name` is `debug`, `info` (the usual one), `warn`, `error` or `off`, and anything else is R001. The level is one for the whole run. `\` in `text` is written `\\`, line feed, carriage return and tab as `\n`, `\r` and `\t`, and every other control character, U+2028, U+2029, U+FEFF and the marks that change the direction of text as `\u{...}`, so one call is one line. After 16384 characters of `text` the line ends with `... (cut)`. These builtins need no declaration, and are no part of a contract (C061).
 
+**Who does not read.** A command waits for who reads its output, and loses no line. From `web_serve` on, until the process ends, nothing waits: the lines of `print`, of `log_*` and of the server are written by another thread, up to 1 MB waits for standard output and as much for standard error, a line that does not fit is dropped, and `note: N lines for standard output were left out, because nobody read it in time` (or `standard error`) comes on standard error when there is room again. What waits when the process ends has 1 s.
+
 **Protecting visitors.** These builtins come from the host and need no declaration. In WebAssembly they are an error.
 
 - `random_token()` is 32 random bytes as 43 characters of base64url, and `random_bytes(n)` gives up to 1048576.
@@ -564,8 +566,9 @@ canvas from its left upper corner, also those of the mouse. What lies outside is
 - `gl_key_pressed(w, name) -> Bool` says whether it went down since the last frame, also when it is up again.
 - `gl_mouse(w) -> (Float, Float)` is where the mouse is, in the places of `gl_text`; it can lie outside. `gl_clicked(w, button)` says whether a button of the mouse went down since the last frame, also when it is up again, and `gl_dragging(w, button)` whether it is down.
 - `gl_look(w, on) -> (Float, Float)` with `true` holds the mouse inside of the window, where nobody sees it, and gives how far it went between the last two frames, in pixels of the screen, to the right and down. With `false` it lets the mouse go and gives `(0.0, 0.0)`. While another window has the keyboard, the mouse is free, and it is held again when this one has it. Closing the window lets it go.
-- `gl_close(w)` closes the window and releases its OpenGL context.
-- On Windows, OpenGL loads `opengl32.dll` dynamically from System32. On other platforms, `gl_open` returns R012. In `tanda test`, `gl_open` creates a headless window without touching a GPU or screen.
+- `gl_close(w)` closes the window and releases what drew in it.
+- Windows, with `opengl32.dll` from System32, and Linux with X11 or Xwayland, with `libX11.so.6` and `libGL.so.1`. Everywhere else `gl_open` is R012. In `tanda test`, `gl_open` creates a headless window without touching a GPU or screen.
+- **What draws.** The variable of the environment `TANDA_RENDERER` is read when `gl_open` opens a real window. Not set, empty or `gl`: OpenGL. On Windows also `dx12`: DirectX 12 on the graphics card that Windows lists first, and `dx12-software`: DirectX 12 without a card, which is slow. Both are experimental and draw the same as OpenGL. Any other value, or one that this computer cannot do, is R012; OpenGL is never taken instead. When the card is lost, `gl_show` is R012 with the reason of the system, then and in every later frame.
 
 ### Gamepads
 

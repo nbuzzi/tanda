@@ -377,6 +377,7 @@ What to know about these numbers:
 
 - **They leave out what the others do in the browser.** There, React, Vue, Angular and the others change a page without asking the server. Tanda asks each time. These numbers say how long the server works, and not how an app feels.
 - **The others run in their fastest way,** without the marks for hydration where they can. A site that hydrates needs those, and sends the data a second time.
+- **Tanda is not the fastest.** Svelte and Node.js by hand make both pages in less time than Tanda does, also with views. With `el` and `text`, Tanda takes longer than Solid and Preact too. When the time for a page matters, use [views](/views/).
 - **Tanda starts fast and needs little memory,** because it has no compiler to warm up. In a server that runs for weeks, only the memory of the two matters.
 - **"Node.js by hand"** is no framework. It joins texts, and shows what is left when a framework costs nothing.
 - **Next.js, Nuxt and the like are not measured.** They add routes, caches and streaming around the same renderers.
@@ -388,4 +389,4 @@ The programs, the rules and the raw results are in <Repo path="tree/main/bench/s
 - **Without JavaScript only forms work.** A button with `on:click`, and a field with `on:input` or `on:change`, does nothing then. For what has to work always, use a form with `on:submit`.
 - **An action does not know by itself who asks.** Take the request as a parameter, and [`session(req)`](/security/) says it. A form on another site that sends to yours is refused with 403, and everything else that matters needs a [guard](/web-api/#guards) of your own.
 - **Texts inside of `<style>` and `<script>` are escaped too**, which breaks them. Give them an address of their own, like `/style.css` above, or a whole folder with [`http_file`](/forms/#files-of-the-site).
-- It runs one handler at a time, as [every server in Tanda](/web-api/#what-to-know-before-you-use-it).
+- It runs one handler at a time unless you ask for more with `--workers`, as [every server in Tanda](/web-api/#what-to-know-before-you-use-it).

@@ -5,6 +5,13 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+## 0.9.0 (2026-12-31)
+
+- **Experimental**, on Windows: with the variable `TANDA_RENDERER=dx12`, 3D windows are drawn with DirectX 12 instead of OpenGL, and with `dx12-software` without a graphics card. They show the same, and are not meant to be faster yet. Without the variable nothing changes. It is the first step of [a renderer of our own](docs/decisions/067-own-renderer.md).
+- A server no longer stops answering, and no longer ignores a stop, when nobody reads its standard output or standard error: from `web_serve` on, lines wait in a buffer of 1 MB for each of the two, and what does not fit is dropped and counted, with a note on standard error. A line may reach the output a moment after the answer of its request, and a process that is killed with no chance to stop can lose it. Before, `log_*`, `print` and the lines about failed requests and jobs waited for the reader.
+- The lines about failed requests and jobs no longer show the marks that change the direction of text as they are: a job line and a request line write them as `\u{...}`, and a `500` line of a page part or a WebSocket puts a space.
+- With `--workers`, the thread that ran a handler also writes the answer to the connection. Before, one thread wrote all answers, and that was most of the work of a small request. More workers still add little: how much this gains has not been measured on an idle computer, and each request now takes more processor time.
+
 ## 0.8.0 (2026-12-31)
 
 - Logs with levels: `log_debug`, `log_info`, `log_warn` and `log_error` write a line with the time to standard error, and `log_level("warn")` leaves out the lower ones. Line ends and other control characters in the text are escaped, so what a visitor sends cannot forge a line.

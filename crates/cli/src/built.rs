@@ -225,7 +225,7 @@ mod screen {
             return windows::show(name, text, true);
         }
         let _ = (name, window);
-        crate::write(std::io::stderr(), text);
+        crate::write(tanda_host::outlet::Stream::Err, text);
     }
 
     pub fn say(name: &str, text: &str, window: bool) {

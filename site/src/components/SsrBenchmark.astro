@@ -49,7 +49,7 @@ const pages = Object.entries(all.pages).map(([page, { apps }]) => {
             <tbody>
               {rows.map((r) => (
                 <tr class:list={{ own: r.id.startsWith("tanda"), floor: r.id === "strings" }}>
-                  <th scope="row">{names[r.id as keyof typeof names]} {r.id !== "strings" && <small>{r.id.startsWith("tanda") ? (es ? "versión principal" : "main version") : versions[r.id as keyof typeof versions]}</small>}</th>
+                  <th scope="row">{names[r.id as keyof typeof names]} {r.id !== "strings" && <small>{r.id.startsWith("tanda") ? "released" in versions && versions.released ? versions.tanda : (es ? "versión principal" : "main version") : versions[r.id as keyof typeof versions]}</small>}</th>
                   <td>
                     <span>{show(r.render_ms.median)}</span>
                     <span class="bar" style={`--bar-width:${Math.min(100, (r.render_ms.median / most) * 100)}%`} aria-hidden="true" />
@@ -69,7 +69,7 @@ const pages = Object.entries(all.pages).map(([page, { apps }]) => {
   }
   <p class="environment">
     {system.os} · {system.processor}, {system.cores} {es ? "núcleos" : "cores"}{system.virtual_machine && (es ? " de una máquina virtual" : " of a virtual machine")}, {system.memory_gb} GB · Node.js {versions.node} ·
-    Tanda {es ? "después de" : "after"} {versions.tanda}, commit {versions.commit} · <time datetime={all.date}>{all.date}</time>
+    Tanda {"released" in versions && versions.released ? "" : es ? "después de " : "after "}{versions.tanda}, commit {versions.commit} · <time datetime={all.date}>{all.date}</time>
   </p>
   <p>
     {es

@@ -55,15 +55,15 @@ Tanda IDE v3 includes a **breakpoint gutter** and **Debug** toolbar action wired
 
 ## Download and install
 
-Windows x64 IDE packages, standalone Windows/Linux x64 CLIs, the browser runtime `tanda-0.8.0.wasm`, and `SHA256SUMS` for **`v0.8.0`** are published on [GitHub Releases (`v0.8.0`)](https://github.com/nbuzzi/tanda/releases/tag/v0.8.0). The IDE ships with `tanda` and `tanda.wasm` beside it.
+Windows x64 IDE packages, standalone Windows/Linux x64 CLIs, the browser runtime `tanda-0.9.0.wasm`, and `SHA256SUMS` for **`v0.9.0`** are published on [GitHub Releases (`v0.9.0`)](https://github.com/nbuzzi/tanda/releases/tag/v0.9.0). The IDE ships with `tanda` and `tanda.wasm` beside it.
 
 | Platform | File | Notes |
 |---|---|---|
-| **Windows installer (x64)** | [tanda-ide-0.8.0-windows-x64-setup.exe](https://github.com/nbuzzi/tanda/releases/download/v0.8.0/tanda-ide-0.8.0-windows-x64-setup.exe) | Per-user install (no admin needed). Includes English and Spanish, bundles `tanda.exe` and `tanda.wasm`, checks for WebView2 (downloads only if missing), and asks whether `.tanda` files should open with Tanda IDE (skipped with `/S`). |
-| **Windows portable (x64)** | [tanda-ide-0.8.0-windows-x64-portable.zip](https://github.com/nbuzzi/tanda/releases/download/v0.8.0/tanda-ide-0.8.0-windows-x64-portable.zip) | Extract anywhere and run `tanda-ide.exe`. The `data` folder beside the executable keeps settings, drafts, trust decisions, and window state portable. |
-| **Standalone CLI (Windows x64)** | [tanda-0.8.0-windows-x64.exe](https://github.com/nbuzzi/tanda/releases/download/v0.8.0/tanda-0.8.0-windows-x64.exe) | Single executable CLI without the desktop app. |
-| **Standalone CLI (Linux x64)** | [tanda-0.8.0-linux-x64](https://github.com/nbuzzi/tanda/releases/download/v0.8.0/tanda-0.8.0-linux-x64) | Single executable CLI for Linux x64 (`chmod +x tanda-0.8.0-linux-x64`). |
-| **Browser runtime (WASM)** | [tanda-0.8.0.wasm](https://github.com/nbuzzi/tanda/releases/download/v0.8.0/tanda-0.8.0.wasm) | WebAssembly runtime (`wasm32-unknown-unknown`) for browser execution. |
+| **Windows installer (x64)** | [tanda-ide-0.9.0-windows-x64-setup.exe](https://github.com/nbuzzi/tanda/releases/download/v0.9.0/tanda-ide-0.9.0-windows-x64-setup.exe) | Per-user install (no admin needed). Includes English and Spanish, bundles `tanda.exe` and `tanda.wasm`, checks for WebView2 (downloads only if missing), and asks whether `.tanda` files should open with Tanda IDE (skipped with `/S`). |
+| **Windows portable (x64)** | [tanda-ide-0.9.0-windows-x64-portable.zip](https://github.com/nbuzzi/tanda/releases/download/v0.9.0/tanda-ide-0.9.0-windows-x64-portable.zip) | Extract anywhere and run `tanda-ide.exe`. The `data` folder beside the executable keeps settings, drafts, trust decisions, and window state portable. |
+| **Standalone CLI (Windows x64)** | [tanda-0.9.0-windows-x64.exe](https://github.com/nbuzzi/tanda/releases/download/v0.9.0/tanda-0.9.0-windows-x64.exe) | Single executable CLI without the desktop app. |
+| **Standalone CLI (Linux x64)** | [tanda-0.9.0-linux-x64](https://github.com/nbuzzi/tanda/releases/download/v0.9.0/tanda-0.9.0-linux-x64) | Single executable CLI for Linux x64 (`chmod +x tanda-0.9.0-linux-x64`). |
+| **Browser runtime (WASM)** | [tanda-0.9.0.wasm](https://github.com/nbuzzi/tanda/releases/download/v0.9.0/tanda-0.9.0.wasm) | WebAssembly runtime (`wasm32-unknown-unknown`) for browser execution. |
 | **Linux AppImage / `.deb` (x64)** | — | Source / upcoming release. |
 
 Packages are currently unsigned, so Windows SmartScreen may show a warning on the first launch.
@@ -75,7 +75,7 @@ Packages are currently unsigned, so Windows SmartScreen may show a warning on th
 
 ### Verify checksums (SHA-256)
 
-Download [SHA256SUMS](https://github.com/nbuzzi/tanda/releases/download/v0.8.0/SHA256SUMS) from the same release and compare before running:
+Download [SHA256SUMS](https://github.com/nbuzzi/tanda/releases/download/v0.9.0/SHA256SUMS) from the same release and compare before running:
 
 ```sh
 # Linux
@@ -84,7 +84,7 @@ sha256sum -c SHA256SUMS --ignore-missing
 
 ```powershell
 # Windows (PowerShell)
-Get-FileHash -Algorithm SHA256 .\tanda-ide-0.8.0-windows-x64-setup.exe
+Get-FileHash -Algorithm SHA256 .\tanda-ide-0.9.0-windows-x64-setup.exe
 ```
 
 Compare the printed hash with the matching line in `SHA256SUMS`.

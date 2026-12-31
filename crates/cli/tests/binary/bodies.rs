@@ -44,10 +44,14 @@ impl Server {
         let (head, body) = text.split_once("\r\n\r\n").expect(&text);
         (head.split(' ').nth(1).unwrap().parse().unwrap(), body.to_string())
     }
-    /// What the program printed
-    fn end(mut self) -> String {
-        self.child.kill().unwrap();
+    /// What the program printed. A line may come after the answer, and one that is not written yet is lost
+    /// with a process that is killed: so so many lines are waited for first.
+    fn end(mut self, lines: usize) -> String {
         let mut said = String::new();
+        for _ in 0..lines {
+            self.out.read_line(&mut said).unwrap();
+        }
+        self.child.kill().unwrap();
         self.out.read_to_string(&mut said).unwrap();
         self.child.wait().unwrap();
         said
@@ -73,7 +77,7 @@ fn a_body_that_is_no_text_is_not_changed_into_one() {
     // Where no handler is, it is the path that is wrong.
     assert_eq!(server.post("/nowhere", OCTETS, BINARY).0, 404);
     assert_eq!(server.post("/text", OCTETS, "é".as_bytes()), (200, "\"c3a9\"".to_string()));
-    assert_eq!(server.end(), "saw /text\n");
+    assert_eq!(server.end(1), "saw /text\n");
 }
 
 #[test]
@@ -85,5 +89,5 @@ fn a_parameter_of_bytes_is_the_body_as_it_was_sent() {
     assert_eq!(server.post("/raw", OCTETS, b""), (200, "\"\"".to_string()));
     // The rest of the request is there as usual.
     assert_eq!(server.post("/both", OCTETS, BINARY), (200, "\"fffe0001 POST\"".to_string()));
-    assert_eq!(server.end(), "saw /raw\nsaw /raw\nsaw /raw\nsaw /both\n");
+    assert_eq!(server.end(4), "saw /raw\nsaw /raw\nsaw /raw\nsaw /both\n");
 }
