@@ -3,7 +3,7 @@ use crate::Lower;
 use tanda_core::builtins::{self, Run};
 use tanda_core::hir::{Expr, Place};
 use tanda_core::Type;
-use tanda_ir::{Cmp, IntOp, Kind, Mem, One, Op, OverOp, Val, ASCII, LEN};
+use tanda_ir::{Cmp, FloatCmp, FloatOp, IntOp, Kind, Mem, One, Op, OverOp, Val, ASCII, LEN};
 use tanda_layout::What;
 
 impl<'e> Lower<'e> {
@@ -173,12 +173,115 @@ impl<'e> Lower<'e> {
                 let below = self.b.cmp(Cmp::Lt, x, zero);
                 let abs = self.b.one(Op::Select(below, back[0], x), Kind::Int);
                 // The runtime has the words for the only number that has none.
-                let id = builtins::find(name)?.0;
-                let args = args.to_vec();
-                vec![self.or_else(good, abs, |me| me.call(What::Builtin(id, vec![]), &args, out)[0])]
+                vec![self.or_else(good, abs, |me| me.run_time(name, args, out))]
+            }
+            ("int.bit_and" | "int.bit_or" | "int.bit_xor" | "int.wrapping_add" | "int.wrapping_mul", Some(a)) => {
+                let op = match name {
+                    "int.bit_and" => IntOp::And,
+                    "int.bit_or" => IntOp::Or,
+                    "int.bit_xor" => IntOp::Xor,
+                    "int.wrapping_add" => IntOp::Add,
+                    _ => IntOp::Mul,
+                };
+                vec![self.b.one(Op::Bin(op, a, args[1].1[0]), Kind::Int)]
+            }
+            ("int.bit_not", Some(x)) => {
+                let all = self.b.int(-1);
+                vec![self.b.one(Op::Bin(IntOp::Xor, x, all), Kind::Int)]
+            }
+            ("int.shl" | "int.shr", Some(_)) => vec![self.shift(name, args, out)?],
+            ("float.floor" | "float.ceil" | "float.round", Some(x)) => vec![self.whole_of(name, x, args, out)?],
+            ("min" | "max", Some(a)) if self.type_of(args[0].0) == Type::Float => {
+                vec![self.of_floats(name == "max", a, args[1].1[0])]
             }
             _ => return None,
         })
+    }
+
+    /// Calls the builtin in the runtime, which has the words for what cannot be done here.
+    fn run_time(&mut self, name: &str, args: &[(u32, Vec<Val>)], out: u32) -> Val {
+        let Some((id, _)) = builtins::find(name) else { unreachable!("{name} is not a builtin") };
+        let args = args.to_vec();
+        self.call(What::Builtin(id, vec![]), &args, out)[0]
+    }
+
+    /// `shl` and `shr`. A shift of the processor is only ever given 0 to 63, also where its result is not used.
+    fn shift(&mut self, name: &str, args: &[(u32, Vec<Val>)], out: u32) -> Option<Val> {
+        let (x, by) = (args[0].1[0], args[1].1[0]);
+        let (most, end) = (self.b.int(63), self.b.int(64));
+        let places = self.b.one(Op::Bin(IntOp::And, by, most), Kind::Int);
+        let inside = self.b.cmp(Cmp::Ult, by, end);
+        let (moved, good) = if name == "int.shr" {
+            (self.b.one(Op::Bin(IntOp::Sar, x, places), Kind::Int), inside)
+        } else {
+            // It fits when the way back gives the same number.
+            let moved = self.b.one(Op::Bin(IntOp::Shl, x, places), Kind::Int);
+            let back = self.b.one(Op::Bin(IntOp::Sar, moved, places), Kind::Int);
+            let fits = self.b.cmp(Cmp::Eq, back, x);
+            let no = self.b.bool(false);
+            (moved, self.b.one(Op::Select(inside, fits, no), Kind::Bool))
+        };
+        Some(self.or_else(good, moved, |me| me.run_time(name, args, out)))
+    }
+
+    /// `floor`, `ceil` and `round`, away from zero at a half
+    fn whole_of(&mut self, name: &str, x: Val, args: &[(u32, Vec<Val>)], out: u32) -> Option<Val> {
+        // -2^63 up to but not 2^63, which no NaN is inside of
+        let low = self.b.one(Op::Float((i64::MIN as f64).to_bits()), Kind::Float);
+        let high = self.b.one(Op::Float((-(i64::MIN as f64)).to_bits()), Kind::Float);
+        let above = self.b.one(Op::FloatCmp(FloatCmp::Ge, x, low), Kind::Bool);
+        let below = self.b.one(Op::FloatCmp(FloatCmp::Lt, x, high), Kind::Bool);
+        let no = self.b.bool(false);
+        let good = self.b.one(Op::Select(above, below, no), Kind::Bool);
+        // What is outside is never cut.
+        let zero = self.b.one(Op::Float(0), Kind::Float);
+        let inside = self.b.one(Op::Select(good, x, zero), Kind::Float);
+        let cut = self.b.one(Op::One(One::ToInt, inside), Kind::Int);
+        let back = self.b.one(Op::One(One::ToFloat, cut), Kind::Float);
+        let (up, down) = match name {
+            "float.floor" => (None, Some(self.b.one(Op::FloatCmp(FloatCmp::Gt, back, inside), Kind::Bool))),
+            "float.ceil" => (Some(self.b.one(Op::FloatCmp(FloatCmp::Lt, back, inside), Kind::Bool)), None),
+            _ => {
+                let rest = self.b.one(Op::Float2(FloatOp::Sub, inside, back), Kind::Float);
+                let half = self.b.one(Op::Float(0.5f64.to_bits()), Kind::Float);
+                let less = self.b.one(Op::Float((-0.5f64).to_bits()), Kind::Float);
+                let up = self.b.one(Op::FloatCmp(FloatCmp::Ge, rest, half), Kind::Bool);
+                (Some(up), Some(self.b.one(Op::FloatCmp(FloatCmp::Le, rest, less), Kind::Bool)))
+            }
+        };
+        let mut whole = cut;
+        for (by, op) in [(up, IntOp::Add), (down, IntOp::Sub)] {
+            if let Some(by) = by {
+                let one = self.b.one(Op::One(One::Word, by), Kind::Int);
+                whole = self.b.one(Op::Bin(op, whole, one), Kind::Int);
+            }
+        }
+        Some(self.or_else(good, whole, |me| me.run_time(name, args, out)))
+    }
+
+    /// `min` and `max` of two Floats, in the order in which lists are sorted: -0.0 is before 0.0, and NaN after all numbers.
+    /// The second one only when it is really less, or greater, and with all of its bits.
+    fn of_floats(&mut self, greater: bool, a: Val, b: Val) -> Val {
+        let (p, q) = if greater { (a, b) } else { (b, a) };
+        // Is `p` before `q`?
+        let p_nan = self.b.one(Op::FloatCmp(FloatCmp::Ne, p, p), Kind::Bool);
+        let q_nan = self.b.one(Op::FloatCmp(FloatCmp::Ne, q, q), Kind::Bool);
+        let (x, y) = (self.place_of(p), self.place_of(q));
+        let less = self.b.cmp(Cmp::Lt, x, y);
+        let yes = self.b.bool(true);
+        let no = self.b.bool(false);
+        let less = self.b.one(Op::Select(q_nan, yes, less), Kind::Bool);
+        let second = self.b.one(Op::Select(p_nan, no, less), Kind::Bool);
+        self.b.one(Op::Select(second, b, a), Kind::Float)
+    }
+
+    /// A whole number that stands where this Float stands among all of them, as `f64::total_cmp` has it
+    fn place_of(&mut self, x: Val) -> Val {
+        let bits = self.b.one(Op::One(One::Bits, x), Kind::Int);
+        let (most, one) = (self.b.int(63), self.b.int(1));
+        let sign = self.b.one(Op::Bin(IntOp::Sar, bits, most), Kind::Int);
+        let rest = self.b.one(Op::Bin(IntOp::Shr, sign, one), Kind::Int);
+        self.b.one(Op::Bin(IntOp::Xor, bits, rest), Kind::Int)
     }
 
     /// A builtin that changes a place

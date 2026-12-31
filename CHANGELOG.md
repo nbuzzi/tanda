@@ -11,6 +11,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Jobs in a server: `@every("30 s") fn cleanup(db: Db) { ... }` runs while `web_serve` does, with the services that it asks for. It never overlaps itself, and when it fails the server says so and goes on. In a `test`, `web_tick(60)` runs what a minute would run, without waiting.
 - Sessions can outlive the server: `session_file(".sessions")` before `web_serve`, with `needs write`, keeps those of `session_start` in a file, so a restart or an update signs nobody out. The file has the hash of each token, never the token. Without the call nothing changes.
 - `--wrap-overflow`, with `--llvm --release`, to run a program or with `tanda build`: `+`, `-` and `*` of whole numbers no longer end the run when the result does not fit, and go on with its low 64 bits. A program with such a mistake then gives wrong results instead of an error, so it is off unless asked for. Bounds, depth of calls, memory, division by zero and permissions are checked as before. See [faster code with LLVM](https://tandalang.dev/llvm/#--wrap-overflow).
+- Much faster with `--native` and `--llvm`, also with `--release`: the bit methods of Int, `wrapping_add` and `wrapping_mul`, `floor`, `ceil` and `round`, and `min` and `max` of two Floats are now a few instructions where they are used, instead of a call into the runtime, and calls of `pow`, `sin`, `cos`, `tan`, `atan2`, `ln`, `log2`, `log10` and `exp` into it cost much less. Results and errors are the same.
 
 ## 0.7.0 (2026-12-31)
 
