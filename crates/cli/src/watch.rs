@@ -6,13 +6,14 @@
 use crate::args::{Settings, Source};
 use crate::output::{self, Cut};
 use crate::run::{self, Job, Mode, Script};
-use crate::{live, on_stop, show, source, write, Stop};
+use crate::{end, live, on_stop, show, source, write, Stop};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tanda_core::sources::{Files, Found, Lost};
 use tanda_core::{Sources, Watched};
+use tanda_host::outlet::{self, Stream};
 use tanda_host::Project;
 
 const LOOK: Duration = Duration::from_millis(150);
@@ -78,7 +79,7 @@ fn start(script: Script, set: &Settings, number: usize, sent: &Sent, current: &M
         if !ours.stopped() {
             let (text, error) = output::text(&report, false, if set.all { Cut::No } else { Cut::Command });
             show(&text);
-            write(std::io::stderr(), &error);
+            write(Stream::Err, &error);
             ours.shown();
         }
     });
@@ -90,15 +91,17 @@ pub fn watch(path: &Path, set: &Settings) -> Result<i32, Stop> {
     let current = Arc::new(Mutex::new(None::<Arc<Job>>));
     let ours = current.clone();
     on_stop(move || {
+        // It ends, also when nobody reads what it has to say.
+        outlet::begin();
         if let Some(job) = ours.lock().unwrap_or_else(|e| e.into_inner()).as_deref() {
             if let Err(error) = job.stop() {
-                write(std::io::stderr(), &error.to_string());
+                write(Stream::Err, &error.to_string());
             }
         }
-        std::process::exit(130);
+        end(130);
     });
     let say = |line: &str| {
-        let _ = write(std::io::stderr(), line);
+        let _ = write(Stream::Err, line);
     };
     // The first time there has to be a file.
     source(&Source::File(path.into()))?;

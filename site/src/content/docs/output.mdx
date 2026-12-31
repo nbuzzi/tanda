@@ -210,6 +210,8 @@ log_debug("left out")
 
 `log_level("warn")` leaves out the lower ones, and `log_level("debug")` shows all. Line ends and other control characters in a text are escaped, so what a visitor sent cannot write a line of its own. With the [MCP server](/mcp/) and in editors the lines are among the output, so whoever asked for the run sees them.
 
+A command waits for who reads its output, and loses no line. A server does not: from `web_serve` on, up to 1 MB of lines waits for standard output and as much for standard error. When nobody reads them, what does not fit is dropped, a `note:` on standard error says how many once there is room again, and requests are answered and a stop ends the server as before. At the end, what still waits has 1 s.
+
 ## Exit codes
 
 | Code | Meaning |

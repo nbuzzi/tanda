@@ -2,9 +2,8 @@
 //!
 //! One call is one line, whatever stands in the text: a visitor who chose a part of it can begin no other line, hide none and change no
 //! colors of the terminal.
-use crate::{wrong, LocalHost};
+use crate::{outlet, wrong, LocalHost};
 use std::fmt::Write as _;
-use std::io::Write as _;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tanda_core::Error;
@@ -85,10 +84,10 @@ impl LocalHost {
         let mut line = format!("{} {} ", utc(now), LEVELS[level].to_ascii_uppercase());
         one_line(text, &mut line);
         match self.options.log_stderr {
-            // In one piece, so that two threads do not mix. A log that nobody reads any more ends no program.
+            // In one piece, so that two threads do not mix. A log that nobody reads any more ends no program, and holds up no server.
             true => {
                 line.push('\n');
-                let _ = std::io::stderr().lock().write_all(line.as_bytes());
+                outlet::line(outlet::Stream::Err, line.into_bytes());
             }
             // Who collects the output of the program gets these with it.
             false => tanda_core::Host::print(self, &line),

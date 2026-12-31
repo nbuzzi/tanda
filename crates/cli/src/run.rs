@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tanda_core::{clock, hir, Change, Diag, Error, Extern, Host, Need, Sources, Type, Value, Watched};
+use tanda_host::outlet::{self, Stream};
 use tanda_host::{Allow, LocalHost, Options, Project, TakenBack, Unsaid};
 use tanda_vm::Limits;
 
@@ -111,6 +112,10 @@ impl Job {
         }
     }
     fn serves(&self, on: bool) {
+        // A server does not wait for who reads its output, also not when it has ended and says how.
+        if on {
+            outlet::begin();
+        }
         self.serving.store(on, SeqCst);
         // What stands after the server in the program does not run any more, as with every other stop.
         while !on && self.closing.load(SeqCst) && !self.stopped() {
@@ -168,9 +173,10 @@ impl Jobs {
         let jobs = lock(&self.0);
         for job in jobs.values() {
             if let Err(error) = job.stop() {
-                eprintln!("{error}");
+                outlet::say(Stream::Err, format!("{error}\n").into_bytes());
             }
         }
+        outlet::drain();
         std::process::exit(130)
     }
 }
@@ -394,7 +400,7 @@ pub(crate) fn native_options(set: &Settings) -> tanda_native::Options {
 fn note(text: &str) {
     static SAID: AtomicBool = AtomicBool::new(false);
     if !SAID.swap(true, SeqCst) {
-        eprintln!("note: {text}");
+        outlet::say(Stream::Err, format!("note: {text}\n").into_bytes());
     }
 }
 

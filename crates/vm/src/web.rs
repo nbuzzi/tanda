@@ -229,9 +229,9 @@ impl Vm<'_> {
             }
         };
         let display_host = display_host(&addr_text);
-        clock::paused(|| self.host.print(&format!("listening http://{display_host}:{port}")));
-
+        // Before the first line, so that also that one holds up no server.
         self.host.serves(true);
+        clock::paused(|| self.host.print(&format!("listening http://{display_host}:{port}")));
         let result = self.serve_all(stack, base, &listener, &table);
         let _ = clock::paused(|| self.host.call("open.close", &[listener], &[]));
         clock::paused(|| self.host.serves(false));

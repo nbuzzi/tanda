@@ -65,6 +65,19 @@ test "all run, and the error names the first" {
     passes(&[COUNT, jobs].concat(), 1);
 }
 
+/// As in the lines of `log_info`: nobody who chose a part of the message can show it in another order than it has.
+#[test]
+fn a_job_that_fails_cannot_turn_the_text_around() {
+    let jobs = "
+@every(\"1 s\") fn bad() -> Result<(), Str> { Err(\"a\u{202e}b\u{2067}c\u{200f}d\") }
+test \"escaped\" {
+    let why = match try { web_tick(1) } { Ok(_) => \"\", Err(why) => why };
+    assert(why.contains(r\"a\\u{202e}b\\u{2067}c\\u{200f}d\"), why);
+}
+";
+    passes(&[COUNT, jobs].concat(), 1);
+}
+
 #[test]
 fn a_job_has_the_services_that_a_test_puts_there() {
     let jobs = r#"
