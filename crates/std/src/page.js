@@ -167,12 +167,15 @@ function late(node,mine){
 }
 // `after` is what has to be sent and answered before. `leaving` is for what may still be on its way when the page is left.
 function send(el,action,data,those,typing,after,leaving){
-  var target=place(el),mine=++turn,body=JSON.stringify(data);
+  var target=place(el),mine=++turn,files=typeof FormData!=='undefined'&&data instanceof FormData,body=files?data:JSON.stringify(data);
+  var headers={'X-Tanda-Action':'1'};
+  // For a form with files the browser says the type, with the boundary in it.
+  if(!files)headers['Content-Type']='application/json';
   those.forEach(function(field){sent.set(field,{value:now(field),turn:mine,typing:typing});});
   el.setAttribute('aria-busy','true');
   function post(){
     // A browser keeps only small requests alive.
-    return fetch(action,{method:'POST',headers:{'Content-Type':'application/json','X-Tanda-Action':'1'},body:body,keepalive:!!leaving&&body.length<16000});
+    return fetch(action,{method:'POST',headers:headers,body:body,keepalive:!!leaving&&!files&&body.length<16000});
   }
   return (after?after.then(post):post()).then(function(r){
     if(!r.ok&&r.status!==422)throw new Error('HTTP '+r.status);
@@ -217,6 +220,8 @@ function put(data,name,value){data[name]=name in data?[].concat(data[name],value
 function entries(data,form,submitter){
   var seen=Object.create(null);
   new FormData(form,submitter).forEach(function(v,k){
+    // A file is sent by a form with enctype="multipart/form-data" only, as without a script.
+    if(typeof v!=='string')return;
     // A field of the form is said instead of a data- attribute with its name.
     if(!seen[k])delete data[k];
     seen[k]=true;
@@ -285,7 +290,7 @@ document.addEventListener('submit',function(e){
     clearTimeout(one.timer);
     waiting.delete(of);
   });
-  var data=entries(Object.create(null),form,e.submitter);
+  var data=form.enctype==='multipart/form-data'?new FormData(form,e.submitter):entries(Object.create(null),form,e.submitter);
   send(form,form.getAttribute('data-tanda-action'),data,inside(form),false,flush());
 });
 if(typeof window!=='undefined')window.addEventListener('pagehide',flush);

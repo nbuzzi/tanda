@@ -9,6 +9,7 @@ use tanda_core::value::{Key, Map, Record};
 use tanda_core::{Error, Type, Value};
 use tanda_std::{rules, Lib};
 use tanda_web::form::parse_form;
+use tanda_web::multipart;
 use tanda_web::request::Request;
 use tanda_web::response::Response;
 
@@ -35,10 +36,68 @@ pub(crate) fn call(name: &str, args: &[Value], types: &[Type]) -> Result<Value, 
     }
 }
 
+/// The fields of a `multipart/form-data` body, in their order: a text, or an `Upload`. Empty for a route that takes no files.
+pub(crate) type Sent = Vec<(String, Value)>;
+
+/// Reads the body of a route that takes files. It is all read before anything else looks at it, so what is wrong with it is 400, or 413
+/// over a limit, also for a handler that takes a `Form`.
+pub(crate) fn sent(route: &CompiledRoute, request: &Request, limits: &multipart::Limits) -> Result<Sent, Refused> {
+    if !route.params.iter().any(|param| param.takes_uploads()) {
+        return Ok(vec![]);
+    }
+    let kind = kind(request);
+    if kind != MULTIPART {
+        let kind = if kind.is_empty() { "of no kind".to_string() } else { kind };
+        let why = format!("the body is {kind}, and has to be {MULTIPART}: give the form enctype=\"{MULTIPART}\"");
+        return Err((415, why));
+    }
+    let refused = |no: tanda_web::request::Refusal| (no.status, no.reason);
+    let boundary = multipart::boundary(request.headers.get("content-type").unwrap_or("")).map_err(refused)?;
+    let parts = multipart::parse(&request.body, &boundary, limits).map_err(refused)?;
+    parts
+        .into_iter()
+        .map(|part| {
+            let value = match part.file {
+                Some(file) => {
+                    let fields = vec![Value::str(file.name), Value::str(file.kind), Value::Bytes(Arc::new(part.data.to_vec()))];
+                    crate::way::record("Upload", fields)
+                }
+                None => {
+                    let text = std::str::from_utf8(part.data).map_err(|_| (400, format!("{:?} is not UTF-8", part.name)))?;
+                    Value::str(text)
+                }
+            };
+            Ok((part.name, value))
+        })
+        .collect()
+}
+
+const MULTIPART: &str = "multipart/form-data";
+
+fn is_file(value: &Value) -> bool {
+    !matches!(value, Value::Str(_))
+}
+
+/// One field that takes files, from what was sent under its name.
+fn upload(sent: &[Value], ty: &Type) -> Result<Value, String> {
+    if sent.iter().any(|value| !is_file(value)) {
+        return Err("it is a text, and has to be a file".into());
+    }
+    match (ty, sent) {
+        (Type::List(_), all) => Ok(Value::list(all.to_vec())),
+        (_, [_, _, ..]) => Err("there is more than one file".into()),
+        (Type::Option(_), [one]) => Ok(Value::some(one.clone())),
+        (Type::Option(_), []) => Ok(Value::None),
+        (_, [one]) => Ok(one.clone()),
+        (_, []) => Err("it is missing".into()),
+    }
+}
+
 /// The arguments of the handler, in the order of its parameters. `services` are those that it asks for, in the same order.
 pub(crate) fn arguments(
     route: &CompiledRoute,
     request: &Request,
+    sent: &Sent,
     path: &[(String, String)],
     services: &[Value],
     rules: &[Rules],
@@ -56,26 +115,31 @@ pub(crate) fn arguments(
                 read(text, &param.ty).map_err(bad)?
             }
             RouteFrom::Query => {
-                let sent = request.query.iter().rev().find(|(name, _)| *name == param.name).map(|(_, text)| Value::str(text));
-                match (sent, &param.default) {
+                let found = request.query.iter().rev().find(|(name, _)| *name == param.name).map(|(_, text)| Value::str(text));
+                match (found, &param.default) {
                     (None, Some(value)) => value.clone(),
                     (None, None) if !matches!(param.ty, Type::Option(_)) => {
                         return Err(bad(format!("the address has to say it, as in ?{}=value", param.name)).into())
                     }
-                    (sent, _) => field(sent.as_slice(), &param.ty).map_err(bad)?,
+                    (found, _) => field(found.as_slice(), &param.ty).map_err(bad)?,
                 }
             }
             RouteFrom::Body => match of_form(&param.ty) {
-                Some(inner) => checked(route, request, inner, rules)?,
+                Some(inner) => checked(route, request, sent, inner, rules)?,
                 None => {
                     let value = match &param.ty {
                         // As it was sent, of whatever kind.
                         Type::Bytes => Value::Bytes(Arc::new(request.body.clone())),
+                        ty if ty.is_upload_field() => {
+                            let found: Vec<Value> = sent.iter().filter(|(n, _)| *n == *param.name).map(|(_, v)| v.clone()).collect();
+                            upload(&found, ty).map_err(bad)?
+                        }
+                        ty if ty.takes_uploads() => fields(sent, ty).map_err(|why| (400, why))?,
                         ty => body(route, request, ty)?,
                     };
                     let errors = rules::mistakes(rules, &value).map_err(|e| (500, e.msg))?;
                     if !errors.is_empty() {
-                        return Err(No::Rules(form(route, request, &param.ty, errors)));
+                        return Err(No::Rules(form(route, request, sent, &param.ty, errors)));
                     }
                     value
                 }
@@ -120,14 +184,16 @@ fn body(route: &CompiledRoute, request: &Request, ty: &Type) -> Result<Value, Re
 }
 
 /// The body for a handler that looks at mistakes itself: the value, or the form with what was typed and what is wrong with each field.
-fn checked(route: &CompiledRoute, request: &Request, ty: &Type, rules: &[Rules]) -> Result<Value, Refused> {
+fn checked(route: &CompiledRoute, request: &Request, files: &Sent, ty: &Type, rules: &[Rules]) -> Result<Value, Refused> {
     let Type::Record(shape) = ty else { return Err((500, "a form needs a struct".into())) };
-    let pairs = pairs(route, request)?;
-    let texts = is_form(request) || route.wrap == RouteWrap::Action;
+    let multipart = route.params.iter().any(|param| param.takes_uploads());
+    let pairs = if multipart { files.clone() } else { pairs(route, request)? };
+    let texts = multipart || is_form(request) || route.wrap == RouteWrap::Action;
     let (mut fields, mut errors) = (vec![], Map::default());
     for (i, (name, ty)) in shape.fields.iter().enumerate() {
         let sent: Vec<Value> = pairs.iter().filter(|(n, _)| **n == **name).map(|(_, value)| value.clone()).collect();
         let found = match (texts, sent.last()) {
+            _ if ty.is_upload_field() => upload(&sent, ty),
             (false, Some(value)) => call("json.to", std::slice::from_ref(value), std::slice::from_ref(ty)).map_err(|e| e.msg),
             (_, None) if default(shape, i, texts).is_some() => Ok(default(shape, i, texts).unwrap_or(Value::None)),
             // A form leaves out an empty list and a box without a tick; JSON says them.
@@ -146,7 +212,7 @@ fn checked(route: &CompiledRoute, request: &Request, ty: &Type, rules: &[Rules])
         let names: Arc<[Arc<str>]> = shape.fields.iter().map(|(name, _)| name.clone()).collect();
         return Ok(Value::Ok(Arc::new(Value::Record(Arc::new(Record { name: shape.name.clone(), names, fields })))));
     }
-    Ok(Value::Err(Arc::new(form(route, request, ty, errors))))
+    Ok(Value::Err(Arc::new(form(route, request, files, ty, errors))))
 }
 
 /// What was sent for each field
@@ -163,11 +229,14 @@ fn pairs(route: &CompiledRoute, request: &Request) -> Result<Vec<(String, Value)
 }
 
 /// A `Form` with what was sent for the fields of this type, and these mistakes
-pub(crate) fn form(route: &CompiledRoute, request: &Request, ty: &Type, errors: Map) -> Value {
+pub(crate) fn form(route: &CompiledRoute, request: &Request, sent: &Sent, ty: &Type, errors: Map) -> Value {
     let mut values = Map::default();
     if let Type::Record(shape) = ty {
-        for (name, value) in pairs(route, request).unwrap_or_default() {
-            if !matches!(value, Value::Null) && shape.fields.iter().any(|(n, _)| **n == *name) {
+        let multipart = route.params.iter().any(|param| param.takes_uploads());
+        let pairs = if multipart { sent.clone() } else { pairs(route, request).unwrap_or_default() };
+        for (name, value) in pairs {
+            // A file is not a value that a page can put back into its field.
+            if !matches!(value, Value::Null) && !(multipart && is_file(&value)) && shape.fields.iter().any(|(n, _)| **n == *name) {
                 values.insert(Key(Value::str(name)), Value::str(tanda_std::text(&value)));
             }
         }
@@ -243,6 +312,8 @@ fn field(sent: &[Value], ty: &Type) -> Result<Value, String> {
         // A checkbox that is not marked sends nothing.
         (Type::Bool, None) => Ok(Value::Bool(false)),
         (_, None) => Err("it is missing".into()),
+        // Only a form with files has values that are records.
+        (_, Some(Value::Record(_))) => Err("it is a file, and has to be a text".into()),
         (Type::Str | Type::Int | Type::Float | Type::Bool, Some(Value::Str(text))) => read(text, ty),
         (_, Some(value)) => call("json.to", std::slice::from_ref(value), std::slice::from_ref(ty)).map_err(|e| e.msg),
     }
@@ -269,6 +340,7 @@ fn fields(pairs: &[(String, Value)], ty: &Type) -> Result<Value, String> {
         let sent: Vec<Value> = pairs.iter().filter(|(n, _)| **n == **name).map(|(_, value)| value.clone()).collect();
         values.push(match default(shape, i, true) {
             Some(value) if sent.is_empty() => value,
+            _ if ty.is_upload_field() => upload(&sent, ty).map_err(|why| format!("{name}: {why}"))?,
             _ => field(&sent, ty).map_err(|why| format!("{name}: {why}"))?,
         });
     }
@@ -293,7 +365,9 @@ pub(crate) fn answer(route: &CompiledRoute, request: &Request, value: &Value, re
             }
         },
         RouteGives::Html => {
-            let plain_form = !from_script(request) && kind(request) == "application/x-www-form-urlencoded";
+            let uploads = route.params.iter().any(|param| param.takes_uploads());
+            let posted = |kind: String| kind == "application/x-www-form-urlencoded" || uploads && kind == MULTIPART;
+            let plain_form = !from_script(request) && posted(kind(request));
             // A form without JavaScript that is wrong is shown again, as a page of its own.
             let html = if route.wrap == RouteWrap::Page || tanda_std::ssr::is_page(value) || plain_form && refused {
                 let title = match (&route.title, route.path.trim_matches('/')) {

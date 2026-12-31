@@ -136,7 +136,7 @@ fn about(set: &Settings) -> String {
 /// The records of the builtins, without the types: `Hit {path line text}`.
 fn records(set: &Settings) -> String {
     let names = |fields: &str| fields.split(", ").filter_map(|f| f.split(": ").next()).collect::<Vec<_>>().join(" ");
-    let fits = |name: &str| set.listen.is_some() || !name.starts_with("H") || name == "Hit";
+    let fits = |name: &str| set.listen.is_some() || !(name.starts_with("H") || name == "Upload") || name == "Hit";
     let list = RECORDS.iter().filter(|(name, _)| fits(name)).map(|(name, fields)| format!("{name} {{{}}}", names(fields)));
     list.collect::<Vec<_>>().join(", ")
 }

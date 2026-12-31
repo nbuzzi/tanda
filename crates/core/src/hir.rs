@@ -45,6 +45,18 @@ pub struct RouteParam {
     pub default: Option<Value>,
 }
 
+impl RouteParam {
+    /// Is this a body that `multipart/form-data` gives?
+    pub fn takes_uploads(&self) -> bool {
+        self.from == RouteFrom::Body && self.ty.takes_uploads()
+    }
+
+    /// Is this the body, and never a text in `req.body`: `Bytes` as they were sent, or files of a form?
+    pub fn takes_raw(&self) -> bool {
+        self.from == RouteFrom::Body && (self.ty == Type::Bytes || self.ty.takes_uploads())
+    }
+}
+
 /// What a route handler gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteGives {
@@ -132,6 +144,12 @@ pub struct Around {
     pub body: Option<u64>,
     /// `@limit("time", "2 s")`, in milliseconds
     pub time: Option<u64>,
+    /// `@limit("file", "1 MB")`: the bytes of one file of a form
+    pub file: Option<u64>,
+    /// `@limit("parts", "20")`: the parts of a form with files
+    pub parts: Option<u64>,
+    /// `@limit("part header", "8 KB")`: the bytes of the headers of one part
+    pub part_header: Option<u64>,
 }
 
 impl Around {

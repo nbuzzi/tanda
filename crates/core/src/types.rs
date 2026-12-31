@@ -310,6 +310,31 @@ pub fn alike(a: &Type, b: &Type) -> bool {
     }
 }
 
+impl Type {
+    /// Is this the builtin record of a file that a visitor sends?
+    pub fn is_upload(&self) -> bool {
+        matches!(self, Type::Record(shape) if shape.name.as_deref() == Some("Upload")) && record("Upload").is_some_and(|ours| *self == ours)
+    }
+
+    /// `Upload`, `Option<Upload>` or `[Upload]`: what one field of a form that takes files can be.
+    pub fn is_upload_field(&self) -> bool {
+        match self {
+            Type::Option(inner) | Type::List(inner) => inner.is_upload(),
+            ty => ty.is_upload(),
+        }
+    }
+
+    /// Is this a body that only `multipart/form-data` can give: files, or a struct with a field that takes them, also as `Result<T, Form>`?
+    pub fn takes_uploads(&self) -> bool {
+        match self {
+            Type::Result(inner, form) if matches!(&**form, Type::Record(s) if s.name.as_deref() == Some("Form")) => inner.takes_uploads(),
+            ty if ty.is_upload_field() => true,
+            Type::Record(shape) => shape.fields.iter().any(|(_, ty)| ty.is_upload_field()),
+            _ => false,
+        }
+    }
+}
+
 /// The records that builtins give back, as (name, fields).
 pub const RECORDS: &[(&str, &str)] = &[
     ("File", "path: Str, name: Str, ext: Str, size: Int, modified: Int, dir: Bool"),
@@ -323,6 +348,7 @@ pub const RECORDS: &[(&str, &str)] = &[
     ("HtmlNode", "node: Json"),
     ("Obj", "points: [(Float, Float, Float)], materials: [Str], uvs: [(Float, Float)]"),
     ("Form", "values: {Str: Str}, errors: {Str: Str}"),
+    ("Upload", "name: Str, type: Str, data: Bytes"),
 ];
 
 /// The type of a builtin record such as `File`.

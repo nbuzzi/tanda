@@ -582,6 +582,7 @@ impl<'a> Cx<'a> {
                             "HttpResponse",
                             "HtmlNode",
                             "Form",
+                            "Upload",
                             "Obj",
                         ];
                         let open = tanda_core::open::KINDS.iter().map(|k| k.name);
@@ -1027,6 +1028,12 @@ impl<'a> Cx<'a> {
                     Type::Result(_, error) if fails == hir::RouteFails::Typed => Some((**error).clone()),
                     _ => None,
                 };
+                let limited = [(around.file, "file"), (around.parts, "parts"), (around.part_header, "part header")];
+                if let Some((_, what)) = limited.iter().find(|(set, _)| set.is_some() && !params.iter().any(|p| p.takes_uploads())) {
+                    let msg = format!("@limit({what:?}) does nothing on {}, which takes no Upload", f.name.text);
+                    self.error("C023", f.name.span, msg);
+                    continue;
+                }
                 let norm = normalize_route_key(&path);
                 if let Some(prev) = seen_routes.insert((method.clone(), norm), attr.span) {
                     let (line, _) = self.files.place(prev);

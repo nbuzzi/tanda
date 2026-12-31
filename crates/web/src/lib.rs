@@ -130,6 +130,7 @@
 //!   constants in [`request::Limits`].
 //! - [`response`]: status, headers and body to bytes, a stream with chunks, and helpers for text, JSON and redirects.
 //! - [`route`]: a table of patterns such as `GET /users/{id}` and `GET /files/{rest...}`, with 404 and 405.
+//! - [`multipart`]: `multipart/form-data` of RFC 7578, with limits on the parts, each file and the headers of each.
 //! - [`form`] and [`cookie`]: `application/x-www-form-urlencoded`, `Cookie`, and `Set-Cookie` with its parts checked.
 //! - [`handshake`], [`frame`] and [`conn`]: WebSocket of RFC 6455 for a server, and for a client with keys that the caller
 //!   gives. [`hash`] has the SHA-1 and the base64 that the handshake needs.
@@ -154,7 +155,7 @@
 //!
 //! # What it does not do
 //!
-//! `multipart/form-data`, compression (also `permessage-deflate` of WebSocket), ranges, the headers of caching, HTTP/2,
+//! Compression (also `permessage-deflate` of WebSocket), ranges, the headers of caching, HTTP/2,
 //! and TLS. Encryption is never written here: it comes from the system or from a library that experts maintain. It parses
 //! no answers of HTTP for a client, apart from the one answer of the handshake of WebSocket. It reads no JSON: a body is
 //! bytes. A request is given when it is complete, with its whole body in memory, up to the limit: there is no way to read
@@ -184,6 +185,7 @@ pub mod form;
 pub mod frame;
 pub mod handshake;
 pub mod hash;
+pub mod multipart;
 pub mod request;
 pub mod response;
 pub mod route;

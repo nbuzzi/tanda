@@ -558,7 +558,7 @@ fn inside_the_quotes_of_an_annotation_stand_the_names_that_it_takes() {
     let item = list.as_array().unwrap().iter().find(|i| i["label"] == "signed").unwrap().clone();
     assert!(edited(&text, &[item["textEdit"].clone()]).contains("@guard(\"signed\")\n"), "{item}");
     let list = Client::new().at("textDocument/completion", &format!("@limit(\"¦\", \"2 s\")\n{route}"));
-    assert_eq!(labels(&list), ["body", "time"]);
+    assert_eq!(labels(&list), ["body", "time", "file", "parts", "part header"]);
     // The texts that are told to a guard, a path, and a text of the program are no names.
     for program in ["@guard(\"signed\", \"¦\")", "@get(\"¦\")", "let a = guard(\"¦\");", "let a = \"@guard(¦\";"] {
         let list = Client::new().at("textDocument/completion", &format!("{HOOKS}{program}\n{route}"));

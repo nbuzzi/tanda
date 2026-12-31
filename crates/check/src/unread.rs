@@ -1,4 +1,4 @@
-//! In a route that takes the body as `Bytes`, `req.body` is empty: a text cannot hold every body as it was sent. A function that read it there
+//! In a route that takes the body as `Bytes`, or files as `Upload`, `req.body` is empty: a text cannot hold every body as it was sent. A function that read it there
 //! would check nothing and let everything through, so no function that the route gives its request to may read it.
 //!
 //! What cannot be followed counts as reading: a request that is stored, printed, returned or given to a function value.
@@ -95,9 +95,11 @@ fn is_slot(e: &Expr, slot: u32) -> bool {
 
 /// The first reading of the body by each function that gets the request of this route: where, and what to say.
 pub(crate) fn readers(route: &Route, places: &[&tanda_core::hir::Around], services: &[Service], funcs: &[Func]) -> Vec<(Span, String)> {
-    if !route.params.iter().any(|p| p.from == RouteFrom::Body && p.ty == Type::Bytes) {
-        return vec![];
-    }
+    let Some(body) = route.params.iter().find(|p| p.takes_raw()) else { return vec![] };
+    let (kind, instead) = match body.ty == Type::Bytes {
+        true => ("the body as Bytes", "the Bytes parameter"),
+        false => ("files", "the parameters that take them"),
+    };
     // Each function, the slot of the request in it, and that of `next` for a middleware
     let mut given: Vec<(u32, u32, Option<u32>)> = vec![];
     let mut asked: Vec<u32> = vec![];
@@ -134,8 +136,8 @@ pub(crate) fn readers(route: &Route, places: &[&tanda_core::hir::Around], servic
         let name = &funcs[inside as usize].name;
         let route_name = format!("{} {}", route.method, route.path);
         let why = match func == route.func {
-            true => format!("{name} reads req.body, or passes the request where that cannot be seen, but {route_name} takes the body as Bytes: req.body is empty there, so use the Bytes parameter"),
-            false => format!("{name} reads req.body, or passes the request where that cannot be seen, and stands around {route_name}, which takes the body as Bytes: req.body is empty there, so a check of it would check nothing"),
+            true => format!("{name} reads req.body, or passes the request where that cannot be seen, but {route_name} takes {kind}: req.body is empty there, so use {instead}"),
+            false => format!("{name} reads req.body, or passes the request where that cannot be seen, and stands around {route_name}, which takes {kind}: req.body is empty there, so a check of it would check nothing"),
         };
         out.push((span, why));
     }
