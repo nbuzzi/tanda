@@ -1089,7 +1089,7 @@ fn http_error(value: &Value) -> Result<Wrong, Fault> {
 
 /// The text on one line, at most so long
 pub(crate) fn plain(text: &str, most: usize) -> String {
-    let safe = |c: char| match c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+    let safe = |c: char| match c.is_control() || shield::turns(c) || matches!(c, '\u{2028}' | '\u{2029}') {
         true => c.escape_default().to_string(),
         false => c.to_string(),
     };

@@ -14,6 +14,7 @@ mod grants;
 mod kept;
 mod log;
 mod net;
+pub mod outlet;
 mod patch;
 mod paths;
 mod programs;
@@ -1186,7 +1187,7 @@ impl Drop for LocalHost {
         let tree = self.tree.get_mut().unwrap_or_else(|e| e.into_inner());
         if tree.has_written() {
             if let Err(e) = tree.take_back() {
-                eprintln!("{}", e.msg);
+                outlet::say(outlet::Stream::Err, format!("{}\n", e.msg).into_bytes());
             }
         }
     }

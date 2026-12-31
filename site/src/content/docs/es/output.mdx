@@ -210,6 +210,8 @@ log_debug("left out")
 
 `log_level("warn")` deja afuera las de menor nivel, y `log_level("debug")` las muestra todas. Los saltos de línea y otros caracteres de control de un texto se escapan, así que lo que mandó un visitante no puede escribir una línea propia. Con el [servidor MCP](/es/mcp/) y en los editores las líneas van con la salida, así las ve quien pidió la corrida.
 
+Un comando espera a quien lee su salida y no pierde ninguna línea. Un servidor no: desde `web_serve`, hasta 1 MB de líneas espera por la salida estándar y otro tanto por la de errores. Si nadie las lee, lo que no entra se descarta, una `note:` en la salida de errores dice cuántas fueron cuando vuelve a haber lugar, y los pedidos se siguen respondiendo y una señal sigue deteniendo al servidor. Al terminar, lo que todavía espera tiene 1 s.
+
 ## Códigos de salida
 
 | Código | Significado |
