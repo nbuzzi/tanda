@@ -102,9 +102,14 @@ fn build_el(tag: &str, attrs: &Map, children: &[Value]) -> Result<Value, Error> 
     let mut out = String::with_capacity(size);
     out.push('<');
     out.push_str(tag);
+    let mut listens = false;
     for (name, value) in attrs.iter() {
         let (Value::Str(name), Value::Str(value)) = (&name.0, value) else { continue };
         if let Some(event) = name.strip_prefix("on:").filter(|event| !event.is_empty()) {
+            // A browser keeps the first of two attributes with one name, so a second one would never be heard.
+            if std::mem::replace(&mut listens, true) {
+                return Err(Error::new("R001", format!("<{tag}> has a second on: attribute, {name:?}: an element has one")));
+            }
             out.push_str(" data-tanda-action=\"");
             push_escaped(&mut out, value);
             out.push_str("\" data-tanda-event=\"");
@@ -464,6 +469,13 @@ mod tests {
             render_node(&own).unwrap(),
             "<form data-tanda-action=\"/a\" data-tanda-event=\"submit\" action=\"/b\" method=\"get\"></form>"
         );
+    }
+
+    #[test]
+    fn a_second_on_attribute_is_refused() {
+        let made = build_el("form", &attrs(&[("on:submit", "/save"), ("on:input", "/check")]), &[]);
+        let error = made.unwrap_err();
+        assert_eq!((error.code, error.msg.as_str()), ("R001", "<form> has a second on: attribute, \"on:input\": an element has one"));
     }
 
     #[test]

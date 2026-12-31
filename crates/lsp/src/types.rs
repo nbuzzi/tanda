@@ -154,6 +154,7 @@ fn alone(program: &Program, piece: Piece) -> Program {
         enums: program.enums.clone(),
         interfaces: program.interfaces.clone(),
         impls: program.impls.clone(),
+        classes: program.classes.clone(),
         funcs: funcs.collect(),
         externs: program.externs.clone(),
         tests: tests.map(|(_, t)| t.clone()).collect(),
@@ -205,6 +206,13 @@ impl Doctor<'_> {
             if param.bounds.iter().any(|b| b.span == at) {
                 return param.bounds.retain(|b| b.span != at);
             }
+        }
+        // A mistake in the head of a class: what it says there is taken out, and the pieces are looked at without it.
+        for c in &mut p.classes {
+            if c.name.span == at {
+                return new(&mut c.name);
+            }
+            c.requires.retain(|e| !self.here(e.span));
         }
         for s in &mut p.structs {
             if s.name.span == at {

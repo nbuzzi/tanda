@@ -365,6 +365,15 @@ impl Doc {
                 fields.chain(methods(&s.name)).collect(),
             ));
         }
+        for c in &p.classes {
+            let fields = c
+                .params
+                .iter()
+                .chain(&c.fields)
+                .map(|f| symbol(&f.name.text, 8, show::type_text(&f.ty), f.name.span.to(f.ty.span), f.name.span, vec![]).1);
+            let inside = fields.chain(methods(&c.name)).collect();
+            out.push(symbol(&c.name.text, 5, String::new(), c.span.to(c.name.span), c.name.span, inside));
+        }
         for e in &p.enums {
             let last = e.variants.last().map_or(e.name.span, |v| v.0.span);
             let cases = e.variants.iter().map(|(n, types)| {

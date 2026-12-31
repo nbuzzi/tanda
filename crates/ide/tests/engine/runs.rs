@@ -398,7 +398,7 @@ fn a_server_of_the_ide_answers_side_by_side_when_the_setting_says_so() {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let place = Place::new();
     let window = place.trusted();
-    let text = format!("needs listen(\"{port}\")\n@get(\"/slow\")\nfn slow() -> Str {{ wait(1.0); \"done\" }}\nweb_serve(\"{port}\");\n");
+    let text = format!("needs listen(\"{port}\")\n@get(\"/slow\")\nfn slow() -> Str {{ wait(3.0); \"done\" }}\nweb_serve(\"{port}\");\n");
     let both = |workers: u64| {
         window.ok("settings.set", json!({"settings": {"workers": workers}}));
         let id = window.send("program.run", of("server.tanda", &text));
@@ -425,9 +425,10 @@ fn a_server_of_the_ide_answers_side_by_side_when_the_setting_says_so() {
         took
     };
     let one = both(1);
-    assert!(one >= Duration::from_millis(1900), "{one:?}");
+    assert!(one >= Duration::from_millis(5900), "{one:?}");
     let four = both(4);
-    assert!(four < Duration::from_millis(1800), "{four:?}");
+    // Far from both 3 s and 6 s: a full run of the tests leaves a computer late by more than a second.
+    assert!(four < Duration::from_millis(5500), "{four:?}");
     assert_eq!(window.no("settings.set", json!({"settings": {"workers": 65}})), "E_INPUT");
 }
 

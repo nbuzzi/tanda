@@ -190,6 +190,77 @@ A `Location` on another site does not work: the script cannot follow it, and wit
 
 The browser can look at a form first, with `required` or `type="email"`. That is a help for people and no protection: whoever wants to sends anything. The rules on the server are the ones that count.
 
+## Files
+
+Give the form `enctype="multipart/form-data"` and take each file as an `Upload`:
+
+```tanda
+needs write("stored-photos")
+struct NewPhoto { @filled title: Str, photo: Upload }
+
+@action("/photos")
+@limit("body", "3 MB")
+@limit("file", "2 MB")
+fn add(new: Result<NewPhoto, Form>) -> HttpResponse {
+  match new {
+    Err(form) => http_json(422, form),
+    Ok(new) => {
+      write_bytes(f"stored-photos/{random_token()}.png", new.photo.data);
+      // Until save(), a change exists only for the program.
+      save();
+      http_response(303, "", {"Location": "/"})
+    }
+  }
+}
+```
+
+The view has `<form on:submit="/photos" enctype="multipart/form-data">` with `<input type="file" name="photo">`. It works with and without the script of the page. Without the `enctype` a browser sends no file, and the answer is 415. The whole program, `examples/uploads` among the examples of Tanda, also checks the picture and tests itself.
+
+An `Upload` has three fields. All of them come from the visitor:
+
+| Field | What it is |
+|---|---|
+| `data: Bytes` | The file as it was sent |
+| `name: Str` | What the visitor's computer calls it, made into one harmless name: no folders, no `..`, no dot in front, no device of Windows, at most 200 bytes |
+| `type: Str` | What the browser says it is, such as `image/png`. Nobody has looked |
+
+A parameter `photo: Upload` takes the field `photo`. `Option<Upload>` is one that may be left empty, and `[Upload]` takes an `<input type="file" multiple>`. A struct can have these beside its texts.
+
+| Limit | Without `@limit` | Set with | When it is passed |
+|---|---|---|---|
+| The whole body | 1 MB | `@limit("body", "5 MB")`, at most 64 MB | 413, before the body is read |
+| One file | what the body may have | `@limit("file", "2 MB")` | 413 |
+| Parts: fields and files | 100 | `@limit("parts", "10")`, at most 1000 | 413 |
+| Headers of one part | 8 KB | `@limit("part header", "2 KB")`, at most 64 KB | 413 |
+
+What to watch:
+
+- **Choose the name of the stored file yourself**, as above. `name` cannot leave a folder, and it can still be `index.html` or the name of a file that another visitor sent.
+- **Look at the bytes**, not at `type` or the ending. `try picture(data)` tells whether it is a PNG.
+- **Be careful when you give files back.** `http_file` says what a file is by its ending, so a stored `.html` or `.svg` runs as a page of your site, with the session of whoever opens it. Keep only the endings that you chose.
+- The whole body is in memory, for each request at once. A request that is not whole 30 s after it began is answered with 408, so this is not for films.
+
+A `test` sends a form as bytes, with `web_ask`.
+
+## While somebody types
+
+`on:input` and `on:change` send a field to an action before the form is sent: a search that answers while you write, or a box that is saved when it is ticked.
+
+```html
+<input name="q" value={q} on:input="/search" data-tanda-target="#found">
+<input type="checkbox" name="done" checked={task.done} on:change="/done" data-id={task.id}>
+```
+
+The action gets a struct, as for a form: here `q: Str`, or `id: Int` and `done: Bool`. On a field, its value is sent with the `data-` attributes of the field. On a `<form>`, or on another element around several fields, one attribute hears all of them: a form sends all of its fields, and another element only the one that changed.
+
+- `on:change` is sent at once. `on:input` is sent when nothing was typed for 0.3 seconds, or before that when you click, submit or leave the page.
+- A password is never sent while it is typed or changed, also not with the rest of its form. It goes with a click or a submit.
+- The buttons of the form work as always. Only Enter in a form without a button and without `action` does not load the page: it sends what waits.
+- What comes back changes the page as after a click. The focus and the cursor stay, and what was typed since the request left stays too. An answer that is older than what the page shows is left out.
+- A text field whose answer has no `value` (or an empty `<textarea>`) keeps what is in it. A box or a `<select>` shows what the answer says, so render it from your data.
+- What is typed is often not yet what the struct says: `tw` is no Int. Take a `Str`, or `Result<T, Form>`.
+- The action is a POST like every other one: other sites are refused, and it needs its own [guard](/web-api/#guards). Without JavaScript nothing happens, so keep a form with a button for what has to work always.
+
 ## Requests from other sites
 
 A page of another site can have a form that goes to yours, and the browser of a visitor may send the visitor's cookies with it. Razor and others put a secret into each form against that. Tanda goes by what the browser says about where the request comes from, which a page cannot change:
@@ -273,6 +344,6 @@ When one action changes two places of a page, put both into one element with an 
 
 ## What to know before you use it
 
-- Files cannot be sent with a form (`multipart/form-data` is answered with 415).
+- Files are read whole into memory, at most 64 MB with all fields together. See [Files](#files).
 - Two people who change the same thing at the same time: the last one wins. If that matters, send a version in a hidden field and compare it before you save.
 - `http_file` reads the whole file for each request, so it is not for films.

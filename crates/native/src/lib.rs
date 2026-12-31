@@ -16,6 +16,7 @@ pub use improve::improve;
 use machine::Machine;
 use tanda_core::{hir, Error, Host, Type, Value};
 use tanda_ir::abi::STACK_ROOM;
+use tanda_ir::Module;
 pub use tanda_lower::can_run;
 use tanda_lower::Lowered;
 use tanda_rt::Run;
@@ -103,6 +104,8 @@ struct Compiled {
     code: Code,
     /// Upper bound of stack bytes needed to run
     stack_need: usize,
+    /// Upper bound of the bytes of one frame
+    frame: usize,
     /// Code for the next run that is being made meanwhile. It is stopped when this one is over.
     _making: Option<llvm::Background>,
 }
@@ -120,59 +123,90 @@ impl Compiled {
             Start::Main => &program.main,
             Start::Test(i) => &program.tests.get(i).ok_or_else(|| Error::new("R002", format!("there is no test {i}")))?.1,
         };
-        let ir = tanda_lower::lower(program, main)?;
+        let ir = tanda_lower::lower_plain(program, main)?;
         Compiled::of(ir, &main.result, options, limits)
     }
 
+    /// `ir` is what `tanda_lower::lower_plain` gives. The passes that `lower` and `improve` add are done here, and not at all for code of
+    /// LLVM that was kept, which was made with them.
+    // Where there is no code of LLVM, a `Request` cannot be made, and the compiler sees that what would use one is never reached.
+    #[cfg_attr(not(all(target_arch = "x86_64", any(target_os = "linux", windows))), allow(unused_variables))]
     fn of(mut ir: Lowered, result: &Type, how: &Options, limits: &Limits) -> Result<Compiled, Error> {
         let result = ir.tables.types.find(result).ok_or_else(|| mistake("the type of the result is not there"))?;
-        let (options, mut stack_need) = improve::improve_with(&mut ir.module, limits.depth);
+        let passes = |module: &mut Module| {
+            // With kept code the run gets the module as it was before these: all that it reads of it has to be the same, or larger.
+            #[cfg(debug_assertions)]
+            let before = read_by_a_run(module);
+            tanda_ir::fewer_checks(module);
+            let improved = improve::improve_with(module, limits.depth);
+            #[cfg(debug_assertions)]
+            {
+                let after = read_by_a_run(module);
+                assert!(before.0 == after.0 && before.1 >= after.1, "a pass changed what a run reads of the module");
+            }
+            improved
+        };
+        let request = |module: &Module, clang: &std::path::Path| {
+            llvm::Request::new(module, llvm::how(how.release), limits.depth, clang, &how.keep_out, how.cache.as_deref())
+        };
         let mut making = None;
-        let code = match how.engine {
-            Engine::Machine => Code::Machine(Machine::new(&ir.module, options)?),
-            Engine::Interpreter => Code::Interpreter,
+        // Known before the passes only when the code was kept
+        let mut frame = None;
+        // Code of LLVM has frames that are not those that `improve` counted, so it gets all the stack there is, and `enter` always looks.
+        let (code, stack_need) = match how.engine {
+            Engine::Machine => {
+                let (options, need) = passes(&mut ir.module);
+                (Code::Machine(Machine::new(&ir.module, options)?), need)
+            }
+            Engine::Interpreter => (Code::Interpreter, passes(&mut ir.module).1),
             Engine::Llvm => {
-                // Its frames are not those that `improve` counted, so it gets all the stack there is, and `enter` always looks.
-                stack_need = stack::ENOUGH;
-                let clang = llvm::find_clang(&how.keep_out)?;
-                let target = llvm::how(how.release);
-                Code::Llvm(llvm::Library::new(&ir.module, target, &clang, &how.keep_out, how.cache.as_deref())?)
+                let request = request(&ir.module, &llvm::find_clang(&how.keep_out)?);
+                let library = match request.cached() {
+                    Some((library, kept)) => {
+                        frame = Some(kept);
+                        library
+                    }
+                    None => {
+                        passes(&mut ir.module);
+                        request.of(&ir.module, frame_of(&ir.module)).library()?
+                    }
+                };
+                (Code::Llvm(library), stack::ENOUGH)
             }
             // The kept code of LLVM when there is one. If not, the program runs as with `Machine`, which gives the same, and `clang` makes
             // the code meanwhile: a program that ends first waits for nothing.
             Engine::Auto => {
                 let clang = (llvm::SUPPORTED && how.cache.is_some()).then(|| llvm::find_clang(&how.keep_out).ok()).flatten();
-                let target = llvm::how(how.release);
-                let request = clang.map(|clang| llvm::Request::new(&ir.module, target, &clang, &how.keep_out, how.cache.as_deref()));
+                let request = clang.map(|clang| request(&ir.module, &clang));
                 match request.as_ref().and_then(llvm::Request::cached) {
-                    Some(library) => {
-                        stack_need = stack::ENOUGH;
-                        Code::Llvm(library)
+                    Some((library, kept)) => {
+                        frame = Some(kept);
+                        (Code::Llvm(library), stack::ENOUGH)
                     }
                     None => {
+                        let (options, need) = passes(&mut ir.module);
                         let machine = Machine::new(&ir.module, options)?;
-                        making = request.and_then(llvm::Background::start);
-                        Code::Machine(machine)
+                        making = request.and_then(|request| llvm::Background::start(request.of(&ir.module, frame_of(&ir.module))));
+                        (Code::Machine(machine), need)
                     }
                 }
             }
-            Engine::Built => match how.built.as_deref().and_then(|made| llvm::Library::built(&ir.module, how.release, made)) {
-                Some(library) => {
-                    stack_need = stack::ENOUGH;
-                    Code::Llvm(library)
+            Engine::Built => {
+                let (options, need) = passes(&mut ir.module);
+                match how.built.as_deref().and_then(|made| llvm::Library::built(&ir.module, how.release, made)) {
+                    Some(library) => (Code::Llvm(library), stack::ENOUGH),
+                    None => (Code::Machine(Machine::new(&ir.module, options)?), need),
                 }
-                None => Code::Machine(Machine::new(&ir.module, options)?),
-            },
+            }
         };
-        Ok(Compiled { ir, result, code, stack_need, _making: making })
+        let frame = frame.unwrap_or_else(|| frame_of(&ir.module));
+        Ok(Compiled { ir, result, code, stack_need, frame, _making: making })
     }
 
     fn run(&self, stack_end: usize, host: &dyn Host, limits: &Limits, options: &Options) -> (Result<Value, Error>, u64) {
         let module = &self.ir.module;
         let mut run = Run::new(module, &self.ir.tables, host, limits, &options.checks);
-        // No frame can be larger than all values of its function.
-        let frame = 16 * module.funcs.iter().map(|f| f.kinds.len()).max().unwrap_or(0);
-        run.set_stack_end(stack_end + STACK_ROOM + frame);
+        run.set_stack_end(stack_end + STACK_ROOM + self.frame);
         match &self.code {
             Code::Machine(machine) => {
                 let status = machine.run(&mut run);
@@ -185,6 +219,19 @@ impl Compiled {
             Code::Interpreter => interpret(run, module, self.result),
         }
     }
+}
+
+/// What `Run` takes from the module beside the code: the shapes of blocks, the places for errors and the functions that are called, which
+/// no pass may change, and the room for arguments, which may only get smaller.
+#[cfg(debug_assertions)]
+fn read_by_a_run(module: &Module) -> (impl PartialEq, usize) {
+    let same = (module.layouts.clone(), module.blocks.clone(), module.sites.clone(), module.exports.clone(), module.funcs.len());
+    (same, module.area())
+}
+
+/// No frame can be larger than all values of its function.
+fn frame_of(module: &Module) -> usize {
+    16 * module.funcs.iter().map(|f| f.kinds.len()).max().unwrap_or(0)
 }
 
 #[cfg(target_arch = "x86_64")]

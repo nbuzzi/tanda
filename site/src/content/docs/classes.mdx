@@ -1,0 +1,119 @@
+---
+title: Classes
+description: Objects with a constructor, private fields and inheritance, which are values.
+---
+
+After this page you can write a class, extend it, hide what belongs to it, and keep objects of several classes in one list. You need [methods and interfaces](/interfaces/) first.
+
+A `struct` is enough when you only need data. A class is for data that has rules: it is made by a call, it can check what it gets, hide fields, and be extended.
+
+## A class and one that extends it
+
+```tanda
+interface Priced { fn price(self) -> Int; }
+
+class Product(name: Str, cents: Int): Priced {
+  fn price(self) -> Int { self.cents }
+  fn label(self) -> Str { f"{self.name}: {self.price()}" }
+}
+
+class Discounted(name: Str, cents: Int, percent: Int): Product(name, cents)
+  requires percent <= 100
+{
+  override fn price(self) -> Int { super.price() * (100 - self.percent) / 100 }
+}
+
+let cart: [Product] = [Product("Mate", 500), Discounted("Yerba", 1000, 20)];
+cart.map(|p| p.label())
+```
+
+```text output
+Mate: 500
+Yerba: 800
+```
+
+- **The head is the constructor.** Its parameters are the fields. `Product("Mate", 500)` makes one; `new Product(...)` is accepted. The last parameters may have a value.
+- **More fields** stand in the body, and each one has a value: `visits: Int = 0`.
+- **One class can extend one other,** and have any number of interfaces. What the parent's constructor takes is written after its name.
+- **`override` is needed** to replace a method, and the head has to be the same. A method that replaces nothing is an error, with the closest name. `super.price()` calls the one above.
+- **A `Discounted` fits where a `Product` is expected,** and stays one: `label` calls its `price`.
+
+```tanda error=C023
+class A() { fn area(self) -> Int { 1 } }
+class B(): A() { fn area(self) -> Int { 2 } }
+```
+
+```text output
+C023 2:21 A has area already: write override fn area to replace it fix: override
+class B(): A() { fn area(self) -> Int { 2 } }
+```
+
+## Objects are values
+
+`let b = a;` gives a copy. A method with `mut self` changes the variable that it is called on, and no other. This is the largest difference to C#, Java and TypeScript:
+a function that gets an object cannot change it behind the back of its caller, `try` can take changes back, and `par_map` needs no locks.
+
+```tanda
+class Account(owner: Str, private cents: Int = 0)
+  requires cents >= 0
+{
+  fn add(mut self, n: Int) { self.cents += n; }
+  fn balance(self) -> Int { self.cents }
+}
+
+let mut a = Account("Ana");
+let before = a;
+a.add(50);
+(a.balance(), before.balance())
+```
+
+```text output
+[50,0]
+```
+
+- **`private`** leaves a field or a method to the class and those that extend it. There is no `protected` and no `public`.
+- **`requires`** is checked whenever an object is made, also for the classes that extend this one. They are checked again after every method with `mut self`, and the fields of such a class are changed only through `self`, so what was checked stays so.
+- A literal such as `Account { owner: "Ana", cents: -1 }` is refused: only the constructor makes one.
+
+## Which class is it
+
+`match` finds out, and has to cover all of them. `Product(p)` takes everything that is a `Product`, also what extends it, so the arms for the classes below come first.
+
+```tanda
+abstract class Shape(name: Str) {
+  fn area(self) -> Float;
+  fn show(self) -> Str { f"{self.name} {self.area()}" }
+}
+class Rect(w: Float, h: Float): Shape("rect") {
+  override fn area(self) -> Float { self.w * self.h }
+}
+class Square(side: Float): Rect(side, side) { }
+class Dot(): Shape("dot") {
+  override fn area(self) -> Float { 0.0 }
+}
+
+let all: [Shape] = [Rect(2.0, 3.0), Square(4.0), Dot()];
+all.map(|s| match s {
+  Square(q) => f"square of {q.side}",
+  Rect(r) => f"{r.w} by {r.h}",
+  Dot(_) => "dot",
+})
+```
+
+```text output
+2.0 by 3.0
+square of 4.0
+dot
+```
+
+An `abstract class` may have methods without a body, which the classes below have to write, and there is no object of only it.
+
+## What a class cannot do
+
+- **It has no [rules](/validation/) before its fields.** `requires` is what a class checks; `@email` and the others belong to the `struct` that is read.
+- **It is not read from data.** `json::<T>()`, CSV, database rows, forms and request bodies make structs. Read a struct and make the object from it, so its rules are checked.
+- **With private fields it is not written as data** either: nor shown by `print`, `str` or an f-string, and it cannot be what the program ends in or the body of `http_json`. Write a method that gives back what others may see. The message of a failed `assert` or `unwrap` still shows the fields: it is there for whoever wrote the program.
+- **A class with type parameters** (`class Stack<T>(...)`) neither extends nor is extended. Give it an interface.
+- **A class keeps no object of its own family inside**, such as a tree of nodes. Keep positions in a list instead.
+- **A list of one class is not a list of another.** A `[Rect]` is not a `[Shape]`: write `[Shape]` where the list is made. Values that come together, as in `[Square(1.0), Dot()]`, need the type written when neither class is above the other.
+- **As a bound,** `fn first<T: Product>` gives the methods of a class that others extend. For its fields, take a `Product`.

@@ -204,6 +204,7 @@ who are you?
 - **Do not change anything in a `@get`.** Every site can make a browser load an address.
 - **Be careful with `http_html`.** It takes your text as it is. Escape what comes from a visitor, or build it with `el` and `text`.
 - **Be careful with paths.** `read(name)` with a name from a visitor reads every file of the project, also `users.json`. Look the name up in a list of your own.
+- **Files from a visitor** have a name, a type and bytes that they chose. Name the stored file yourself, look at the bytes, and never serve one as `.html` or `.svg`: [Files](/forms/#files).
 - **Links from a visitor** can begin with `javascript:`. The policy of a page stops them, and your own check is better: `url.starts_with("https://")`.
 
 ## What Tanda does not protect

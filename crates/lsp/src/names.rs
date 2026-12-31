@@ -19,8 +19,10 @@ pub enum Kind {
     Enum(usize),
     Interface(usize),
     Alias(usize),
+    Class(usize),
     /// Of the enum, and its position there
     Variant(usize, usize),
+    /// Of a struct, or of a class: those are counted after all structs.
     Field(usize, usize),
 }
 
@@ -90,6 +92,8 @@ impl Kin {
 pub fn homes(ty: &Type) -> Vec<String> {
     match ty {
         Type::Record(s) => s.name.iter().map(|n| n.to_string()).collect(),
+        // The type of a class and of all that extend it
+        Type::Enum(e) if e.name.ends_with('!') => vec![e.name.trim_end_matches('!').to_string()],
         Type::Enum(e) => vec![e.name.to_string()],
         Type::Own(own) => own.faces.iter().map(|f| f.name.to_string()).collect(),
         _ => vec![],
@@ -161,6 +165,8 @@ enum Called {
 
 #[derive(Default)]
 pub struct Names {
+    /// How many structs there are: the fields of classes are counted after theirs.
+    structs: usize,
     pub defs: Vec<Def>,
     pub uses: Vec<Use>,
     bound: Vec<Bound>,
@@ -243,6 +249,7 @@ impl<'a> Resolver<'a> {
 
     fn declare(&mut self) {
         let p = self.p;
+        self.out.structs = p.structs.len();
         for (i, s) in p.structs.iter().enumerate() {
             let def = self.def(Kind::Struct(i), &s.name);
             self.types.entry(&s.name.text).or_insert(def);
@@ -260,6 +267,19 @@ impl<'a> Resolver<'a> {
         for (i, face) in p.interfaces.iter().enumerate() {
             let def = self.def(Kind::Interface(i), &face.name);
             self.types.entry(&face.name.text).or_insert(def);
+        }
+        for (i, c) in p.classes.iter().enumerate() {
+            let def = self.def(Kind::Class(i), &c.name);
+            self.types.entry(&c.name.text).or_insert(def);
+            for (j, field) in c.params.iter().chain(&c.fields).enumerate() {
+                self.def(Kind::Field(p.structs.len() + i, j), &field.name);
+            }
+            // Its class and its interfaces: what it inherits from one and has to have for the others
+            for (face, _) in &c.supers {
+                if let TypeKind::Name(face, _) = &face.kind {
+                    self.out.kin.parents.entry(c.name.text.clone()).or_default().push(face.clone());
+                }
+            }
         }
         let structs = p.structs.iter().map(|s| (&s.name, &s.interfaces));
         let enums = p.enums.iter().map(|e| (&e.name, &e.interfaces));
@@ -315,6 +335,9 @@ impl<'a> Resolver<'a> {
         for e in &p.enums {
             e.variants.iter().flat_map(|v| &v.1).for_each(|t| self.ty(t));
         }
+        for c in &p.classes {
+            self.class_head(c);
+        }
         for c in &p.consts {
             c.ty.iter().for_each(|t| self.ty(t));
             self.expr(&c.value);
@@ -343,6 +366,41 @@ impl<'a> Resolver<'a> {
         self.piece = Piece::Main;
         self.scopes = vec![];
         self.block(&p.main);
+    }
+
+    /// The types of a head of a class, and its expressions, which see the fields.
+    fn class_head(&mut self, c: &ClassDecl) {
+        c.generics.iter().flat_map(|g| &g.bounds).for_each(|t| self.ty(t));
+        c.supers.iter().for_each(|(t, _)| self.ty(t));
+        c.params.iter().chain(&c.fields).for_each(|f| self.ty(&f.ty));
+        self.piece = Piece::Main;
+        let of = self.types.get(c.name.text.as_str()).copied();
+        let mut seen = vec![];
+        for field in c.params.iter().chain(&c.fields) {
+            let found = |d: &Def| d.span == field.name.span && d.name == field.name.text;
+            seen.extend(self.out.defs.iter().position(found).map(|def| (field.name.text.clone(), def)));
+        }
+        if of.is_some() {
+            self.scopes = vec![seen];
+        }
+        let values = c.params.iter().chain(&c.fields).filter_map(|f| f.value.as_ref());
+        values.chain(c.supers.iter().flat_map(|s| s.1.iter().flatten())).chain(&c.requires).for_each(|e| self.expr(e));
+        self.scopes = vec![];
+    }
+
+    /// What `super.name()` reaches in the method that is being read
+    fn above(&self, name: &str) -> Option<usize> {
+        let Piece::Func(i) = self.piece else { return None };
+        let own = &self.p.funcs.get(i)?.owner.as_ref()?.name.text;
+        let class = self.p.classes.iter().find(|c| c.name.text == *own)?;
+        let parent = class.supers.iter().find(|s| s.1.is_some())?;
+        let TypeKind::Name(parent, _) = &parent.0.kind else { return None };
+        self.out.kin.method(parent, name)
+    }
+
+    /// The class of this name, where its name is called or matched: `Product("a")`, `Product(p)`
+    fn class(&self, name: &str) -> Option<usize> {
+        self.types.get(name).copied().filter(|d| matches!(self.out.defs[*d].kind, Kind::Class(_)))
     }
 
     fn block(&mut self, b: &Block) {
@@ -415,7 +473,7 @@ impl<'a> Resolver<'a> {
                 let of = ty.as_ref().and_then(|ty| self.type_name(ty));
                 for (name, p) in fields {
                     let short = p.span == name.span && matches!(&p.kind, PatKind::Bind(n) if *n == name.text);
-                    if let Some(Kind::Struct(i)) = of.map(|d| self.out.defs[d].kind) {
+                    if let Some(i) = of.and_then(|d| self.holds(self.out.defs[d].kind)) {
                         self.field(i, name, if short { Short::Field } else { Short::No });
                     }
                     self.pat(p, kind, seen, false);
@@ -426,6 +484,15 @@ impl<'a> Resolver<'a> {
                     }
                 }
             }
+        }
+    }
+
+    /// Where the fields of a struct or a class are counted
+    fn holds(&self, kind: Kind) -> Option<usize> {
+        match kind {
+            Kind::Struct(i) => Some(i),
+            Kind::Class(i) => Some(self.p.structs.len() + i),
+            _ => None,
         }
     }
 
@@ -454,7 +521,7 @@ impl<'a> Resolver<'a> {
                 _ => self.out.kin.method(&of.text, &name.text),
             },
             None if matches!(name.text.as_str(), "Some" | "None" | "Ok" | "Err") => None,
-            None => self.variant(None, &name.text),
+            None => self.variant(None, &name.text).or_else(|| self.class(&name.text)),
         };
         if let Some(def) = found {
             self.used(name, def, Short::No);
@@ -520,7 +587,8 @@ impl<'a> Resolver<'a> {
             | ExprKind::Return(None) => {}
             ExprKind::Name(text) => {
                 let case = || self.variant(None, text).filter(|_| text.starts_with(char::is_uppercase));
-                if let Some(def) = self.local(text).or_else(|| self.top.get(text.as_str()).copied()).or_else(case) {
+                let found = self.local(text).or_else(|| self.top.get(text.as_str()).copied()).or_else(case);
+                if let Some(def) = found.or_else(|| self.class(text)) {
                     self.used(&Name { text: text.clone(), span: e.span }, def, Short::No);
                 }
             }
@@ -541,7 +609,7 @@ impl<'a> Resolver<'a> {
                     let field = if short { Short::Field } else { Short::No };
                     match of {
                         Some(Some(def)) => {
-                            if let Kind::Struct(i) = self.out.defs[def].kind {
+                            if let Some(i) = self.holds(self.out.defs[def].kind) {
                                 self.field(i, name, field);
                             }
                         }
@@ -593,6 +661,13 @@ impl<'a> Resolver<'a> {
                     types.iter().for_each(|t| self.ty(t));
                     args.iter().for_each(|e| self.expr(e));
                     return;
+                }
+                if matches!(&recv.kind, ExprKind::Name(n) if n == "super") {
+                    if let Some(def) = self.above(&name.text) {
+                        self.used(name, def, Short::No);
+                        args.iter().for_each(|e| self.expr(e));
+                        return;
+                    }
                 }
                 self.expr(recv);
                 self.out.members.push(Member { name: name.clone(), of: recv.span, whole: e.span, call: true, piece: self.piece });
@@ -769,7 +844,8 @@ impl Names {
 
     /// Is this the name of a type of the program?
     pub fn is_type(&self, name: &str) -> bool {
-        self.defs.iter().any(|d| d.name == name && matches!(d.kind, Kind::Struct(_) | Kind::Enum(_) | Kind::Interface(_) | Kind::Alias(_)))
+        let kind = |k| matches!(k, Kind::Struct(_) | Kind::Class(_) | Kind::Enum(_) | Kind::Interface(_) | Kind::Alias(_));
+        self.defs.iter().any(|d| d.name == name && kind(d.kind))
     }
 
     /// The method of the program that `.name()` is on a type
@@ -786,10 +862,20 @@ impl Names {
     }
 
     fn field_of(&self, ty: &Type, name: &str) -> Option<usize> {
-        let Type::Record(shape) = ty else { return None };
-        let of = self.defs.iter().find(|d| matches!(d.kind, Kind::Struct(_)) && Some(&*d.name) == shape.name.as_deref())?;
-        let Kind::Struct(of) = of.kind else { return None };
-        self.defs.iter().position(|d| matches!(d.kind, Kind::Field(i, _) if i == of) && d.name == name)
+        let written = match ty {
+            Type::Record(shape) => shape.name.as_deref()?,
+            Type::Enum(e) if e.name.ends_with('!') => e.name.trim_end_matches('!'),
+            _ => return None,
+        };
+        // Its own field, or that of a class above it
+        self.kin.line(written).iter().find_map(|of| {
+            let at = self.defs.iter().find_map(|d| match d.kind {
+                Kind::Struct(i) if d.name == *of => Some(i),
+                Kind::Class(i) if d.name == *of => Some(self.structs + i),
+                _ => None,
+            })?;
+            self.defs.iter().position(|d| matches!(d.kind, Kind::Field(i, _) if i == at) && d.name == name)
+        })
     }
 
     /// The type of a variable. Nothing for a parameter, whose type is written.

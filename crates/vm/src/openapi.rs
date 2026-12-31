@@ -142,6 +142,27 @@ impl Making<'_> {
                 RouteFrom::Query => "query",
                 RouteFrom::Body => {
                     let ty = crate::bind::of_form(&param.ty).unwrap_or(&param.ty);
+                    if param.takes_uploads() {
+                        // A file alone stands in the form under the name of the parameter.
+                        let schema = match ty.is_upload_field() {
+                            true => {
+                                let field = Obj::new().with(&param.name, Json(self.schema(ty, &[])));
+                                let needed: Vec<Json> =
+                                    if matches!(ty, Type::Option(_) | Type::List(_)) { vec![] } else { vec![(&*param.name).into()] };
+                                Json::from(
+                                    Obj::new()
+                                        .with("type", "object")
+                                        .with("properties", field)
+                                        .maybe("required", Some(needed).filter(|n| !n.is_empty())),
+                                )
+                                .0
+                            }
+                            false => self.schema(ty, &[]),
+                        };
+                        let content = Obj::new().with("multipart/form-data", Obj::new().with("schema", Json(schema)));
+                        body = Some((Obj::new().with("required", true).with("content", content), self.has_rules(ty)));
+                        continue;
+                    }
                     let schema = self.schema(ty, &[]);
                     let mut content = json(schema.clone());
                     if fits_a_form(ty) {
@@ -241,6 +262,10 @@ impl Making<'_> {
 
     /// The schema of a type, or where it stands
     fn schema(&mut self, ty: &Type, rules: &[Rule]) -> Value {
+        // A file of a form is its bytes there, and not a struct.
+        if ty.is_upload() {
+            return Json::from(Obj::new().with("type", "string").with("format", "binary")).0;
+        }
         let named = match ty {
             Type::Record(shape) => shape.name.is_some(),
             Type::Enum(_) => true,
@@ -286,7 +311,9 @@ impl Making<'_> {
             Type::Enum(face) if face.interface => {
                 let all: Vec<Json> =
                     face.variants.iter().filter_map(|(_, args)| args.first()).map(|ty| Json(self.schema(ty, &[]))).collect();
-                Obj::new().maybe("oneOf", Some(all).filter(|all| !all.is_empty()))
+                // What extends a class has all of its fields, so an answer may fit several of the schemas of a family.
+                let word = if face.name.ends_with('!') { "anyOf" } else { "oneOf" };
+                Obj::new().maybe(word, Some(all).filter(|all| !all.is_empty()))
             }
             Type::Enum(of_type) => {
                 let bare = of_type.variants.iter().filter(|(_, args)| args.is_empty());

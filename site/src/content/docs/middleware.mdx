@@ -24,7 +24,7 @@ answer  <─ middleware <─ filter, when something went wrong <─ interceptor 
 | `@interceptor("envelope")` | `fn(HttpRequest, fn() -> Json) -> Json` | Changes what the handler gave, before it is an answer |
 | `@interceptor("cached")` | `fn(HttpRequest, fn() -> HttpResponse) -> HttpResponse` | Around the handler, with its whole answer |
 | `@filter("problem")` | `fn(HttpError, HttpRequest) -> HttpResponse` | The answer when something went wrong |
-| `@limit("body", "5 MB")`, `@limit("time", "2 s")` | | How much and how long |
+| `@limit("body", "5 MB")`, `@limit("time", "2 s")` | | How much and how long. [Files](/forms/#files) have three more |
 
 The text is the name of a function. The checker looks it up before the server starts, so a slip in the name, a function of another kind or a missing `needs` never reaches a visitor.
 
@@ -225,6 +225,7 @@ Content-Type: application/json
 |---|---|---|
 | Body | 1 MB, at most 64 MB with `@limit` | 413, before the body is read |
 | Headers | 32 KB and 100 lines | 431 |
+| Files of a form | a file as the body; 100 parts; 8 KB of headers each | 413, see [Files](/forms/#files) |
 | Time of the program for one request | 30 s | 503, also when the program waits for something; transactions are rolled back and the next visitor is served |
 
 ## Test the whole way without a port

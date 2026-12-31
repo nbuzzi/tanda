@@ -100,6 +100,18 @@ pub struct Shape {
     pub args: Vec<Type>,
     pub fields: Vec<(Arc<str>, Type)>,
     pub defaults: Defaults,
+    pub guard: Guard,
+}
+
+/// What may be done with a struct besides writing it down
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Guard {
+    #[default]
+    Open,
+    /// A class: only its constructor makes one, so it is not read from data and no other record stands for it.
+    Class,
+    /// A class with private fields: it is not written as data either.
+    Hidden,
 }
 
 /// The values of the fields of a struct that may be left out, one for each field, or nothing at all. The name of a struct says which they
@@ -176,7 +188,7 @@ impl Type {
             Type::Record(s) => {
                 let args = all(&s.args);
                 let fields = s.fields.iter().map(|(n, t)| (n.clone(), t.replace(f))).collect();
-                Type::Record(Arc::new(Shape { name: s.name.clone(), args, fields, defaults: s.defaults.clone() }))
+                Type::Record(Arc::new(Shape { name: s.name.clone(), args, fields, defaults: s.defaults.clone(), guard: s.guard }))
             }
             Type::Enum(e) => {
                 let args = all(&e.args);
@@ -215,7 +227,8 @@ impl fmt::Display for Face {
 
 /// `Page<Int>`
 fn named(f: &mut fmt::Formatter<'_>, name: &str, args: &[Type]) -> fmt::Result {
-    write!(f, "{name}")?;
+    // The type of a class and all that extend it is written as the class.
+    write!(f, "{}", name.strip_suffix('!').unwrap_or(name))?;
     if args.is_empty() {
         return Ok(());
     }
@@ -297,6 +310,31 @@ pub fn alike(a: &Type, b: &Type) -> bool {
     }
 }
 
+impl Type {
+    /// Is this the builtin record of a file that a visitor sends?
+    pub fn is_upload(&self) -> bool {
+        matches!(self, Type::Record(shape) if shape.name.as_deref() == Some("Upload")) && record("Upload").is_some_and(|ours| *self == ours)
+    }
+
+    /// `Upload`, `Option<Upload>` or `[Upload]`: what one field of a form that takes files can be.
+    pub fn is_upload_field(&self) -> bool {
+        match self {
+            Type::Option(inner) | Type::List(inner) => inner.is_upload(),
+            ty => ty.is_upload(),
+        }
+    }
+
+    /// Is this a body that only `multipart/form-data` can give: files, or a struct with a field that takes them, also as `Result<T, Form>`?
+    pub fn takes_uploads(&self) -> bool {
+        match self {
+            Type::Result(inner, form) if matches!(&**form, Type::Record(s) if s.name.as_deref() == Some("Form")) => inner.takes_uploads(),
+            ty if ty.is_upload_field() => true,
+            Type::Record(shape) => shape.fields.iter().any(|(_, ty)| ty.is_upload_field()),
+            _ => false,
+        }
+    }
+}
+
 /// The records that builtins give back, as (name, fields).
 pub const RECORDS: &[(&str, &str)] = &[
     ("File", "path: Str, name: Str, ext: Str, size: Int, modified: Int, dir: Bool"),
@@ -310,6 +348,7 @@ pub const RECORDS: &[(&str, &str)] = &[
     ("HtmlNode", "node: Json"),
     ("Obj", "points: [(Float, Float, Float)], materials: [Str], uvs: [(Float, Float)]"),
     ("Form", "values: {Str: Str}, errors: {Str: Str}"),
+    ("Upload", "name: Str, type: Str, data: Bytes"),
 ];
 
 /// The type of a builtin record such as `File`.
@@ -324,6 +363,7 @@ pub fn record(name: &str) -> Option<Type> {
         args: vec![],
         fields: fields.collect(),
         defaults: Defaults::default(),
+        guard: Guard::Open,
     })))
 }
 

@@ -31,9 +31,15 @@ fn http_request(port: u16, method: &str, path: &str, body: &str) -> (u16, String
 }
 
 #[test]
+fn the_tests_of_the_uploads_example_pass() {
+    let out = tanda(repo_root(), &["test", "examples/uploads/app.tanda"]);
+    assert_eq!(out.code, 0, "{}{}", out.out, out.err);
+}
+
+#[test]
 fn every_example_checks_cleanly() {
     let mut count = 0;
-    for folder in ["examples", "examples/games", "examples/tickets", "examples/shop"] {
+    for folder in ["examples", "examples/games", "examples/tickets", "examples/shop", "examples/uploads"] {
         for entry in std::fs::read_dir(repo_root().join(folder)).expect("examples dir") {
             let path = entry.unwrap().path();
             if path.extension().and_then(|e| e.to_str()) != Some("tanda") {

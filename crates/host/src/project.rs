@@ -26,7 +26,7 @@ impl Project {
 impl Files for Project {
     fn main(&mut self) -> Result<String, String> {
         let Some(program) = &self.program else { return Ok(String::new()) };
-        let (root, real) = (self.root()?, dunce::canonicalize(program).map_err(|e| format!("{}: {e}", program.display()))?);
+        let (root, real) = (self.root()?, paths::real(program).map_err(|e| format!("{}: {e}", program.display()))?);
         if !paths::inside(&real, &root) {
             return Err("it lies outside of the project, and --root says which folder that is".into());
         }

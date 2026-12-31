@@ -5,6 +5,26 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+## 0.7.0 (2026-12-31)
+
+- Short programs start sooner with `--llvm` and `--llvm-auto` when their code is kept: they pass over the program and write it for `clang` only when it has to be made. After a new build of `tanda`, all code is made again.
+- A little faster with `--llvm`, with and without `--release`, where small functions call each other often: a function asks once whether the stack is nearly used up, not again for each call that was put into it. The limits are the same.
+- File uploads: a route can take files of a form (`multipart/form-data`) as `Upload { name: Str, type: Str, data: Bytes }`, as a parameter (`photo: Upload`, `Option<Upload>`, `[Upload]`) or as fields of a struct beside its texts, also in `Result<T, Form>`. `name` is made into one harmless name of a file. Limits of the whole body, of each file, of the number of parts and of their headers are set with `@limit`. Give the form `enctype="multipart/form-data"`; `on:submit` then sends the files too.
+- `web_ask` takes a body of `Bytes`, so a `test` can send what is no text.
+- **Breaking:** the script of a page leaves the files of a form without `enctype="multipart/form-data"` out of what it sends. Before, it sent the text `[object File]` for each. To get the file, add the `enctype` and take an `Upload`.
+- **Breaking:** the script of a page sends a form with `enctype="multipart/form-data"` as that, and no longer as JSON, so a route that takes no `Upload` answers 415, as it did without the script. Take the `enctype` away, or take an `Upload`.
+
+## 0.6.0 (2026-12-30)
+
+- Classes and inheritance: `class Product(name: Str, cents: Int)`, with the constructor in the head, `private`, `requires`, one parent class with `override` and `super`, `abstract class`, and `match` on which class it is. Objects are values that are copied. See [classes](https://tandalang.dev/classes/).
+- Editors: names, hovers, completion, rename and the outline know classes, and they have colors.
+- A change of a page matches fields by their names when an element comes or goes between them, such as a message of a mistake.
+- `on:input` and `on:change` work in pages. Before, they were accepted and did nothing. Typing is sent when it stops for 0.3 s, and the answer leaves the focus, the cursor and what was typed since. Passwords are not sent while they are typed.
+- A handler can take the body as bytes, with a parameter such as `data: Bytes`. In such a route `req.body` is empty, and the checker refuses a handler, guard, middleware or other function of the route that reads it.
+- **Breaking:** a request whose body is not UTF-8 is answered with 400, unless the handler takes `Bytes`. Before, `req.body` had other bytes than those that were sent. No middleware or filter runs for such a request. To take such a body, add a parameter of `Bytes`.
+- **Breaking:** an element with two `on:` attributes is refused (P011 in a view, R001 in `el`). The second one never did anything: take it away, or put it on an element inside.
+- Fixed on Windows: while another program replaced or moved a file, reading or writing it could fail with `R011`, naming a place in `$Extend/$Deleted`, although the file is one that is allowed. The same kept a link to such a file out of `files`, and could give the editor a wrong name for the file or say that it leads out of the folder.
+
 ## 0.5.2 (2026-12-30)
 
 - Fixed: a struct and an interface with one name, of which one has type parameters, ended the checker with an error inside of tanda.

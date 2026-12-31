@@ -2,6 +2,14 @@
 
 From 0.5.0 the extension has the number of the Tanda that it is made for. What changed in the language is in the changelog of Tanda.
 
+## 0.7.0
+
+- With Tanda 0.7.0: `Upload` is known.
+
+## 0.6.0
+
+- With Tanda 0.6.0: classes are known and have colors.
+
 ## 0.5.2
 
 - The number follows Tanda 0.5.2. Nothing changed in the extension.

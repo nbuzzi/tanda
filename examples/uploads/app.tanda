@@ -1,0 +1,72 @@
+// A photo shelf: a form with a file input, and what to do with what a stranger sends.
+// From the root of the project: tanda --allow-listen=8080 examples/uploads/app.tanda -- 127.0.0.1:8080
+needs listen, read("stored-photos"), write("stored-photos")
+import web;
+use "views/photos.tanda.html";
+
+struct NewPhoto { @filled @max(80) title: Str, photo: Upload }
+
+fn kept() -> [Str] {
+  if exists("stored-photos") { files("stored-photos/*.png").map(|file| file.name) } else { [] }
+}
+
+/// `photo.type` is only what the client says. This looks at the bytes.
+fn is_png(data: Bytes) -> Bool {
+  match try { picture(data) } { Ok(_) => true, Err(_) => false }
+}
+
+fn blank() -> Form { Form { values: {}, errors: {} } }
+
+fn again(status: Int, form: Form) -> HttpResponse {
+  HttpResponse { status, ..http_page("Photos", photos(kept(), form)) }
+}
+
+@page("/")
+fn home() -> HtmlNode { photos(kept(), blank()) }
+
+@action("/photos")
+@limit("body", "3 MB")
+@limit("file", "2 MB")
+@limit("parts", "4")
+fn add(new: Result<NewPhoto, Form>) -> HttpResponse {
+  match new {
+    Err(form) => again(422, form),
+    Ok(new) => {
+      if !is_png(new.photo.data) {
+        return again(422, Form { values: {"title": new.title}, errors: {"photo": "it is no PNG picture"} });
+      }
+      // The name is one that the program makes. The one of the client stays out of every path.
+      write_bytes(f"stored-photos/{random_token()}.png", new.photo.data);
+      // Now, and not when the server ends.
+      save();
+      http_response(303, "", {"Location": "/"})
+    }
+  }
+}
+
+@get("/photos/:name")
+fn one(name: Str) -> HttpResponse { http_file("stored-photos", name) }
+
+/// The body of a form as a browser sends it, for the tests.
+fn sent(title: Str, name: Str, data: Bytes) -> Bytes {
+  let head = f"--x\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\n{title}\r\n--x\r\n"
+    + f"Content-Disposition: form-data; name=\"photo\"; filename=\"{name}\"\r\nContent-Type: image/png\r\n\r\n";
+  head.bytes() + data + "\r\n--x--\r\n".bytes()
+}
+
+fn post(body: Bytes) -> HttpResponse {
+  web_ask("POST", "/photos", body, {"content-type": "multipart/form-data; boundary=x"})
+}
+
+test "what is no picture is shown again" {
+  let res = post(sent("Holiday", "../../app.tanda", "not a picture".bytes()));
+  assert_eq!(res.status, 422);
+  assert(res.body.contains("it is no PNG picture"));
+}
+
+test "a title is needed, and a file" {
+  assert_eq!(post(sent("", "a.png", "x".bytes())).status, 422);
+  assert(post(sent("Holiday", "", "".bytes())).body.contains("it is missing"));
+}
+
+if let Some(address) = args().first() { web_serve(address); }

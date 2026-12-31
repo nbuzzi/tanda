@@ -654,7 +654,7 @@ fn handlers_with_types_guards_and_a_status() {
     };
     refused("@post(\"/a\")", "(x: [Int], y: [Str]) -> Int { 1 }", &["C023", "x and y would both be the body"]);
     refused("@get(\"/a\")", "(x: [Int]) -> Int { 1 }", &["C023", "GET has none"]);
-    refused("@post(\"/a\")", "(x: Bytes) -> Int { 1 }", &["C023", "Bytes cannot be read from JSON"]);
+    refused("@post(\"/a\")", "(x: [Bytes]) -> Int { 1 }", &["C023", "[Bytes] cannot be read from JSON"]);
     refused("@get(\"/a/:id\")", "(idd: Int) -> Int { idd }", &["C023", "no parameter takes \"id\""]);
     refused("@get(\"/a/:id\")", "(id: Option<Int>) -> Int { 1 }", &["C023", "id is a part of the path"]);
     refused("@get(\"/a\")", "() -> Bytes { \"\".bytes() }", &["C023", "what fits in JSON, found Bytes"]);
@@ -721,7 +721,7 @@ fn what_stands_around_a_route() {
     get("@filter(\"check\")", &["C023", "the filter check must be a fn(HttpError, HttpRequest) -> HttpResponse"]);
     get("@filter(\"late\")\n@filter(\"late\")", &["C011", "a filter before late takes the same type"]);
     get("@limit(\"body\")", &["C022", "@limit takes what and how much"]);
-    get("@limit(\"size\", \"1 KB\")", &["C010", "there are \"body\" and \"time\""]);
+    get("@limit(\"size\", \"1 KB\")", &["C010", "there are \"body\", \"time\", \"file\""]);
     for text in ["2", "s", "-2 s", "2 h", "0 s", "1.5 s", "99999999999999999999 s"] {
         get(&format!("@limit(\"time\", \"{text}\")"), &["C022", "\"2 s\", with ms, s or min"]);
     }
@@ -974,4 +974,79 @@ fn services_are_replaced_in_tests_only() {
         &["C023", "the service is a I, so give it one: let other: I = ...; web_use(other)"],
     );
     common::ok(&format!("{SERVICES}test \"a\" {{ web_use(User {{ name: \"a\" }}); let f = || web_use(User {{ name: \"b\" }}); f(); g() }}\nfn g() {{ web_use(User {{ name: \"c\" }}) }}\n1"));
+}
+
+/// In a route that takes the body as bytes `req.body` is empty, so whoever reads it there would check nothing.
+#[test]
+fn nobody_reads_the_text_of_a_body_that_is_taken_as_bytes() {
+    let raw = "@post(\"/raw\")\nfn raw(data: Bytes) -> Int { data.len() }\n1";
+    let guard = |body: &str| format!("fn g(req: HttpRequest) -> Option<HttpResponse> {{ {body} }}\n@guard(\"g\")\n{raw}");
+    let words = ["C023", "g reads req.body", "POST /raw", "Bytes"];
+    has(&guard("if req.body.len() > 4 { Some(http_text(413, \"big\")) } else { None }"), &words);
+    // Also when it goes a longer way to it.
+    has(&guard("let other = req; if other.path == \"\" { Some(http_text(413, other.body)) } else { None }"), &words);
+    has(&guard("if [1].any(|x| req.body == \"\") { None } else { None }"), &words);
+    has(
+        &format!("fn size(r: HttpRequest) -> Int {{ r.body.len() }}\n{}", guard("if size(req) > 4 { None } else { None }")),
+        &["size reads"],
+    );
+    has(&guard("print(req); None"), &words);
+    has(
+        &format!("fn m(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse {{ print(req.body); next(req) }}\n@middleware(\"m\")\n{raw}"),
+        &["C023", "m reads req.body"],
+    );
+    // On a place above the route, also when only some of its requests are below that place.
+    let place = "fn g(req: HttpRequest) -> Option<HttpResponse> { if req.body == \"\" { None } else { None } }
+@guard(\"g\")\n@controller(\"/files/admin\")\nstruct Admin {}\n";
+    has(&format!("{place}@post(\"/files/:name\")\nfn f(name: Str, data: Bytes) -> Int {{ 1 }}\n1"), &["C023", "g reads req.body"]);
+    has(
+        "@post(\"/a\")\nfn f(req: HttpRequest, data: Bytes) -> Int { req.body.len() }\n1",
+        &["C023", "f reads req.body", "Bytes parameter"],
+    );
+    has(
+        "struct Who { n: Int }\n@scoped\nfn who(req: HttpRequest) -> Who { Who { n: req.body.len() } }\n@post(\"/a\")\nfn f(who: Who, data: Bytes) -> Int { 1 }\n1",
+        &["C023", "who reads req.body"],
+    );
+    // What looks at the rest of the request is fine, and so is the body in a route that takes text.
+    common::ok(
+        "fn g(req: HttpRequest) -> Option<HttpResponse> { if header(req) == None && http_cookies(req).len() == 0 && http_bearer(req) == None { None } else { None } }
+fn header(r: HttpRequest) -> Option<Str> { r.headers.get(\"x\") }
+fn m(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse { next(HttpRequest { headers: {\"a\": \"b\"}, ..req }) }
+@guard(\"g\")\n@middleware(\"m\")\n@post(\"/raw\")\nfn raw(req: HttpRequest, data: Bytes) -> Str { req.path + req.method }
+fn t(req: HttpRequest) -> Option<HttpResponse> { if req.body == \"\" { None } else { None } }
+@guard(\"t\")\n@post(\"/text\")\nfn text_of(req: HttpRequest) -> Str { req.body }
+1",
+    );
+}
+
+#[test]
+fn a_route_takes_files_as_the_body_or_as_fields_of_it() {
+    for fine in [
+        "@post(\"/a\")\nfn f(file: Upload) -> Str { file.name + file.type }",
+        "@post(\"/a\")\nfn f(file: Option<Upload>) -> Int { 1 }",
+        "@post(\"/a\")\nfn f(files: [Upload]) -> Int { files.len() }",
+        "struct New { title: Str, n: Option<Int>, photo: Upload, more: [Upload] }\n@post(\"/a\")\nfn f(new: New) -> Int { new.photo.data.len() }",
+        "struct New { photo: Upload }\n@post(\"/a\")\nfn f(new: Result<New, Form>) -> Int { 1 }",
+        "@post(\"/a\")\n@limit(\"parts\", \"5\")\n@limit(\"file\", \"2 MB\")\n@limit(\"part header\", \"1 KB\")\nfn f(file: Upload) -> Int { 1 }",
+        "struct Upload { n: Int }\n@post(\"/a\")\nfn f(mine: Upload) -> Int { mine.n }",
+    ] {
+        ok(&format!("{fine}\n1"));
+    }
+    has("@get(\"/a\")\nfn f(file: Upload) -> Int { 1 }\n1", &["C023", "file would be the body, and GET has none"]);
+    has("@post(\"/a\")\nfn f(a: Upload, b: Upload) -> Int { 1 }\n1", &["C023", "would both be the body"]);
+    // A form that may be wrong has a struct for its fields: the fields of Upload itself are not those of a form.
+    has("@post(\"/a\")\nfn f(file: Result<Upload, Form>) -> Int { 1 }\n1", &["C023", "has a struct for its fields and not Upload"]);
+    has("struct In { u: Upload }\nstruct Out { in: In }\n@post(\"/a\")\nfn f(new: Out) -> Int { 1 }\n1", &["C023", "deeper inside"]);
+    has("@post(\"/a\")\nfn f(new: {Str: Upload}) -> Int { 1 }\n1", &["C023", "deeper inside"]);
+    has("struct New { u: Upload, at: Bytes }\n@post(\"/a\")\nfn f(new: New) -> Int { 1 }\n1", &["C023", "at of New is a Bytes"]);
+    has("@post(\"/a\")\nfn f(file: Upload) -> Upload { file }\n1", &["C023"]);
+    has("fn f(file: Upload) -> Str { to_json(file) }\n1", &["C023"]);
+    // req.body is empty there, so a check of it would check nothing.
+    has("@post(\"/a\")\nfn f(req: HttpRequest, file: Upload) -> Int { req.body.len() }\n1", &["C023", "takes files"]);
+    let guard = "fn g(req: HttpRequest) -> Option<HttpResponse> { if req.body == \"\" { None } else { None } }\n";
+    has(&format!("{guard}@post(\"/a\")\n@guard(\"g\")\nfn f(file: Upload) -> Int {{ 1 }}\n1"), &["C023", "g reads req.body"]);
+    has("@post(\"/a\")\n@limit(\"file\", \"1 MB\")\nfn f(data: Bytes) -> Int { 1 }\n1", &["C023", "takes no Upload"]);
+    has("@post(\"/a\")\n@limit(\"parts\", \"1001\")\nfn f(file: Upload) -> Int { 1 }\n1", &["C022", "1000"]);
+    has("@post(\"/a\")\n@limit(\"parts\", \"0\")\nfn f(file: Upload) -> Int { 1 }\n1", &["C022"]);
+    has("@post(\"/a\")\n@limit(\"file\", \"65 MB\")\nfn f(file: Upload) -> Int { 1 }\n1", &["C022", "64 MB"]);
 }

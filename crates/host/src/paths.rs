@@ -74,6 +74,65 @@ pub fn share(path: &Path) -> Option<Share> {
     }
 }
 
+/// `dunce::canonicalize`, for a path where something can be replaced or moved at this moment. Windows finds the file first and asks
+/// for its name afterwards. When somebody gives the path another file in between, the name is that of the old one: a place in
+/// `$Extend/$Deleted`, or wherever it was moved to. So an answer that is not the path as it was asked counts only when the path leads
+/// to the same file before and after it. It is judged like any other answer, and so is the last one when the file never stays.
+#[cfg(windows)]
+pub fn real(path: &Path) -> std::io::Result<PathBuf> {
+    match dunce::canonicalize(path) {
+        Ok(found) if found.as_os_str() != path.as_os_str() => real_while_it_stays(path),
+        found => found,
+    }
+}
+
+/// Elsewhere the name of a file is found on the way to it, so it cannot be that of another one.
+#[cfg(not(windows))]
+pub fn real(path: &Path) -> std::io::Result<PathBuf> {
+    dunce::canonicalize(path)
+}
+
+#[cfg(windows)]
+fn real_while_it_stays(path: &Path) -> std::io::Result<PathBuf> {
+    let there = || crate::disk::pin(path).map_err(|e| e.kind());
+    let same_name = |a: &Path, b: &Path| a.as_os_str() == b.as_os_str();
+    let (mut looks, mut last) = (0, None::<PathBuf>);
+    loop {
+        // Open until the end of this look, so that no new file can get its number meanwhile.
+        let before = there();
+        let found = dunce::canonicalize(path);
+        let stays = match (&before, &there(), &found) {
+            (_, _, Ok(name)) if same_name(name, path) => true,
+            // Without numbers for files, only the same answer twice in a row says that the file stayed.
+            (Ok(a), Ok(b), Ok(name)) => crate::disk::same_file(a, b).unwrap_or_else(|| last.as_deref().is_some_and(|l| same_name(l, name))),
+            // Nothing to open, again and again. An answer between two such looks was about a file that is gone.
+            (Err(a), Err(b), Err(_)) => a == b,
+            _ => false,
+        };
+        looks += 1;
+        if stays || looks == LOOKS {
+            return found;
+        }
+        last = found.ok();
+    }
+}
+
+/// How often `real` looks again, and `resolve` at a link that for a moment seems to lead nowhere. Far more than a replaced file needs.
+const LOOKS: usize = 100;
+
+/// Where a link leads. While what is there is replaced, Windows may say for a moment that there is nothing.
+fn end_of_link(path: &Path) -> std::io::Result<PathBuf> {
+    let mut found = real(path);
+    for _ in 0..LOOKS {
+        if !cfg!(windows) || found.is_ok() {
+            break;
+        }
+        std::thread::yield_now();
+        found = real(path);
+    }
+    found
+}
+
 /// What the disk has at a path, as someone saw it who looked a moment ago, so that the next one does not look again.
 pub type Seen = Option<std::io::Result<std::fs::Metadata>>;
 
@@ -127,7 +186,7 @@ pub fn resolve_seen(
                     let look = std::fs::symlink_metadata(&out);
                     let link = matches!(&look, Ok(meta) if meta.is_symlink());
                     if link || (cfg!(windows) && name.contains('~')) {
-                        out = match dunce::canonicalize(&out) {
+                        out = match if link { end_of_link(&out) } else { real(&out) } {
                             Ok(path) => path,
                             Err(_) if !link => out,
                             Err(_) => return refuse(DANGLING),
@@ -154,8 +213,8 @@ fn real_case(path: PathBuf, follow: bool, held: &dyn Fn(&Path) -> Option<PathBuf
         return path;
     }
     for known in path.ancestors().skip(usize::from(!follow)) {
-        if let (Ok(real), Ok(rest)) = (dunce::canonicalize(known), path.strip_prefix(known)) {
-            return if rest.as_os_str().is_empty() { real } else { real.join(rest) };
+        if let (Ok(there), Ok(rest)) = (real(known), path.strip_prefix(known)) {
+            return if rest.as_os_str().is_empty() { there } else { there.join(rest) };
         }
     }
     path

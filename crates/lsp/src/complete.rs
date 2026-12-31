@@ -131,6 +131,9 @@ fn quoted(doc: &Doc, at: usize, from: usize) -> Value {
         "limit" => {
             list.add("body", 12, "", "The most bytes of a body, such as \"5 MB\".", "1", "body".into());
             list.add("time", 12, "", "How long the program may work on a request, such as \"2 s\".", "1", "time".into());
+            list.add("file", 12, "", "The most bytes of one file of a form, such as \"1 MB\".", "1", "file".into());
+            list.add("parts", 12, "", "The most parts of a form with files, such as \"20\".", "1", "parts".into());
+            list.add("part header", 12, "", "The most bytes of the headers of one part, such as \"8 KB\".", "1", "part header".into());
         }
         _ => {}
     }
@@ -186,6 +189,18 @@ fn look(p: &mut Program) -> Option<Place> {
             found = found.or_else(|| new(name)).or_else(|| node(Node::Type(ty)));
         }
         found = found.or_else(|| s.defaults.iter_mut().flatten().find_map(|e| node(Node::Expr(e))));
+    }
+    for c in &mut p.classes {
+        found = found.or_else(|| new(&c.name));
+        for field in c.params.iter_mut().chain(&mut c.fields) {
+            found = found.or_else(|| new(&field.name)).or_else(|| node(Node::Type(&mut field.ty)));
+            found = found.or_else(|| field.value.iter_mut().find_map(|e| node(Node::Expr(e))));
+        }
+        for (face, args) in &mut c.supers {
+            found = found.or_else(|| matches!(&face.kind, TypeKind::Name(n, _) if marks(n)).then_some(Place::Interface));
+            found = found.or_else(|| args.iter_mut().flatten().find_map(|e| node(Node::Expr(e))));
+        }
+        found = found.or_else(|| c.requires.iter_mut().find_map(|e| node(Node::Expr(e))));
     }
     for e in &mut p.enums {
         found = found.or_else(|| new(&e.name));
@@ -393,6 +408,17 @@ impl List<'_> {
                     self.add(&i.to_string(), 5, &ty.to_string(), "", "1", i.to_string());
                 }
             }
+            // A class that others extend: the fields that it has itself, and may be seen from anywhere
+            Type::Enum(of) if of.name.ends_with('!') => {
+                let doc = self.doc;
+                let classes = &doc.read().program.classes;
+                for name in doc.names().kin.line(of.name.trim_end_matches('!')) {
+                    let Some(class) = classes.iter().find(|c| c.name.text == name) else { continue };
+                    for f in class.params.iter().chain(&class.fields).filter(|f| !f.private) {
+                        self.add(&f.name.text, 5, &show::type_text(&f.ty), "", "1", f.name.text.clone());
+                    }
+                }
+            }
             _ => {}
         }
         let doc = self.doc;
@@ -561,6 +587,11 @@ impl List<'_> {
             let new = if self.snippets { format!("{} {{ {} }}$0", s.name.text, fields.join(", ")) } else { s.name.text.clone() };
             self.add(&s.name.text, 22, "struct", "", "3", new);
         }
+        // Its constructor, with the parameters that have no value
+        for c in p.classes.iter().filter(|c| !c.is_abstract && !marks(&c.name.text)) {
+            let new = self.call(&c.name.text, &vec![Type::Unit; c.params.iter().filter(|f| f.value.is_none()).count()]);
+            self.add(&c.name.text, 4, &show::class_head(c), "", "2", new);
+        }
         for e in &p.enums {
             for (name, types) in &e.variants {
                 let full = format!("{}::{}", e.name.text, name.text);
@@ -618,14 +649,13 @@ impl List<'_> {
                 self.add(&param.name.text, 25, &show::with_params("", std::slice::from_ref(param)), "", "1", param.name.text.clone());
             }
         }
-        for def in doc
-            .names()
-            .defs
-            .iter()
-            .filter(|d| matches!(d.kind, Kind::Struct(_) | Kind::Enum(_) | Kind::Interface(_) | Kind::Alias(_)) && !marks(&d.name))
-        {
+        for def in doc.names().defs.iter().filter(|d| {
+            let kind = matches!(d.kind, Kind::Struct(_) | Kind::Class(_) | Kind::Enum(_) | Kind::Interface(_) | Kind::Alias(_));
+            kind && !marks(&d.name)
+        }) {
             let kind = match def.kind {
                 Kind::Struct(_) => 22,
+                Kind::Class(_) => 7,
                 Kind::Interface(_) => 8,
                 _ => 13,
             };
@@ -633,7 +663,7 @@ impl List<'_> {
         }
         let names = [
             "Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Ptr", "Option", "Result", "File", "Hit", "Out", "Resp", "Gamepad",
-            "Obj",
+            "Obj", "Upload",
         ];
         for name in names.into_iter().chain(tanda_core::open::KINDS.iter().map(|k| k.name)) {
             let new = match name {

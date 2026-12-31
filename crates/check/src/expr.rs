@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use tanda_core::ast::{self, BinOp, Block, ExprKind as A, Name, PatKind, Stmt, UnOp};
 use tanda_core::hir::{Arm, Expr, ExprKind, Lambda, Part, Pat, Place, Step};
-use tanda_core::types::{Defaults, Shape};
+use tanda_core::types::{Defaults, Guard, Shape};
 use tanda_core::value::Key;
 use tanda_core::{closest, Diag, Fix, Span, Type, Value};
 
@@ -33,6 +33,8 @@ pub enum Walk {
     Field(u32),
     Json(Arc<str>),
     Index(Expr),
+    /// A field of an object that may be of several classes: for each, where it is, its type and a slot. It is only read.
+    Case(Vec<(u32, Type, u32)>),
 }
 
 /// A place that can change: a variable, and the way from it.
@@ -63,6 +65,8 @@ impl Spot {
         let path = self.walks.into_iter().map(|(walk, _)| match walk {
             Walk::Field(i) => Step::Field(i),
             Walk::Json(name) => Step::Index(cst(Value::Str(name), Type::Str, self.span)),
+            // Its spot has a problem, so nothing is written there.
+            Walk::Case(_) => Step::Field(0),
             Walk::Index(e) => Step::Index(e),
         });
         Place { slot: self.slot, path: path.collect(), span: self.span, before }
@@ -105,9 +109,22 @@ impl Cx<'_> {
 
 impl Walk {
     fn on(self, e: Expr, ty: Type, span: Span) -> Expr {
+        if let Walk::Case(cases) = self {
+            let arms = cases.into_iter().enumerate().map(|(i, (at, inner, slot))| {
+                let value = ex(ExprKind::Local(slot), inner, span);
+                let body = ex(ExprKind::Field(Box::new(value), at), ty.clone(), span);
+                Arm { pat: Pat::Variant(i as u32, vec![Pat::Bind(slot)]), guard: None, body }
+            });
+            let arms: Vec<Arm> = arms.collect();
+            return match arms.is_empty() {
+                true => crate::methods::never(span),
+                false => ex(ExprKind::Match { value: Box::new(e), arms }, ty, span),
+            };
+        }
         let e = Box::new(e);
         let kind = match self {
             Walk::Field(i) => ExprKind::Field(e, i),
+            Walk::Case(_) => unreachable!("made above"),
             Walk::Json(name) => ExprKind::JsonField(e, name),
             Walk::Index(i) => ExprKind::Index(e, Box::new(i)),
         };
@@ -318,12 +335,17 @@ impl Cx<'_> {
                 let then = Box::new(parts.next().unwrap_or_else(|| bad(span)));
                 ex(ExprKind::If(cond, then, parts.next().map(Box::new)), ty, span)
             }
-            A::IfLet { pat, value, then, other } => {
-                let value = self.expr(value, None);
+            A::IfLet { pat, value: written, then, other } => {
+                let value = self.expr(written, None);
+                let value = self.looked_at(written, value, std::iter::once(pat));
                 let ty = self.known(&value.ty);
                 let mut join = self.join(hint, discard);
                 let mark = self.frame().locals.len();
-                let pat = self.pattern(pat, &ty, false, true);
+                let whole = self.slot();
+                let (pat, name) = match self.narrowed(pat, &ty) {
+                    Some(n) => (n.pat.clone(), Some(n)),
+                    None => (self.pattern(pat, &ty, false, true), None),
+                };
                 let mut parts = vec![self.branch(&mut join, |cx, hint, discard| cx.block(then, hint, discard))];
                 self.frame().locals.truncate(mark);
                 match other {
@@ -333,23 +355,48 @@ impl Cx<'_> {
                         parts = vec![then, unit(span)];
                     }
                 }
-                let (parts, ty) = self.joined(join, parts);
+                let (mut parts, ty) = self.joined(join, parts);
+                let Some(name) = name else {
+                    let arms = [pat, Pat::Any].into_iter().zip(parts).map(|(pat, body)| Arm { pat, guard: None, body });
+                    return ex(ExprKind::Match { value: Box::new(value), arms: arms.collect() }, ty, span);
+                };
+                let of = value.ty.clone();
+                if let Some(then) = parts.first_mut() {
+                    let body = std::mem::replace(then, unit(span));
+                    *then = self.after_narrowing(&name, whole, &of, body);
+                }
+                let keep = ex(ExprKind::Let { pat: Pat::Bind(whole), value: Box::new(value) }, Type::Unit, span);
+                let read = Box::new(ex(ExprKind::Local(whole), of, span));
                 let arms = [pat, Pat::Any].into_iter().zip(parts).map(|(pat, body)| Arm { pat, guard: None, body });
-                ex(ExprKind::Match { value: Box::new(value), arms: arms.collect() }, ty, span)
+                let turn = ex(ExprKind::Match { value: read, arms: arms.collect() }, ty.clone(), span);
+                ex(ExprKind::Block { items: vec![keep, turn], value: true }, ty, span)
             }
-            A::Match { value, arms } => {
-                let value = self.expr(value, None);
+            A::Match { value: written, arms } => {
+                let value = self.expr(written, None);
+                let value = self.looked_at(written, value, arms.iter().map(|a| &a.pat));
                 let ty = self.known(&value.ty);
+                let (whole, mut narrows, mut seen) = (self.slot(), false, HashSet::new());
                 let mut join = self.join(hint, discard);
                 let (mut heads, mut bodies, mut rows) = (vec![], vec![], vec![]);
                 for arm in arms {
                     let mark = self.frame().locals.len();
-                    let pat = self.pattern(&arm.pat, &ty, false, true);
-                    let guard = arm.guard.as_ref().map(|g| self.check(g, &Type::Bool));
+                    let narrowed = self.narrowed(&arm.pat, &ty);
+                    let (pat, name) = match narrowed {
+                        Some(n) => (n.pat.clone(), Some(n)),
+                        None => (self.pattern(&arm.pat, &ty, false, true), None),
+                    };
+                    let mut guard = arm.guard.as_ref().map(|g| self.check(g, &Type::Bool));
                     if guard.is_none() {
                         rows.push(pat.clone());
                     }
-                    bodies.push(self.branch(&mut join, |cx, hint, discard| cx.other(&arm.body, hint, discard)));
+                    self.taken(&ty, &pat, guard.is_some(), &mut seen, arm.pat.span);
+                    let mut body = self.branch(&mut join, |cx, hint, discard| cx.other(&arm.body, hint, discard));
+                    if let Some(name) = name {
+                        narrows = true;
+                        guard = guard.map(|g| self.after_narrowing(&name, whole, &ty, g));
+                        body = self.after_narrowing(&name, whole, &ty, body);
+                    }
+                    bodies.push(body);
                     heads.push((pat, guard));
                     self.frame().locals.truncate(mark);
                 }
@@ -358,7 +405,14 @@ impl Cx<'_> {
                 }
                 let (bodies, ty) = if arms.is_empty() { (vec![], Type::Never) } else { self.joined(join, bodies) };
                 let arms = heads.into_iter().zip(bodies).map(|((pat, guard), body)| Arm { pat, guard, body });
-                ex(ExprKind::Match { value: Box::new(value), arms: arms.collect() }, ty, span)
+                if !narrows {
+                    return ex(ExprKind::Match { value: Box::new(value), arms: arms.collect() }, ty, span);
+                }
+                let of = value.ty.clone();
+                let keep = ex(ExprKind::Let { pat: Pat::Bind(whole), value: Box::new(value) }, Type::Unit, span);
+                let read = ex(ExprKind::Local(whole), of, span);
+                let turn = ex(ExprKind::Match { value: Box::new(read), arms: arms.collect() }, ty.clone(), span);
+                ex(ExprKind::Block { items: vec![keep, turn], value: true }, ty, span)
             }
             A::While { cond, body } => {
                 let cond = self.check(cond, &Type::Bool);
@@ -614,7 +668,8 @@ impl Cx<'_> {
             let e = make(self, Some(want), false);
             return self.coerce(e, want);
         }
-        let hint = if join.json { Some(&Type::Json) } else { join.seen.as_ref() };
+        let seen = join.seen.as_ref().filter(|t| !self.extends(t));
+        let hint = if join.json { Some(&Type::Json) } else { seen };
         let e = make(self, hint, false);
         let ty = self.shallow(&e.ty);
         // Int and Range may still become Float and a list, so they say nothing about the next value.
@@ -641,6 +696,9 @@ impl Cx<'_> {
             return (items, ty);
         }
         let Some(first) = types.first() else { return (items, Type::Never) };
+        if let Some(target) = self.common_class(&types, items[0].span) {
+            return (items.into_iter().map(|e| self.coerce(e, &target)).collect(), target);
+        }
         let number = |t: &Type| matches!(t, Type::Int | Type::Float | Type::Var(_));
         let mut target = if types.contains(&Type::Json) {
             Type::Json
@@ -777,6 +835,11 @@ impl Cx<'_> {
         if let Some((value, ty)) = self.constant(name, span) {
             return cst(value, ty, span);
         }
+        // A function that makes a class gives the class itself, which may be more than its record.
+        if let Some(class) = self.classes.get(name).filter(|c| c.open) {
+            let count = class.params.len();
+            return self.wrapped(A::Name(name.into()), count, hint, span);
+        }
         if let Some(&index) = self.funcs.get(name) {
             if !self.sigs[index as usize].generics.is_empty() {
                 let (used, params, result) = self.use_generic(index, vec![], span);
@@ -845,7 +908,7 @@ impl Cx<'_> {
         names.extend(self.const_names());
         names.extend(self.funcs.keys().chain(self.externs.keys()).map(|n| n.to_string()));
         names.extend(tanda_core::builtins::ALL.iter().map(|b| b.name.to_string()).filter(|n| !n.contains('.') && !is_mathematics(name)));
-        names.retain(|other| mistaken(name, other));
+        names.retain(|other| !other.ends_with('^') && mistaken(name, other));
         names.sort();
         names.dedup();
         let cases = self.paths_of_case(name);
@@ -909,6 +972,9 @@ impl Cx<'_> {
             Type::Never => return None,
             Type::Record(shape) => {
                 if let Some(i) = shape.index(&name.text) {
+                    if self.private_use(ty, &name.text, name.span) {
+                        return None;
+                    }
                     return Some((Walk::Field(i as u32), shape.fields[i].1.clone()));
                 }
                 let names: Vec<&str> = shape.fields.iter().map(|(n, _)| &**n).collect();
@@ -917,6 +983,9 @@ impl Cx<'_> {
                 return None;
             }
             Type::Json => return Some((Walk::Json(Arc::from(&*name.text)), Type::Json)),
+            Type::Enum(of) if of.name.ends_with('!') && !self.has_method(ty, &name.text) && self.method_of(ty, &name.text).is_none() => {
+                return self.class_field(of, name);
+            }
             Type::Option(t) | Type::Result(t, _) if matches!(self.shallow(t), Type::Record(_) | Type::Json) => {
                 format!("take the {} out first with ? or .or(...)", self.full(t))
             }
@@ -924,7 +993,13 @@ impl Cx<'_> {
                 format!("its items may have it, as in .map(|x| x.{})", name.text)
             }
             Type::Tuple(_) => "the parts of a tuple are .0, .1 and so on".to_string(),
-            _ if self.has_method(ty, &name.text) => format!("it is a method: write {}()", name.text),
+            _ if self.has_method(ty, &name.text) || self.method_of(ty, &name.text).is_some() => {
+                format!("it is a method: write {}()", name.text)
+            }
+            Type::Own(own) if own.faces.iter().any(|f| f.name.ends_with('!')) => {
+                let class = own.faces.iter().find(|f| f.name.ends_with('!')).map_or("", |f| f.name.trim_end_matches('!'));
+                format!("a class as a bound gives its methods: for a field, write the type {class} instead of {}", own.name)
+            }
             Type::Map(k, _) if **k == Type::Str => format!("write [\"{}\"] for a key of a map", name.text),
             _ => String::new(),
         };
@@ -1328,6 +1403,10 @@ impl Cx<'_> {
             let (l, r) = (self.coerce(l, &Type::Json), self.coerce(r, &Type::Json));
             return build(l, r, Type::Bool);
         }
+        if let Some(common) = self.common_class(&[a.clone(), b.clone()], span).filter(|_| equals) {
+            let (l, r) = (self.coerce(l, &common), self.coerce(r, &common));
+            return build(l, r, Type::Bool);
+        }
         let (l, r) = match (&a, &b) {
             (Type::Range, Type::List(_)) => (self.coerce(l, &b), r),
             (Type::List(_), Type::Range) => {
@@ -1395,7 +1474,7 @@ impl Cx<'_> {
                 }
             },
             // Without a name, the expected record gives the types when it has the same fields.
-            (None, None, Some(Type::Record(shape))) => {
+            (None, None, Some(Type::Record(shape))) if shape.guard == Guard::Open => {
                 let written = |i: usize| fields.iter().any(|(n, _)| shape.index(&n.text) == Some(i));
                 let same = fields.iter().all(|(n, _)| shape.index(&n.text).is_some())
                     && (0..shape.fields.len()).all(|i| written(i) || shape.defaults.of(i).is_some());
@@ -1424,10 +1503,32 @@ impl Cx<'_> {
                 types.push((Arc::from(&*name.text), value.ty.clone()));
                 values.push(value);
             }
-            let ty = Type::Record(Arc::new(Shape { name: None, args: vec![], fields: types, defaults: Defaults::default() }));
+            let ty = Type::Record(Arc::new(Shape {
+                name: None,
+                args: vec![],
+                fields: types,
+                defaults: Defaults::default(),
+                guard: Guard::Open,
+            }));
             return ex(ExprKind::Record(values), ty, span);
         };
         let ty = Type::Record(shape.clone());
+        let class = shape.name.as_deref().filter(|_| shape.guard != Guard::Open);
+        if let Some(class) = class.filter(|c| !(self.making && self.inside == Some(*c))) {
+            let msg = format!("{class} is a class, and only its constructor makes one: write {class}(...)");
+            let mut diag = Diag::new("C023", span, msg);
+            let params = self.classes.get(class).map_or(&[][..], |c| &c.params);
+            let written = |param: &String| fields.iter().find(|(n, _)| n.text == *param).map(|(_, e)| self.text(e.span).to_string());
+            let args: Option<Vec<String>> = params.iter().map(written).collect();
+            if let (Some(args), true, None) = (args, params.len() == fields.len(), &base) {
+                if args.iter().all(|a| !a.is_empty()) {
+                    diag = diag.fix(span, format!("{class}({})", args.join(", ")));
+                }
+            }
+            self.errors.push(diag);
+            fields.iter().for_each(|(_, e)| drop(self.expr(e, None)));
+            return bad(span);
+        }
         let mut given: Vec<(u32, Expr)> = vec![];
         let mut wrong = false;
         for (name, value) in fields {
@@ -1629,6 +1730,17 @@ impl Cx<'_> {
                 let spot = self.spot(e)?;
                 let ty = self.known(&spot.ty);
                 let walk = self.walk_field(&ty, name);
+                let mut spot = spot;
+                if spot.problem.is_none() {
+                    spot.problem = match &walk {
+                        Some((Walk::Case(_), _)) => {
+                            let msg = format!("this may be one of several classes: change {} in a method with mut self", name.text);
+                            Some(Diag::new("C030", span, msg))
+                        }
+                        Some(_) => self.kept_field(&ty, &name.text, matches!(&e.kind, A::Name(n) if n == "self"), span),
+                        None => None,
+                    };
+                }
                 (spot, walk)
             }
             A::TupleField(e, index) => {
@@ -1679,6 +1791,21 @@ impl Cx<'_> {
         };
         let ty = self.known(&spot.ty);
         let value = match op {
+            None if matches!(&place.kind, A::Name(n) if n == "self") && self.inside.is_some() => {
+                let value = self.expr(value, Some(&ty));
+                let have = self.shallow(&value.ty);
+                match (self.class_of(&ty), self.class_of(&have)) {
+                    (Some(mine), Some(_)) if have != ty => {
+                        let mine = self.inside.unwrap_or(mine);
+                        let msg = format!(
+                            "self is an object of {mine} or of a class that extends it, and another object cannot take its place: change its fields"
+                        );
+                        self.error("C023", value.span, msg);
+                        bad(span)
+                    }
+                    _ => self.coerce(value, &ty),
+                }
+            }
             None => self.check(value, &ty),
             Some(op) => {
                 let value = self.expr(value, Some(&ty));

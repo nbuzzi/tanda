@@ -476,7 +476,7 @@ impl Tree {
         // Where names are kept without their case, the disk says how the file is written.
         // For one that is gone, at least the project is taken off the front.
         let written = |path: &PathBuf| match cfg!(windows) {
-            true => dunce::canonicalize(path)
+            true => paths::real(path)
                 .unwrap_or_else(|_| path.strip_prefix(key(&self.root)).map_or_else(|_| path.clone(), |rest| self.root.join(rest))),
             false => path.clone(),
         };

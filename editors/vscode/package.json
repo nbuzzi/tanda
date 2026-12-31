@@ -2,7 +2,7 @@
   "name": "tanda",
   "displayName": "Tanda",
   "description": "Mistakes as you type, completion, and commands to run, plan, test and undo Tanda programs.",
-  "version": "0.5.2",
+  "version": "0.7.0",
   "publisher": "tandalang",
   "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://tandalang.dev",

@@ -107,7 +107,6 @@ pub(crate) fn foreign_word(word: &str) -> Option<&'static str> {
     Some(match word {
         "def" | "function" | "func" | "fun" | "async" => "a function begins with `fn`: `fn f(x: Int) -> Int { ... }`",
         "var" => "a variable that can change is written `let mut`",
-        "class" => "there are no classes yet: write a `struct` with its fields, and `fn area(self) -> Float { ... }` after them",
         "mod" | "namespace" | "module" => "the files of a program share their names: `use \"lib/shapes.tanda\";`",
         "from" => "there is nothing to import, everything is built in",
         _ => return None,

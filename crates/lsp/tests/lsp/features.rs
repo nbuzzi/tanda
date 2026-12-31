@@ -558,10 +558,59 @@ fn inside_the_quotes_of_an_annotation_stand_the_names_that_it_takes() {
     let item = list.as_array().unwrap().iter().find(|i| i["label"] == "signed").unwrap().clone();
     assert!(edited(&text, &[item["textEdit"].clone()]).contains("@guard(\"signed\")\n"), "{item}");
     let list = Client::new().at("textDocument/completion", &format!("@limit(\"¦\", \"2 s\")\n{route}"));
-    assert_eq!(labels(&list), ["body", "time"]);
+    assert_eq!(labels(&list), ["body", "time", "file", "parts", "part header"]);
     // The texts that are told to a guard, a path, and a text of the program are no names.
     for program in ["@guard(\"signed\", \"¦\")", "@get(\"¦\")", "let a = guard(\"¦\");", "let a = \"@guard(¦\";"] {
         let list = Client::new().at("textDocument/completion", &format!("{HOOKS}{program}\n{route}"));
         assert_eq!(list, json!([]), "{program}");
     }
+}
+
+const CLASSES: &str = "\
+interface Priced { fn price(self) -> Int; }
+class Product(name: Str, cents: Int): Priced {
+  private seen: Int = 0
+  fn price(self) -> Int { self.cents }
+  fn label(self) -> Str { f\"{self.name}: {self.price()}\" }
+}
+class Discounted(name: Str, cents: Int, percent: Int): Product(name, cents) requires percent <= 100 {
+  override fn price(self) -> Int { super.price() * (100 - self.percent) / 100 }
+}
+";
+
+#[test]
+fn classes() {
+    let at = |program: &str, parts: &[&str]| {
+        let mut c = Client::new();
+        let answer = c.at("textDocument/hover", &format!("{CLASSES}{program}"));
+        let text = answer["contents"]["value"].as_str().unwrap_or("").to_string();
+        for part in parts {
+            assert!(text.contains(part), "{program}: {part:?} is not in {text:?}");
+        }
+    };
+    at("Produ¦ct(\"a\", 1)", &["class Product(name: Str, cents: Int): Priced"]);
+    at("fn f(p: Produ¦ct) { }", &["class Product("]);
+    at("let p = Product(\"a\", 1); p.na¦me", &["Product.name: Str"]);
+    at("let p: Product = Discounted(\"a\", 1, 2); p.pri¦ce()", &["fn Product::price(self) -> Int"]);
+    at("let d = Discounted(\"a\", 1, 2); d.lab¦el()", &["fn Product::label(self) -> Str"]);
+    for (program, new, after) in [
+        // All that replace a method have its name
+        ("Product(\"a\", 1).pri¦ce()", "cost", "Product(\"a\", 1).cost()"),
+        ("fn f(p: Produ¦ct) { }", "Item", "fn f(p: Item) { }"),
+    ] {
+        let found = rename(&format!("{CLASSES}{program}"), new).unwrap();
+        assert!(found.ends_with(after), "{program}: {found}");
+        let mut c = Client::new();
+        c.open(&found);
+        assert_eq!(c.messages(), Vec::<Value>::new(), "{found}");
+    }
+    proposed(&format!("{CLASSES}let p = Product(\"a\", 1); p.¦"), &["price", "label", "name", "cents"], &[]);
+    proposed(&format!("{CLASSES}let p: Product = Discounted(\"a\", 1, 2); p.¦"), &["price", "label"], &[]);
+    proposed(&format!("{CLASSES}let p = ¦"), &["Product", "Discounted"], &[]);
+    let mut c = Client::new();
+    c.open(CLASSES);
+    assert_eq!(c.messages(), Vec::<Value>::new());
+    let list = c.ask("textDocument/documentSymbol", json!({"textDocument": {"uri": URI}}));
+    let names: Vec<&str> = list.as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Priced", "Product", "Discounted"]);
 }

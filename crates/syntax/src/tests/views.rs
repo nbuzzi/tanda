@@ -56,6 +56,13 @@ fn broken_views_give_messages() {
 }
 
 #[test]
+fn an_element_has_one_on_attribute() {
+    let (found, _) = read("@view v\n<form on:submit=\"/save\" on:input=\"/check\"></form>");
+    let messages: Vec<String> = found.unwrap_err().into_iter().map(|e| e.msg).collect();
+    assert_eq!(messages, ["on:input is a second on: attribute, and an element has one: put it on an element inside"]);
+}
+
+#[test]
 fn nesting_has_a_limit() {
     let run = || {
         for (open, core, close) in

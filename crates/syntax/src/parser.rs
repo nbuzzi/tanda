@@ -53,6 +53,8 @@ pub(crate) struct Parser<'a> {
     misplaced: Option<Diag>,
     /// The names of types that mean something else: `{Id: Str}` is a map after `type Id = Int;`.
     aliases: HashSet<&'a str>,
+    /// Classes: `new Product()` is a call of one.
+    classes: HashSet<&'a str>,
     /// The type parameters of the declaration that is read: `{K: Int}` is a map when K is one of them.
     pub type_names: Vec<String>,
     /// What `Self` means where a method of a struct or enum is read
@@ -67,6 +69,7 @@ impl<'a> Parser<'a> {
             from,
             declared: declared(&lexed.tokens).chain(others.iter().map(String::as_str)).collect(),
             aliases: aliases(&lexed.tokens).chain(others.iter().filter_map(|n| n.strip_prefix(ALIAS))).collect(),
+            classes: classes(&lexed.tokens).chain(others.iter().filter_map(|n| n.strip_prefix(CLASS))).collect(),
             close: brackets(&lexed.tokens),
             tokens: lexed.tokens,
             texts: lexed.texts,
@@ -130,6 +133,10 @@ impl<'a> Parser<'a> {
     /// Is this the name of a type that can stand for the keys of a map?
     pub fn stands_for_a_type(&self, name: &str) -> bool {
         self.type_names.iter().any(|n| n == name) || self.aliases.contains(name)
+    }
+
+    pub fn is_class(&self, name: &str) -> bool {
+        self.classes.contains(name)
     }
 
     /// The token this many places further, or the end.
@@ -572,7 +579,11 @@ impl<'a> Parser<'a> {
         if self.is_name("pub") {
             let group = if self.is_ahead(1, "(") { 4 } else { 1 };
             let declares = |t| {
-                matches!(t, Tok::Word("fn" | "struct" | "enum" | "const") | Tok::Name("use" | "static" | "interface" | "trait" | "type"))
+                matches!(
+                    t,
+                    Tok::Word("fn" | "struct" | "enum" | "const")
+                        | Tok::Name("use" | "static" | "interface" | "trait" | "type" | "class" | "abstract")
+                )
             };
             if declares(self.peek(group)) {
                 self.at += group;
@@ -599,6 +610,11 @@ impl<'a> Parser<'a> {
             (Tok::Word("struct"), _) => self.structure(vec![])?,
             (Tok::Word("enum"), _) => self.enumeration(vec![])?,
             (Tok::Name("interface" | "trait"), Tok::Name(_)) => self.nest(|p| p.scoped(Self::interface))?,
+            (Tok::Name("class"), Tok::Name(_)) => self.nest(|p| p.scoped(|p| p.class(false)))?,
+            (Tok::Name("abstract"), Tok::Name("class")) if matches!(self.peek(2), Tok::Name(_)) => {
+                self.bump();
+                self.nest(|p| p.scoped(|p| p.class(true)))?
+            }
             // `impl[0]` is a variable.
             (Tok::Name("impl"), Tok::Word("[")) if self.peek(3) == Tok::Word("]") && self.peek(4) == Tok::Word("{") => {
                 self.nest(|p| p.scoped(Self::implementation))?
@@ -1080,7 +1096,138 @@ impl<'a> Parser<'a> {
     fn owner(&mut self, name: &Name, generics: &[TypeParam]) -> Owner {
         let args = generics.iter().map(|p| TypeExpr { kind: TypeKind::Name(p.name.text.clone(), vec![]), span: p.name.span });
         self.this = Some(TypeExpr { kind: TypeKind::Name(name.text.clone(), args.collect()), span: name.span });
-        Owner { name: name.clone(), interface: false, generics: generics.len(), receiver: Receiver::None, bare: false }
+        Owner { name: name.clone(), interface: false, generics: generics.len(), receiver: Receiver::None, class: false, bare: false }
+    }
+
+    /// `class Account(owner: Str, private balance: Int): Base(owner), Shows requires balance >= 0 { }`
+    fn class(&mut self, is_abstract: bool) -> P<()> {
+        let start = self.bump().span;
+        let name = self.name("the name of the class")?;
+        let mut generics = self.type_params()?;
+        let params = if self.is("(") { self.list(")", |p| p.class_param())?.0 } else { vec![] };
+        let mut supers = vec![];
+        if self.is_name("implements") || self.is_name("extends") || self.is(":") {
+            self.bump();
+            loop {
+                let ty = self.type_()?;
+                let args = match self.is("(") && !self.token().nl {
+                    true => Some(self.list(")", |p| p.at_place(Place::default(), |p| p.expr()))?.0),
+                    false => None,
+                };
+                supers.push((ty, args));
+                // `extends Base implements Shows` of Java and TypeScript
+                if self.is_name("implements") {
+                    self.bump();
+                } else if !self.eat("+") && !self.commas() {
+                    break;
+                }
+            }
+        }
+        self.where_(&mut generics)?;
+        let mut requires = vec![];
+        while self.is_name("requires") {
+            self.bump();
+            loop {
+                requires.push(self.head()?);
+                if !self.commas() {
+                    break;
+                }
+            }
+        }
+        let mut owner = self.owner(&name, &generics);
+        owner.class = true;
+        let (mut fields, mut methods) = (vec![], vec![]);
+        if self.is("{") {
+            let open = self.at;
+            self.bump();
+            while !self.is("}") {
+                self.class_member(&owner, &generics, &mut fields, &mut methods)?;
+                if !self.commas() {
+                    self.eat(";");
+                }
+            }
+            self.close(open, "}", "")?;
+        } else {
+            self.eat(";");
+        }
+        let span = self.since(start);
+        self.program.classes.push(ClassDecl { name, is_abstract, generics, params, fields, supers, requires, methods, span });
+        Ok(())
+    }
+
+    /// `private balance: Int = 0` in the head of a class
+    fn class_param(&mut self) -> P<ClassField> {
+        let (mut private, mut again) = (false, true);
+        if self.tok() == Tok::At {
+            return Err(self.no_rules());
+        }
+        while again {
+            again = false;
+            if self.is_name("private") && !self.is_ahead(1, ":") {
+                (private, again) = (true, true);
+                self.bump();
+            } else if self.is_name("protected") && !self.is_ahead(1, ":") {
+                return Err(self.no_protected());
+            } else if (self.is_name("pub") || self.is_name("public")) && !self.is_ahead(1, ":") {
+                again = true;
+                self.bump();
+            }
+        }
+        let (name, ty) = self.typed_field()?;
+        let value = if self.eat("=") { Some(self.at_place(Place::default(), |p| p.expr())?) } else { None };
+        Ok(ClassField { name, ty, value, private })
+    }
+
+    /// `@min(1)` inside of a class: nothing reads a class from data, so nothing would ask for it.
+    fn no_rules(&mut self) -> Stop {
+        let msg = "rules stand before the fields of a `struct`, and annotations before functions outside of a type: a class checks with `requires`";
+        self.error(Diag::new("P009", self.span(), msg))
+    }
+
+    fn no_protected(&mut self) -> Stop {
+        let diag = Diag::new("P007", self.span(), "there is no `protected`: `private` is also for the classes that extend this one");
+        self.error(diag.fix(self.span(), "private"))
+    }
+
+    /// A field with its value, or a method
+    fn class_member(&mut self, owner: &Owner, generics: &[TypeParam], fields: &mut Vec<ClassField>, methods: &mut Vec<Member>) -> P<()> {
+        if self.tok() == Tok::At {
+            return Err(self.no_rules());
+        }
+        let (mut private, mut overrides) = (false, false);
+        loop {
+            let word = match self.tok() {
+                Tok::Name(word @ ("private" | "override" | "abstract" | "pub" | "public")) if !self.is_ahead(1, ":") => word,
+                Tok::Name("protected") if !self.is_ahead(1, ":") => return Err(self.no_protected()),
+                _ => break,
+            };
+            private |= word == "private";
+            overrides |= word == "override";
+            self.bump();
+        }
+        if self.is("fn") && !self.is_ahead(1, ":") {
+            let at = self.program.funcs.len();
+            self.nest(|p| p.function(vec![], Some((owner, generics))))?;
+            // A function inside of its body was read before it.
+            if let Some(f) = self.program.funcs.get(at..).and_then(|new| new.iter().rev().find(|f| f.owner.is_some())) {
+                methods.push(Member { name: f.name.clone(), private, overrides });
+            }
+            return Ok(());
+        }
+        if overrides {
+            return Err(self.unexpected("`fn`"));
+        }
+        let (name, ty) = self.typed_field()?;
+        if !self.eat("=") {
+            let msg = format!(
+                "a field in the body of a class has a value, as in `{}: Int = 0`: one that the caller gives stands in the head of the class",
+                name.text
+            );
+            return Err(self.error(Diag::new("P001", self.gap(), msg)));
+        }
+        let value = Some(self.at_place(Place::default(), |p| p.expr())?);
+        fields.push(ClassField { name, ty, value, private });
+        Ok(())
     }
 
     /// Does a method begin here? `fn` can also be the name of a field.
@@ -1250,10 +1397,11 @@ impl<'a> Parser<'a> {
         }
         let mut bare = false;
         let body = match owner {
-            Some((of, _)) if of.interface && !self.is("{") && !self.is("=>") => {
+            Some((of, _)) if (of.interface || of.class) && !self.is("{") && !self.is("=>") => {
                 bare = true;
                 let span = self.gap();
-                if !self.is("}") && !self.is("fn") && !self.eat(";") {
+                let next = of.class && matches!(self.tok(), Tok::Name("private" | "override" | "abstract"));
+                if !self.is("}") && !self.is("fn") && !next && !self.eat(";") {
                     return Err(self.unexpected("`;`, or `{` and what it does for types that say nothing else"));
                 }
                 Block { span, ..Block::default() }
@@ -1282,7 +1430,18 @@ impl<'a> Parser<'a> {
 /// The names of functions, structs and enums, also of those inside of blocks
 pub(crate) fn declared<'t, 'a: 't>(tokens: &'t [Token<'a>]) -> impl Iterator<Item = &'a str> + 't {
     tokens.windows(2).filter_map(|w| match (w[0].tok, w[1].tok) {
-        (Tok::Word("fn" | "enum" | "struct"), Tok::Name(name)) => Some(name),
+        (Tok::Word("fn" | "enum" | "struct"), Tok::Name(name)) | (Tok::Name("class"), Tok::Name(name)) => Some(name),
+        _ => None,
+    })
+}
+
+/// Before the name of a class among the names that other files declare
+pub(crate) const CLASS: &str = "class ";
+
+/// The names of `class Product(...)`
+pub(crate) fn classes<'t, 'a: 't>(tokens: &'t [Token<'a>]) -> impl Iterator<Item = &'a str> + 't {
+    tokens.windows(2).filter_map(|w| match (w[0].tok, w[1].tok) {
+        (Tok::Name("class"), Tok::Name(name)) => Some(name),
         _ => None,
     })
 }

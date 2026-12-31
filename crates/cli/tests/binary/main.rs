@@ -1,5 +1,6 @@
 //! The real command, as an agent or a client of the MCP server uses it.
 #[cfg(any(all(windows, target_arch = "x86_64"), target_os = "linux"))]
+mod bodies;
 mod build;
 mod cases;
 mod ecosystem;
@@ -16,6 +17,7 @@ mod signin;
 mod slow_clients;
 mod tests;
 mod tokens;
+mod uploads;
 mod views;
 mod workers;
 
