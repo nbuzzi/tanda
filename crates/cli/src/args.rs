@@ -133,6 +133,8 @@ pub struct Settings {
     pub llvm_auto: bool,
     /// The code of LLVM without counting steps and with whatever bits a NaN has
     pub release: bool,
+    /// Whole numbers wrap in the code of `--llvm --release`
+    pub wrap_overflow: bool,
     /// Of a built program: the code that `tanda build --llvm` put into it
     pub code: Option<std::sync::Arc<[u8]>>,
     /// Starts the program again when one of its files is saved
@@ -170,6 +172,7 @@ impl Default for Settings {
             llvm: false,
             llvm_auto: false,
             release: false,
+            wrap_overflow: false,
             code: None,
             watch: false,
             ide: false,
@@ -198,6 +201,7 @@ const OPTIONS: &[&str] = &[
     "--all",
     "--fix",
     "--release",
+    "--wrap-overflow",
     "--seconds",
     "--steps",
     "--watch",
@@ -383,6 +387,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             "--all" => set.all = true,
             "--fix" => set.fix = true,
             "--release" => set.release = true,
+            "--wrap-overflow" => set.wrap_overflow = true,
             "--native" => set.native = true,
             "--llvm" => (set.native, set.llvm) = (true, true),
             "--llvm-auto" => (set.native, set.llvm_auto) = (true, true),
@@ -482,6 +487,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     }
     if !set.args.is_empty() && !matches!(command, Command::Run(_) | Command::Test(_)) {
         return Err("arguments after -- go with running or testing a program".into());
+    }
+    // It takes a check away, so both options that it stands on have to be written too. `--llvm-auto` runs a program one way the first
+    // time and another way later, and only one of them would wrap.
+    if set.wrap_overflow && !(set.release && set.llvm && !set.llvm_auto) {
+        return Err("--wrap-overflow goes with --llvm --release, both written out".into());
     }
     if set.release && !(set.llvm || set.llvm_auto) {
         return Err("--release goes with --llvm".into());
@@ -665,6 +675,11 @@ mod tests {
             (&["check", "--llvm", "a"], "--llvm goes with"),
             (&["build", "--native", "a"], "--native goes with"),
             (&["--release", "a"], "--release goes with --llvm"),
+            (&["--wrap-overflow", "a"], "--wrap-overflow goes with --llvm --release"),
+            (&["--llvm", "--wrap-overflow", "a"], "--wrap-overflow goes with"),
+            (&["--release", "--wrap-overflow", "a"], "--wrap-overflow goes with"),
+            (&["--llvm-auto", "--release", "--wrap-overflow", "a"], "--wrap-overflow goes with"),
+            (&["--llvm", "--llvm-auto", "--release", "--wrap-overflow", "a"], "--wrap-overflow goes with"),
             (&["test", "--llvm", "--release", "a"], "--release goes with running"),
             (&["--llvm", "--release", "--watch", "a"], "--release goes with one run"),
             (&["--llvm", "--release", "--steps", "5", "a"], "does not count steps"),

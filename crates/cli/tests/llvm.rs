@@ -274,6 +274,99 @@ fn llvm_gives_what_the_interpreter_gives() {
         for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
             assert_eq!(run(how), want, "{how:?} {program}");
         }
+        // Without a mistake in the program there is nothing to wrap.
+        if code == 0 {
+            assert_eq!(run(&WRAPPING), want, "{program}");
+        }
+    }
+}
+
+const WRAPPING: [&str; 3] = ["--llvm", "--release", "--wrap-overflow"];
+
+/// `--wrap-overflow` takes the check of `+`, `-` and `*` away, and nothing else: what is outside of a list, a recursion without an
+/// end and a division by zero stop the run as before, also when a number that wrapped is what led there.
+#[test]
+fn wrap_overflow_takes_one_check_away() {
+    if std::env::var_os("TANDA_CLANG").is_none() {
+        println!("TANDA_CLANG is not set: nothing was run");
+        return;
+    }
+    let (folder, caches) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let run = |how: &[&str], program: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_tanda"))
+            .args(how)
+            .args(["-e", program])
+            .current_dir(folder.path())
+            .env("XDG_CACHE_HOME", caches.path())
+            .output()
+            .unwrap();
+        (out.status.code(), said(&out))
+    };
+    // What comes out with the option. Without it each of these is an error, and twice the same program finds the code of its own mode.
+    let wraps = [
+        ("let mut x = 9223372036854775807; x += 1; x", "-9223372036854775808\n"),
+        ("fn f(n: Int) -> Int { n + 1 } f(9223372036854775807)", "-9223372036854775808\n"),
+        (
+            "let x = [9223372036854775807][0]; [x * 2, x - -1, -(-x - 1), 2 + x]",
+            "-2\n-9223372036854775808\n-9223372036854775808\n-9223372036854775807\n",
+        ),
+    ];
+    for (program, value) in wraps {
+        for _ in 0..2 {
+            let got = run(&WRAPPING, program);
+            assert_eq!(got.0, Some(0), "{program}: {}", got.1);
+            assert_eq!(got.1, value, "{program}");
+            for how in [&[][..], &["--llvm"][..], &["--llvm", "--release"][..]] {
+                let got = run(how, program);
+                assert!(got.0 == Some(1) && got.1.contains("does not fit"), "{how:?} {program}: {}", got.1);
+            }
+        }
+    }
+    let still = [
+        // An index that a proof could take for one inside: it wrapped, and is asked.
+        "let xs = [1, 2, 3]; let mut i = 9223372036854775807; i += 1; xs[i]",
+        "let xs = [1, 2, 3]; let mut s = 0; for i in 0..xs.len() { s += xs[i + 9223372036854775807]; } s",
+        "let mut xs = [1, 2, 3]; for i in 1..4 { xs[i * 6148914691236517206] = 0; } xs",
+        "fn down(n: Int) -> Int { down(n + 1) + 1 } down(0)",
+        "let z = [0][0]; 1 / z",
+        "let z = [0][0]; 1 % z",
+        "let low = [-9223372036854775807][0] - 1; low / -1",
+        "let n = [9223372036854775807][0]; [1, n].sum()",
+    ];
+    for program in still {
+        let want = run(&[], program);
+        assert_eq!(want.0, Some(1), "{program}: {}", want.1);
+        let got = run(&WRAPPING, program);
+        assert_eq!(got.0, Some(1), "{program}: {}", got.1);
+    }
+}
+
+/// The program that `tanda build` makes keeps the choice, and one that was built without it checks.
+#[test]
+fn a_built_program_wraps_only_when_it_was_built_so() {
+    if std::env::var_os("TANDA_CLANG").is_none() {
+        println!("TANDA_CLANG is not set: nothing was run");
+        return;
+    }
+    let (folder, caches) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(folder.path().join("a.tanda"), "let x = [9223372036854775807][0]\nx + 1").unwrap();
+    let build = |how: &[&str], name: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_tanda"))
+            .arg("build")
+            .args(how)
+            .args(["a.tanda", "-o", name])
+            .current_dir(folder.path())
+            .env("XDG_CACHE_HOME", caches.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", said(&out));
+        let out = Command::new(folder.path().join(name)).current_dir(folder.path()).env_remove("TANDA_CLANG").output().unwrap();
+        (out.status.code(), said(&out))
+    };
+    assert_eq!(build(&WRAPPING, "wraps"), (Some(0), "-9223372036854775808\n".to_string()));
+    for (how, name) in [(&["--llvm"][..], "checks"), (&["--llvm", "--release"][..], "released")] {
+        let got = build(how, name);
+        assert!(got.0 == Some(1) && got.1.contains("does not fit"), "{name}: {}", got.1);
     }
 }
 

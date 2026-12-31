@@ -33,6 +33,9 @@ pub struct How {
     pub windows: bool,
     /// Without counting steps, and with whatever bits a NaN has. Nothing else differs: see SPEC.md.
     pub release: bool,
+    /// The module was lowered with whole numbers that wrap. The text is made the same way, and it is said here so that it is part of
+    /// the name of kept code.
+    pub wraps: bool,
 }
 
 const LINUX: &str = "\

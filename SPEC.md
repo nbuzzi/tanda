@@ -278,7 +278,7 @@ functions are refused.
   `log10` of Float give the same bits on every system, wrong by less than 1 unit in the last place, and what C99 (annex F) says for NaN, infinity and zero.
   There is no builtin constant: a program that needs pi writes `const PI = 3.141592653589793;`.
 - Bits are methods of Int and not operators, on its 64 bits in two's complement: `bit_and bit_or bit_xor bit_not shl shr`. `x.shl(n)` is `x * 2^n`, and R001 when that does not fit, as for a product.
-  `x.shr(n)` keeps the sign, so it is `x / 2^n` rounded down: `(-1).shr(1)` is `-1`. An n below 0 or above 63 is R001. Only `wrapping_add` and `wrapping_mul` drop what does not fit in 64 bits, so
+  `x.shr(n)` keeps the sign, so it is `x / 2^n` rounded down: `(-1).shr(1)` is `-1`. An n below 0 or above 63 is R001. Only `wrapping_add` and `wrapping_mul` (and `--wrap-overflow`, section 7) drop what does not fit in 64 bits, so
   `x.wrapping_mul(1.shl(n))` is a shift that loses the upper bits.
 - `+` joins two Str, two Bytes and two lists.
 - `n.bytes_be(size)` and `bytes_le` write an Int in 1 to 8 bytes. What fits there without a sign, or as two's complement when it is negative, is written, and everything else is R001. `b.int_be(at, size)` and `int_le` read
@@ -676,6 +676,13 @@ The limit of **calls inside of each other** counts what is a call here, and noth
 - **Which bits a NaN has is not said.** A NaN is still a NaN to every operation and is shown and written as always, but `Bytes` made from the bits of a number may differ from those of the interpreter, and from one build to the next.
 
 Overflow, division by zero, bounds, depth of calls, the limits of memory and of values, and permissions hold as without it.
+
+**Whole numbers that wrap** (`--llvm --release --wrap-overflow`, to run a program or with `tanda build`; off unless asked for, and only with the three written out) gives up one more thing:
+
+- **`+`, `-`, `*` and unary `-` of whole numbers that are written in the program, also as `+=`, `-=` and `*=`, do not report a result that does not fit.** The run goes on with the low 64 bits of it: `9223372036854775807 + 1` is `-9223372036854775808`. So a program that
+  the other modes would have ended with an error, and that would have changed no file, can show and write wrong numbers, take the wrong branch, read another item of a list than it meant to, or run until `--seconds` ends it.
+  An index is still checked: it never reads or writes outside of a value. Permissions are asked for every file, program and address as always, also for one whose name came out of such a number.
+- What divides, also `%`, the builtins such as `sum` and `abs`, the end of `a..=b` and what the checker computes of constants are checked as before. A program that runs in the interpreter after all, because it has routes or `Shared`, is checked too.
 
 ## 8. Codes
 

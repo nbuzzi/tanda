@@ -84,6 +84,10 @@ impl Pack {
         if let Some(code) = &set.code {
             all["code"] = code.iter().map(|byte| format!("{byte:02x}")).collect::<String>().into();
             all["release"] = set.release.into();
+            // Only when asked for, so that a program without it is byte for byte what it was.
+            if set.wrap_overflow {
+                all["wrap_overflow"] = true.into();
+            }
         }
         Ok(format!("{all:#}\n").into_bytes())
     }
@@ -100,9 +104,11 @@ impl Pack {
             Some(code) => Some(bytes_of(code.as_str()?)?.into()),
         };
         let release = if code.is_some() { flag(&all, "release")? } else { false };
+        let wrap_overflow = release && all.contains_key("wrap_overflow") && flag(&all, "wrap_overflow")?;
         let set = Settings {
             code,
             release,
+            wrap_overflow,
             read: folders("read")?,
             write: folders("write")?,
             read_only: flag(may, "read_only")?,

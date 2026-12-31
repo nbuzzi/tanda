@@ -18,7 +18,7 @@ use tanda_core::{hir, Error, Host, Type, Value};
 use tanda_ir::abi::STACK_ROOM;
 use tanda_ir::Module;
 pub use tanda_lower::can_run;
-use tanda_lower::Lowered;
+use tanda_lower::{Lowered, Whole};
 use tanda_rt::Run;
 pub use tanda_rt::{Checks, Limits};
 
@@ -58,6 +58,8 @@ pub struct Options {
     pub cache: Option<std::path::PathBuf>,
     /// The code of LLVM without counting steps and with whatever bits a NaN has: see SPEC.md. The other engines ignore it.
     pub release: bool,
+    /// Whole numbers wrap instead of ending the run. Only the code of LLVM: the other engines ignore it.
+    pub wraps: bool,
     /// What `make` gave, for `Engine::Built`
     pub built: Option<std::sync::Arc<[u8]>>,
 }
@@ -72,6 +74,7 @@ impl Default for Options {
             keep_out,
             cache: None,
             release: false,
+            wraps: false,
             built: None,
         }
     }
@@ -91,10 +94,23 @@ pub fn run(program: &hir::Program, start: Start, host: &dyn Host, limits: &Limit
 
 /// The code of LLVM for the statements of a program, as `tanda build` puts it into a file. `limits` have to be those of its runs.
 pub fn make(program: &hir::Program, options: &Options, limits: &Limits) -> Result<Vec<u8>, Error> {
-    let mut ir = tanda_lower::lower(program, &program.main)?;
+    let mut ir = tanda_lower::lower_plain_as(program, &program.main, whole(options.wraps))?;
+    tanda_ir::fewer_checks(&mut ir.module);
     improve::improve_with(&mut ir.module, limits.depth);
     let clang = llvm::find_clang(&options.keep_out)?;
-    llvm::make(&ir.module, llvm::how(options.release), &clang, &options.keep_out)
+    llvm::make(&ir.module, how_of(options), &clang, &options.keep_out)
+}
+
+fn whole(wraps: bool) -> Whole {
+    if wraps {
+        Whole::Wrapping
+    } else {
+        Whole::Checked
+    }
+}
+
+fn how_of(options: &Options) -> tanda_llvm::How {
+    tanda_llvm::How { wraps: options.wraps, ..llvm::how(options.release) }
 }
 
 struct Compiled {
@@ -123,7 +139,8 @@ impl Compiled {
             Start::Main => &program.main,
             Start::Test(i) => &program.tests.get(i).ok_or_else(|| Error::new("R002", format!("there is no test {i}")))?.1,
         };
-        let ir = tanda_lower::lower_plain(program, main)?;
+        let wraps = options.wraps && matches!(options.engine, Engine::Llvm | Engine::Built);
+        let ir = tanda_lower::lower_plain_as(program, main, whole(wraps))?;
         Compiled::of(ir, &main.result, options, limits)
     }
 
@@ -147,7 +164,7 @@ impl Compiled {
             improved
         };
         let request = |module: &Module, clang: &std::path::Path| {
-            llvm::Request::new(module, llvm::how(how.release), limits.depth, clang, &how.keep_out, how.cache.as_deref())
+            llvm::Request::new(module, how_of(how), limits.depth, clang, &how.keep_out, how.cache.as_deref())
         };
         let mut making = None;
         // Known before the passes only when the code was kept

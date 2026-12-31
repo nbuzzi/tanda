@@ -1,6 +1,6 @@
 //! Whole numbers, whose errors say what they were made of, and comparisons.
 use crate::place::constant;
-use crate::Lower;
+use crate::{Lower, Whole};
 use tanda_core::ast::BinOp;
 use tanda_core::hir::{Expr, ExprKind};
 use tanda_core::{Type, Value};
@@ -58,6 +58,15 @@ impl<'e> Lower<'e> {
             BinOp::Mul => OverOp::Mul,
             _ => return self.divide(op, a, b, k),
         };
+        if self.whole == Whole::Wrapping {
+            // An operation that wraps, and no flag: the passes after this know of no check that they could lean on.
+            let op = match over {
+                OverOp::Add => IntOp::Add,
+                OverOp::Sub => IntOp::Sub,
+                OverOp::Mul => IntOp::Mul,
+            };
+            return Some(self.b.one(Op::Bin(op, a, b), Kind::Int));
+        }
         let out = self.b.many(Op::Over(over, a, b), &[Kind::Int, Kind::Bool]);
         self.fail_when(out[1], |me| {
             // The interpreter adds a small constant with its sign and shows it without: `x - -5` is `x + 5`.
@@ -139,6 +148,9 @@ impl<'e> Lower<'e> {
             return self.b.one(Op::One(One::FloatNeg, v), Kind::Float);
         }
         let zero = self.b.int(0);
+        if self.whole == Whole::Wrapping {
+            return self.b.one(Op::Bin(IntOp::Sub, zero, v), Kind::Int);
+        }
         let out = self.b.many(Op::Over(OverOp::Sub, zero, v), &[Kind::Int, Kind::Bool]);
         self.fail_when(out[1], |me| {
             let zero = me.b.int(0);

@@ -60,6 +60,26 @@ Con `--llvm`, para ejecutar un programa o con `tanda build`, `--release` resigna
 
 El desborde, la división por cero, los índices, la profundidad de llamadas, los límites de memoria y de valores y los permisos se verifican como sin él. Sirve para una sola ejecución, así que no va con `--watch`, ni con `tanda test`.
 
+## `--wrap-overflow`
+
+```sh
+tanda --llvm --release --wrap-overflow sim.tanda
+tanda build --llvm --release --wrap-overflow sim.tanda -o sim
+```
+
+Esta quita una verificación que encuentra errores, así que leé esto antes de usarla. **`+`, `-`, `*` y el `-` de un solo lado entre enteros, también como `+=`, `-=` y `*=`, ya no avisan cuando el resultado no entra.** La ejecución sigue con los 64 bits bajos: `9223372036854775807 + 1` pasa a ser `-9223372036854775808`. Solo funciona con las tres opciones escritas, y ningún programa, archivo ni ajuste la activa.
+
+Qué puede salir mal entonces, en un programa que tiene un error así:
+
+- Muestra y **escribe números equivocados**, y termina bien. Sin la opción habría terminado con un error y sin cambiar ningún archivo.
+- Una comparación da al revés, así que el programa hace otra cosa que la que querías, dentro de lo que tiene permitido.
+- Un índice calculado con ese número puede señalar otro elemento de una lista.
+- Un bucle puede no terminar hasta que `--seconds` corta la ejecución.
+
+Qué sigue valiendo: nada se lee ni se escribe fuera de un valor, una recursión sin fin termina con un error, y los límites y permisos son los mismos. La división y `%`, `sum`, `abs` y las demás funciones incorporadas, y el final de `a..=b` se siguen verificando. Un programa con rutas o con `Shared` corre en el intérprete, que verifica todo.
+
+Usala solo en un programa cuyos números sabés que quedan lejos de los extremos. Un programa que desborda a propósito, como un hash, no necesita ninguna opción: tiene `x.wrapping_add(y)` y `x.wrapping_mul(y)`. Gana mucho donde un bucle solo suma o multiplica enteros, como los elementos de una lista, porque entonces `clang` puede tomar varios a la vez. Gana un poco en llamadas recursivas, y nada donde el tiempo se va en decimales, divisiones y `%`, o texto.
+
 ## `--llvm-auto`
 
 Ejecuta el código guardado cuando lo hay. Si no, ejecuta como con `--native`, mientras `clang` hace el código al costado para la próxima, y empieza recién cuando la ejecución lleva 100 ms. Sin `clang` es `--native`, y no dice nada.

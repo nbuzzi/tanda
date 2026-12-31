@@ -359,6 +359,7 @@ pub(crate) fn native_options(set: &Settings) -> tanda_native::Options {
     if set.llvm || set.llvm_auto {
         options.cache = tanda_core::made_code::folder();
         options.release = set.release;
+        options.wraps = set.wrap_overflow;
     }
     // It falls back by itself, and says nothing.
     if set.llvm_auto {
@@ -366,6 +367,7 @@ pub(crate) fn native_options(set: &Settings) -> tanda_native::Options {
     }
     if set.code.is_some() {
         (options.engine, options.built, options.release) = (tanda_native::Engine::Built, set.code.clone(), set.release);
+        options.wraps = set.wrap_overflow;
     } else if set.llvm {
         if tanda_native::llvm::SUPPORTED {
             options.engine = tanda_native::Engine::Llvm;
