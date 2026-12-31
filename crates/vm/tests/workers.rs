@@ -17,6 +17,8 @@ struct OneVisitor {
     accepted: AtomicBool,
     read: AtomicBool,
     closed: AtomicBool,
+    /// The first write takes its bytes and then says that the connection is gone, as one does that breaks in the middle
+    breaks: bool,
     got: Mutex<Vec<(ThreadId, Vec<u8>)>>,
     began: Instant,
 }
@@ -28,6 +30,7 @@ impl OneVisitor {
             accepted: AtomicBool::new(false),
             read: AtomicBool::new(false),
             closed: AtomicBool::new(false),
+            breaks: false,
             got: Mutex::default(),
             began: Instant::now(),
         }
@@ -66,8 +69,12 @@ impl Host for OneVisitor {
     }
     fn write_now(&self, _: &Value, bytes: &[u8]) -> Option<Result<usize, Error>> {
         let taken = bytes.len().min(self.takes);
-        self.got.lock().unwrap().push((thread::current().id(), bytes[..taken].to_vec()));
-        Some(Ok(taken))
+        let mut got = self.got.lock().unwrap();
+        got.push((thread::current().id(), bytes[..taken].to_vec()));
+        match self.breaks && got.len() == 1 {
+            true => Some(Err(Error::new("R008", "broken"))),
+            false => Some(Ok(taken)),
+        }
     }
     fn going(&self) -> Result<(), Error> {
         match self.closed.load(Ordering::SeqCst) || self.began.elapsed() > Duration::from_secs(20) {
@@ -117,5 +124,16 @@ fn what_a_connection_does_not_take_at_once_arrives_in_order() {
         assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{workers}: {answer}");
         assert!(answer.ends_with("\r\n\r\n\"the whole answer\""), "{workers}: {answer}");
         assert!(answer.contains("Connection: close\r\n"), "{workers}: {answer}");
+    }
+}
+
+/// Some of an answer may be out when writing it fails, and how much is not said. To write it again would send that part twice.
+#[test]
+fn nothing_more_is_written_to_a_connection_that_failed() {
+    for workers in [1, 2] {
+        let visitor = OneVisitor { breaks: true, ..OneVisitor::taking(7) };
+        serve(&visitor, workers);
+        let writes = visitor.got.lock().unwrap().len();
+        assert_eq!(writes, 1, "{workers}: {}", visitor.answer());
     }
 }

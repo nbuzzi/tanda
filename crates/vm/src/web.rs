@@ -214,7 +214,11 @@ pub(crate) fn send_now(host: &dyn Host, tcp: &Value, response: Response, request
             rest.drain(..taken);
             false
         }
-        Some(Err(_)) => true,
+        Some(Err(_)) => {
+            // Some of it may be out, and how much is not said.
+            rest.clear();
+            true
+        }
         None => false,
     };
     Sent { rest, last, gone }
@@ -844,6 +848,8 @@ impl Vm<'_> {
     fn queue(&mut self, conn: &mut PendingHttp, bytes: Vec<u8>) {
         conn.out.push(bytes);
         if self.flush(&conn.tcp, &mut conn.out).is_err() {
+            // As in `send_now`: what is left must not be written again.
+            conn.out = Outbox::default();
             conn.closed = true;
         }
     }
