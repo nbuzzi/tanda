@@ -98,10 +98,10 @@ The order is by what a small game gets for the work, and each line is useful wit
 
 1. **A library for games, written in Tanda:** a camera, a clock with fixed steps, collisions of boxes and circles, movements with a soft start and end, animations and tiles. A game takes it in with `use`, and reads it like its own code.
 2. **Music from Ogg files.** A song as WAV is ten times as big.
-3. **Smooth edges and shaders in 3D**, which need a newer OpenGL than the one that is used now.
+3. **A renderer of our own**, for DirectX 12, Vulkan and Metal, one step at a time, and with it smooth edges, light for each pixel and shadows. The first step is experimental: on Windows, `TANDA_RENDERER=dx12` draws 3D with DirectX 12. OpenGL is still what draws otherwise. Phones come after Vulkan and Metal.
 4. **Models from glTF files**, first those that stand still.
 
-**Not soon, and perhaps never:** an editor for scenes, a physics engine with bodies that push each other, light that bounces, phones, and consoles. Each of them is the work of years for many people, and Godot has done it. A small copy would be worse than the original.
+**Not soon, and perhaps never:** an editor for scenes, a physics engine with bodies that push each other, light that bounces, and consoles. Each of them is the work of years for many people, and Godot has done it. A small copy would be worse than the original.
 
 ## Use both
 
