@@ -2,7 +2,7 @@
 export const name = "Tanda";
 export const url = "https://tandalang.dev";
 export const repo = "https://github.com/nbuzzi/tanda";
-export const version = "0.6";
+export const version = "0.7";
 
 /**
  * THE SWITCH. True from the day on which a visitor can open the repository and get the command `tanda`, and not before.
