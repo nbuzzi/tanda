@@ -1123,133 +1123,29 @@ mod tests {
         }
     }
 
-    /// Whether two colors differ by no more than what a card may round away
-    fn like(a: u32, b: u32) -> bool {
-        [16, 8, 0].iter().all(|at| (a >> at & 255).abs_diff(b >> at & 255) <= 3)
-    }
-
-    const RED: u32 = 0xFF0000;
-    const GREEN: u32 = 0x00FF00;
-    const BLUE: u32 = 0x0000FF;
-    const WHITE: u32 = 0xFFFFFF;
-
-    /// A square that fills the window of the test from corner to corner, with these places in a picture
-    fn square(image: &crate::Image, to: f32) -> crate::Mesh {
-        let corners = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]];
-        let places = [[0.0, 0.0], [to, 0.0], [to, to], [0.0, to]];
-        let points = [0, 1, 2, 0, 2, 3].map(|i| corners[i]).to_vec();
-        let uvs = [0, 1, 2, 0, 2, 3].map(|i| places[i]).to_vec();
-        crate::Mesh::textured(points, uvs, crate::Texture::new(image).unwrap()).unwrap()
-    }
-
     #[test]
     #[ignore = "reads the screen: run it under xvfb-run, with --include-ignored and no other window over it"]
     fn a_picture_is_seen_on_a_shape() {
-        // Red and green above, blue and white below
-        let rgba = [RED, GREEN, BLUE, WHITE].iter().flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8, 255]).collect();
-        let four = crate::Image::from_rgba(2, 2, rgba).unwrap();
-        let white = crate::Image::from_rgba(1, 1, vec![255; 4]).unwrap();
-        let mut window = GlWindow::open("Tanda picture", 64, 64).unwrap();
+        let mut window = GlWindow::open("Tanda picture", crate::scenes::SIDE, crate::scenes::SIDE).unwrap();
         let desk = Desk::new();
         let raise: Raise = desk.sym(c"libX11.so.6", c"XRaiseWindow");
         // SAFETY: the window of this test.
         unsafe { raise(desk.display, window.number() as Window) };
         desk.done();
 
-        // Draws a frame until what is seen at `places` is `wanted`: the server may be a moment behind.
-        let mut see = |what: &str, scene: &dyn Fn(&mut GlWindow), places: &[(c_int, c_int)], wanted: &[u32]| {
-            let mut seen = vec![];
+        for scene in crate::scenes::all() {
+            // Draws the frame until what is seen is right: the server may be a moment behind.
+            let mut wrong = String::new();
             let right = until(|| {
-                window.clear(0.0, 0.0, 1.0).unwrap();
-                // At a distance of 1 with 90 degrees, the square from -1 to 1 fills the window.
-                window.camera(0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 90.0).unwrap();
-                scene(&mut window);
+                scene.put(&mut window);
                 window.show().unwrap();
-                seen = places.iter().map(|(x, y)| desk.pixel(window.number(), *x, *y)).collect();
-                seen.iter().zip(wanted).all(|(a, b)| like(*a, *b))
+                let seen: Vec<u32> = scene.places.iter().map(|(x, y)| desk.pixel(window.number(), *x, *y)).collect();
+                wrong = scene.compare(&seen).err().unwrap_or_default();
+                wrong.is_empty()
             });
-            assert!(right, "{what}: seen {seen:06x?}, wanted {wanted:06x?}");
-            assert_eq!(window.last_error(), 0, "{what}");
-        };
-        let draw = |w: &mut GlWindow, mesh: &crate::Mesh, z: f32, size: f32| w.draw(mesh, 0.0, 0.0, z, 0.0, 0.0, 0.0, size).unwrap();
-        let quarters = [(16, 16), (48, 16), (16, 48), (48, 48)];
-
-        let once = square(&four, 1.0);
-        see("as the picture is", &|w| draw(w, &once, 0.0, 1.0), &quarters, &[RED, GREEN, BLUE, WHITE]);
-
-        // From 0 to 2, the picture is there twice in each direction.
-        let twice = square(&four, 2.0);
-        let eighths = [(8, 8), (24, 8), (40, 8), (8, 24), (56, 56)];
-        see("again", &|w| draw(w, &twice, 0.0, 1.0), &eighths, &[RED, GREEN, RED, BLUE, WHITE]);
-
-        see(
-            "with the light from the side",
-            &|w| {
-                w.light(1.0, 0.0, 0.0, 0.5).unwrap();
-                draw(w, &once, 0.0, 1.0);
-                w.light(0.0, 0.0, 1.0, 1.0).unwrap();
-            },
-            &quarters,
-            &[0x800000, 0x008000, 0x000080, 0x808080],
-        );
-
-        // The corners are the root of 3 away, so half of the fog is over them: half of the picture and half of the blue behind.
-        let far = 2.0 * 3f32.sqrt();
-        let foggy = [0x800080, 0x008080, 0x0000FF, 0x8080FF];
-        see(
-            "in the fog",
-            &|w| {
-                w.fog(0.0, far).unwrap();
-                draw(w, &once, 0.0, 1.0);
-            },
-            &quarters,
-            &foggy,
-        );
-        see(
-            "twice at the same place, and the fog only once",
-            &|w| {
-                draw(w, &once, 0.0, 1.0);
-                draw(w, &once, 0.0, 1.0);
-            },
-            &quarters,
-            &foggy,
-        );
-        let red = crate::Mesh::new(
-            vec![[-1.0, -1.0, 0.0], [0.0, -1.0, 0.0], [0.0, 1.0, 0.0], [-1.0, -1.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 1.0, 0.0]],
-            vec![[1.0, 0.0, 0.0]; 6],
-        )
-        .unwrap();
-        // The left half is a red shape in front, the right half the picture: what is hidden gets no fog on what hides it.
-        see(
-            "behind a colored shape",
-            &|w| {
-                w.fog(0.0, 1000.0).unwrap();
-                draw(w, &once, 0.0, 1.0);
-                w.fog(999.0, 1000.0).unwrap();
-                draw(w, &red, 0.5, 0.5);
-                w.fog(0.0, 1000.0).unwrap();
-            },
-            &[(24, 24), (48, 16)],
-            &[RED, GREEN],
-        );
-
-        // Text is in front, in its own color, and what comes after it in the next frame has the picture again.
-        let corners = crate::mesh::letters(0.0, 0.0, 60.0, "I");
-        let middle = |of: fn(&(f64, f64)) -> f64| (corners.iter().map(of).sum::<f64>() / corners.len() as f64) as c_int;
-        let middle = (middle(|c| c.0), middle(|c| c.1));
-        let plain = square(&white, 1.0);
-        see(
-            "under a text",
-            &|w| {
-                w.fog(999.0, 1000.0).unwrap();
-                draw(w, &once, 0.0, 1.0);
-                let green = crate::Color::parse("#00ff00").unwrap();
-                w.text(0.0, 0.0, 60.0, "I", green).unwrap();
-                draw(w, &plain, -1.0, 0.1);
-            },
-            &[(48, 48), middle],
-            &[WHITE, GREEN],
-        );
+            assert!(right, "{wrong}");
+            assert_eq!(window.last_error(), 0, "{}", scene.what);
+        }
         window.close();
     }
 

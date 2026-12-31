@@ -100,6 +100,29 @@ fn a_window_needs_a_screen() {
     assert!(text.starts_with("R012 2:1 there is no screen for a window: "), "{text}");
 }
 
+/// No window opens here: the name is looked at before.
+#[test]
+fn a_renderer_that_is_not_there_is_an_error_and_not_another_one() {
+    let dir = project();
+    let run = |args: &[&str], renderer: &str| {
+        let out = command(dir.path(), args).env("TANDA_RENDERER", renderer).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap() + &String::from_utf8(out.stderr).unwrap())
+    };
+    let code = "needs window\ngl_show(gl_open(\"a\", 64, 64))";
+    let (status, text) = run(&["--allow-window", "-e", code], "dx13");
+    assert!(status == Some(1) && text.starts_with("R012 2:9 TANDA_RENDERER can be gl") && text.contains("\"dx13\""), "{text}");
+    if !cfg!(windows) {
+        let (status, text) = run(&["--allow-window", "-e", code], "dx12");
+        assert!(status == Some(1) && text.starts_with("R012 2:9 DirectX 12 is only on Windows"), "{text}");
+    }
+    // Who may not open a window hears of that, and a `test` opens none, whatever draws.
+    let (_, text) = run(&["-e", code], "dx13");
+    assert!(text.starts_with("R011"), "{text}");
+    put(dir.path(), "game.tanda", "needs window\ntest \"a\" { let w = gl_open(\"a\", 64, 64); assert(gl_show(w) == 0.0); }\n");
+    let (status, text) = run(&["test", "--allow-window", "game.tanda"], "dx13");
+    assert_eq!(status, Some(0), "{text}");
+}
+
 /// Never on Windows, where it would be heard by whoever runs the tests.
 #[cfg(all(unix, not(target_vendor = "apple")))]
 #[test]

@@ -1,4 +1,4 @@
-//! Native OpenGL 3D windows for programs. `tanda-window` owns the math, validation, and Win32 WGL backend;
+//! Native OpenGL 3D windows for programs. `tanda-window` owns the math, validation, and what draws;
 //! here we enforce grants, limits, and map values and errors into the language runtime.
 use crate::grants::{not_allowed_at_all, refused};
 use crate::window::{button, float, pair, Room};
@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use tanda_core::open::Thing;
 use tanda_core::window::Word;
 use tanda_core::{Effect, Error, Value};
-use tanda_window::{Color, GlWindow, Key, Mesh, MAX_PIXELS, MAX_SIDE, MAX_TRIANGLES};
+use tanda_window::{Color, GlWindow, Key, Mesh, Renderer, MAX_PIXELS, MAX_SIDE, MAX_TRIANGLES};
 
 struct GlPane {
     state: Mutex<GlState>,
@@ -106,7 +106,11 @@ impl LocalHost {
         let room = self.room(size)?;
         let window = match self.options.hold {
             true => GlWindow::without_screen(title, size.0, size.1),
-            false => GlWindow::open(title, size.0, size.1),
+            false => {
+                // Who starts the program says what draws, and the program does not know.
+                let wanted = std::env::var_os(Renderer::VARIABLE).unwrap_or_default();
+                Renderer::named(&wanted.to_string_lossy()).and_then(|renderer| GlWindow::open_with(title, size.0, size.1, renderer))
+            }
         }
         .map_err(failed)?;
         self.has_window.store(true, Relaxed);
