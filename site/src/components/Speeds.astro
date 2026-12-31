@@ -6,7 +6,7 @@ import ssr from "../data/ssr.json";
 import db from "../data/db.json";
 
 type Cell = { wall_ms?: { median: number } };
-type Measurement = { date: string; versions: Record<string, string>; system: { os: string }; quiet: boolean; preliminary?: boolean; programs: { languages: Record<string, Cell> }[] };
+type Measurement = { date: string; versions: Record<string, string>; system: { os: string }; quiet: boolean; load: { others_before: number; others_during: number }; preliminary?: boolean; programs: { languages: Record<string, Cell> }[] };
 
 const { lang = "en" } = Astro.props as { lang: "en" | "es" };
 const es = lang === "es";
@@ -20,6 +20,8 @@ const modes = [
 ] as const;
 const others = [["rust", "Rust"], ["node", "Node.js"], ["python", "Python"]] as const;
 const number = (x: number, digits = 2) => new Intl.NumberFormat(es ? "es-AR" : "en", { maximumSignificantDigits: digits }).format(x);
+
+const share = (file: Measurement) => new Intl.NumberFormat(es ? "es-AR" : "en", { style: "percent", maximumFractionDigits: 0 }).format(Math.max(file.load.others_before, file.load.others_during));
 
 // Of each measurement: the geometric mean of the time of each against Rust, over the programs that all of them ran.
 const measured = files
@@ -58,9 +60,16 @@ const one = bars(libraries.map(([id, name]) => ({ id, name, ms: row[id].median /
         ))}
       </ul>
       {m.missing.length > 0 && <p class="note">{es ? "Sin medir acá" : "Not measured here"}: {m.missing.join(", ")}.</p>}
+      {!m.file.quiet && (
+        <p class="busy">
+          <strong>{es ? "La computadora estaba ocupada." : "The computer was busy."}</strong>{" "}
+          {es
+            ? `Otros programas usaron hasta ${share(m.file)} de sus procesadores mientras se medía: los tiempos son más largos de lo que deberían, y las diferencias chicas no dicen nada.`
+            : `Other programs used up to ${share(m.file)} of its processors while this was measured: the times are longer than they should be, and small differences mean nothing.`}
+        </p>
+      )}
       <p class="note">
         {es ? "Media geométrica; menos es mejor" : "Geometric mean; less is better"} · Tanda {m.file.versions.tanda} · {m.file.date}
-        {!m.file.quiet && (es ? " · la máquina no estaba libre" : " · the machine was not quiet")}
         {" · "}<a href={`${base}/benchmarks/`}>{es ? "todos los números" : "all the numbers"}</a>
       </p>
     </section>
@@ -103,6 +112,8 @@ const one = bars(libraries.map(([id, name]) => ({ id, name, ms: row[id].median /
   .own i { background: var(--button) !important; }
   .floor i { background: var(--behind) !important; }
   b { color: var(--ink-strong); font-size: 1.125rem; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+  .busy { margin: 0.9rem 0 0; padding: 0.5rem 0.75rem; border-inline-start: 3px solid var(--behind); color: var(--ink); font-size: 0.875rem; line-height: 1.45; }
+  .busy strong { color: var(--ink-strong); }
   .note { margin: 0.9rem 0 0; color: var(--ink-soft); font-size: 0.8125rem; }
   .note + .note { margin-top: 0.25rem; }
   .note a { color: var(--green); }

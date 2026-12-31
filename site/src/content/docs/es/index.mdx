@@ -130,7 +130,7 @@ Content-Type: text/html; charset=utf-8
 </Proof>
 <Proof title="Una API REST que cierra sus puertas">
 
-El cuerpo se comprueba contra el struct antes de que corra tu función, y un guard contesta primero. [APIs web](/es/web-api/) · [Login y sesiones](/es/security/)
+El cuerpo se comprueba contra el struct antes de que corra tu función, y un guard contesta primero. Un handler también recibe los archivos de un formulario como `Upload`. [Subida de archivos](/es/forms/#archivos) · [APIs web](/es/web-api/) · [Login y sesiones](/es/security/)
 
 ```tanda title="api.tanda" listens
 needs listen, env("API_TOKEN")
@@ -239,7 +239,7 @@ Content-Type: application/json
 </Proof>
 <Proof title="Services detrás de una interfaz, reemplazados en los tests">
 
-Un handler pide un `Mail` y no sabe cuál recibe. `web_use` pone otro en un test, y `web_ask` manda un pedido sin abrir un puerto. [Services y estado](/es/services/)
+Un handler pide un `Mail` y no sabe cuál recibe. `web_use` pone otro en un test, y `web_ask` manda un pedido sin abrir un puerto. Además de interfaces hay [clases con herencia](/es/classes/). [Services y estado](/es/services/)
 
 ```tanda title="welcome.tanda" test
 needs write("outbox")

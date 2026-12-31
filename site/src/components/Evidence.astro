@@ -21,8 +21,8 @@ const sound = es
 const code = (text: string) => text.replace(/`([^`]+)`/g, "<code>$1</code>");
 const planned = featureGroups(lang).flatMap((group) => group.items).filter((one) => one.state === "planned").map((one) => one.name);
 const missing = es
-  ? ["Subida de archivos: el cuerpo de un pedido tiene 1 MB como máximo", "Tareas en segundo plano", "Sesiones que sobrevivan a un reinicio", "Handlers que usen la base en paralelo", "Descargas para macOS o ARM", "Una auditoría de seguridad externa"]
-  : ["File uploads: the body of a request has 1 MB at most", "Background jobs", "Sessions that survive a restart", "Handlers that use the database in parallel", "Downloads for macOS or ARM", "A security audit from outside"];
+  ? ["Tareas en segundo plano", "Sesiones que sobrevivan a un reinicio", "Handlers que usen la base en paralelo", "Descargas para macOS o ARM", "Una auditoría de seguridad externa"]
+  : ["Background jobs", "Sessions that survive a restart", "Handlers that use the database in parallel", "Downloads for macOS or ARM", "A security audit from outside"];
 ---
 
 <div class="evidence not-content">
