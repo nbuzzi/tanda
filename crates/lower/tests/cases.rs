@@ -88,8 +88,9 @@ fn solutions() -> Vec<Program> {
     files.iter().map(|f| Program { name: f.display().to_string(), options: vec![], code: std::fs::read_to_string(f).unwrap() }).collect()
 }
 
+/// The lines of a log have the time of day, so they do not stand with those that are compared.
 fn options(program: &Program, dir: &Path) -> (Options, Limits) {
-    let (mut options, mut limits) = (Options { root: dir.into(), ..Options::default() }, Limits::default());
+    let (mut options, mut limits) = (Options { root: dir.into(), log_stderr: true, ..Options::default() }, Limits::default());
     let mut words = program.options.iter();
     while let Some(word) = words.next() {
         let (name, value) = word.split_once('=').unwrap_or((word, ""));

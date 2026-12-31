@@ -134,6 +134,22 @@ HTTP/1.1 403 Forbidden
 
 To let people in with the account that they have at Google or elsewhere, see [Sign in with another service](/signin/). With pages in place of JSON it is the same: <Repo path="blob/main/examples/web_login.tanda">web_login.tanda</Repo> has the forms.
 
+## Stay signed in after a restart
+
+Sessions are in the memory of the server, so an update signs everybody out. One line keeps them in a file too:
+
+```tanda
+needs listen, write
+import web;
+
+session_file(".sessions")
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+The file has the hash of each token, never the token: who reads it cannot sign in with it. It has the data of each session as it is, so keep secrets out of it, keep it out of your repository, and keep it where no visitor can ask for it. `http_file` never sends a name that begins with a dot. Who can write the file can make sessions, so no handler should write files at a path that a visitor chooses beside it.
+
+One server uses a file at a time. A second one waits 5 seconds and ends with an error, so two servers that run side by side during an update need the database. `rate_limit` and `refresh_start` still begin empty.
+
 ## Keys for programs
 
 For an app on a phone, or tokens of another service, see [Tokens and permissions](/tokens/). A program that calls your API has no browser and no session. Give it a key, and keep only its hash:
@@ -213,7 +229,7 @@ who are you?
 |---|---|
 | Encryption of the connection | Missing. A proxy does it |
 | A second factor, passkeys | Not there. A [service that signs people in](/signin/) may ask for them |
-| Sessions after a restart, or for several servers | They are in memory. For more, keep the hash of a `random_token()` in your database |
+| Sessions for several servers | [`session_file`](#stay-signed-in-after-a-restart) keeps them over a restart of one server. For several, keep the hash of a `random_token()` in your database |
 | Limits for each computer | `rate_limit` counts names or keys. A handler does not see the address of the visitor |
 | A slow handler | One handler runs at a time, so it holds up the others |
 | A name of a stranger that points to your computer (DNS rebinding) | `Host` is not checked. A server on `127.0.0.1` without a login can be reached that way |

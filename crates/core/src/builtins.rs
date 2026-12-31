@@ -453,6 +453,7 @@ pub const ALL: &[Builtin] = &[
         "web_ask(\"GET\", \"/path\", body, headers): what the routes of this program answer, without a port",
     ),
     machine("web_use", "(T)", "in a test: this value in the place of the service with its type, for every web_ask after it"),
+    machine("web_tick", "(Int)", "in a test: runs the jobs of @every that are due in this many seconds, without waiting"),
     machine(
         "openapi",
         "(Str, Str) -> Json",
@@ -513,6 +514,12 @@ pub const ALL: &[Builtin] = &[
     host("session", "(HttpRequest) -> Option<{Str: Str}>", Read, "the map that session_start kept for this visitor"),
     host("session_end", "(HttpRequest, HttpResponse) -> HttpResponse", Read, "signs out, on the server and in the browser"),
     host(
+        "session_file",
+        "(Str)",
+        Write,
+        "session_file(\".sessions\"): keeps the sessions of session_start in this file too, so a restart signs nobody out",
+    ),
+    host(
         "jwt_sign",
         "(T, Str, Int) -> Str",
         Read,
@@ -551,6 +558,12 @@ pub const ALL: &[Builtin] = &[
         "oidc_finish(req, client_secret) where they come back: who they are (sub, email ...), or why not",
     ),
     host("rate_limit", "(Str, Int, Int) -> Bool", Read, "rate_limit(key, times, seconds): may this be done once more?"),
+    // For who runs the program
+    host("log_debug", "(Str)", Read, "a line with time and level on standard error, left out unless log_level(\"debug\")"),
+    host("log_info", "(Str)", Read, "a line with time and level on standard error"),
+    host("log_warn", "(Str)", Read, "the same, as a warning"),
+    host("log_error", "(Str)", Read, "the same, as an error"),
+    host("log_level", "(Str)", Read, "leaves out lines below debug, info, warn or error; off leaves out all"),
     // What a view does with its values, by the place where they stand. No program can write these names: see `is_inner`.
     pure("html.value", "(T) -> Str", "between tags"),
     pure("html.part", "(T) -> Str", "in the quotes of an attribute, beside other text"),

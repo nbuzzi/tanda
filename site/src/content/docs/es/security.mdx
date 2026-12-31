@@ -134,6 +134,22 @@ HTTP/1.1 403 Forbidden
 
 Para que la gente entre con su cuenta de Google o de otro lado, mirá [Entrar con otro servicio](/es/signin/). Con páginas en lugar de JSON es igual: <Repo path="blob/main/examples/web_login.tanda">web_login.tanda</Repo> tiene los formularios.
 
+## Seguir conectado después de reiniciar
+
+Las sesiones están en la memoria del servidor, así que una actualización le cierra la sesión a todos. Una línea las guarda también en un archivo:
+
+```tanda
+needs listen, write
+import web;
+
+session_file(".sessions")
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+El archivo tiene el hash de cada token, nunca el token: quien lo lee no puede entrar con eso. Los datos de cada sesión están tal como son, así que no pongas secretos ahí, no lo subas a tu repositorio y dejalo donde ningún visitante pueda pedirlo. `http_file` nunca manda un nombre que empieza con punto. Quien puede escribir el archivo puede fabricar sesiones, así que ningún handler debería escribir archivos al lado en una ruta que elige el visitante.
+
+Un solo servidor usa el archivo a la vez. Un segundo espera 5 segundos y termina con un error, así que dos servidores que corren juntos durante una actualización necesitan la base de datos. `rate_limit` y `refresh_start` siguen empezando vacíos.
+
 ## Claves para programas
 
 Para una app de teléfono, o para tokens de otro servicio, mirá [Tokens y permisos](/es/tokens/).
@@ -215,7 +231,7 @@ who are you?
 |---|---|
 | Cifrado de la conexión | Falta. Lo hace un proxy |
 | Segundo factor, passkeys | No están. Un [servicio para entrar](/es/signin/) puede pedirlos |
-| Sesiones después de reiniciar, o para varios servidores | Están en memoria. Para más, guardá el hash de un `random_token()` en tu base de datos |
+| Sesiones para varios servidores | [`session_file`](#seguir-conectado-después-de-reiniciar) las conserva al reiniciar un servidor. Para varios, guardá el hash de un `random_token()` en tu base de datos |
 | Límites por computadora | `rate_limit` cuenta nombres o claves. Un handler no ve la dirección del visitante |
 | Un handler lento | Corre un handler por vez, así que frena a los demás |
 | Un nombre ajeno que apunta a tu computadora (DNS rebinding) | `Host` no se comprueba. Así se puede llegar a un servidor en `127.0.0.1` que no pide iniciar sesión |

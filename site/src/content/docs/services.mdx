@@ -239,6 +239,41 @@ print(same.get());
 - **An error takes nothing back from it,** so failed tries stay counted. What must be right together, such as money, goes into a [transaction](/databases/).
 - **A map with a key that visitors choose grows with them.** Remove what is old, or use `rate_limit(key, times, seconds)`, which forgets by itself.
 
+## Work that nobody asks for
+
+A function with `@every` is a job. The server runs it again and again, with the services that it asks for:
+
+```tanda
+needs listen
+import web;
+
+struct Visits { n: Shared<Int> }
+
+@singleton
+fn visits() -> Visits { Visits { n: shared(0) } }
+
+@every("1 min")
+fn report(v: Visits) {
+  print(f"{v.n.get()} visits so far")
+}
+
+@get("/")
+fn home(v: Visits) -> Int { v.n.update(|n| n + 1) }
+
+test "a minute brings one report" {
+  web_ask("GET", "/", "", {:});
+  web_tick(60)
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+- **The time** is a number with `ms`, `s`, `min`, `h` or `d`, from 100 ms to 366 days. The first run is one interval after the server begins to listen.
+- **It never runs beside itself,** nor beside a request: the others wait, so keep a job short. It has 30 seconds. What was missed while it ran is not made up for.
+- **When it fails,** its pending changes to files are taken back, one line such as `R008 job report: ...` is printed, and the server goes on. A job can give a `Result`, and its `Err` is a failure too.
+- **In a test,** `web_tick(seconds)` runs what would run in that time, at once. A failure is the error of `web_tick`.
+- **It is a clock of one server.** After a restart it begins again, and two servers run the job twice. There is no time of day: a job that has to run at 3 in the morning belongs to the scheduler of the system.
+
 ## Next to others
 
 | Tanda | NestJS | ASP.NET Core |

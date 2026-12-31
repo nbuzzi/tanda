@@ -11,6 +11,8 @@ mod exec;
 mod find;
 mod gl;
 mod grants;
+mod kept;
+mod log;
 mod net;
 mod patch;
 mod paths;
@@ -43,7 +45,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::Relaxed};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
@@ -124,6 +126,9 @@ pub struct Options {
     pub undo: bool,
     /// Keeps the names that `accesses` gives.
     pub trace: bool,
+    /// The lines of `log_info` and its kin go to standard error, as for the command. Without it they are among those of `print`, for who
+    /// embeds Tanda and shows what a program said.
+    pub log_stderr: bool,
 }
 
 impl Default for Options {
@@ -152,6 +157,7 @@ impl Default for Options {
             programs: None,
             undo: true,
             trace: false,
+            log_stderr: false,
         }
     }
 }
@@ -253,6 +259,8 @@ pub struct LocalHost {
     sounds: sound::Sounds,
     databases: db::Databases,
     visitors: secure::Visitors,
+    /// What `log_level` has set
+    level: AtomicU8,
     /// Until when the request may take that a server works on
     request: RwLock<Option<Instant>>,
     seen: Option<Mutex<Accesses>>,
@@ -290,6 +298,7 @@ impl LocalHost {
             sounds: sound::Sounds::default(),
             databases: db::Databases::default(),
             visitors: secure::Visitors::default(),
+            level: AtomicU8::new(log::USUAL),
             request: RwLock::default(),
             seen,
         })
@@ -680,7 +689,8 @@ impl LocalHost {
             match (self.found(&tree, folder, false), self.found(&tree, &full, false)) {
                 // Also where it leads has no name with a dot: a link, or on Windows a short name, can stand for one.
                 (Ok((folder, Found::Dir)), Ok((file, Found::File(_)))) => {
-                    file.strip_prefix(folder).is_ok_and(|rest| rest.iter().all(|part| !part.as_encoded_bytes().starts_with(b".")))
+                    !self.of_sessions(&file)
+                        && file.strip_prefix(folder).is_ok_and(|rest| rest.iter().all(|part| !part.as_encoded_bytes().starts_with(b".")))
                 }
                 _ => false,
             }
@@ -1062,6 +1072,9 @@ impl LocalHost {
             _ if name.starts_with("db.") || name.starts_with("cursor.") => self.db(name, args, types),
             "env" => self.env(text(args, 0)?),
             "args" => Ok(Value::list(self.options.args.iter().map(Value::str).collect())),
+            "log_level" => self.log_level(text(args, 0)?).map(unit),
+            _ if name.starts_with("log_") => self.log(name, text(args, 0)?).map(unit),
+            "session_file" => self.session_file(text(args, 0)?).map(unit),
             "wait" => self.wait(args),
             "random_token" | "random_bytes" | "password_hash" | "password_check" | "hmac_sha256" | "same_secret" | "session_start"
             | "session" | "session_end" | "rate_limit" => self.secure(name, args),

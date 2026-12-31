@@ -1030,6 +1030,16 @@ impl<'a> Vm<'a> {
                             let value = at!(a).clone();
                             r!(d) = ok!(self.web_use(at, value));
                         }
+                        Op::WebTick { d, a } => {
+                            let seconds = at!(a).clone();
+                            let outer = self.depth;
+                            self.depth += frames.len() + 1;
+                            let result = self.web_tick(stack, base + proto.regs, seconds);
+                            self.depth = outer;
+                            size = stack.len();
+                            regs = &mut stack[base..base + proto.regs];
+                            r!(d) = ok!(result);
+                        }
                         Op::OpenApi { d, title, version, k } => {
                             let Value::Map(rest) = &code.consts[k as usize] else { break 'fail fault("the routes of openapi") };
                             r!(d) = crate::openapi::document(rest, at!(title), at!(version));

@@ -14,6 +14,8 @@ pub struct Server {
     child: Child,
     pub port: u16,
     lines: Arc<Mutex<Vec<String>>>,
+    /// Standard error, when `logged` asked for it
+    logs: Arc<Mutex<Vec<String>>>,
 }
 
 impl Drop for Server {
@@ -29,10 +31,38 @@ impl Server {
     }
 
     pub fn with(dir: &Path, options: &[&str], env: &[(&str, &str)]) -> Server {
+        Server::spawned(dir, options, env, Stdio::inherit())
+    }
+
+    /// One whose standard error is kept for `logs`
+    pub fn logged(dir: &Path, options: &[&str]) -> Server {
+        let mut server = Server::spawned(dir, options, &[], Stdio::piped());
+        let err = BufReader::new(server.child.stderr.take().unwrap()).lines();
+        let kept = server.logs.clone();
+        std::thread::spawn(move || err.map_while(Result::ok).for_each(|line| kept.lock().unwrap().push(line)));
+        server
+    }
+
+    pub fn logs(&self) -> Vec<String> {
+        self.logs.lock().unwrap().clone()
+    }
+
+    /// The first line of standard error with this text, once it is there
+    pub fn logged_line(&self, word: &str) -> String {
+        for _ in 0..100 {
+            if let Some(line) = self.logs().into_iter().find(|line| line.contains(word)) {
+                return line;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("{word:?} was not logged: {:?}", self.logs())
+    }
+
+    fn spawned(dir: &Path, options: &[&str], env: &[(&str, &str)], err: Stdio) -> Server {
         let mut child = command(dir, &[&["--allow-listen=127.0.0.1:0", "--seconds", "0"], options].concat())
             .envs(env.iter().copied())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+            .stderr(err)
             .spawn()
             .unwrap();
         let mut out = BufReader::new(child.stdout.take().unwrap()).lines();
@@ -41,7 +71,7 @@ impl Server {
         let lines: Arc<Mutex<Vec<String>>> = Arc::default();
         let kept = lines.clone();
         std::thread::spawn(move || out.map_while(Result::ok).for_each(|line| kept.lock().unwrap().push(line)));
-        Server { child, port, lines }
+        Server { child, port, lines, logs: Arc::default() }
     }
 
     /// A server with these functions
@@ -252,5 +282,98 @@ fn secrets_from_a_program() {
     ] {
         let out = run(code);
         assert!(out.code != 0 && out.err.contains("R001") && out.err.contains(word), "{code}: {}", out.err);
+    }
+}
+
+const KEEPS: &str = r#"
+@post("/in") fn sign_in(req: HttpRequest) -> HttpResponse { session_start(req, http_text(200, "in"), {"user": req.query["u"]}, 600) }
+@get("/me") fn me(req: HttpRequest) -> HttpResponse {
+    match session(req) { Some(s) => http_text(200, s["user"]), None => http_text(401, "no") }
+}
+@post("/out") fn sign_out(req: HttpRequest) -> HttpResponse { session_end(req, http_text(200, "out")) }
+"#;
+
+fn keeps(dir: &Path, options: &[&str]) -> Server {
+    let code =
+        format!("needs listen, write(\"data\")\nimport web;\n{KEEPS}\nsession_file(\"data/sessions\")\nweb_serve(\"127.0.0.1:0\")\n");
+    put(dir, "srv.tanda", &code);
+    Server::with(dir, &[options, &["srv.tanda"]].concat(), &[])
+}
+
+#[test]
+fn sessions_with_a_file_outlive_the_server() {
+    let dir = project();
+    std::fs::create_dir(dir.path().join("data")).unwrap();
+    let server = keeps(dir.path(), &["--workers", "4"]);
+    let sign_in = |server: &Server, user: &str| cookie(&server.ask("POST", &format!("/in?u={user}"), "").1);
+    // Many at once, and requests that only look beside them.
+    let all: Vec<(String, String)> = std::thread::scope(|scope| {
+        let server = &server;
+        let threads: Vec<_> = (0..16)
+            .map(|i| {
+                scope.spawn(move || {
+                    let user = format!("u{i}");
+                    let with = sign_in(server, &user);
+                    assert_eq!(server.ask("GET", "/me", &with).2, user);
+                    (user, with)
+                })
+            })
+            .collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    assert_eq!(server.ask("POST", "/out", &all[0].1).0, 200);
+    // Killed, and not asked to end.
+    drop(server);
+    let server = keeps(dir.path(), &[]);
+    assert_eq!(server.ask("GET", "/me", &all[0].1).0, 401);
+    for (user, with) in &all[1..] {
+        assert_eq!(&server.ask("GET", "/me", with).2, user);
+    }
+    // A second server does not take the file of one that runs.
+    let second = tanda(dir.path(), &["--allow-listen=127.0.0.1:0", "srv.tanda"]);
+    assert!(second.code != 0 && second.err.contains("another program keeps its sessions"), "{}", second.err);
+    drop(server);
+
+    std::fs::write(dir.path().join("data/sessions"), "tanda sessions 1\nnot a line\n").unwrap();
+    let damaged = tanda(dir.path(), &["--allow-listen=127.0.0.1:0", "srv.tanda"]);
+    assert!(damaged.code != 0 && damaged.err.contains("R004") && damaged.err.contains("damaged in line 2"), "{}", damaged.err);
+}
+
+#[test]
+fn the_file_of_sessions_needs_the_right_to_write() {
+    let dir = project();
+    std::fs::create_dir(dir.path().join("data")).unwrap();
+    let refused = |args: &[&str], code: &str, word: &str| {
+        let out = tanda(dir.path(), &[args, &["-e", code]].concat());
+        assert!(out.code != 0 && out.err.contains(word), "{code}\n{}", out.err);
+    };
+    refused(&[], "session_file(\"data/sessions\")", "C060");
+    refused(&["--read-only"], "needs write(\"data\")\nsession_file(\"data/sessions\")", "R011");
+    refused(&[], "needs write\nsession_file(\"../outside\")", "R011");
+    refused(&[], "needs write(\"data\")\nsession_file(\"data/a\")\nsession_file(\"data/b\")", "in another file already");
+    refused(&[], "needs write(\"data\")\nwrite(\"data/a\", \"x\")\nsession_file(\"data/a\")", "has written this file");
+    refused(&[], "needs write(\"data\")\nsession_file(\"data\")", "no plain file");
+    // A plan writes nothing, and nothing is there after it.
+    let out = tanda(dir.path(), &["--plan", "-e", "needs write(\"data\")\nsession_file(\"data/planned\")"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(std::fs::read_dir(dir.path().join("data")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("planned")));
+}
+
+/// Also a folder that the program gives out as it is, with the file in it: the file has who is signed in.
+#[test]
+fn the_file_of_sessions_is_not_given_out() {
+    let dir = project();
+    put(dir.path(), "public/a.txt", "a");
+    let code = r#"needs listen, write("public")
+import web;
+@get("/{name}") fn file(name: Str) -> HttpResponse { http_file("public", name) }
+session_file("public/sessions")
+web_serve("127.0.0.1:0")
+"#;
+    put(dir.path(), "srv.tanda", code);
+    let server = Server::start(dir.path(), "srv.tanda");
+    assert_eq!(server.ask("GET", "/a.txt", "").2, "a");
+    for name in ["sessions", "sessions.lock", "SESSIONS"] {
+        assert_eq!(server.ask("GET", &format!("/{name}"), "").0, 404, "{name}");
     }
 }

@@ -1,6 +1,8 @@
 //! Random values, passwords, sessions and limits, for the builtins of a server that protects its users. The work is done in `tanda-secure`.
-use crate::{lock, text, wrong, LocalHost};
-use std::sync::{Arc, Mutex};
+use crate::kept::{self, Keep};
+use crate::{lock, paths, text, wrong, LocalHost};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tanda_core::value::{Key, Map, Record};
 use tanda_core::{Error, Value};
@@ -12,10 +14,14 @@ const MOST_RANDOM: i64 = 1 << 20;
 /// The most bytes of names and values in one session. They stay in memory, and there may be many.
 const MOST_DATA: usize = 4096;
 
-/// What the server remembers about its visitors. It is gone when the program ends.
+/// What the server remembers about its visitors. It is gone when the program ends, except for sessions with a file.
 #[derive(Default)]
 pub struct Visitors {
     sessions: Mutex<Sessions<Arc<Map>>>,
+    /// The file of `session_file`. Taken only by who has `sessions`, so that the lines stand in the order of what happened.
+    keep: Mutex<Option<Keep>>,
+    /// Where it is, to be asked without waiting for a write
+    file: OnceLock<PathBuf>,
     limits: Mutex<Limits>,
     pub(crate) refresh: Mutex<Refresh<Arc<Map>>>,
     /// Signs the cookies of those who are on the way to sign in. It is new each time the program starts.
@@ -89,6 +95,61 @@ impl LocalHost {
         Ok(())
     }
 
+    /// `session_file(path)`: from now on the sessions are in this file too.
+    pub(crate) fn session_file(&self, name: &str) -> Result<(), Error> {
+        let path = {
+            let tree = self.tree();
+            let path = self.writable(&tree, name)?;
+            if tree.held(&path).is_some() {
+                let msg = format!("{}: the program has written this file, so it cannot keep the sessions", self.shown(&path));
+                return Err(Error::new("R010", msg));
+            }
+            path
+        };
+        let _ = self.visitors.file.set(path.clone());
+        // A plan writes nothing, and a test begins with nobody signed in.
+        if self.options.plan || self.options.hold {
+            return Ok(());
+        }
+        let mut all = lock(&self.visitors.sessions);
+        let mut keep = lock(&self.visitors.keep);
+        if let Some(there) = keep.as_ref() {
+            return match there.path == path {
+                true => Ok(()),
+                false => Err(Error::new("R010", "the sessions are in another file already: session_file is called once")),
+            };
+        }
+        if !all.is_empty() {
+            return Err(Error::new("R010", "session_file stands before the first session_start"));
+        }
+        let (kept, mut restored) = Keep::open(path.clone(), self.shown(&path), now(), MOST_DATA, || self.left().map(drop))?;
+        restored.record();
+        (*all, *keep) = (restored, Some(kept));
+        Ok(())
+    }
+
+    /// Does this with the sessions, and writes into their file what happened. With `must`, a write that fails is an error.
+    fn sessions<T>(&self, must: bool, run: impl FnOnce(&mut Sessions<Arc<Map>>) -> T) -> Result<T, Error> {
+        let mut all = lock(&self.visitors.sessions);
+        let out = run(&mut all);
+        let changes = all.changes();
+        if let Some(keep) = lock(&self.visitors.keep).as_mut() {
+            // After a write that failed, a sign-out that is tried again changes nothing in memory and still has to reach the file.
+            if !changes.is_empty() || must && keep.file.is_none() {
+                let wrote = keep.add(&mut all, changes);
+                if must {
+                    wrote?;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Is this the file of the sessions, or one beside it? No visitor gets one of these.
+    pub(crate) fn of_sessions(&self, path: &Path) -> bool {
+        self.visitors.file.get().is_some_and(|file| kept::ENDS.iter().any(|end| paths::key(path) == paths::key(&kept::beside(file, end))))
+    }
+
     pub fn secure(&self, name: &str, args: &[Value]) -> Result<Value, Error> {
         match name {
             "random_token" => tanda_secure::token().map(Value::str).map_err(trouble),
@@ -118,16 +179,18 @@ impl LocalHost {
                 }
                 self.small(data)?;
                 let before = brought(args)?;
-                let start = lock(&self.visitors.sessions).start(before.as_deref(), data.clone(), seconds as u64, now());
+                let start = self.sessions(true, |all| all.start(before.as_deref(), data.clone(), seconds as u64, now()))?;
                 with_session(args, Some(&start.map_err(trouble)?))
             }
             "session" => {
                 let Some(token) = brought(args)? else { return Ok(Value::None) };
-                Ok(lock(&self.visitors.sessions).get(&token, now()).map_or(Value::None, |data| Value::some(Value::Map(data))))
+                // Who only looks is answered also when the file cannot be written.
+                let data = self.sessions(false, |all| all.get(&token, now()))?;
+                Ok(data.map_or(Value::None, |data| Value::some(Value::Map(data))))
             }
             "session_end" => {
                 if let Some(token) = brought(args)? {
-                    lock(&self.visitors.sessions).end(&token);
+                    self.sessions(true, |all| all.end(&token))?;
                 }
                 with_session(args, None)
             }
@@ -144,5 +207,38 @@ impl LocalHost {
             }
             _ => Err(wrong()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Options;
+    use std::fs::File;
+    use tanda_core::Host;
+    use tanda_core::{Effect, Need};
+
+    /// A server that writes its sessions into the file `s` of this folder.
+    fn server(root: &std::path::Path) -> LocalHost {
+        let host = LocalHost::new(Options { root: root.into(), ..Options::default() }).unwrap();
+        host.declare(&[Need { effect: Effect::Write, scope: vec![] }]).unwrap();
+        host.session_file("s").unwrap();
+        host
+    }
+
+    #[test]
+    fn a_sign_out_that_could_not_be_written_is_written_when_it_is_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = server(dir.path());
+        let token = host.sessions(true, |all| all.start(None, Arc::default(), 600, now())).unwrap().unwrap();
+        // The disk takes nothing.
+        let read_only = File::open(dir.path().join("s")).unwrap();
+        lock(&host.visitors.keep).as_mut().unwrap().file = Some(read_only);
+        assert!(host.sessions(true, |all| all.end(&token)).is_err());
+        // The visitor tries again, and is told that it worked.
+        host.sessions(true, |all| all.end(&token)).unwrap();
+        drop(host);
+        let host = server(dir.path());
+        assert!(host.sessions(false, |all| all.get(&token, now())).unwrap().is_none(), "signed out, and back after the restart");
     }
 }

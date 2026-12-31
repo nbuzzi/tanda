@@ -26,7 +26,7 @@ use tanda_web::response::Response;
 use tanda_web::route::{Found, Routes};
 
 /// How long the program may work on one request, when no `@limit` says something else.
-const TIME: Duration = Duration::from_secs(30);
+pub(crate) const TIME: Duration = Duration::from_secs(30);
 /// How many `web_ask` may run inside of handlers that `web_ask` called. Each takes room on the stack.
 const ASKS: usize = 4;
 /// The code of an error that `Way::wrong` says more about. It never leaves this file.
@@ -340,10 +340,28 @@ pub(crate) struct Way {
     end: Option<Instant>,
     timed: usize,
     asks: usize,
+    /// A job runs.
+    pub in_job: bool,
+    /// The time that `web_tick` has reached, and when each job runs next, in milliseconds
+    pub ticked: u64,
+    pub due: Vec<u64>,
 }
 
 impl Way {
     /// For a thread of `par_map`: the same services, and no request of its own yet
+    /// The service at this position when it is there already: a singleton, or what `web_use` put there
+    pub fn kept(&self, at: u32, scoped: bool) -> Option<Value> {
+        match scoped {
+            true => self.fixed.get(&at).cloned(),
+            false => self.services.get(&at).cloned(),
+        }
+    }
+
+    /// Was the last error one of the time? It is taken away then.
+    pub fn raised(&mut self) -> Option<()> {
+        matches!(self.wrong.take(), Some(Wrong::Time(_))).then_some(())
+    }
+
     pub fn for_thread(&self) -> Way {
         let (services, fixed) = (self.services.clone(), self.fixed.clone());
         Way { table: self.table.clone(), services, fixed, ready: self.ready, asks: self.asks, ..Way::default() }
@@ -361,13 +379,12 @@ impl Vm<'_> {
     }
 
     /// Makes the services with `@singleton` that are not there yet: all of them for a server, before the first visitor comes, and for one
-    /// request those that it may need.
-    pub(crate) fn singletons(&mut self, stack: &mut Vec<Value>, base: usize, only: Option<&Served>) -> Result<(), Fault> {
+    /// request or job those that it may need, which `needed` says by position.
+    pub(crate) fn singletons(&mut self, stack: &mut Vec<Value>, base: usize, needed: Option<Vec<bool>>) -> Result<(), Fault> {
         let code = self.code;
         if self.way.ready || code.services.is_empty() {
             return Ok(());
         }
-        let needed = only.map(|served| served.needs(code));
         for (at, service) in code.services.iter().enumerate() {
             let at = at as u32;
             if service.scoped || self.way.services.contains_key(&at) || needed.as_ref().is_some_and(|needed| !needed[at as usize]) {
@@ -465,7 +482,7 @@ impl Vm<'_> {
             return Ok(refused);
         }
         let served = Arc::new(Served::new(self.code, table, request, goes, params));
-        self.singletons(stack, base, Some(&served))?;
+        self.singletons(stack, base, Some(served.needs(self.code)))?;
         let answer = match served.middleware.is_empty() {
             true => self.route(stack, base, &served)?,
             false => self.timed(served.time, |vm| vm.through(stack, base, &served, 0))?,
@@ -785,7 +802,7 @@ impl Vm<'_> {
     }
 
     /// Whether nothing of the program can go on
-    fn ends(&self) -> bool {
+    pub(crate) fn ends(&self) -> bool {
         self.is_spent()
             || clock::paused(|| self.host.going()).is_err()
             || (clock::THERE && self.way.end.is_some_and(|end| Instant::now() >= end))
@@ -895,14 +912,6 @@ impl Vm<'_> {
 
     /// One line for whoever runs the server. What a visitor sent cannot begin another one.
     fn log(&self, served: &Served, status: i64, code: &str, message: &str) {
-        let plain = |text: &str, most: usize| -> String {
-            let safe = |c: char| if c.is_control() { c.escape_default().to_string() } else { c.to_string() };
-            let mut out: String = text.chars().take(most).map(safe).collect();
-            if text.chars().nth(most).is_some() {
-                out.push_str("...");
-            }
-            out
-        };
         let (method, path) = (served.request.method.as_str(), plain(&served.request.path, 200));
         let code = if code.is_empty() { String::new() } else { format!(" {}", plain(code, 60)) };
         clock::paused(|| self.host.print(&format!("{status} {method} {path}{code} {}", plain(message, 1000))));
@@ -1076,6 +1085,19 @@ fn http_error(value: &Value) -> Result<Wrong, Fault> {
         return Err(error("R004", format!("the status {status} of an HttpError is not from 400 to 599")));
     }
     Ok(Wrong::Http { status: *status, code: code.to_string(), message: message.to_string() })
+}
+
+/// The text on one line, at most so long
+pub(crate) fn plain(text: &str, most: usize) -> String {
+    let safe = |c: char| match c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+        true => c.escape_default().to_string(),
+        false => c.to_string(),
+    };
+    let mut out: String = text.chars().take(most).map(safe).collect();
+    if text.chars().nth(most).is_some() {
+        out.push_str("...");
+    }
+    out
 }
 
 /// A record of the builtins with these fields

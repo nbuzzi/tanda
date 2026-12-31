@@ -313,6 +313,11 @@ pub enum Op {
         a: R,
         at: u32,
     },
+    /// `web_tick(seconds)`
+    WebTick {
+        d: R,
+        a: R,
+    },
     /// `openapi(title, version)`, with all the rest in the constant `k`
     OpenApi {
         d: R,
@@ -756,6 +761,8 @@ pub struct Code {
     pub calls: Vec<CallCode>,
     pub foreign: Vec<ForeignCode>,
     pub routes: Vec<CompiledRoute>,
+    /// The functions with `@every`
+    pub jobs: Vec<tanda_core::hir::Job>,
     /// What stands around the routes, the shortest path first. Their functions are those of the code.
     pub places: Vec<tanda_core::hir::Area>,
     /// What they can ask for, each one after those that it is made from. Their functions are those of the code too.
@@ -829,7 +836,7 @@ impl Code {
                 WsBroadcast { d, ws, room, msg } => d.max(ws).max(room).max(msg),
                 ServiceRun { d, name, tick } => d.max(name).max(tick),
                 WebAsk { d, start } => d.max(start.saturating_add(3)),
-                WebUse { d, a, .. } | Mistakes { d, a } => d.max(a),
+                WebUse { d, a, .. } | WebTick { d, a } | Mistakes { d, a } => d.max(a),
                 OpenApi { d, title, version, .. } => d.max(title).max(version),
                 Shared { d, start, what } => d.max(start.saturating_add(what.args() as R - 1)),
                 WebNext { d, req, id } => d.max(req).max(id),

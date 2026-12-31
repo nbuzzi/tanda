@@ -99,7 +99,9 @@ impl Tools for Tanda {
         };
         let settings = Settings { trace: trace || self.settings.trace, ..self.settings.clone() };
         let script = Script { text: code.into(), file: None, pack: None };
-        let report = run::run(&script, &settings, run::Mode { plan, ..Default::default() }, job, |value| Ok(output::Shown::new(value)));
+        let report = run::run(&script, &settings, run::Mode { plan, log_collected: true, ..Default::default() }, job, |value| {
+            Ok(output::Shown::new(value))
+        });
         let (mut text, error) = output::text(&report, plan, Cut::Tool);
         text.push_str(&error);
         if let Some(trace) = &report.trace {
@@ -236,6 +238,11 @@ fn is_of_servers(builtin: &Builtin) -> bool {
                 | "hmac_sha256"
                 | "same_secret"
                 | "rate_limit"
+                | "log_debug"
+                | "log_info"
+                | "log_warn"
+                | "log_error"
+                | "log_level"
                 | "openapi"
                 | "mistakes"
         )
@@ -316,7 +323,7 @@ mod tests {
         assert!(listens.ends_with("no env; listen 80."), "{listens}");
         for name in [
             "HttpRequest {method",
-            " web_serve/_ask/_use ",
+            " web_serve/_ask/_use/_tick ",
             " session_start session",
             "HttpError {status code message}",
             " http_json/_text",
