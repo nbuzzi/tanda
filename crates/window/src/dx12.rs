@@ -197,6 +197,8 @@ struct Inner {
     allocator: Com<Allocator>,
     fence: Com<Fence>,
     fence_value: u64,
+    /// `PATIENCE`, and less in a test
+    patience: Duration,
     event: Event,
     queue: Com<Queue>,
     device: Com<Device>,
@@ -211,6 +213,14 @@ pub(crate) struct Dx12 {
     lost: Option<Error>,
 }
 
+/// Whether Windows itself is this card. Where the real one has no driver, the first card of the list is in software too, and then its
+/// flags do not say so. These numbers are what its documentation says to look at.
+fn is_in_software(desc: &AdapterDesc) -> bool {
+    const MICROSOFT: u32 = 0x1414;
+    const BASIC_RENDER_DRIVER: u32 = 0x8c;
+    desc.flags & api::ADAPTER_SOFTWARE != 0 || desc.numbers[..2] == [MICROSOFT, BASIC_RENDER_DRIVER]
+}
+
 /// The adapter for a card. A window never gets another one than was asked for.
 fn adapter(factory: &Com<Factory>, card: Card) -> Result<Com<Adapter>, Error> {
     // SAFETY: both write an adapter that belongs to the caller, and the description has the size that is expected.
@@ -218,15 +228,15 @@ fn adapter(factory: &Com<Factory>, card: Card) -> Result<Com<Adapter>, Error> {
         if card == Card::Software {
             return Com::get(|id, out| factory.EnumWarpAdapter(id, out)).map_err(cannot("find the card in software of Windows"));
         }
-        let none = "DirectX 12 finds no graphics card. TANDA_RENDERER=dx12-software draws without one, and slowly";
+        let none = "DirectX 12 finds no graphics card with a driver. TANDA_RENDERER=dx12-software draws without one, and slowly";
         let found = Com::<Adapter>::get(|_, out| factory.EnumAdapters1(0, out)).map_err(|code| match code {
             api::NOT_FOUND => Error::NoScreen(none.into()),
             code => cannot("list the graphics cards")(code),
         })?;
         let mut desc: AdapterDesc = std::mem::zeroed();
         check(found.GetDesc1(&mut desc)).map_err(cannot("ask what the graphics card is"))?;
-        // Without a card, Windows lists the one in software. Who wants that says so.
-        if desc.flags & api::ADAPTER_SOFTWARE != 0 {
+        // Without a card or its driver, Windows lists the one in software. Who wants that says so.
+        if is_in_software(&desc) {
             return Err(Error::NoScreen(none.into()));
         }
         Ok(found)
@@ -469,6 +479,7 @@ impl Dx12 {
                 allocator,
                 fence,
                 fence_value: 0,
+                patience: PATIENCE,
                 event,
                 queue,
                 device,
@@ -720,7 +731,7 @@ impl Inner {
         const LOOK_AGAIN: u32 = 100;
         self.fence_value += 1;
         check(self.queue.Signal(self.fence.this(), self.fence_value))?;
-        let end = Instant::now() + PATIENCE;
+        let end = Instant::now() + self.patience;
         loop {
             check(self.device.GetDeviceRemovedReason())?;
             let done = self.fence.GetCompletedValue();

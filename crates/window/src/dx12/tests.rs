@@ -4,7 +4,7 @@
 //! installed, a line says so, and only the pictures are compared.
 #![allow(non_snake_case)]
 use super::api::{self, Com, Device5, InfoQueue, Message, This, HRESULT};
-use super::{adapter, buffer, cannot, Card, Dx12, Goal, Shaders, LEAST, SHADERS};
+use super::{adapter, buffer, cannot, is_in_software, Card, Dx12, Goal, Shaders, LEAST, SHADERS};
 use crate::mesh::Texture;
 use crate::scenes::{self, SIDE};
 use crate::win32_surface::{load_system, system_fns};
@@ -15,7 +15,9 @@ use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, ShowWindow, SWP_NOMOVE, SWP_NOZORDER, SW_MINIMIZE, SW_RESTORE};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    PostMessageW, SetWindowPos, ShowWindow, SWP_NOMOVE, SWP_NOZORDER, SW_MINIMIZE, SW_RESTORE, WM_CLOSE,
+};
 
 /// Says something also when the test passes, which `eprintln` does not.
 fn say(text: &str) {
@@ -263,6 +265,109 @@ fn a_card_that_is_taken_away_is_an_error_and_not_a_crash() {
     assert!(start.elapsed() < Duration::from_secs(10));
     // The next window gets a card again.
     Studio::software().all_scenes();
+}
+
+/// The card answers again at the end, or the next test would wait for it.
+#[test]
+fn a_card_that_does_not_answer_is_an_error_and_keeps_what_it_may_still_read() {
+    let mut studio = Studio::software();
+    let scenes = scenes::all();
+    scenes[1].put(&mut studio.window);
+    studio.draw((SIDE, SIDE)).unwrap();
+    // SAFETY: descriptions as in `Dx12::new`. The queue waits for a number that nobody has written yet.
+    let gate: Com<api::Fence> = unsafe {
+        let gate = Com::get(|id, out| studio.dx12.inner.device.CreateFence(0, 0, id, out)).unwrap();
+        assert!(studio.dx12.inner.queue.Wait(gate.this(), 1) >= 0);
+        gate
+    };
+    studio.dx12.inner.patience = Duration::from_millis(300);
+    let start = Instant::now();
+    scenes[1].put(&mut studio.window);
+    let Err(Error::Lost(text)) = studio.draw((SIDE, SIDE)) else { panic!("it draws on a card that does nothing") };
+    assert!(text.contains("did not come to an end"), "{text}");
+    assert!(studio.dx12.inner.stuck, "what the card may still read would be freed");
+    assert_eq!(studio.draw((SIDE, SIDE)), Err(Error::Lost(text)));
+    assert!(start.elapsed() < Duration::from_secs(10));
+    // SAFETY: the card goes on, and once it is done, all may be freed.
+    unsafe {
+        assert!(gate.Signal(1) >= 0);
+        let inner = &mut studio.dx12.inner;
+        inner.patience = super::PATIENCE;
+        inner.wait().unwrap();
+        inner.stuck = false;
+    }
+}
+
+/// OpenGL draws nothing for them or something, but goes on, and so does this.
+#[test]
+fn places_that_are_no_numbers_or_endless_do_no_harm() {
+    let mut studio = Studio::software();
+    let scenes = scenes::all();
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, f32::MIN_POSITIVE] {
+        scenes[1].put(&mut studio.window);
+        studio.window.triangles(&[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0; 3]], &[[1.0; 3]; 3]).unwrap();
+        studio.window.text(1e300, -1e300, 20.0, "far", crate::Color::parse("#ffffff").unwrap()).unwrap();
+        let mut frame = studio.window.frame();
+        frame.verts[0] = [bad; 3];
+        frame.colors[1] = [bad; 3];
+        for batch in &mut frame.textured {
+            batch.verts[0][2] = bad;
+            batch.uvs[1] = [bad; 2];
+            batch.colors[2] = [bad; 3];
+            batch.haze[0] = [bad; 3];
+        }
+        frame.flat.push(([bad; 2], [bad; 3]));
+        // SAFETY: on the thread of this test, which made it.
+        unsafe { studio.dx12.draw(&frame, (SIDE, SIDE)) }.unwrap();
+        frame.view.0 = [bad; 16];
+        // SAFETY: as above.
+        unsafe { studio.dx12.draw(&frame, (SIDE, SIDE)) }.unwrap();
+    }
+    studio.silent("no numbers");
+    studio.all_scenes();
+}
+
+/// Windows without a driver for its card draws in software under the same name, and does not say that it does.
+#[test]
+fn a_card_in_software_is_known_also_when_it_does_not_say_so() {
+    // SAFETY: numbers only, for which 0 is a value.
+    let mut desc: api::AdapterDesc = unsafe { std::mem::zeroed() };
+    desc.numbers = [0x10de, 0x8c, 0, 0];
+    assert!(!is_in_software(&desc));
+    desc.numbers = [0x1414, 0x8c, 0, 0];
+    assert!(is_in_software(&desc));
+    desc.numbers = [0; 4];
+    desc.flags = api::ADAPTER_SOFTWARE;
+    assert!(is_in_software(&desc));
+}
+
+#[test]
+fn a_window_that_the_user_closes_lets_its_card_go() {
+    let (_alone, debug) = alone();
+    let mut window = match GlWindow::open_with("Tanda DirectX 12 closed", 200, 200, Renderer::DirectX12Software) {
+        Ok(window) => window,
+        Err(Error::NoScreen(text)) if text.contains("interactive desktop") => return say(&format!("NOT CHECKED in a window: {text}")),
+        Err(e) => panic!("{e}"),
+    };
+    let api = api::api().unwrap();
+    let card = adapter(&api.factory().unwrap(), Card::Software).unwrap();
+    // SAFETY: the adapter is one.
+    let device = unsafe { api.device(card.this()) }.unwrap();
+    let messages = debug.then(|| device.query::<InfoQueue>().unwrap());
+    // SAFETY: the window of this test, whose own thread hears of this.
+    unsafe { PostMessageW(window.number() as *mut c_void, WM_CLOSE, 0, 0) };
+    let end = Instant::now() + Duration::from_secs(30);
+    while window.is_open() {
+        assert!(Instant::now() < end, "it does not close");
+        scenes::all()[1].put(&mut window);
+        window.show().unwrap();
+    }
+    // Frames after that are for nobody, and no error.
+    window.show().unwrap();
+    window.close();
+    if let Some(messages) = &messages {
+        silent(messages, "a window that the user closes");
+    }
 }
 
 #[test]

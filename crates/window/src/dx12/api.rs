@@ -68,7 +68,7 @@ impl<T> Drop for Com<T> {
 }
 
 macro_rules! interfaces {
-    ($($(#[$note:meta])* $name:ident $id:literal { $($at:literal $function:ident($($arg:ident: $kind:ty),*) $(-> $ret:ty)?;)* })*) => {$(
+    ($($(#[$note:meta])* $name:ident $id:literal { $($(#[$only:meta])* $at:literal $function:ident($($arg:ident: $kind:ty),*) $(-> $ret:ty)?;)* })*) => {$(
         $(#[$note])*
         pub(super) enum $name {}
 
@@ -80,6 +80,7 @@ macro_rules! interfaces {
         $(#[$note])*
         impl Com<$name> {
             $(
+                $(#[$only])*
                 /// SAFETY: as the documentation of Windows says for this function.
                 pub unsafe fn $function(&self, $($arg: $kind),*) $(-> $ret)? {
                     type Function = unsafe extern "system" fn(This, $($kind),*) $(-> $ret)?;
@@ -114,6 +115,8 @@ interfaces! {
     Queue 0x0ec870a6_5d7e_4c22_8cfc_5baae07616ed {
         10 ExecuteCommandLists(count: u32, lists: *const This);
         14 Signal(fence: This, value: u64) -> HRESULT;
+        #[cfg(test)]
+        15 Wait(fence: This, value: u64) -> HRESULT;
     }
     Allocator 0x6102dee4_af59_4b09_b999_b44d73f09b24 {
         8 Reset() -> HRESULT;
@@ -149,6 +152,8 @@ interfaces! {
     Fence 0x0a753dcf_c4d8_4b91_adf6_be5a60d95a76 {
         8 GetCompletedValue() -> u64;
         9 SetEventOnCompletion(value: u64, event: HANDLE) -> HRESULT;
+        #[cfg(test)]
+        10 Signal(value: u64) -> HRESULT;
     }
     Pipeline 0x765a30f3_f624_4c6f_a828_ace948622445 {}
     RootSignature 0xc54a6b66_72df_4ee8_8be5_a946a1429214 {}
@@ -547,6 +552,7 @@ pub(super) struct SwapchainDesc {
 #[repr(C)]
 pub(super) struct AdapterDesc {
     pub name: [u16; 128],
+    /// Of the maker, of the card, of the board, and its revision
     pub numbers: [u32; 4],
     pub memory: [usize; 3],
     pub local: [u32; 2],

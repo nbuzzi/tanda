@@ -192,6 +192,10 @@ What came out of it:
 - A place in a table that is wrong would be a crash, but a struct with a wrong size was the mistake that happened: a struct inside of another one that is filled up. The sizes are now compared with those of C++ when Tanda is compiled.
 - Every device of a process for the same card is the same one. A card that is lost is lost for all windows, and the tests run one after the other.
 - OpenGL on Windows passes the same scenes (`the_scenes_are_seen_with_opengl`, which is left out by default).
+- Windows without a driver for its card lists a card in software first, and that one does not say so in its flags. `dx12` knows it by its numbers and is an error there too.
+- When the user closed a window, Windows took it away before what draws in it was given back. Now the thread of the window takes it away last, with OpenGL too.
+- The tests for a lost card, for one that does not answer, for windows and for sizes were also run once on a real card, by changing the card in them.
+- 4,000 frames, each with a picture that is new, need no more memory and no more handles than 500, on WARP and on one real card. Opening and closing windows on that card leaves two handles behind each time. A device with nothing but a queue does the same, and WARP does not, so it is the driver or Windows. Making such a device took about two seconds there, which a player sees when the window opens. Nobody has compared that with other cards.
 
 ## What would change this
 

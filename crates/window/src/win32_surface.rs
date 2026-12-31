@@ -299,8 +299,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         match msg {
             WM_CLOSE | WM_DESTROY | LEAVE => {
                 shared.open.store(false, Relaxed);
+                // The thread of the window takes it away, after what draws in it.
                 if msg == WM_CLOSE {
-                    (user.DestroyWindow)(hwnd);
                     return 0;
                 }
             }
@@ -522,4 +522,45 @@ unsafe fn create_window(
     (user.ShowWindow)(hwnd, SW_SHOWNORMAL);
     (user.SetForegroundWindow)(hwnd);
     Ok((hwnd, painter))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindow;
+
+    /// What draws in a window has to go before the window does, also when the user closes it.
+    #[test]
+    fn a_window_that_the_user_closes_is_there_until_nothing_draws_in_it() {
+        let user = user_api().unwrap();
+        if !can_be_seen(user) {
+            return;
+        }
+        let shared = Arc::new(Shared {
+            open: AtomicBool::new(true),
+            width: AtomicU32::new(64),
+            height: AtomicU32::new(64),
+            keys: Mutex::new(0),
+            pressed: Mutex::new(0),
+            pointer: Mutex::new(Pointer::default()),
+            look: AtomicBool::new(false),
+            focused: AtomicBool::new(true),
+            held: AtomicBool::new(false),
+            far: AtomicBool::new(false),
+        });
+        // SAFETY: all happens on this thread, and `shared` lives until the end.
+        unsafe {
+            let (hwnd, painter) = match create_window(user, &shared, "Tanda closed", (64, 64), Renderer::OpenGl) {
+                Ok(both) => both,
+                Err(Error::NoScreen(_)) => return,
+                Err(e) => panic!("{e}"),
+            };
+            window_proc(hwnd, WM_CLOSE, 0, 0);
+            assert!(!shared.open.load(Relaxed));
+            assert!(IsWindow(hwnd) != 0, "the window is gone, and something still draws in it");
+            drop(painter);
+            (user.SetWindowLongPtrW)(hwnd, GWLP_USERDATA, 0);
+            (user.DestroyWindow)(hwnd);
+        }
+    }
 }
