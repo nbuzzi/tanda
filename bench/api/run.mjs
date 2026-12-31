@@ -197,6 +197,7 @@ if (check) {
 
 const before = await busy();
 if (before > 0.1 && !busyIsFine) {
+  rmSync(work, { recursive: true });
   console.error(`other programs use ${Math.round(before * 100)}% of the processors: wait, or give --allow-busy`);
   process.exit(1);
 }
