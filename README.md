@@ -61,7 +61,7 @@ sales.map(|s| s.amuont).sum()
 
 ## Install
 
-[Release 0.8.0](https://github.com/nbuzzi/tanda/releases/tag/v0.8.0) has the desktop IDE for Windows x64 (installer and portable ZIP, with the command inside), the command alone for Windows x64 and Linux x64,
+[Release 0.9.0](https://github.com/nbuzzi/tanda/releases/tag/v0.9.0) has the desktop IDE for Windows x64 (installer and portable ZIP, with the command inside), the command alone for Windows x64 and Linux x64,
 the browser runtime, and `SHA256SUMS`. The Windows files are not signed. There is nothing to download for macOS or for ARM. [How to install](https://tandalang.dev/install/).
 
 From the sources, with [Rust](https://rustup.rs) and a C compiler:
