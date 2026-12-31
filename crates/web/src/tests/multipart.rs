@@ -120,6 +120,35 @@ fn what_is_broken_is_answered_with_400() {
     }
 }
 
+/// Common clients, such as that of .NET, say both. `filename` is the name, and `filename*` is not read.
+#[test]
+fn filename_with_filename_star_beside_it() {
+    let sent = |more: &str| body(&[part(&format!("Content-Disposition: form-data; name=a; {more}"), b"data")]);
+    for both in [
+        "filename=a.txt; filename*=utf-8''b%2F..%22%3Bname%3Dz.exe",
+        "filename*=UTF-8'en'b.exe; filename=\"a.txt\"",
+        "filename=a.txt; FileName*=\"utf-8''b.exe\"",
+    ] {
+        let sent = sent(both);
+        let parts = parse(&sent, B, &Limits::default()).expect(both);
+        assert_eq!((parts.len(), parts[0].name.as_str(), parts[0].file.as_ref().unwrap().name.as_str()), (1, "a", "a.txt"), "{both}");
+    }
+    // Alone it is no name. And what is not written as RFC 8187 writes it could end elsewhere for another reader, so it is refused.
+    for wrong in [
+        "filename*=utf-8''b",
+        "name*=utf-8''b; filename=a",
+        "filename=a; filename*=utf-8''b; filename*=utf-8''c",
+        "filename=a; filename*=utf-8''b\"; x=\"y",
+        "filename=a; filename*=\"utf-8''b; name=z\"",
+        "filename=a; filename*=utf-8''b c",
+        "filename=a; filename*=utf-8''b\\",
+        "filename*=utf-8''b; filename=a; filename=c",
+        "filename=a; filename*=utf-8''b; name=z",
+    ] {
+        assert_eq!(refused(&sent(wrong), Limits::default()), 400, "{wrong}");
+    }
+}
+
 /// Damage of good bodies, and noise from the signs that mean something: no panic, and what comes out stays inside the limits.
 #[test]
 fn damaged_and_random_bodies() {

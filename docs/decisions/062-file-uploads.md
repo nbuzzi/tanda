@@ -12,6 +12,8 @@ A form that sends files uses `multipart/form-data`. A route takes such files as 
 
 ## What the client says
 
+Some clients, such as that of .NET, say the name of a file twice, as `filename` and as `filename*`. The name is that of `filename`, and `filename*` is not read: two names of one file invite one program to check the one and use the other. Alone, `filename*` is refused, and so is one with a sign that RFC 8187 does not write it with, because another reader could see it end elsewhere.
+
 `name` could be joined to a folder by a program that does not think about it. A type of its own that cannot become a path would be stronger, but it would need a new type through the whole language for one field. So the text is made harmless where it comes in: one name of a file, without folders, dots in front, control characters or the names of devices of Windows. It can still be the name of a file that is there already, and the documentation says to make your own.
 
 `type` is only what the client says. Nothing is guessed from the bytes.

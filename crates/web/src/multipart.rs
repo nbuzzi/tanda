@@ -222,18 +222,25 @@ fn disposed(value: &str) -> Result<(String, Option<String>), Refusal> {
     if !kind.trim().eq_ignore_ascii_case("form-data") {
         return Err(bad("the Content-Disposition of a part is not form-data"));
     }
-    let (mut name, mut file) = (None, None);
+    let (mut name, mut file, mut extended) = (None, None, None);
     for (key, value) in parameters(rest)? {
         let twice = match key.as_str() {
             "name" => name.replace(value).is_some(),
             "filename" => file.replace(value).is_some(),
-            // RFC 7578, 4.2: not to be used. Two names of one file invite one program to check the one and use the other.
-            "filename*" | "name*" => return Err(bad("a part has a name in the form of RFC 5987, which is not accepted")),
+            // RFC 7578, 4.2: not to be used, and common clients send it beside `filename`. It is never read, so there is one name of a
+            // file. It has to end where every reader sees its end, so only the signs that RFC 8187 writes it with are let through.
+            "filename*" if value.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$&+-.^_`|~%'".contains(&b)) => {
+                extended.replace(value).is_some()
+            }
+            "filename*" | "name*" => return Err(bad("a part has a name in the form of RFC 5987 that is not accepted")),
             _ => false,
         };
         if twice {
             return Err(bad("a Content-Disposition says a name twice"));
         }
+    }
+    if extended.is_some() && file.is_none() {
+        return Err(bad("a part has filename* without filename, which alone is not accepted"));
     }
     match name {
         Some(name) => Ok((name, file)),
