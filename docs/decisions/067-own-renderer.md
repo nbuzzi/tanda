@@ -184,7 +184,7 @@ From then on, a program that did not choose gets OpenGL when the new way is not 
 - [x] `game_3d_cube`, `snow_road`, `island_flight`, `moon_garden`, `model_view` and `texture_view` run on a real card and were looked at beside OpenGL. One frame of each was compared on one card: at most 1 of 10,000 pixels differs by more than 3 of 255.
 - [x] Without the variable, no test and no picture changes, and `d3d12.dll` is not loaded.
 - [ ] The Windows machine of CI has run the scenes on WARP, or this document says that it cannot, and what is done instead.
-- [x] `cargo clippy -- -D warnings` was run on Windows, because CI runs it only on Linux and would not see these files.
+- [x] `cargo clippy -- -D warnings` was run on Windows, because CI runs it only on Linux and would not see these files. It passes for `crates/window`. The only thing that a newer clippy says about `host` and `cli` is in `crates/std`, which this did not touch.
 
 What came out of it:
 
