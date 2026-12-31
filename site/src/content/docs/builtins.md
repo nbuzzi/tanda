@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 345 builtin functions and methods, with their types and what they touch.
+description: All 346 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 345. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 346. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -129,6 +129,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-session_start"><b>session_start</b>(HttpRequest, HttpResponse, &#123;Str: Str&#125;, Int) <i>-&#62;</i> HttpResponse</code> | Signs somebody in: `session_start(req, res, {"user": "7"}, 3600)` keeps the map on the server and gives the browser a cookie with a random number. The last number is how many seconds without use end it, and 30 days end it in any case. An older session of this browser ends. All of them end when the program does. Error R001 for more than 4096 bytes: keep an id, and not the data. |
 | <code id="fn-session"><b>session</b>(HttpRequest) <i>-&#62;</i> Option&#60;&#123;Str: Str&#125;&#62;</code> | What `session_start` kept for this visitor, or None when they are not signed in or it is over. Made for a guard: `if session(req).is_some() { None } else { Some(http_text(401, "sign in")) }`. |
 | <code id="fn-session_end"><b>session_end</b>(HttpRequest, HttpResponse) <i>-&#62;</i> HttpResponse</code> | Signs somebody out: the session ends on the server, and the answer takes the cookie away. |
+| <code id="fn-session_file"><b>session_file</b>(Str)</code> | Keeps the sessions of `session_start` in a file too, so a restart signs nobody out: `session_file(".sessions")` before `web_serve`, with `needs write`. The file has the hash of each token and never the token, and the data of each session as it is, so keep it where no visitor can get it: a name with a dot is never sent by `http_file`. One program at a time uses a file, and `.lock` is beside it. Error R010 after the first `session_start`, for a second file, or when another program has it, and R004 when the file is damaged. A `test` and a plan do not touch it. |
 | <code id="fn-jwt_sign"><b>jwt_sign</b>(T, Str, Int) <i>-&#62;</i> Str</code> | A signed token (JWT, HS256): `jwt_sign({iss: "https://api.example.com", aud: "shop", sub: "7"}, key, 900)`. The claims are a map or a struct, and `iss` and `aud` have to be there. The last number is how many seconds it counts, 30 days at most. Everybody can read a token, so put no secrets in it. Error R001 for a key of less than 32 characters: `random_token()` gives one. |
 | <code id="fn-jwt_check"><b>jwt_check</b>(Str, [Str], Str, Str) <i>-&#62;</i> Result&#60;Json, Str&#62;</code> | The claims of a token of `jwt_sign`, or `Err` with why it does not count: `jwt_check(token, [key], "https://api.example.com", "shop")`. It always looks at the signature, the issuer, the audience and the time. With `[new_key, old_key]` tokens of both count. Error R001 when a key is too short or there is none. |
 | <code id="fn-jwt_from"><b>jwt_from</b>(Str, Str, Str, Str) <i>-&#62;</i> Result&#60;Json, Str&#62;</code> | The same for a token that another service signed: `jwt_from(token, "https://login.example.com/.well-known/jwks.json", issuer, audience)` with the address of its public keys. They are kept for 10 minutes, and asked for again when a new one comes. Needs `net`. Error R001 for an address without https, and R013 when the keys cannot be had. |

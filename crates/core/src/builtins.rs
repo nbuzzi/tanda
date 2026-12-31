@@ -513,6 +513,12 @@ pub const ALL: &[Builtin] = &[
     host("session", "(HttpRequest) -> Option<{Str: Str}>", Read, "the map that session_start kept for this visitor"),
     host("session_end", "(HttpRequest, HttpResponse) -> HttpResponse", Read, "signs out, on the server and in the browser"),
     host(
+        "session_file",
+        "(Str)",
+        Write,
+        "session_file(\".sessions\"): keeps the sessions of session_start in this file too, so a restart signs nobody out",
+    ),
+    host(
         "jwt_sign",
         "(T, Str, Int) -> Str",
         Read,

@@ -5,6 +5,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Sessions can outlive the server: `session_file(".sessions")` before `web_serve`, with `needs write`, keeps those of `session_start` in a file, so a restart or an update signs nobody out. The file has the hash of each token, never the token. Without the call nothing changes.
+
 ## 0.7.0 (2026-12-31)
 
 - Short programs start sooner with `--llvm` and `--llvm-auto` when their code is kept: they pass over the program and write it for `clang` only when it has to be made. After a new build of `tanda`, all code is made again.

@@ -723,7 +723,7 @@ impl Host for Memory {
             // What protects the visitors of a server. A page has none, and nothing in it is a secret for who looks at it.
             "oidc_start" | "oidc_finish" | "jwt_sign" | "jwt_check" | "jwt_from" | "refresh_start" | "refresh_next" | "refresh_end"
             | "random_token" | "random_bytes" | "password_hash" | "password_check" | "hmac_sha256" | "same_secret" | "session_start"
-            | "session" | "session_end" | "rate_limit" => {
+            | "session" | "session_end" | "session_file" | "rate_limit" => {
                 state.refused.insert("server");
                 Err(refused(format!(
                     "{name} does not work here: it is for a server, and a page in the browser keeps no secrets. The command tanda can"

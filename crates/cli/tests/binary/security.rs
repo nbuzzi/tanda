@@ -254,3 +254,77 @@ fn secrets_from_a_program() {
         assert!(out.code != 0 && out.err.contains("R001") && out.err.contains(word), "{code}: {}", out.err);
     }
 }
+
+const KEEPS: &str = r#"
+@post("/in") fn sign_in(req: HttpRequest) -> HttpResponse { session_start(req, http_text(200, "in"), {"user": req.query["u"]}, 600) }
+@get("/me") fn me(req: HttpRequest) -> HttpResponse {
+    match session(req) { Some(s) => http_text(200, s["user"]), None => http_text(401, "no") }
+}
+@post("/out") fn sign_out(req: HttpRequest) -> HttpResponse { session_end(req, http_text(200, "out")) }
+"#;
+
+fn keeps(dir: &Path, options: &[&str]) -> Server {
+    let code =
+        format!("needs listen, write(\"data\")\nimport web;\n{KEEPS}\nsession_file(\"data/sessions\")\nweb_serve(\"127.0.0.1:0\")\n");
+    put(dir, "srv.tanda", &code);
+    Server::with(dir, &[options, &["srv.tanda"]].concat(), &[])
+}
+
+#[test]
+fn sessions_with_a_file_outlive_the_server() {
+    let dir = project();
+    std::fs::create_dir(dir.path().join("data")).unwrap();
+    let server = keeps(dir.path(), &["--workers", "4"]);
+    let sign_in = |server: &Server, user: &str| cookie(&server.ask("POST", &format!("/in?u={user}"), "").1);
+    // Many at once, and requests that only look beside them.
+    let all: Vec<(String, String)> = std::thread::scope(|scope| {
+        let server = &server;
+        let threads: Vec<_> = (0..16)
+            .map(|i| {
+                scope.spawn(move || {
+                    let user = format!("u{i}");
+                    let with = sign_in(server, &user);
+                    assert_eq!(server.ask("GET", "/me", &with).2, user);
+                    (user, with)
+                })
+            })
+            .collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    assert_eq!(server.ask("POST", "/out", &all[0].1).0, 200);
+    // Killed, and not asked to end.
+    drop(server);
+    let server = keeps(dir.path(), &[]);
+    assert_eq!(server.ask("GET", "/me", &all[0].1).0, 401);
+    for (user, with) in &all[1..] {
+        assert_eq!(&server.ask("GET", "/me", with).2, user);
+    }
+    // A second server does not take the file of one that runs.
+    let second = tanda(dir.path(), &["--allow-listen=127.0.0.1:0", "srv.tanda"]);
+    assert!(second.code != 0 && second.err.contains("another program keeps its sessions"), "{}", second.err);
+    drop(server);
+
+    std::fs::write(dir.path().join("data/sessions"), "tanda sessions 1\nnot a line\n").unwrap();
+    let damaged = tanda(dir.path(), &["--allow-listen=127.0.0.1:0", "srv.tanda"]);
+    assert!(damaged.code != 0 && damaged.err.contains("R004") && damaged.err.contains("damaged in line 2"), "{}", damaged.err);
+}
+
+#[test]
+fn the_file_of_sessions_needs_the_right_to_write() {
+    let dir = project();
+    std::fs::create_dir(dir.path().join("data")).unwrap();
+    let refused = |args: &[&str], code: &str, word: &str| {
+        let out = tanda(dir.path(), &[args, &["-e", code]].concat());
+        assert!(out.code != 0 && out.err.contains(word), "{code}\n{}", out.err);
+    };
+    refused(&[], "session_file(\"data/sessions\")", "C060");
+    refused(&["--read-only"], "needs write(\"data\")\nsession_file(\"data/sessions\")", "R011");
+    refused(&[], "needs write\nsession_file(\"../outside\")", "R011");
+    refused(&[], "needs write(\"data\")\nsession_file(\"data/a\")\nsession_file(\"data/b\")", "in another file already");
+    refused(&[], "needs write(\"data\")\nwrite(\"data/a\", \"x\")\nsession_file(\"data/a\")", "has written this file");
+    refused(&[], "needs write(\"data\")\nsession_file(\"data\")", "no plain file");
+    // A plan writes nothing, and nothing is there after it.
+    let out = tanda(dir.path(), &["--plan", "-e", "needs write(\"data\")\nsession_file(\"data/planned\")"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(std::fs::read_dir(dir.path().join("data")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("planned")));
+}

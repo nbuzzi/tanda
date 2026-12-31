@@ -11,6 +11,7 @@ mod exec;
 mod find;
 mod gl;
 mod grants;
+mod kept;
 mod net;
 mod patch;
 mod paths;
@@ -1062,6 +1063,7 @@ impl LocalHost {
             _ if name.starts_with("db.") || name.starts_with("cursor.") => self.db(name, args, types),
             "env" => self.env(text(args, 0)?),
             "args" => Ok(Value::list(self.options.args.iter().map(Value::str).collect())),
+            "session_file" => self.session_file(text(args, 0)?).map(unit),
             "wait" => self.wait(args),
             "random_token" | "random_bytes" | "password_hash" | "password_check" | "hmac_sha256" | "same_secret" | "session_start"
             | "session" | "session_end" | "rate_limit" => self.secure(name, args),

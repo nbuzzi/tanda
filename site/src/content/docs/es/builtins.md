@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 345 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 346 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 345. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 346. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -129,6 +129,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-session_start"><b>session_start</b>(HttpRequest, HttpResponse, &#123;Str: Str&#125;, Int) <i>-&#62;</i> HttpResponse</code> | Inicia la sesión de alguien: `session_start(req, res, {"user": "7"}, 3600)` guarda el mapa en el servidor y le da al navegador una cookie con un número al azar. El último número son los segundos sin uso que la terminan, y 30 días la terminan siempre. Una sesión anterior de ese navegador se cierra. Todas terminan con el programa. Error R001 con más de 4096 bytes: guardá un id, y no los datos. |
 | <code id="fn-session"><b>session</b>(HttpRequest) <i>-&#62;</i> Option&#60;&#123;Str: Str&#125;&#62;</code> | Lo que `session_start` guardó para este visitante, o None si no inició sesión o ya terminó. Está pensado para un guard: `if session(req).is_some() { None } else { Some(http_text(401, "sign in")) }`. |
 | <code id="fn-session_end"><b>session_end</b>(HttpRequest, HttpResponse) <i>-&#62;</i> HttpResponse</code> | Cierra la sesión: termina en el servidor, y la respuesta borra la cookie. |
+| <code id="fn-session_file"><b>session_file</b>(Str)</code> | Guarda las sesiones de `session_start` también en un archivo, para que un reinicio no le cierre la sesión a nadie: `session_file(".sessions")` antes de `web_serve`, con `needs write`. El archivo tiene el hash de cada token y nunca el token, y los datos de cada sesión tal como son, así que dejalo donde ningún visitante pueda pedirlo: `http_file` nunca manda un nombre que empieza con punto. Un solo programa usa el archivo a la vez, y al lado queda `.lock`. Error R010 después del primer `session_start`, con un segundo archivo o si otro programa lo tiene, y R004 si el archivo está dañado. Un `test` y un plan no lo tocan. |
 | <code id="fn-jwt_sign"><b>jwt_sign</b>(T, Str, Int) <i>-&#62;</i> Str</code> | Un token firmado (JWT, HS256): `jwt_sign({iss: "https://api.example.com", aud: "shop", sub: "7"}, key, 900)`. Los claims son un mapa o un struct, y `iss` y `aud` tienen que estar. El último número son los segundos que vale, 30 días como mucho. Cualquiera puede leer un token, así que no pongas secretos ahí. Error R001 si la clave tiene menos de 32 caracteres: `random_token()` da una. |
 | <code id="fn-jwt_check"><b>jwt_check</b>(Str, [Str], Str, Str) <i>-&#62;</i> Result&#60;Json, Str&#62;</code> | Los claims de un token de `jwt_sign`, o `Err` con el motivo por el que no vale: `jwt_check(token, [key], "https://api.example.com", "shop")`. Siempre mira la firma, quién lo hizo, para quién es y la hora. Con `[new_key, old_key]` valen los tokens de las dos. Error R001 si una clave es corta o no hay ninguna. |
 | <code id="fn-jwt_from"><b>jwt_from</b>(Str, Str, Str, Str) <i>-&#62;</i> Result&#60;Json, Str&#62;</code> | Lo mismo para un token que firmó otro servicio: `jwt_from(token, "https://login.example.com/.well-known/jwks.json", issuer, audience)` con la dirección de sus claves públicas. Se guardan 10 minutos, y se piden de nuevo cuando llega una nueva. Necesita `net`. Error R001 si la dirección no es https, y R013 si no se pueden traer las claves. |
