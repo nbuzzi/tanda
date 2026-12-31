@@ -275,6 +275,10 @@ pub fn safe_name(sent: &str) -> String {
     }
     if is_device(&name) {
         name.insert(0, '_');
+        // The `_` can be one byte too many. With it the name is no device, so this happens once.
+        if name.len() > MAX_NAME {
+            return safe_name(&name);
+        }
     }
     name
 }

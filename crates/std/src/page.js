@@ -290,7 +290,10 @@ document.addEventListener('submit',function(e){
     clearTimeout(one.timer);
     waiting.delete(of);
   });
-  var data=form.enctype==='multipart/form-data'?new FormData(form,e.submitter):entries(Object.create(null),form,e.submitter);
+  // The button can say another enctype than its form, and a browser goes by it. form.enctype would be a field with that name.
+  var by=e.submitter,type=by&&by.getAttribute('formenctype');
+  if(typeof type!=='string')type=form.getAttribute('enctype');
+  var data=String(type).toLowerCase()==='multipart/form-data'?new FormData(form,by):entries(Object.create(null),form,by);
   send(form,form.getAttribute('data-tanda-action'),data,inside(form),false,flush());
 });
 if(typeof window!=='undefined')window.addEventListener('pagehide',flush);

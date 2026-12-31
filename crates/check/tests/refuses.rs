@@ -1034,6 +1034,8 @@ fn a_route_takes_files_as_the_body_or_as_fields_of_it() {
     }
     has("@get(\"/a\")\nfn f(file: Upload) -> Int { 1 }\n1", &["C023", "file would be the body, and GET has none"]);
     has("@post(\"/a\")\nfn f(a: Upload, b: Upload) -> Int { 1 }\n1", &["C023", "would both be the body"]);
+    // A form that may be wrong has a struct for its fields: the fields of Upload itself are not those of a form.
+    has("@post(\"/a\")\nfn f(file: Result<Upload, Form>) -> Int { 1 }\n1", &["C023", "has a struct for its fields and not Upload"]);
     has("struct In { u: Upload }\nstruct Out { in: In }\n@post(\"/a\")\nfn f(new: Out) -> Int { 1 }\n1", &["C023", "deeper inside"]);
     has("@post(\"/a\")\nfn f(new: {Str: Upload}) -> Int { 1 }\n1", &["C023", "deeper inside"]);
     has("struct New { u: Upload, at: Bytes }\n@post(\"/a\")\nfn f(new: New) -> Int { 1 }\n1", &["C023", "at of New is a Bytes"]);

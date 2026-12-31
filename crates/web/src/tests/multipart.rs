@@ -220,6 +220,10 @@ fn the_name_of_a_file_is_one_harmless_name() {
     let long = safe_name(&"x".repeat(5000));
     assert_eq!(long.len(), 200);
     assert!(safe_name(&format!("{}. .more", "x".repeat(199))).ends_with(".more"));
+    // The `_` in front of the name of a device is within the 200 bytes, too.
+    let long = safe_name(&format!("nul.{}", "x".repeat(300)));
+    assert!(long.len() == 200 && long.starts_with("_nul.x"), "{} {long}", long.len());
+    assert_eq!(safe_name(&long), long);
 }
 
 #[test]

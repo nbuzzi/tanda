@@ -287,7 +287,7 @@ impl Cx<'_> {
                     ));
                 } else if let Some(first) = out.iter().find(|p| p.from == RouteFrom::Body) {
                     wrong = Some(format!("{} and {name} would both be the body: put them into one struct", first.name));
-                } else if let Some(inner) = checked(ty).filter(|t| !matches!(t, Type::Record(_))) {
+                } else if let Some(inner) = checked(ty).filter(|t| !matches!(t, Type::Record(_)) || t.is_upload()) {
                     wrong = Some(format!("{name} is a form that may be wrong, so it has a struct for its fields and not {inner}"));
                 } else if ty.takes_uploads() {
                     // The other fields of a struct with files come from the same form.
