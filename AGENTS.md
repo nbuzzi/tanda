@@ -1,7 +1,7 @@
 # For agents who work on Tanda
 
 Tanda is a small typed language, close to Rust, for programs that an AI agent writes, runs once and throws away. This repository has the language (Rust), its command
-`tanda`, which is also an MCP server, three benchmarks and the website. You want to *use* the language and not change it: read [GUIDE.md](GUIDE.md) instead.
+`tanda`, which is also an MCP server, its benchmarks and the website. You want to *use* the language and not change it: read [GUIDE.md](GUIDE.md) instead.
 
 What decides, in this order: `crates/core`, [SPEC.md](SPEC.md), the tests, everything else.
 
@@ -34,6 +34,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `bench/agents` | Does an agent need fewer tokens with it? Tasks, runner and report |
 | `bench/speed` | How fast programs run, next to other languages |
 | `bench/ssr` | How long the same page takes on the server, next to React, Vue, Angular and others |
+| `bench/api` | How many requests the same small JSON API answers, next to NestJS and `node:http` |
 | `Dockerfile`, `deploy/` | The image of the command, and a sample API with all that a server needs. The pages `docker` and `vps` show these files, and a test compares them. [docs/decisions/051-containers-and-servers.md](docs/decisions/051-containers-and-servers.md) |
 | `site/` | The website, in English and Spanish. [site/README.md](site/README.md) |
 | `tools/` | `check.py` runs all tests, `lab.sh` runs a command on another machine, `feedback.py` runs the program of a report |

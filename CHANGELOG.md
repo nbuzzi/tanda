@@ -7,6 +7,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 - A server no longer stops answering, and no longer ignores a stop, when nobody reads its standard output or standard error: from `web_serve` on, lines wait in a buffer of 1 MB for each of the two, and what does not fit is dropped and counted, with a note on standard error. Before, `log_*`, `print` and the lines about failed requests and jobs waited for the reader.
 - The lines about failed requests and jobs no longer show the marks that change the direction of text as they are: a job line and a request line write them as `\u{...}`, and a `500` line of a page part or a WebSocket puts a space.
+- With `--workers`, the thread that ran a handler also writes the answer to the connection. Before, one thread wrote all answers, and that was most of the work of a small request. More workers still add little: how much this gains has not been measured on an idle computer, and each request now takes more processor time.
 
 ## 0.8.0 (2026-12-31)
 

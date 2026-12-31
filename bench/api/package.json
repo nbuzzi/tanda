@@ -1,0 +1,20 @@
+{
+  "name": "tanda-bench-api",
+  "private": true,
+  "description": "The same small JSON API from Tanda, NestJS and node:http",
+  "scripts": { "build": "tsc -p tsconfig.json", "test": "node --test", "check": "node run.mjs --check" },
+  "dependencies": {
+    "@nestjs/common": "12.8.0",
+    "@nestjs/core": "12.8.0",
+    "@nestjs/platform-express": "12.8.0",
+    "@nestjs/platform-fastify": "12.8.0",
+    "class-transformer": "0.5.1",
+    "class-validator": "0.15.1",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "6.0.3"
+  }
+}
