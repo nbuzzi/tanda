@@ -19,6 +19,18 @@ hero:
       link: "#try"
       variant: secondary
 ---
+import Pane from "../../../components/Pane.astro";
+import Speeds from "../../../components/Speeds.astro";
+import Tabs from "../../../components/Tabs.astro";
+import Evidence from "../../../components/Evidence.astro";
+import Proof from "../../../components/Proof.astro";
+import Proofs from "../../../components/Proofs.astro";
+import { Image } from "astro:assets";
+import meteors from "../../../assets/games/meteors.png";
+import cube from "../../../assets/games/cube.png";
+import ask from "../../../assets/apps/ask.png";
+import mistakeDark from "../../../assets/ide/mistake-es-dark.webp";
+import mistakeLight from "../../../assets/ide/mistake-es-light.webp";
 import Builds from "../../../components/Builds.astro";
 import Case from "../../../components/Case.astro";
 import Compare from "../../../components/Compare.astro";
@@ -36,7 +48,502 @@ import Modes from "../../../components/Modes.astro";
 
 import Showcase from "../../../components/Showcase.astro";
 
-<Showcase lang="es" />
+<Part look="wide">
+
+<div id="speed" />
+
+## Rápido, con lo medido
+
+<Speeds lang="es" />
+
+<Evidence lang="es" />
+
+</Part>
+
+<Part look="wide">
+
+<div id="proofs" />
+
+## Todo esto se hace con Tanda
+
+Cada tarjeta tiene un programa entero, ejecutado o verificado con `tanda` cuando se prueba el sitio. Abrí una para verlo completo.
+
+<Proofs>
+<Proof title="Páginas con vistas y layouts">
+
+Una vista es un archivo HTML con un modelo tipado, verificado junto con el programa. Lo que escribe un visitante se escapa. [Vistas](/es/views/) · [Formularios](/es/forms/)
+
+```html title="views/layout.tanda.html"
+@view layout(title: Str, children: HtmlNode)
+<!doctype html>
+<html lang="en">
+<head><title>{title}</title></head>
+<body><nav><a href="/">Shop</a></nav><main>{children}</main></body>
+</html>
+```
+
+```html title="views/menu.tanda.html"
+@use "layout.tanda.html"
+
+@view menu(items: [(Str, Float)])
+@layout layout(title: "Menu")
+<h1>Menu</h1>
+<ul>
+@for item in items {
+  <li>{item.0}: {item.1:.2}</li>
+}
+</ul>
+```
+
+```tanda title="shop.tanda" listens
+needs listen
+import web;
+use "views/menu.tanda.html";
+
+@page("/")
+fn home() -> HtmlNode {
+  menu([("Bread", 2.5), ("Coffee <strong>", 3.0)])
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```http ask
+GET /
+```
+
+```http answer
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+
+<!doctype html>
+<html lang="en">
+<head><title>Menu</title></head>
+<body><nav><a href="/">Shop</a></nav><main><h1>Menu</h1>
+<ul>
+
+<li>Bread: 2.50</li>
+<li>Coffee &lt;strong&gt;: 3.00</li>
+</ul></main>...
+```
+
+</Proof>
+<Proof title="Una API REST que cierra sus puertas">
+
+El cuerpo se comprueba contra el struct antes de que corra tu función, y un guard contesta primero. [APIs web](/es/web-api/) · [Login y sesiones](/es/security/)
+
+```tanda title="api.tanda" listens
+needs listen, env("API_TOKEN")
+import web;
+
+struct NewOrder { customer: Str, cents: Int }
+
+fn signed_in(req: HttpRequest) -> Option<HttpResponse> {
+  let want = "Bearer " + env("API_TOKEN").expect("a key");
+  if same_secret(req.headers.get("authorization").or(""), want) { None }
+  else { Some(http_json(401, {error: "sign in first"})) }
+}
+
+@post("/orders")
+@guard("signed_in")
+@status(201)
+fn create(order: NewOrder) -> NewOrder { order }
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```http ask
+POST /orders
+Content-Type: application/json
+
+{"customer": "Ana", "cents": 1250}
+```
+
+```http answer
+HTTP/1.1 401 Unauthorized
+
+{"error":"sign in first"}
+```
+
+```http ask
+POST /orders
+Authorization: Bearer demo
+Content-Type: application/json
+
+{"customer": "Ana", "cents": 1250}
+```
+
+```http answer
+HTTP/1.1 201 Created
+Content-Type: application/json
+
+{"customer":"Ana","cents":1250}
+```
+
+</Proof>
+<Proof title="Reglas junto a los campos, y una API que se describe sola">
+
+Un cuerpo que rompe una regla recibe 422 con todos los errores, y el handler no corre. `openapi` arma una descripción OpenAPI 3.1 a partir de los handlers. [Reglas, OpenAPI y tests](/es/validation/)
+
+```tanda title="orders.tanda" listens
+needs listen
+import web;
+
+struct Line {
+  @filled product: Str,
+  @min(1) @max(100) units: Int,
+}
+
+struct NewOrder {
+  @email mail: Str,
+  @min(1, "order something") lines: [Line],
+}
+
+@post("/orders")
+@status(201)
+fn order(new: NewOrder) -> Int {
+  new.lines.map(|line| line.units).sum()
+}
+
+@get("/openapi.json")
+fn description() -> Json { openapi("Orders", "1.0") }
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```http ask
+POST /orders
+Content-Type: application/json
+
+{"mail": "ana", "lines": [{"product": "lamp", "units": 0}]}
+```
+
+```http answer
+HTTP/1.1 422 Unprocessable Content
+Content-Type: application/json
+
+{"error":"mail: it is no e-mail address; lines[0].units: it is less than 1","errors":{"mail":"it is no e-mail address","lines[0].units":"it is less than 1"}}
+```
+
+```http ask
+GET /openapi.json
+```
+
+```http answer
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"openapi":"3.1.0",...
+```
+
+</Proof>
+<Proof title="Services detrás de una interfaz, reemplazados en los tests">
+
+Un handler pide un `Mail` y no sabe cuál recibe. `web_use` pone otro en un test, y `web_ask` manda un pedido sin abrir un puerto. [Services y estado](/es/services/)
+
+```tanda title="welcome.tanda" test
+needs write("outbox")
+import web;
+
+interface Mail { fn send(self, to: Str, text: Str); }
+
+struct Outbox: Mail {
+  folder: Str,
+  fn send(self, to: Str, text: Str) { write(f"{self.folder}/{to}.txt", text); }
+}
+
+/// For tests: it only remembers
+struct Remembered: Mail {
+  sent: Shared<[Str]>,
+  fn send(self, to: Str, text: Str) { self.sent.push(f"{to}: {text}"); }
+}
+
+@singleton
+fn mail() -> Mail { Outbox { folder: "outbox" } }
+
+@post("/welcome/:name")
+fn welcome(name: Str, mail: Mail) { mail.send(name, "Welcome!"); }
+
+test "welcomes by mail" {
+  let sent = shared([]);
+  let other: Mail = Remembered { sent };
+  web_use(other);
+  assert web_ask("POST", "/welcome/ana", "", {:}).status == 204;
+  assert sent.get() == ["ana: Welcome!"];
+}
+```
+
+```text output
+1 passed, 0 failed
+```
+
+</Proof>
+<Proof title="SQLite y PostgreSQL, con filas tipadas">
+
+Los parámetros nunca se pegan dentro del SQL, y una transacción guarda todo o nada. [Bases de datos](/es/databases/) · [PostgreSQL](/es/postgres/)
+
+```tanda title="stock.tanda"
+needs write("stock.db")
+
+struct Item { id: Int, name: Str, left: Int, note: Option<Str> }
+
+let db = sqlite("stock.db");
+db.run("create table if not exists items (id integer primary key, name text not null, left integer not null, note text)");
+db.run("delete from items");
+db.transaction(|tx| {
+  for (name, left) in [("Lamp", 3), ("Stool", 0), ("Desk", 7)] {
+    tx.run("insert into items (name, left) values (@name, @left)", {name, left});
+  }
+});
+
+db.query::<Item>("select id, name, left, note from items where left > @least order by left", {least: 0})
+```
+
+```text output
+id	name	left	note
+1	Lamp	3	
+3	Desk	7	
+```
+
+</Proof>
+<Proof title="Un chat por WebSocket">
+
+Una función por conexión, y salas para mandar un mensaje a todos. [Servicios y estado](/es/services/)
+
+```tanda title="chat.tanda" listens
+needs listen
+import web;
+
+@ws("/chat")
+fn chat(ws: WebSocket) {
+  ws.join("lobby");
+  while let Some(message) = ws.recv() {
+    ws.broadcast("lobby", message);
+  }
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+</Proof>
+<Proof title="Juegos en 2D">
+
+Una ventana, teclas, mouse, sprites y sonido, en Windows y Linux. La imagen es Meteors, un juego entero del repositorio. [Juegos en 2D](/es/games-2d/)
+
+```tanda title="ball.tanda" check
+needs window
+
+let w = window("Ball", 320, 240);
+let (mut x, mut y, mut vx, mut vy) = (40.0, 60.0, 140.0, 110.0);
+let mut dt = 0.0;
+while w.is_open() {
+  (x, y) = (x + vx * dt, y + vy * dt);
+  if x < 8.0 || x > 312.0 { vx = -vx; }
+  if y < 8.0 || y > 232.0 { vy = -vy; }
+  w.clear("#141828");
+  w.circle(x, y, 8.0, "white");
+  dt = w.show();
+}
+```
+
+<figure class="shot">
+  <Image src={meteors} alt="Una nave pequeña entre rocas grises y estrellas, disparando" widths={[360, 720]} sizes="(max-width: 48rem) 90vw, 40rem" />
+</figure>
+
+</Proof>
+<Proof title="Juegos en 3D">
+
+OpenGL con mallas, texturas, luz, niebla y texto. La imagen es el ejemplo con este cubo, otros dos y un piso. [Juegos en 3D](/es/games-3d/)
+
+```tanda title="cube.tanda" check
+needs window
+
+let w = gl_open("A cube", 800, 600);
+let mut angle = 0.0;
+while gl_is_open(w) && !gl_key_held(w, "escape") {
+  gl_clear(w, 0.06, 0.08, 0.14);
+  gl_camera(w, 0.0, 1.6, 4.5, 0.0, 0.0, 0.0, 60.0);
+  gl_cube(w, 0.0, 0.0, 0.0, angle * 0.7, angle, 0.0, 1.4, 0.95, 0.42, 0.22);
+  angle += gl_show(w) * 1.4;
+}
+```
+
+<figure class="shot">
+  <Image src={cube} alt="Un cubo naranja entre uno celeste y uno verde sobre un piso oscuro" widths={[360, 720]} sizes="(max-width: 48rem) 90vw, 40rem" />
+</figure>
+
+</Proof>
+<Proof title="Ventanas del sistema">
+
+Llama directo a las librerías de Windows y Linux, y solo a las que permitís. El diálogo es el que abrió este programa. [Apps de escritorio](/es/desktop-apps/)
+
+```tanda title="ask.tanda" on="windows" check
+needs lib("user32"), write("prices.csv")
+
+extern "user32" {
+  fn MessageBoxW(owner: ptr, text: wstr, title: wstr, kind: u32) -> i32;
+}
+const YES_NO_QUESTION: Int = 36;
+const YES: Int = 6;
+
+struct Product { name: Str, price: Int }
+
+let old = read("prices.csv").csv::<Product>();
+let new = old.map(|p| {price: p.price * 110 / 100, ..p});
+let lines = new.map(|p| f"{p.name}: {p.price}").join("\n");
+let question = f"Save these prices?\n\n{lines}";
+if MessageBoxW(Ptr::NULL, question, "New prices", YES_NO_QUESTION) == YES {
+  write("prices.csv", new.csv());
+  "saved"
+} else {
+  "nothing was changed"
+}
+```
+
+<figure class="shot">
+  <Image src={ask} alt="Un diálogo de Windows que pregunta si guardar los precios nuevos" densities={[1]} />
+</figure>
+
+</Proof>
+<Proof title="El mismo lenguaje como WebAssembly">
+
+`tanda wasm` pone un programa en una página. El [playground](/es/playground/) es Tanda corriendo en tu navegador. [Páginas del servidor](/es/ssr/)
+
+```tanda title="counter.tanda"
+fn view(count: Int) -> HtmlNode {
+  el("div", {:}, [
+    el("strong", {:}, [text(f"{count}")]),
+    el("button", {"type": "button", "data-tanda-click": "more"}, [text("+1")]),
+  ])
+}
+
+fn more(count: Int) -> Int { count + 1 }
+
+render_html(view(more(0)))
+```
+
+```text output
+<div><strong>1</strong><button type="button" data-tanda-click="more">+1</button></div>
+```
+
+```sh
+tanda wasm counter.tanda -o out
+```
+
+</Proof>
+<Proof title="Herramientas de consola">
+
+Argumentos, entrada estándar, CSV, JSON, YAML y TOML tipados, y un solo archivo para entregar. [Armar un programa](/es/build/)
+
+```tanda title="totals.tanda"
+struct Sale { country: Str, amount: Float, refund: Option<Float> }
+
+let path = args().first().or("sales.csv");
+read(path).csv::<Sale>()
+  .group_by(|s| s.country).pairs()
+  .map(|(country, list)| {country, sales: list.len()})
+  .sort_by(|r| -r.sales)
+```
+
+```text output
+country	sales
+AR	3
+DE	3
+BR	2
+UY	1
+```
+
+```sh
+tanda build totals.tanda -o totals   # one file that runs without tanda
+./totals sales.csv
+```
+
+</Proof>
+<Proof title="Código de máquina cuando importa">
+
+El código nativo y con LLVM están apagados si no los pedís. No aceleran todos los programas, y los que tienen rutas siguen en el intérprete con `--llvm`. No es tan rápido como Rust: [los números](/es/benchmarks/) · [cuándo ayuda LLVM](/es/llvm/)
+
+```tanda title="fib.tanda"
+fn fib(n: Int) -> Int {
+  if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+fib(27)
+```
+
+```text output
+196418
+```
+
+```sh
+tanda fib.tanda             # checked, then run by the interpreter
+tanda --native fib.tanda    # machine code made by tanda itself
+tanda --llvm fib.tanda      # machine code optimized by an installed clang
+```
+
+</Proof>
+<Proof title="Un editor que conoce el lenguaje">
+
+Tests y contratos junto al código, errores mientras escribís y sus arreglos, desde un solo language server. [El IDE](/es/ide/) · [Extensión de VS Code](/es/vscode/), que está en prueba.
+
+```tanda title="price.tanda" test
+fn with_tax(cents: Int, percent: Int) -> Int
+  requires cents >= 0, percent >= 0
+  ensures result >= cents
+{
+  cents + cents * percent / 100
+}
+
+test "a fifth on top" { assert with_tax(1_000, 20) == 1_200; }
+test "no tax" { assert with_tax(999, 0) == 999; }
+```
+
+```text output
+2 passed, 0 failed
+```
+
+<figure class="shot">
+  <Image class="dark-only" src={mistakeDark} alt="Tanda IDE con un error subrayado en el editor y su mensaje debajo" widths={[480, 960]} sizes="(max-width: 48rem) 90vw, 48rem" />
+  <Image class="light-only" src={mistakeLight} alt="Tanda IDE con un error subrayado en el editor y su mensaje debajo" widths={[480, 960]} sizes="(max-width: 48rem) 90vw, 48rem" />
+</figure>
+
+</Proof>
+<Proof title="Dice qué toca, y se puede deshacer">
+
+`needs` declara escritura, programas, red y variables, y vos los permitís. Un plan muestra los cambios antes de que pase algo. [Efectos](/es/effects/) · [Archivos](/es/files/)
+
+```tanda title="slower.tanda" plan
+needs write("settings")
+
+for file in files("settings/*.toml") {
+  edit(file.path, "timeout = 30", "timeout = 90");
+}
+```
+
+```text output
+--- a/settings/api.toml
++++ b/settings/api.toml
+@@ -1,2 +1,2 @@
+ port = 8080
+-timeout = 30
++timeout = 90
+--- a/settings/web.toml
++++ b/settings/web.toml
+@@ -1,2 +1,2 @@
+ port = 8000
+-timeout = 30
++timeout = 90
+```
+
+```sh
+tanda plan slower.tanda   # the diffs, and nothing is written
+tanda slower.tanda        # all files change, or none
+tanda undo                # takes the run back
+```
+
+</Proof>
+</Proofs>
+
+</Part>
 
 <Try
   legend="Elegí un programa"
@@ -174,33 +681,10 @@ test "everything off" { assert discounted(999, 100) == 0; }
 </Case>
 </Try>
 
-<Part look="wide">
+<Showcase lang="es" />
 
-<div id="build" />
-
-## Qué podés hacer
-
-Una parte ya funciona, otra está escrita y en prueba, y otra es un plan. Cada una dice cuál es.
-
-<Builds lang="es" />
-
-</Part>
-
-<Part look="wide">
-
-## Qué tan rápido es
-
-Estos son los 14 programas que medimos, y Tanda al lado de un lenguaje por vez. Elegí otro. Donde Tanda es más lento también se ve acá, y [la página con todos los números](/es/benchmarks/) dice por qué.
-
-<Versus lang="es" of="linux" />
-
-Ese es el intérprete, que ejecuta los programas si no le pedís más. `tanda --native` los convierte antes en código de máquina <State of="native" lang="es" brackets />, y con un `clang` instalado, `--llvm` y `--llvm --release` optimizan ese código. Las tres están apagadas por defecto, la primera corrida con `--llvm` espera a `clang`, y no todos los programas ganan:
-
-<Modes lang="es" of="linux" short />
-
-[El tiempo de cada programa en cada forma](/es/benchmarks/#código-de-máquina).
-
-</Part>
+<Tabs name="how" legend="Cómo funciona" labels={["Errores", "Todo o nada", "Editor", "Permisos", "Agentes"]}>
+<Pane>
 
 <Part look="wide">
 
@@ -313,6 +797,9 @@ write("reports/net.json", {net: net});
 
 </Part>
 
+</Pane>
+<Pane>
+
 <Part look="field">
 
 ## Cambian todos los archivos, o ninguno
@@ -361,6 +848,9 @@ timeout = 30
 </Fragment>
 </Part>
 
+</Pane>
+<Pane>
+
 <Part look="wide">
 
 ## Un editor que muestra lo que va a pasar
@@ -379,6 +869,9 @@ Si trabajás en VS Code, te podés quedar ahí: una extensión trae los mismos c
 
 </Part>
 
+</Pane>
+<Pane>
+
 <Part look="wide">
 
 ## La primera línea dice qué toca
@@ -392,6 +885,9 @@ Leer dentro del proyecto es libre. Escribir, iniciar programas, usar la red y le
 ]} />
 
 </Part>
+
+</Pane>
+<Pane>
 
 <Part look="wide">
 
@@ -452,6 +948,46 @@ Ningún modelo se entrenó con Tanda. Por eso trae una guía corta, cada error d
 
 </Part>
 
+</Pane>
+</Tabs>
+
+<div id="build" />
+
+<Tabs name="detail" legend="En detalle" labels={["Qué podés hacer", "Velocidad, programa por programa", "Al lado de otros lenguajes"]}>
+<Pane>
+
+<Part look="wide">
+
+## Qué podés hacer
+
+Una parte ya funciona, otra está escrita y en prueba, y otra es un plan. Cada una dice cuál es.
+
+<Builds lang="es" />
+
+</Part>
+
+</Pane>
+<Pane>
+
+<Part look="wide">
+
+## Qué tan rápido es
+
+Estos son los 14 programas que medimos, y Tanda al lado de un lenguaje por vez. Elegí otro. Donde Tanda es más lento también se ve acá, y [la página con todos los números](/es/benchmarks/) dice por qué.
+
+<Versus lang="es" of="linux" />
+
+Ese es el intérprete, que ejecuta los programas si no le pedís más. `tanda --native` los convierte antes en código de máquina <State of="native" lang="es" brackets />, y con un `clang` instalado, `--llvm` y `--llvm --release` optimizan ese código. Las tres están apagadas por defecto, la primera corrida con `--llvm` espera a `clang`, y no todos los programas ganan:
+
+<Modes lang="es" of="linux" short />
+
+[El tiempo de cada programa en cada forma](/es/benchmarks/#código-de-máquina).
+
+</Part>
+
+</Pane>
+<Pane>
+
 <Part look="wide">
 
 ## Al lado de otros lenguajes
@@ -463,6 +999,9 @@ Qué tiene, y qué tienen los otros que a Tanda le falta. La [comparación compl
 Muchas veces conviene otro lenguaje: Python para lo que necesite una biblioteca, TypeScript, Go o Rust para software que tiene que durar, la shell para una línea. La página [por qué usarlo, y cuándo no](/es/why/) lo explica.
 
 </Part>
+
+</Pane>
+</Tabs>
 
 <Part look="wide">
 

@@ -6,7 +6,7 @@ const { all, short = false } = Astro.props;
 
 <div class="conditions not-content">
   {!short && <p>{all.starts}</p>}
-  <p>{(short ? all.conditions.slice(0, 3) : all.conditions).join(" ")}</p>
+  <p>{(short ? all.conditions.filter((_: string, i: number) => i < 3 || (i === 3 && !all.quiet)) : all.conditions).join(" ")}</p>
 </div>
 
 <style>
