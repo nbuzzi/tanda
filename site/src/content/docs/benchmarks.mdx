@@ -7,12 +7,13 @@ import State from "../../components/State.astro";
 import Benchmarks from "../../components/Benchmarks.astro";
 import Speed from "../../components/Speed.astro";
 import Versus from "../../components/Versus.astro";
+import Modes from "../../components/Modes.astro";
 
 After this page you know how fast programs in Tanda run, where they are slower than others and why, and how to repeat the measurement.
 
 - [HTTP JSON](#http-json): Tanda, Express, and FastAPI on the same route.
 - [Pages from the server](/ssr/#how-long-it-takes): **measured**, beside React, Vue, Angular and others.
-- [Speed](#speed): **measured**, on one Linux machine and one with Windows. Tanda has an interpreter today, and an experiment with [native code](#native-code-on-windows).
+- [Speed](#speed): **measured** on Linux, with the interpreter that runs by default and with the three ways to [machine code](#machine-code) that are off unless asked for.
 - [Tokens](#tokens): **measured, and the claim does not hold.** An agent that is not told to use the language rarely does.
 
 ## HTTP JSON
@@ -23,9 +24,27 @@ To repeat the test, install <Repo path="releases/tag/v0.3.0">Tanda 0.3.0</Repo>,
 
 ## Speed
 
-### On Linux, with the interpreter
+**The computer was busy with other work when this was measured.** Times are longer than they should be, small differences mean nothing, and Node.js took much longer to start than it usually does on a free computer. Another day the numbers can differ.
 
-This is the Tanda that works today. Each line is a whole program, and the languages do the same work.
+Tanda runs a program in its interpreter unless you ask for something else. Three ways to machine code are **off by default**:
+
+| Way | What it is | What it needs |
+|---|---|---|
+| `tanda --native` | the program becomes machine code before it runs | nothing besides `tanda` |
+| `tanda --llvm` | an installed `clang` optimizes that code | `clang`, on Linux or Windows x86-64. The first run of a program waits while `clang` works, and the code is kept |
+| `tanda --llvm --release` | the same, [without counting steps](/llvm/#--release) | the same |
+
+### Machine code
+
+<State of="native" lang="en" />. Each program with each way of running it, on Linux, beside Node.js, Python and Rust. A marked time is slower than the interpreter: none of these ways wins everywhere. In programs that are short or mostly read files, machine code gained little or nothing, and in this measurement no program could be told to be faster with `--llvm` than with `--native`.
+
+<Modes lang="en" of="linux" />
+
+A first run with `--llvm` is what one waits for a program that was just written or changed. For a program that runs once and takes little time, that wait is most of it: there, stay with the interpreter or with `--native`.
+
+### The interpreter, beside other languages
+
+This is what `tanda` does with no option. Each line is a whole program, and the languages do the same work.
 
 <Versus lang="en" of="linux" />
 
@@ -33,34 +52,42 @@ This is the Tanda that works today. Each line is a whole program, and the langua
 
 <Speed lang="en" of="linux" />
 
-### Native code, on Windows
+### `--native`, beside the others
 
-`tanda --native` turns a program into machine code before it runs. <State of="native" lang="en" /><When before="native">: it is not in the main version, so nobody can use it yet</When>. Beside the interpreter and the other languages:
-
-<Versus lang="en" of="windows" own="tanda-native" />
-
-Programs that calculate become much faster. Programs that make many small texts or lists become slower, and the list below says how much, and why.
+<Versus lang="en" of="linux" own="tanda-native" />
 
 <details>
-<summary>Every program on Windows</summary>
+<summary>The same for --llvm and for --llvm --release</summary>
+
+<Versus lang="en" of="linux" own="tanda-llvm" />
+
+<Versus lang="en" of="linux" own="tanda-llvm-release" />
+
+</details>
+
+### An older measurement on Windows
+
+This one is of Tanda 0.2.0, by hand, and only of the interpreter and `--native`. It says nothing about how fast Tanda is now, and stays because it is the only one on Windows.
+
+<details>
+<summary>Every program on Windows, with 0.2.0</summary>
+
+<Versus lang="en" of="windows" own="tanda-native" />
 
 <Speed lang="en" of="windows" />
 
 </details>
 
-### With LLVM
-
-`tanda --llvm` lets an installed `clang` optimize the program. The tables above are older and do not have it. [Faster code with LLVM](/llvm/) says when it helps and when not, and leads to the measurement.
-
 ### How speed is measured
 
 The same 14 programs are written in Tanda, Python, Node.js and Rust: seven do work as agents do it, with files, CSV and JSON, and seven look at the language alone. Rust is there to show what the machine can do. The interpreter
-does not try to reach it.
+does not try to reach it. With `--llvm` and `--llvm --release`, the times are with the code already kept, and a first run, with nothing kept, is measured apart.
 
 - A run is a whole process, from its start to its end. The start of the interpreter and the check of the program are part of the time.
 - Every program runs up to 10 times, in random order, after one run that does not count. When the time for all of it is not enough, the slowest ones run less often, at least 3 times. The number that counts is the median.
 - Every output, and every file that is written, has to be the same as that of Python. A program that fails or gives something else has no time, and the page says that it failed.
 - Memory is the most that a program had in use at one moment. Below about 2 MB it cannot be seen.
+- A first run with `--llvm` is timed 3 times for each program, each time with an empty folder for the kept code.
 - When the middle halves of the runs of two languages overlap, or the difference is below 5%, the page says “about the same” and names no winner. The Windows table has no such halves: there only the 5% count.
 - The table for Windows was made by hand, with the same programs: 10 runs of each in alternating order. It has no memory, and 8 of the 14 programs.
 - When other programs use more than 10% of the processors, the result is marked, and this page shows the mark.
@@ -69,7 +96,7 @@ does not try to reach it.
 
 - **Equal work.** When Tanda writes files, it writes all or none, looks whether somebody else changed them, and keeps the old contents for `tanda undo`. The other programs only write. Node.js has no CSV reader, so its programs split at the commas, which
   is less work.
-- **Long programs.** All of these take a few seconds at most. Node.js gets faster while it runs, and Tanda does not.
+- **Long programs.** All of these take a few seconds at most. Node.js gets faster while it runs, and Tanda does not: its machine code, when asked for, is made once before.
 - **Libraries.** Python with NumPy or pandas does some of this in native code. Network and databases are not measured.
 - **Your machine.** One machine and one system. On others the relations change, above all for starting programs and writing files.
 - **The cost for an agent.** An agent waits for the model far longer than for programs like these.
@@ -85,7 +112,8 @@ You need 64-bit Linux, Python 3.11 and Cargo. Node.js is measured when it is ins
 
 ```sh
 cargo build --release
-python3 bench/speed/run.py target/release/tanda    # measures, and writes results.json
+python3 bench/speed/run.py target/release/tanda \
+  --languages python,tanda,tanda-native,tanda-llvm,tanda-llvm-release,node,rust    # measures, and writes results.json; the two with LLVM need clang
 python3 bench/speed/report.py                      # shows it as tables
 ```
 

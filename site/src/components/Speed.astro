@@ -50,7 +50,7 @@ const tables = [
               <div class="chart">
                 <p>{title}, {unit}</p>
                 {bars.map(({ language, value, share }) => (
-                  <div class:list={["bar", { own: language.startsWith("tanda"), native: language === "tanda-native" }]}>
+                  <div class:list={["bar", { own: language.startsWith("tanda"), native: language.startsWith("tanda-") }]}>
                     <span>{nameOf(language, lang)}</span>
                     <div>{value === undefined ? <em>{w.failed}</em> : <><i style={`--share:${share.toFixed(4)}`} /><b>{show(value)}</b></>}</div>
                   </div>
@@ -154,7 +154,7 @@ const tables = [
   }
   .bar {
     display: grid;
-    grid-template-columns: 6.25rem minmax(0, 1fr);
+    grid-template-columns: 7.25rem minmax(0, 1fr);
     align-items: center;
     gap: 0.5rem;
     height: 1.5rem;

@@ -1,0 +1,127 @@
+---
+// How fast, in big bars: each way of running Tanda against Rust, Node.js and Python, and server pages against other frameworks.
+// Every number is computed from src/data, which the tools of the benchmarks write. A new measurement file, or a new mode of Tanda in
+// one, is shown without a change here.
+import ssr from "../data/ssr.json";
+import db from "../data/db.json";
+
+type Cell = { wall_ms?: { median: number } };
+type Measurement = { date: string; versions: Record<string, string>; system: { os: string }; quiet: boolean; load: { others_before: number; others_during: number }; preliminary?: boolean; programs: { languages: Record<string, Cell> }[] };
+
+const { lang = "en" } = Astro.props as { lang: "en" | "es" };
+const es = lang === "es";
+const base = es ? "/es" : "";
+const files = Object.values(import.meta.glob<Measurement>("../data/speed/*.json", { eager: true, import: "default" }));
+const modes = [
+  ["tanda", es ? "Tanda, intérprete" : "Tanda, interpreter"],
+  ["tanda-native", "Tanda --native"],
+  ["tanda-llvm", "Tanda --llvm"],
+  ["tanda-llvm-release", "Tanda --llvm --release"],
+] as const;
+const others = [["rust", "Rust"], ["node", "Node.js"], ["python", "Python"]] as const;
+const number = (x: number, digits = 2) => new Intl.NumberFormat(es ? "es-AR" : "en", { maximumSignificantDigits: digits }).format(x);
+
+const share = (file: Measurement) => new Intl.NumberFormat(es ? "es-AR" : "en", { style: "percent", maximumFractionDigits: 0 }).format(Math.max(file.load.others_before, file.load.others_during));
+
+// Of each measurement: the geometric mean of the time of each against Rust, over the programs that all of them ran.
+const measured = files
+  .map((file) => {
+    const ids = [...new Set(file.programs.flatMap((p) => Object.keys(p.languages)))].filter((id) => [...modes, ...others].some(([known]) => known === id));
+    const common = file.programs.filter((p) => ids.every((id) => p.languages[id]?.wall_ms));
+    const mean = (id: string) => Math.exp(common.reduce((sum, p) => sum + Math.log(p.languages[id].wall_ms!.median / p.languages.rust.wall_ms!.median), 0) / common.length);
+    const rows = [...modes, ...others].filter(([id]) => ids.includes(id)).map(([id, name]) => ({ id, name, times: mean(id) })).sort((a, b) => a.times - b.times);
+    return { file, os: file.system.os.split(" ")[0], rows, programs: common.length, most: Math.max(...rows.map((r) => r.times)), missing: modes.filter(([id]) => !ids.includes(id)).map(([, name]) => name) };
+  })
+  .filter((m) => m.rows.some((r) => r.id === "rust") && m.programs > 0)
+  .sort((a, b) => b.file.date.localeCompare(a.file.date) || b.rows.length - a.rows.length);
+
+const bars = <T extends { ms: number }>(rows: T[]) => {
+  const most = Math.max(...rows.map((r) => r.ms));
+  return rows.sort((a, b) => a.ms - b.ms).map((r) => ({ ...r, width: (r.ms / most) * 100 }));
+};
+const frameworks = [["tanda-views", es ? "Tanda, vistas" : "Tanda, views"], ["tanda", es ? "Tanda, funciones" : "Tanda, functions"], ["svelte", "Svelte"], ["react", "React"], ["vue", "Vue"]] as const;
+const shop = bars(frameworks.map(([id, name]) => ({ id, name, ms: ssr.pages.shop.apps[id].render_ms.median })));
+const libraries = [["tanda", "Tanda"], ["dapper", "Dapper"], ["drizzle", "Drizzle"], ["sqlx", "sqlx"]] as const;
+const row = db.databases.postgres.one;
+const one = bars(libraries.map(([id, name]) => ({ id, name, ms: row[id].median / 1000 })));
+---
+
+<div class="speeds not-content">
+  {measured.map((m) => (
+    <section class="card wide">
+      <h3>{es ? `Tiempo de ${m.programs} programas, en veces el de Rust` : `Time of ${m.programs} programs, in times that of Rust`} <small>{m.os}</small></h3>
+      <ul>
+        {m.rows.map((r) => (
+          <li class:list={{ own: r.id.startsWith("tanda"), floor: r.id === "rust" }}>
+            <span class="name">{r.name}</span>
+            <span class="track" aria-hidden="true"><i style={`width:${(r.times / m.most) * 100}%`} /></span>
+            <b>{number(r.times)}×</b>
+          </li>
+        ))}
+      </ul>
+      {m.missing.length > 0 && <p class="note">{es ? "Sin medir acá" : "Not measured here"}: {m.missing.join(", ")}.</p>}
+      {!m.file.quiet && (
+        <p class="busy">
+          <strong>{es ? "La computadora estaba ocupada." : "The computer was busy."}</strong>{" "}
+          {es
+            ? `Otros programas usaron hasta ${share(m.file)} de sus procesadores mientras se medía: los tiempos son más largos de lo que deberían, y las diferencias chicas no dicen nada.`
+            : `Other programs used up to ${share(m.file)} of its processors while this was measured: the times are longer than they should be, and small differences mean nothing.`}
+        </p>
+      )}
+      <p class="note">
+        {es ? "Media geométrica; menos es mejor" : "Geometric mean; less is better"} · Tanda {m.file.versions.tanda} · {m.file.date}
+        {" · "}<a href={`${base}/benchmarks/`}>{es ? "todos los números" : "all the numbers"}</a>
+      </p>
+    </section>
+  ))}
+  <section class="card">
+    <h3>{es ? "Hacer una página de tienda en el servidor" : "Making a shop page on the server"}</h3>
+    <ul>
+      {shop.map((r) => (
+        <li class:list={{ own: r.id.startsWith("tanda") }}>
+          <span class="name">{r.name}</span><span class="track" aria-hidden="true"><i style={`width:${r.width}%`} /></span><b>{number(r.ms)} ms</b>
+        </li>
+      ))}
+    </ul>
+    <p class="note">{es ? "24 tarjetas; menos es mejor" : "24 cards; less is better"} · Tanda {ssr.versions.tanda} · {ssr.date}</p>
+  </section>
+  <section class="card">
+    <h3>{es ? "Una fila por su clave, en PostgreSQL" : "One row by its key, in PostgreSQL"}</h3>
+    <ul>
+      {one.map((r) => (
+        <li class:list={{ own: r.id === "tanda" }}>
+          <span class="name">{r.name}</span><span class="track" aria-hidden="true"><i style={`width:${r.width}%`} /></span><b>{number(r.ms)} ms</b>
+        </li>
+      ))}
+    </ul>
+    <p class="note">{es ? "Menos es mejor" : "Less is better"} · Tanda {db.versions.tanda} · {db.date} · <a href={`${base}/databases/`}>{es ? "las demás tareas" : "the other tasks"}</a></p>
+  </section>
+</div>
+
+<style>
+  .speeds { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; margin-top: 2rem; }
+  .card { min-width: 0; margin: 0; padding: clamp(1.1rem, 2.5vw, 1.75rem); border: 1px solid var(--glass-edge); border-radius: 1.25rem; background: var(--glass); box-shadow: var(--glass-shine), var(--shadow); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+  h3 { margin: 0 0 1rem; color: var(--ink-strong); font-size: 1.0625rem; line-height: 1.3; }
+  h3 small { margin-inline-start: 0.5rem; padding: 0.1rem 0.6rem; border: 1px solid var(--rule); border-radius: 999px; color: var(--ink-soft); font-weight: 400; }
+  ul { display: grid; gap: 0.55rem; margin: 0; padding: 0; list-style: none; }
+  li { display: grid; grid-template-columns: minmax(7rem, 13rem) minmax(0, 1fr) 4.75rem; gap: 0.75rem; align-items: center; margin: 0; font-size: 0.9375rem; }
+  .name { line-height: 1.25; }
+  .track { height: 0.9rem; border-radius: 999px; background: var(--track); }
+  .track i { display: block; height: 100%; min-width: 0.4rem; border-radius: 999px; background: var(--other); }
+  .own .name { color: var(--ink-strong); font-weight: 650; }
+  .own i { background: var(--button) !important; }
+  .floor i { background: var(--behind) !important; }
+  b { color: var(--ink-strong); font-size: 1.125rem; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+  .busy { margin: 0.9rem 0 0; padding: 0.5rem 0.75rem; border-inline-start: 3px solid var(--behind); color: var(--ink); font-size: 0.875rem; line-height: 1.45; }
+  .busy strong { color: var(--ink-strong); }
+  .note { margin: 0.9rem 0 0; color: var(--ink-soft); font-size: 0.8125rem; }
+  .note + .note { margin-top: 0.25rem; }
+  .note a { color: var(--green); }
+  @media (min-width: 64rem) {
+    .speeds { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 30rem) {
+    li { grid-template-columns: minmax(0, 1fr) auto; }
+    .track { grid-column: 1 / -1; grid-row: 2; }
+  }
+</style>

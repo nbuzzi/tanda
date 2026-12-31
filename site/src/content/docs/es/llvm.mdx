@@ -70,7 +70,7 @@ Un programa que termina antes que `clang` no guarda nada, así que uno corto pue
 
 - **La primera ejecución es más lenta**, en un programa corto mucho más lenta, porque `clang` tiene que hacer el código. En Windows tarda más que en Linux.
 - **Con el código guardado**, los programas que pasan su tiempo en bucles, llamadas y cuentas pueden ganar mucho, y algunos quedan cerca del mismo programa en Rust.
-- **Otros ganan poco o nada, o son más lentos que con `--native`.** Un programa que sobre todo lee archivos, o trabaja con textos y JSON, gasta el tiempo en otro lado.
+- **Otros ganan poco o nada frente a `--native`, o son más lentos.** En la última medición, en una computadora ocupada, no se pudo decir de ningún programa que fuera más rápido con `--llvm` que con `--native`. Un programa que sobre todo lee archivos, o trabaja con textos y JSON, gasta el tiempo en otro lado.
 - **No es tan rápido como Rust.** Algunos programas, como los que cambian una y otra vez campos con decimales de records en una lista, quedan atrás, también con `--release`.
 
-Los tiempos se tomaron en una máquina con Linux que no estaba tranquila, y casi nada en Windows. Están en la <Repo path="blob/main/docs/decisions/061-llvm.md">decisión 061</Repo>, junto con lo que impide que esto sea lo predeterminado. <Repo path="tree/main/bench/speed">`bench/speed`</Repo> también mide `tanda --llvm`: probá tu propio programa antes de contar con esto.
+Las [mediciones](/es/benchmarks/#código-de-máquina) tienen el tiempo de cada programa con `--llvm` y `--llvm --release`, y el de su primera corrida, medidos en Linux. En Windows casi no se midió. Lo que impide que esto sea lo predeterminado está en la <Repo path="blob/main/docs/decisions/061-llvm.md">decisión 061</Repo>. <Repo path="tree/main/bench/speed">`bench/speed`</Repo> también mide `tanda --llvm`: probá tu propio programa antes de contar con esto.

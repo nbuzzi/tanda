@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-NAMES = {"tanda": "Tanda", "python": "Python", "node": "Node.js", "rust": "Rust", "go": "Go"}
+NAMES = {"tanda": "Tanda", "tanda-native": "Tanda --native", "tanda-llvm": "Tanda --llvm", "tanda-llvm-release": "Tanda --llvm --release", "python": "Python", "node": "Node.js", "rust": "Rust", "go": "Go"}
 GROUPS = {"work": "Work: what agents do", "core": "Core: the language itself"}
 
 
@@ -145,6 +145,14 @@ def report(data: dict) -> str:
     times("Time", "From start to end, with the start of the program itself. Median in milliseconds, less is better.", "wall_ms")
     times("Processor time", "Of all threads together, median in milliseconds. Other programs on the machine disturb it less, and waiting for files is not in it.", "cpu_ms")
     from_source()
+    llvm = [k for k in languages if any("first_ms" in p["languages"].get(k, {}) for p in programs)]
+    if llvm:
+        out.append(
+            "## The first run with LLVM\n\nThe times above are with the code already kept. These are with none, when `clang` "
+            f"{versions.get('clang', '')} has to make it: median of {data['settings'].get('first_runs', '?')} runs from start to end, in milliseconds.")
+        out.append(table(["", *(NAMES[k] for k in llvm)], [
+            [f"`{p['name']}`", *(number(c["first_ms"]["median"]) if "first_ms" in (c := p["languages"].get(k, {})) else "failed" for k in llvm)]
+            for p in programs]))
     simple("Memory", "Most memory in use at one moment, median in MB.", lambda c: number(c["peak_mb"]))
     simple("Size of the program", "Bytes of source, without empty lines and comments.",
            lambda c: f"{c['source_bytes']:,}")

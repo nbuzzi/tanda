@@ -10,7 +10,7 @@ test("SSR passes the selected submit button to FormData and the action", () => {
   const island = {};
   const attrs = new Map([["data-tanda-action", "/save"], ["data-tanda-event", "submit"]]);
   const form = { getAttribute: (key) => attrs.get(key), closest: () => island, setAttribute() {}, elements: [] };
-  const submitter = { name: "intent", value: "publish" };
+  const submitter = { name: "intent", value: "publish", getAttribute: () => null };
   let sent;
   let prevented = false;
 

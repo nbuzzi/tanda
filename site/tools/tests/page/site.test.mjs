@@ -85,10 +85,12 @@ for (const theme of ["light", "dark"]) {
 test("the theme that was chosen is there from the first moment and stays, on a phone too", async () => {
   await begin({ viewport: { width: 390, height: 844 } });
   await page.goto(`${site.url}/`);
-  const now = () => page.evaluate(() => [document.documentElement.dataset.theme, document.querySelector('meta[name="theme-color"]').content, getComputedStyle(document.body).backgroundColor]);
-  assert.deepEqual(await now(), ["light", "#ffffff", "rgb(255, 255, 255)"]);
+  const now = () => page.evaluate(() => [document.documentElement.dataset.theme, document.querySelector('meta[name="theme-color"]').content, getComputedStyle(document.documentElement).backgroundColor]);
+  // Dark for a new visitor, also one whose system is light
+  assert.deepEqual(await now(), ["dark", "#070916", "rgb(7, 9, 22)"]);
   await page.locator("theme-button button").click();
-  assert.deepEqual(await now(), ["dark", "#0d1117", "rgb(13, 17, 23)"]);
+  assert.deepEqual(await now(), ["light", "#f4f5fd", "rgb(244, 245, 253)"]);
+  await page.locator("theme-button button").click();
   // Before anything of the page is drawn
   await context.addInitScript(() => {
     new MutationObserver((_, watch) => {
@@ -149,11 +151,40 @@ test("a program of the front page can be changed, taken back and opened", async 
   assert.ok(await page.locator(".try .tanda-program").first().isVisible());
 });
 
+test("a card of the showcase opens to the whole width, and a tab shows one part", async () => {
+  for (const path of ["/", "/es/"]) {
+    for (const width of [375, 1440]) {
+      await begin({ viewport: { width, height: 900 } });
+      await page.goto(site.url + path);
+      const cards = page.locator(".proofs .proof");
+      assert.equal(await cards.count(), 14);
+      const card = cards.nth(4);
+      const height = () => card.evaluate((c) => c.offsetHeight);
+      const closed = await height();
+      await card.locator(".proof-toggle input").check();
+      assert.ok((await height()) > closed);
+      assert.ok(await card.locator(".tanda-program").first().isVisible());
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.ok(wide <= 0, `${path} ${width}: ${wide} pixels too wide`);
+      const panes = page.locator('.tabs:has(input[name="how"]) .pane-of:visible');
+      assert.equal(await panes.count(), 1);
+      // A link to something in a pane that is not shown opens that pane.
+      await page.evaluate(() => (location.hash = "#build"));
+      await page.locator('input[name="how"]').nth(2).check();
+      assert.equal(await panes.count(), 1);
+      const id = await page.locator('.tabs:has(input[name="detail"]) .pane-of').nth(2).locator("h2").first().getAttribute("id");
+      await page.evaluate((id) => (location.hash = `#${id}`), id);
+      await page.waitForFunction(() => document.querySelectorAll('input[name="detail"]')[2].checked);
+    }
+  }
+});
+
 test("everything of the front page can be read and picked without JavaScript", async () => {
   await begin({ javaScriptEnabled: false });
   await page.goto(`${site.url}/`);
   await page.locator(".try fieldset label").nth(3).click();
   assert.ok(await page.locator(".try .case").nth(3).isVisible());
+  await page.locator('.tabs label:has(input[name="detail"][value="2"])').click();
   await page.locator('.versus label:has-text("Rust")').click();
   assert.ok(await page.locator(".versus .pane").nth(2).isVisible());
   assert.ok(!(await page.locator(".versus .pane").nth(0).isVisible()));

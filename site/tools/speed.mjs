@@ -58,6 +58,7 @@ function check(all) {
       amount(cell.runs, `${program.name} ${language} runs`);
       amount(cell.wall_ms?.median, `${program.name} ${language} wall_ms.median`);
       for (const key of ["min", "q1", "q3", "max"]) if (key in cell.wall_ms) amount(cell.wall_ms[key], `${program.name} ${language} wall_ms.${key}`);
+      if ("first_ms" in cell) amount(cell.first_ms?.median, `${program.name} ${language} first_ms.median`);
       if ("peak_mb" in cell) amount(cell.peak_mb, `${program.name} ${language} peak_mb`);
     }
   }

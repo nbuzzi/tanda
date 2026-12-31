@@ -22,7 +22,7 @@ python3 bench/speed/report.py > table.md
 | Option | |
 | :-- | :-- |
 | `--only fib,start`, `--languages tanda,python` | a part of it |
-| `--languages python,tanda-native,tanda-llvm,rust` | also `tanda --native` and `tanda --llvm`, which needs a `clang` (`TANDA_CLANG` or on `PATH`). `tanda-llvm` also has `compile_ms`, what of `wall_ms` went into making the code, and `run_ms`, the rest |
+| `--languages python,tanda,tanda-native,tanda-llvm,tanda-llvm-release,node,rust` | also `tanda --native`, `tanda --llvm` and `tanda --llvm --release`. The last two need a `clang` (`TANDA_CLANG` or on `PATH`). Their times are with the code already kept; `first_ms` is a run with none. `compile_ms` is what of `wall_ms` went into getting the code, and `run_ms` the rest |
 | `--runs 10` | counted runs of each program in each language |
 | `--minutes 8` | for all counted runs together. When it is not enough, the slowest ones run less often, down to 3 times. Each result says how many runs it had |
 | `--allow-busy` | measures on a busy machine too, and marks the results |
@@ -129,6 +129,7 @@ Each language has `source_lines` and `source_bytes`, without empty lines and com
 | `wall_ms` | time from start to end: `median`, `min`, `q1`, `q3`, `max` |
 | `cpu_ms` | processor time of all threads, with the same five |
 | `peak_mb` | median of the most memory in use at one moment, in units of 2^20 bytes |
+| `first_ms` | only with `--llvm`: time of a run that had no kept code, so that `clang` made it, with the same five. 3 runs each. Or `first_error` |
 | `build_ms` | only with `--from-source`, for Rust and Go: time to build this one program again, with the same five. Or `build_error` |
 
 ## What the numbers do not show

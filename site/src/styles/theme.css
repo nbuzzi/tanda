@@ -43,7 +43,7 @@
   line-gap-override: 0%;
 }
 
-/* Neutral dark and light themes matching the IDE. */
+/* Dark by default, with a light theme. Panels are a little translucent over a still glow at the top of the page. */
 :root {
   --sl-font: "Archivo Variable", "Archivo Before", "Archivo Phone";
   --sl-font-mono: "Commit Mono", "Commit Mono Before";
@@ -51,46 +51,88 @@
   --code-size: 0.9375rem;
   --wrap: 78rem;
   --gutter: clamp(1rem, 4vw, 3rem);
+  --radius: 0.8rem;
+  --radius-big: 1.25rem;
 
-  --paper: #0d1117;
-  --band: #161b22;
-  --ink: #e6edf3;
-  --ink-strong: #f0f6fc;
-  --ink-soft: #8b949e;
-  --rule: #30363d;
-  --accent: #58a6ff;
+  --paper: #070916;
+  --band: #111630;
+  --ink: #e8ecf8;
+  --ink-strong: #f7f9ff;
+  --ink-soft: #b3bdd8;
+  --rule: #2c355a;
+  --accent: #93c5fd;
   --green: var(--accent);
-  --red: #ff7b72;
-  --mark: #3d1c1c;
-  --plus: #162a3f;
-  --field: #161b22;
-  --on-field: #f0f6fc;
-  --on-field-soft: #8b949e;
-  --field-band: #1f2937;
+  --red: #ff8a82;
+  --mark: #43202a;
+  --plus: #17304f;
+  --field: #101626;
+  --on-field: #f7f9ff;
+  --on-field-soft: #a9b4cb;
+  --field-band: #1a2338;
   /* Marks of charts and states, checked for contrast and for eyes that do not see red and green apart. Text has the inks above. */
-  --ahead: #3b82f6;
+  --ahead: #4a90f7;
   --behind: #e3a041;
-  --other: #8b949e;
+  --other: #8b95aa;
+  /* Glass and glow. Nothing to read stands on the glow alone without paper under it. */
+  --glass: rgb(255 255 255 / 0.055);
+  --glass-edge: rgb(255 255 255 / 0.14);
+  --glass-shine: inset 0 1px 0 rgb(255 255 255 / 0.12);
+  --shadow: 0 18px 44px -28px rgb(0 0 0 / 0.85);
+  --nav-glass: rgb(7 9 22 / 0.6);
+  --glow-1: rgb(79 70 229 / 0.42);
+  --glow-2: rgb(192 38 211 / 0.24);
+  --glow-3: rgb(8 145 178 / 0.26);
+  --button: linear-gradient(120deg, #4f46e5, #7c3aed);
+  --word: linear-gradient(100deg, #7dd3fc, #a5b4fc 45%, #f0abfc);
+  --orb-1: rgb(129 90 255 / 0.55);
+  --orb-2: rgb(20 190 230 / 0.42);
+  --tint: 0.13;
+  --track: rgb(255 255 255 / 0.08);
+  --code-glass: rgb(9 12 30 / 0.72);
+  --term: rgb(3 5 14 / 0.82);
+  --term-ink: #e8ecf8;
+  --term-soft: #93a0c4;
+  --ok: #6ee7b7;
+  --ok-edge: rgb(110 231 183 / 0.4);
 }
 :root[data-theme="light"] {
-  --paper: #ffffff;
-  --band: #f6f8fa;
-  --ink: #1f2328;
-  --ink-strong: #0d1117;
-  --ink-soft: #57606a;
-  --rule: #d0d7de;
-  --accent: #2563eb;
+  --paper: #f4f5fd;
+  --band: #eef1f8;
+  --ink: #202638;
+  --ink-strong: #0c1122;
+  --ink-soft: #4c566d;
+  --rule: #d5dbe8;
+  --accent: #1d4fd0;
   --green: var(--accent);
-  --red: #cf222e;
-  --mark: #ffebe9;
-  --plus: #dbeafe;
-  --field: #1f2328;
+  --red: #b91c2b;
+  --mark: #ffe4e4;
+  --plus: #dbe8ff;
+  --field: #171e31;
   --on-field: #ffffff;
-  --on-field-soft: #d0d7de;
-  --field-band: #30363d;
+  --on-field-soft: #cbd3e6;
+  --field-band: #252e47;
   --ahead: #1d4ed8;
-  --behind: #b4530a;
-  --other: #6e7781;
+  --behind: #a84e09;
+  --other: #646d80;
+  --glass: rgb(255 255 255 / 0.62);
+  --glass-edge: rgb(60 70 160 / 0.14);
+  --glass-shine: inset 0 1px 0 rgb(255 255 255 / 0.8);
+  --shadow: 0 18px 40px -30px rgb(30 45 100 / 0.45);
+  --nav-glass: rgb(244 245 253 / 0.65);
+  --glow-1: rgb(99 102 241 / 0.24);
+  --glow-2: rgb(217 70 239 / 0.16);
+  --glow-3: rgb(6 182 212 / 0.18);
+  --word: linear-gradient(100deg, #0369a1, #4338ca 45%, #a21caf);
+  --orb-1: rgb(139 92 246 / 0.3);
+  --orb-2: rgb(14 165 233 / 0.28);
+  --tint: 0.09;
+  --track: rgb(30 40 110 / 0.09);
+  --code-glass: rgb(248 249 255 / 0.8);
+  --term: #141a33;
+  --term-ink: #eef1fb;
+  --term-soft: #a8b3d3;
+  --ok: #046c4e;
+  --ok-edge: rgb(4 108 78 / 0.35);
 }
 :root,
 :root[data-theme="light"] {
@@ -110,7 +152,7 @@
   --sl-color-accent-low: var(--band);
   --sl-color-text-invert: var(--paper);
   --sl-color-bg: var(--paper);
-  --sl-color-bg-nav: var(--paper);
+  --sl-color-bg-nav: var(--nav-glass);
   --sl-color-bg-sidebar: var(--paper);
   --sl-color-bg-inline-code: var(--band);
   --sl-color-bg-accent: var(--green);
@@ -125,8 +167,50 @@
   --sl-line-height: 1.65;
 }
 
+:root {
+  background-color: var(--paper);
+}
 body {
   font-synthesis: none;
+  background: transparent;
+}
+/* The glow: still gradients behind the whole page, so that the glass has color under it. No filter and no animation. */
+body::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(46rem 34rem at 8% 6rem, var(--glow-1), transparent 70%),
+    radial-gradient(42rem 34rem at 92% 14rem, var(--glow-2), transparent 70%),
+    radial-gradient(48rem 30rem at 55% 46rem, var(--glow-3), transparent 70%),
+    radial-gradient(52rem 40rem at 0% 34%, var(--glow-3), transparent 70%),
+    radial-gradient(56rem 44rem at 100% 46%, var(--glow-1), transparent 70%),
+    radial-gradient(52rem 40rem at 10% 68%, var(--glow-2), transparent 70%),
+    radial-gradient(56rem 40rem at 90% 88%, var(--glow-3), transparent 70%);
+}
+body {
+  position: relative;
+}
+header.header {
+  border-bottom: 1px solid var(--glass-edge);
+  background: var(--nav-glass);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  :root[data-theme="light"] {
+    --glass: var(--band);
+    --nav-glass: var(--paper);
+  }
+}
+.glass {
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-big);
+  background: var(--glass);
+  box-shadow: var(--glass-shine), var(--shadow);
 }
 h1,
 h2,
@@ -239,7 +323,8 @@ h3 {
   .starlight-aside {
     border-inline-start: 0;
     border-top: 2px solid var(--sl-color-asides-border);
-    background: var(--band);
+    border-radius: var(--radius);
+    background: var(--glass);
   }
 }
 
@@ -248,7 +333,11 @@ h3 {
   --bandless: transparent;
 
   & .frame {
-    border-block: 1px solid var(--rule);
+    overflow: hidden;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius);
+    background: var(--code-glass);
+    box-shadow: var(--shadow);
   }
   & .frame.has-title:not(.is-terminal) .title,
   & .frame .header .title {
@@ -264,7 +353,7 @@ h3 {
     display: none;
   }
   & .frame pre {
-    background: var(--band);
+    background: var(--code-glass);
     scrollbar-width: thin;
     scrollbar-color: var(--rule) transparent;
   }
@@ -285,7 +374,7 @@ h3 {
     tab-size: 16;
   }
   & .tanda-refused {
-    border-block-color: var(--red);
+    border-color: var(--red);
     & .header {
       border-color: var(--red);
     }
@@ -329,11 +418,15 @@ h3 {
   margin-top: 0 !important;
   & .frame {
     border-top: 0;
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
   }
 }
 /* The program and its output are one listing. */
 .expressive-code:has(+ .expressive-code .tanda-output) .frame {
   border-bottom-color: var(--rule);
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
 }
 
 @media (max-width: 40rem) {
@@ -366,15 +459,18 @@ h3 {
     color: var(--ink-strong);
     font-weight: 650;
     box-shadow: inset 3px 0 var(--green);
-    border-radius: 0;
+    border-radius: 0.4rem;
   }
 }
 site-search button {
-  border-radius: 0 !important;
+  border-radius: 999px !important;
+  background: var(--glass);
 }
 .pagination-links a {
-  border-radius: 0 !important;
-  box-shadow: none !important;
+  border-radius: var(--radius) !important;
+  border-color: var(--glass-edge) !important;
+  background: var(--glass);
+  box-shadow: var(--shadow) !important;
 }
 /* As wide as its longest word: 'Automático' does not fit in the fixed width */
 starlight-theme-select select {
@@ -390,7 +486,7 @@ starlight-theme-select select {
 mobile-starlight-toc .toggle,
 .sidebar-pane button,
 nav.sidebar button {
-  border-radius: 0 !important;
+  border-radius: 0.5rem !important;
 }
 
 /* Landing page: sections run from edge to edge */
@@ -424,7 +520,7 @@ nav.sidebar button {
 .picks {
   display: flex;
   flex-wrap: wrap;
-  row-gap: 0.25rem;
+  gap: 0.35rem;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -445,7 +541,8 @@ nav.sidebar button {
   }
   & > label {
     padding: 0.55rem clamp(0.6rem, 2.4vw, 1rem);
-    border-block: 1px solid var(--rule);
+    border: 1px solid var(--glass-edge);
+    border-radius: 0.6rem;
     color: var(--ink);
     line-height: 1.35;
     cursor: pointer;
@@ -487,6 +584,8 @@ figure.shot {
 }
 figure.shot img {
   border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
 figure.shot figcaption {
   color: var(--ink-soft);

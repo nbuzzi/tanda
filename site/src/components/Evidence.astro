@@ -1,0 +1,54 @@
+---
+// What makes it solid, and what is not there yet. The speed is in Speeds.astro.
+import { featureGroups } from "../lib/features.mjs";
+
+const { lang = "en" } = Astro.props as { lang: "en" | "es" };
+const es = lang === "es";
+const base = es ? "/es" : "";
+const sound = es
+  ? [
+      ["Se verifica antes de correr", "El programa entero se comprueba antes de su primera línea. Un tipo equivocado no llega a tocar un archivo."],
+      ["Cambia todo o nada", "Si la corrida falla, no cambia ningún archivo. `tanda undo` deshace la última que escribió."],
+      ["Dos implementaciones que coinciden", "Programas al azar corren en la máquina y en un segundo intérprete muy simple, y los dos tienen que dar lo mismo."],
+      ["Los ejemplos no se pudren", "Los programas de estas páginas se ejecutan o se verifican con `tanda` cuando se prueba el sitio."],
+    ]
+  : [
+      ["Checked before it runs", "The whole program is checked before its first line. A wrong type never gets to touch a file."],
+      ["All files change, or none", "A failed run changes no file. `tanda undo` takes back the last run that wrote."],
+      ["Two implementations that agree", "Random programs run in the machine and in a second, very simple interpreter, and both have to give the same."],
+      ["Examples that cannot rot", "The programs of these pages are run or checked with `tanda` when the site is tested."],
+    ];
+const code = (text: string) => text.replace(/`([^`]+)`/g, "<code>$1</code>");
+const planned = featureGroups(lang).flatMap((group) => group.items).filter((one) => one.state === "planned").map((one) => one.name);
+const missing = es
+  ? ["Tareas en segundo plano", "Sesiones que sobrevivan a un reinicio", "Handlers que usen la base en paralelo", "Descargas para macOS o ARM", "Una auditoría de seguridad externa"]
+  : ["Background jobs", "Sessions that survive a restart", "Handlers that use the database in parallel", "Downloads for macOS or ARM", "A security audit from outside"];
+---
+
+<div class="evidence not-content">
+  <ul class="sound">
+    {sound.map(([title, text]) => (
+      <li><strong>{title}</strong><span set:html={code(text)} /></li>
+    ))}
+  </ul>
+  <details class="missing">
+    <summary>{es ? "Lo que todavía no hay" : "Not yet"}</summary>
+    <ul>
+      {[...planned, ...missing].map((one) => <li>{one}</li>)}
+    </ul>
+    <p><a href={`${base}/status/`}>{es ? "El estado de cada parte" : "The state of every part"}</a></p>
+  </details>
+</div>
+
+<style>
+  .evidence { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; margin-top: 1rem; }
+  ul { margin: 0; padding: 0; list-style: none; }
+  .sound { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; }
+  li, p { margin: 0; }
+  .sound li { display: grid; align-content: start; gap: 0.35rem; padding: 1.1rem 1.25rem; border: 1px solid var(--glass-edge); border-radius: 1rem; background: var(--glass); box-shadow: var(--glass-shine); font-size: 0.9375rem; line-height: 1.5; }
+  .sound strong { color: var(--ink-strong); }
+  summary { color: var(--ink-strong); font-weight: 650; cursor: pointer; }
+  .missing ul { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-block: 0.75rem; }
+  .missing li { padding: 0.25rem 0.75rem; border: 1px dashed var(--rule); border-radius: 999px; color: var(--ink); font-size: 0.875rem; }
+  .missing a { color: var(--green); }
+</style>

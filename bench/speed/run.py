@@ -31,8 +31,11 @@ LEAST_RUNS = 3
 SECONDS = 120  # for one run
 BUILDS = 3  # timed builds of each program, with --from-source
 BUILD_SECONDS = 600  # for one build
+FIRST = 3  # timed runs of each program with --llvm and no kept code
+LLVM = ("tanda-llvm", "tanda-llvm-release")  # they need a `clang`, and are only measured when asked for
+MODES = ("tanda", "tanda-native", *LLVM)
 QUIET = 0.10  # other work may use this share of the processors
-SOURCES = {"tanda": "tanda/{}.tanda", "tanda-native": "tanda/{}.tanda", "tanda-llvm": "tanda/{}.tanda", "python": "python/{}.py", "node": "node/{}.mjs", "rust": "rust/src/bin/{}.rs", "go": "go/{}/main.go"}
+SOURCES = {"tanda": "tanda/{}.tanda", "tanda-native": "tanda/{}.tanda", "tanda-llvm": "tanda/{}.tanda", "tanda-llvm-release": "tanda/{}.tanda", "python": "python/{}.py", "node": "node/{}.mjs", "rust": "rust/src/bin/{}.rs", "go": "go/{}/main.go"}
 # Go builds what is here with the Go that is here: it downloads no other version of itself, and the programs need no module.
 GO = {"GOTOOLCHAIN": "local", "GOPROXY": "off", "GOWORK": "off", "GOFLAGS": ""}
 
@@ -274,16 +277,22 @@ class Bench:
         if name == "rename_text":
             make_tree(self.data, self.tree)
 
-    def run(self, name: str, language: str) -> dict:
-        """One run. Its output, and the files that it leaves, have to be those of the first run of this program."""
+    def run(self, name: str, language: str, cold: bool = False) -> dict:
+        """One run. Its output, and the files that it leaves, have to be those of the first run of this program. `cold` starts with a home
+        folder that is empty, so that --llvm has no kept code."""
         self.reset(name)
         out = self.work / "output"
-        env = {"PATH": os.environ["PATH"], "HOME": str(self.work), "LANG": "C.UTF-8"}
-        if language == "tanda-llvm":
+        home = self.work
+        if cold:
+            home = self.work / "cold"
+            shutil.rmtree(home, ignore_errors=True)
+            home.mkdir()
+        env = {"PATH": os.environ["PATH"], "HOME": str(home), "LANG": "C.UTF-8"}
+        if language in LLVM:
             env |= {"TANDA_LLVM_TIMES": "1", **{k: os.environ[k] for k in ("TANDA_CLANG",) if k in os.environ}}
         wall, user, kernel, peak, errors = measured(self.commands["measure"], self.commands[language](name), out, self.data, env, SECONDS)
         text = out.read_text(encoding="utf-8")
-        if language in ("tanda", "tanda-native", "tanda-llvm"):
+        if language in MODES:
             text = tanda_output(text, name in WRITES)
         got = {"output": text.rstrip("\n")}
         if name in WRITES:
@@ -342,7 +351,7 @@ def arguments():
     p.add_argument("tanda", type=Path, help="the binary of the language")
     p.add_argument("--ending", default=".tanda", help="ending that the binary wants for its programs (default .tanda)")
     p.add_argument("--only", help="only these programs: fib,start")
-    p.add_argument("--languages", help="only these: tanda,python,node,rust,go; tanda-native and tanda-llvm are measured apart too")
+    p.add_argument("--languages", help="only these: tanda,python,node,rust,go; tanda-native, tanda-llvm and tanda-llvm-release are measured apart too")
     p.add_argument("--runs", type=int, default=10, help="counted runs of each program in each language (default 10)")
     p.add_argument("--minutes", type=float, default=8, help="for all counted runs together; slow programs run less often to fit (default 8)")
     p.add_argument("--out", type=Path, default=HERE / "results.json")
@@ -399,6 +408,7 @@ def measure_all(args, work: Path, native: Path, load: dict):
         "tanda": lambda name: [binary, str(work / "tanda" / (name + args.ending))],
         "tanda-native": lambda name: [binary, "--native", str(work / "tanda" / (name + args.ending))],
         "tanda-llvm": lambda name: [binary, "--llvm", str(work / "tanda" / (name + args.ending))],
+        "tanda-llvm-release": lambda name: [binary, "--llvm", "--release", str(work / "tanda" / (name + args.ending))],
         "node": lambda name: [node, str(HERE / "node" / f"{name}.mjs")],
         "rust": lambda name: [str(native / name)],
         "go": lambda name: [str(HERE / "go/bin" / name)],
@@ -406,16 +416,16 @@ def measure_all(args, work: Path, native: Path, load: dict):
     }
     tanda_ver = version(binary, "--version").split()[-1]
     versions = {"tanda": tanda_ver, "tanda-native": tanda_ver, "python": platform.python_version(), "rust": version("rustc", "--version").split()[1]}
-    # Only when it is asked for: it needs a `clang`, and is not in the report.
-    if args.languages and "tanda-llvm" in args.languages.split(","):
-        versions["tanda-llvm"] = tanda_ver
+    # Only when they are asked for: they need a `clang`.
+    if asked := [k for k in LLVM if args.languages and k in args.languages.split(",")]:
+        versions |= dict.fromkeys(asked, tanda_ver)
         versions["clang"] = version(os.environ.get("TANDA_CLANG") or "clang", "--version").split("version ")[1].split()[0]
     if node:
         versions["node"] = version(node, "--version").lstrip("v")
     if go:
         versions["go"] = version(go, "env", "GOVERSION", **GO).removeprefix("go")
     # The first one gives the expected output, so Python comes first.
-    languages = [k for k in ("python", "tanda", "tanda-native", "tanda-llvm", "node", "rust", "go") if k in versions]
+    languages = [k for k in ("python", *MODES, "node", "rust", "go") if k in versions]
     if args.languages:
         languages = [k for k in languages if k in args.languages.split(",")]
     if "go" in languages:
@@ -477,6 +487,19 @@ def measure_all(args, work: Path, native: Path, load: dict):
             except Failed as error:
                 unbuilt[name, language] = str(error)
                 print(f"  {name} {language} build FAILED: {error}", flush=True)
+    # What a first run with --llvm costs, when clang has to make the code. These are no part of --minutes either.
+    first, firstless = {}, {}
+    cold = [(name, language) for name, language in plan if language in LLVM and (name, language) not in broken]
+    if cold:
+        print(f"{len(cold) * FIRST} first runs", flush=True)
+    for name, language in order(dict.fromkeys(cold, FIRST), SEED):
+        if (name, language) in firstless:
+            continue
+        try:
+            first.setdefault((name, language), []).append(bench.run(name, language, cold=True)["wall_ms"])
+        except Failed as error:
+            firstless[name, language] = str(error)
+            print(f"  {name} {language} first run FAILED: {error}", flush=True)
     load |= {"others_during": others(before, own), "load_average_after": round(os.getloadavg()[0], 1)}
 
     def result(name, language):
@@ -489,6 +512,10 @@ def measure_all(args, work: Path, native: Path, load: dict):
             times["build_error"] = unbuilt[name, language]
         elif (name, language) in builds:
             times["build_ms"] = spread(builds[name, language])
+        if (name, language) in firstless:
+            times["first_error"] = firstless[name, language]
+        elif (name, language) in first:
+            times["first_ms"] = spread(first[name, language])
         return {"runs": len(runs), **times, "peak_mb": round(statistics.median(r["peak_mb"] for r in runs), 1), **size}
 
     return {
@@ -503,6 +530,7 @@ def measure_all(args, work: Path, native: Path, load: dict):
         "settings": {
             "runs": args.runs, "least_runs": LEAST_RUNS, "warm_up_runs": 1, "minutes": args.minutes, "seed": SEED,
             **({"build_runs": BUILDS, "build_settings": build_settings()} if args.from_source else {}),
+            **({"first_runs": FIRST} if cold else {}),
         },
         "inputs": inputs,
         "programs": [

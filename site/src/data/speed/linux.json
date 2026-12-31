@@ -1,35 +1,40 @@
 {
  "format": 1,
- "preliminary": true,
- "quiet": true,
- "date": "2026-12-23",
+ "preliminary": false,
+ "quiet": false,
+ "date": "2026-12-31",
  "system": {
-  "processor": "Intel(R) Xeon(R) Processor",
-  "cores": 4,
-  "memory_gb": 15.7,
-  "os": "Ubuntu 24.04.5 LTS",
-  "kernel": "6.18.44-fc-v5705",
+  "processor": "AMD EPYC Processor (with IBPB)",
+  "cores": 12,
+  "memory_gb": 47,
+  "os": "Ubuntu 26.04.1 LTS",
+  "kernel": "7.0.0-56-generic",
   "virtual_machine": true
  },
  "load": {
-  "others_before": 0.006,
-  "load_average_before": 2.6,
-  "others_during": 0.01,
-  "load_average_after": 1.3
+  "others_before": 0.262,
+  "load_average_before": 7.2,
+  "others_during": 0.243,
+  "load_average_after": 7.6
  },
  "versions": {
-  "tanda": "0.2.0",
-  "python": "3.13.18",
-  "rust": "1.97.0",
-  "node": "22.24.0"
+  "tanda": "0.7.0",
+  "tanda-native": "0.7.0",
+  "python": "3.14.4",
+  "rust": "1.100.1",
+  "tanda-llvm": "0.7.0",
+  "tanda-llvm-release": "0.7.0",
+  "clang": "23.1.8",
+  "node": "26.15.1"
  },
- "tanda_binary_mb": 10.5,
+ "tanda_binary_mb": 26.8,
  "settings": {
   "runs": 10,
   "least_runs": 3,
   "warm_up_runs": 1,
-  "minutes": 5,
-  "seed": 20260101
+  "minutes": 12,
+  "seed": 20260101,
+  "first_runs": 3
  },
  "inputs": {
   "app.log": {
@@ -70,78 +75,180 @@
     "python": {
      "runs": 10,
      "wall_ms": {
-      "median": 10.41,
-      "min": 10.15,
-      "q1": 10.32,
-      "q3": 10.59,
-      "max": 12.15
+      "median": 25.02,
+      "min": 15.24,
+      "q1": 20.64,
+      "q3": 31.28,
+      "max": 33.44
      },
      "cpu_ms": {
-      "median": 10.32,
-      "min": 10.08,
-      "q1": 10.26,
-      "q3": 10.51,
-      "max": 12.07
+      "median": 21.9,
+      "min": 14.36,
+      "q1": 17.97,
+      "q3": 30.12,
+      "max": 33.02
      },
-     "peak_mb": 8.7,
+     "peak_mb": 9.3,
      "source_lines": 1,
      "source_bytes": 15
     },
     "tanda": {
      "runs": 10,
      "wall_ms": {
-      "median": 2.18,
-      "min": 1.95,
-      "q1": 2.04,
-      "q3": 2.33,
-      "max": 2.42
+      "median": 12.65,
+      "min": 5.6,
+      "q1": 8.29,
+      "q3": 16.23,
+      "max": 44.97
      },
      "cpu_ms": {
-      "median": 2.2,
-      "min": 1.96,
-      "q1": 2.08,
-      "q3": 2.32,
-      "max": 2.38
+      "median": 11.77,
+      "min": 4.82,
+      "q1": 9.39,
+      "q3": 15.47,
+      "max": 20.34
      },
-     "peak_mb": 5.8,
+     "peak_mb": 11,
+     "source_lines": 1,
+     "source_bytes": 8
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 10.17,
+      "min": 4.64,
+      "q1": 6.28,
+      "q3": 19.72,
+      "max": 37.82
+     },
+     "cpu_ms": {
+      "median": 9.19,
+      "min": 4.58,
+      "q1": 7.36,
+      "q3": 21.36,
+      "max": 33.8
+     },
+     "peak_mb": 11.9,
+     "source_lines": 1,
+     "source_bytes": 8
+    },
+    "tanda-llvm": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 17.56,
+      "min": 6.75,
+      "q1": 9.75,
+      "q3": 29.04,
+      "max": 142.88
+     },
+     "cpu_ms": {
+      "median": 13.86,
+      "min": 6.45,
+      "q1": 8.15,
+      "q3": 20.32,
+      "max": 97.37
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0.1,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 2.4
+     },
+     "run_ms": {
+      "median": 17.46,
+      "min": 6.65,
+      "q1": 9.65,
+      "q3": 28.37,
+      "max": 142.78
+     },
+     "first_ms": {
+      "median": 68.83,
+      "min": 48.88,
+      "q1": 58.86,
+      "q3": 113.82,
+      "max": 158.8
+     },
+     "peak_mb": 11.5,
+     "source_lines": 1,
+     "source_bytes": 8
+    },
+    "tanda-llvm-release": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 35.78,
+      "min": 7.3,
+      "q1": 21.28,
+      "q3": 50.34,
+      "max": 158.39
+     },
+     "cpu_ms": {
+      "median": 31,
+      "min": 7.03,
+      "q1": 24.63,
+      "q3": 46.28,
+      "max": 63.51
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 1.4
+     },
+     "run_ms": {
+      "median": 35.08,
+      "min": 7.2,
+      "q1": 20.6,
+      "q3": 50.24,
+      "max": 158.29
+     },
+     "first_ms": {
+      "median": 82.23,
+      "min": 71.99,
+      "q1": 77.11,
+      "q3": 92.43,
+      "max": 102.64
+     },
+     "peak_mb": 11.5,
      "source_lines": 1,
      "source_bytes": 8
     },
     "node": {
      "runs": 10,
      "wall_ms": {
-      "median": 22.24,
-      "min": 20.07,
-      "q1": 20.83,
-      "q3": 22.59,
-      "max": 23.24
+      "median": 96.23,
+      "min": 46.62,
+      "q1": 70.41,
+      "q3": 182.37,
+      "max": 254.97
      },
      "cpu_ms": {
-      "median": 22.57,
-      "min": 20.41,
-      "q1": 21.18,
-      "q3": 23.03,
-      "max": 23.65
+      "median": 98.63,
+      "min": 51.08,
+      "q1": 78.67,
+      "q3": 151.04,
+      "max": 257.06
      },
-     "peak_mb": 42.1,
+     "peak_mb": 47.2,
      "source_lines": 1,
      "source_bytes": 22
     },
     "rust": {
      "runs": 10,
      "wall_ms": {
-      "median": 1.17,
-      "min": 1.09,
-      "q1": 1.14,
-      "q3": 1.23,
-      "max": 1.37
+      "median": 3.43,
+      "min": 1.26,
+      "q1": 2.11,
+      "q3": 5.72,
+      "max": 10.71
      },
      "cpu_ms": {
-      "median": 1.11,
-      "min": 1,
-      "q1": 1.08,
-      "q3": 1.14,
-      "max": 1.31
+      "median": 2.82,
+      "min": 1.13,
+      "q1": 1.69,
+      "q3": 3.73,
+      "max": 10.57
      },
      "peak_mb": 2.1,
      "source_lines": 3,
@@ -157,78 +264,180 @@
     "python": {
      "runs": 10,
      "wall_ms": {
-      "median": 14.72,
-      "min": 14.12,
-      "q1": 14.42,
-      "q3": 14.88,
-      "max": 15.37
+      "median": 41.69,
+      "min": 19.48,
+      "q1": 29.9,
+      "q3": 55.86,
+      "max": 103.08
      },
      "cpu_ms": {
-      "median": 14.64,
-      "min": 14.04,
-      "q1": 14.33,
-      "q3": 14.8,
-      "max": 15.23
+      "median": 38.01,
+      "min": 19.38,
+      "q1": 29.29,
+      "q3": 55.63,
+      "max": 84.92
      },
-     "peak_mb": 8.9,
+     "peak_mb": 9.4,
      "source_lines": 2,
      "source_bytes": 99
     },
     "tanda": {
      "runs": 10,
      "wall_ms": {
-      "median": 13.42,
-      "min": 12.44,
-      "q1": 13.08,
-      "q3": 14.93,
-      "max": 17.37
+      "median": 53.04,
+      "min": 24.39,
+      "q1": 33.52,
+      "q3": 92.59,
+      "max": 526.11
      },
      "cpu_ms": {
-      "median": 13.35,
-      "min": 12.48,
-      "q1": 13.03,
-      "q3": 14.88,
-      "max": 17.1
+      "median": 51.18,
+      "min": 17.17,
+      "q1": 30.37,
+      "q3": 91.87,
+      "max": 481.75
      },
-     "peak_mb": 14.6,
+     "peak_mb": 19.8,
+     "source_lines": 1,
+     "source_bytes": 63
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 33.06,
+      "min": 13.82,
+      "q1": 24.08,
+      "q3": 46.63,
+      "max": 100.14
+     },
+     "cpu_ms": {
+      "median": 32.52,
+      "min": 13.75,
+      "q1": 22.8,
+      "q3": 46.73,
+      "max": 108.66
+     },
+     "peak_mb": 20.5,
+     "source_lines": 1,
+     "source_bytes": 63
+    },
+    "tanda-llvm": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 37.11,
+      "min": 17.38,
+      "q1": 28.98,
+      "q3": 84.25,
+      "max": 107.49
+     },
+     "cpu_ms": {
+      "median": 32.13,
+      "min": 14.59,
+      "q1": 26.94,
+      "q3": 39.69,
+      "max": 79.5
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 0.1
+     },
+     "run_ms": {
+      "median": 37.06,
+      "min": 17.28,
+      "q1": 28.88,
+      "q3": 84.15,
+      "max": 107.39
+     },
+     "first_ms": {
+      "median": 107.2,
+      "min": 78.66,
+      "q1": 92.93,
+      "q3": 140.55,
+      "max": 173.91
+     },
+     "peak_mb": 20,
+     "source_lines": 1,
+     "source_bytes": 63
+    },
+    "tanda-llvm-release": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 42.47,
+      "min": 17.72,
+      "q1": 24.53,
+      "q3": 55.6,
+      "max": 210.03
+     },
+     "cpu_ms": {
+      "median": 42.04,
+      "min": 18.88,
+      "q1": 24.66,
+      "q3": 52.57,
+      "max": 203.79
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0.1,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 3.2
+     },
+     "run_ms": {
+      "median": 42.15,
+      "min": 17.62,
+      "q1": 24.43,
+      "q3": 54.68,
+      "max": 209.93
+     },
+     "first_ms": {
+      "median": 287.44,
+      "min": 168.6,
+      "q1": 228.02,
+      "q3": 352.65,
+      "max": 417.87
+     },
+     "peak_mb": 20,
      "source_lines": 1,
      "source_bytes": 63
     },
     "node": {
      "runs": 10,
      "wall_ms": {
-      "median": 36.84,
-      "min": 33.54,
-      "q1": 36.03,
-      "q3": 37.54,
-      "max": 39.87
+      "median": 125.33,
+      "min": 58,
+      "q1": 92.67,
+      "q3": 158.74,
+      "max": 348.74
      },
      "cpu_ms": {
-      "median": 38.9,
-      "min": 35.46,
-      "q1": 38.25,
-      "q3": 39.86,
-      "max": 42.1
+      "median": 136.38,
+      "min": 69.09,
+      "q1": 107.47,
+      "q3": 195.7,
+      "max": 333.13
      },
-     "peak_mb": 56.4,
+     "peak_mb": 62.8,
      "source_lines": 3,
      "source_bytes": 169
     },
     "rust": {
      "runs": 10,
      "wall_ms": {
-      "median": 3.44,
-      "min": 3.24,
-      "q1": 3.37,
-      "q3": 3.54,
-      "max": 3.85
+      "median": 8.05,
+      "min": 5.41,
+      "q1": 5.98,
+      "q3": 12.06,
+      "max": 18.71
      },
      "cpu_ms": {
-      "median": 3.36,
-      "min": 3.18,
-      "q1": 3.31,
-      "q3": 3.47,
-      "max": 3.78
+      "median": 6.89,
+      "min": 5.29,
+      "q1": 5.77,
+      "q3": 10.57,
+      "max": 18.19
      },
      "peak_mb": 4.9,
      "source_lines": 5,
@@ -244,80 +453,182 @@
     "python": {
      "runs": 10,
      "wall_ms": {
-      "median": 171.33,
-      "min": 166.5,
-      "q1": 168.6,
-      "q3": 173.78,
-      "max": 178.58
+      "median": 280.92,
+      "min": 237.35,
+      "q1": 256.99,
+      "q3": 314.9,
+      "max": 651.17
      },
      "cpu_ms": {
-      "median": 170.78,
-      "min": 166.28,
-      "q1": 168.45,
-      "q3": 173.51,
-      "max": 178.43
+      "median": 278.86,
+      "min": 236.8,
+      "q1": 256.63,
+      "q3": 313.3,
+      "max": 650.84
      },
-     "peak_mb": 10.6,
+     "peak_mb": 10.7,
      "source_lines": 13,
      "source_bytes": 514
     },
     "tanda": {
      "runs": 10,
      "wall_ms": {
-      "median": 229.44,
-      "min": 212.66,
-      "q1": 225.02,
-      "q3": 234.18,
-      "max": 241.04
+      "median": 325.56,
+      "min": 208.47,
+      "q1": 289.75,
+      "q3": 367.68,
+      "max": 583.21
      },
      "cpu_ms": {
-      "median": 229.27,
-      "min": 212.62,
-      "q1": 224.98,
-      "q3": 233.65,
-      "max": 240.76
+      "median": 319.83,
+      "min": 208.06,
+      "q1": 279.13,
+      "q3": 344.42,
+      "max": 582.22
      },
-     "peak_mb": 60.3,
+     "peak_mb": 59.2,
+     "source_lines": 11,
+     "source_bytes": 416
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 101.72,
+      "min": 74.92,
+      "q1": 77.36,
+      "q3": 148.85,
+      "max": 682.43
+     },
+     "cpu_ms": {
+      "median": 99.4,
+      "min": 70.5,
+      "q1": 75.78,
+      "q3": 125.84,
+      "max": 663.24
+     },
+     "peak_mb": 37.9,
+     "source_lines": 11,
+     "source_bytes": 416
+    },
+    "tanda-llvm": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 101.62,
+      "min": 83.14,
+      "q1": 89.98,
+      "q3": 127.92,
+      "max": 294.56
+     },
+     "cpu_ms": {
+      "median": 101.14,
+      "min": 83.57,
+      "q1": 86.39,
+      "q3": 129.16,
+      "max": 289.63
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0.1,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 1.3
+     },
+     "run_ms": {
+      "median": 101.52,
+      "min": 83.04,
+      "q1": 89.58,
+      "q3": 127.82,
+      "max": 294.46
+     },
+     "first_ms": {
+      "median": 405.99,
+      "min": 212.29,
+      "q1": 309.14,
+      "q3": 431.41,
+      "max": 456.82
+     },
+     "peak_mb": 37.7,
+     "source_lines": 11,
+     "source_bytes": 416
+    },
+    "tanda-llvm-release": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 95.86,
+      "min": 77.04,
+      "q1": 85.61,
+      "q3": 131.36,
+      "max": 325.38
+     },
+     "cpu_ms": {
+      "median": 89.05,
+      "min": 77.4,
+      "q1": 84.53,
+      "q3": 120.52,
+      "max": 322.47
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 0.8
+     },
+     "run_ms": {
+      "median": 95.76,
+      "min": 77.04,
+      "q1": 85.51,
+      "q3": 131.26,
+      "max": 325.28
+     },
+     "first_ms": {
+      "median": 418.04,
+      "min": 186.12,
+      "q1": 302.08,
+      "q3": 514.84,
+      "max": 611.64
+     },
+     "peak_mb": 37.7,
      "source_lines": 11,
      "source_bytes": 416
     },
     "node": {
      "runs": 10,
      "wall_ms": {
-      "median": 112.98,
-      "min": 109.89,
-      "q1": 111.02,
-      "q3": 114.61,
-      "max": 124.3
+      "median": 390.03,
+      "min": 247.8,
+      "q1": 322.32,
+      "q3": 584.61,
+      "max": 929.68
      },
      "cpu_ms": {
-      "median": 125.55,
-      "min": 121.66,
-      "q1": 123.33,
-      "q3": 126.91,
-      "max": 136.4
+      "median": 460.34,
+      "min": 297.44,
+      "q1": 377.29,
+      "q3": 611.95,
+      "max": 1097.03
      },
-     "peak_mb": 82.8,
+     "peak_mb": 90.8,
      "source_lines": 13,
      "source_bytes": 586
     },
     "rust": {
      "runs": 10,
      "wall_ms": {
-      "median": 21.87,
-      "min": 21.3,
-      "q1": 21.54,
-      "q3": 23.06,
-      "max": 30.54
+      "median": 36.25,
+      "min": 28.37,
+      "q1": 30.39,
+      "q3": 51.5,
+      "max": 148.62
      },
      "cpu_ms": {
-      "median": 21.75,
-      "min": 21.22,
-      "q1": 21.42,
-      "q3": 22.91,
-      "max": 30.41
+      "median": 35.3,
+      "min": 28.25,
+      "q1": 30.24,
+      "q3": 50.34,
+      "max": 148.43
      },
-     "peak_mb": 2.1,
+     "peak_mb": 2.3,
      "source_lines": 24,
      "source_bytes": 787
     }
@@ -331,78 +642,180 @@
     "python": {
      "runs": 10,
      "wall_ms": {
-      "median": 88,
-      "min": 85.4,
-      "q1": 86.55,
-      "q3": 90.3,
-      "max": 132.48
+      "median": 184.34,
+      "min": 140.69,
+      "q1": 165.06,
+      "q3": 211.45,
+      "max": 456.8
      },
      "cpu_ms": {
-      "median": 87.83,
-      "min": 85.33,
-      "q1": 86.46,
-      "q3": 90.14,
-      "max": 131.74
+      "median": 182.47,
+      "min": 140.27,
+      "q1": 162.23,
+      "q3": 202.79,
+      "max": 240.04
      },
-     "peak_mb": 18.3,
+     "peak_mb": 19.1,
      "source_lines": 19,
      "source_bytes": 594
     },
     "tanda": {
      "runs": 10,
      "wall_ms": {
-      "median": 76.98,
-      "min": 70.2,
-      "q1": 75.61,
-      "q3": 78.58,
-      "max": 83.54
+      "median": 162.61,
+      "min": 111.87,
+      "q1": 126.36,
+      "q3": 299.57,
+      "max": 645.41
      },
      "cpu_ms": {
-      "median": 76.99,
-      "min": 70.13,
-      "q1": 75.57,
-      "q3": 78.53,
-      "max": 83.16
+      "median": 167.02,
+      "min": 107,
+      "q1": 123.7,
+      "q3": 281.49,
+      "max": 754.25
      },
-     "peak_mb": 25.7,
+     "peak_mb": 31.2,
+     "source_lines": 15,
+     "source_bytes": 537
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 85.79,
+      "min": 47.31,
+      "q1": 57.08,
+      "q3": 132.16,
+      "max": 758.73
+     },
+     "cpu_ms": {
+      "median": 83.95,
+      "min": 47.09,
+      "q1": 52.22,
+      "q3": 136.26,
+      "max": 676.61
+     },
+     "peak_mb": 21.1,
+     "source_lines": 15,
+     "source_bytes": 537
+    },
+    "tanda-llvm": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 75.34,
+      "min": 39.31,
+      "q1": 54.86,
+      "q3": 89.23,
+      "max": 246.12
+     },
+     "cpu_ms": {
+      "median": 74.96,
+      "min": 39.03,
+      "q1": 52.17,
+      "q3": 89.1,
+      "max": 244.53
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0,
+      "q1": 0.1,
+      "q3": 0.18,
+      "max": 0.9
+     },
+     "run_ms": {
+      "median": 75.23,
+      "min": 39.21,
+      "q1": 54.46,
+      "q3": 89.13,
+      "max": 246.02
+     },
+     "first_ms": {
+      "median": 290.45,
+      "min": 183.1,
+      "q1": 236.77,
+      "q3": 363.27,
+      "max": 436.09
+     },
+     "peak_mb": 20.5,
+     "source_lines": 15,
+     "source_bytes": 537
+    },
+    "tanda-llvm-release": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 69.71,
+      "min": 37.74,
+      "q1": 60.85,
+      "q3": 85.89,
+      "max": 179.27
+     },
+     "cpu_ms": {
+      "median": 72.73,
+      "min": 37.85,
+      "q1": 58.01,
+      "q3": 84.23,
+      "max": 169.78
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 0.6
+     },
+     "run_ms": {
+      "median": 69.61,
+      "min": 37.64,
+      "q1": 60.82,
+      "q3": 85.41,
+      "max": 179.17
+     },
+     "first_ms": {
+      "median": 200.43,
+      "min": 170.01,
+      "q1": 185.22,
+      "q3": 358.1,
+      "max": 515.77
+     },
+     "peak_mb": 20.5,
      "source_lines": 15,
      "source_bytes": 537
     },
     "node": {
      "runs": 10,
      "wall_ms": {
-      "median": 79.18,
-      "min": 77.16,
-      "q1": 78.75,
-      "q3": 80.42,
-      "max": 84.06
+      "median": 290.54,
+      "min": 149.88,
+      "q1": 244.24,
+      "q3": 388.18,
+      "max": 593.32
      },
      "cpu_ms": {
-      "median": 95.57,
-      "min": 92.66,
-      "q1": 94.43,
-      "q3": 96.46,
-      "max": 99.64
+      "median": 349.97,
+      "min": 187.06,
+      "q1": 291.19,
+      "q3": 428.5,
+      "max": 631.35
      },
-     "peak_mb": 79.6,
+     "peak_mb": 86.5,
      "source_lines": 13,
      "source_bytes": 633
     },
     "rust": {
      "runs": 10,
      "wall_ms": {
-      "median": 16.28,
-      "min": 15.52,
-      "q1": 15.71,
-      "q3": 16.52,
-      "max": 18.53
+      "median": 40.3,
+      "min": 20.71,
+      "q1": 32.66,
+      "q3": 73.11,
+      "max": 90.7
      },
      "cpu_ms": {
-      "median": 16.21,
-      "min": 15.46,
-      "q1": 15.61,
-      "q3": 16.44,
-      "max": 18.41
+      "median": 38.85,
+      "min": 20.21,
+      "q1": 32.51,
+      "q3": 72.94,
+      "max": 85.12
      },
      "peak_mb": 4.5,
      "source_lines": 31,
@@ -418,80 +831,182 @@
     "python": {
      "runs": 10,
      "wall_ms": {
-      "median": 32.2,
-      "min": 31.24,
-      "q1": 31.63,
-      "q3": 34.54,
-      "max": 41.9
+      "median": 130.2,
+      "min": 76.05,
+      "q1": 92.8,
+      "q3": 193.44,
+      "max": 278.05
      },
      "cpu_ms": {
-      "median": 32.1,
-      "min": 31.13,
-      "q1": 31.53,
-      "q3": 34.29,
-      "max": 41.81
+      "median": 106.71,
+      "min": 60.09,
+      "q1": 77.28,
+      "q3": 140.47,
+      "max": 237.1
      },
-     "peak_mb": 11.2,
+     "peak_mb": 11.7,
      "source_lines": 8,
      "source_bytes": 266
     },
     "tanda": {
      "runs": 10,
      "wall_ms": {
-      "median": 28.13,
-      "min": 26.77,
-      "q1": 27.89,
-      "q3": 28.48,
-      "max": 29.28
+      "median": 189.57,
+      "min": 72.64,
+      "q1": 100.74,
+      "q3": 354.47,
+      "max": 588.03
      },
      "cpu_ms": {
-      "median": 27.99,
-      "min": 26.79,
-      "q1": 27.6,
-      "q3": 28.13,
-      "max": 28.94
+      "median": 96.41,
+      "min": 70.95,
+      "q1": 92.21,
+      "q3": 272.58,
+      "max": 369.89
      },
-     "peak_mb": 9.7,
+     "peak_mb": 16.2,
+     "source_lines": 9,
+     "source_bytes": 195
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 123.05,
+      "min": 64.84,
+      "q1": 75.88,
+      "q3": 246.49,
+      "max": 362
+     },
+     "cpu_ms": {
+      "median": 106.91,
+      "min": 60.42,
+      "q1": 75.29,
+      "q3": 189.42,
+      "max": 290.31
+     },
+     "peak_mb": 17.3,
+     "source_lines": 9,
+     "source_bytes": 195
+    },
+    "tanda-llvm": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 108.02,
+      "min": 84.54,
+      "q1": 87.15,
+      "q3": 134.79,
+      "max": 350.29
+     },
+     "cpu_ms": {
+      "median": 88.41,
+      "min": 66.61,
+      "q1": 80.68,
+      "q3": 114.64,
+      "max": 298.46
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0.1,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 5.4
+     },
+     "run_ms": {
+      "median": 107.1,
+      "min": 84.44,
+      "q1": 87.05,
+      "q3": 133.78,
+      "max": 350.19
+     },
+     "first_ms": {
+      "median": 230.92,
+      "min": 150.1,
+      "q1": 190.51,
+      "q3": 416.31,
+      "max": 601.7
+     },
+     "peak_mb": 16.8,
+     "source_lines": 9,
+     "source_bytes": 195
+    },
+    "tanda-llvm-release": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 187.38,
+      "min": 75.77,
+      "q1": 135.51,
+      "q3": 243.4,
+      "max": 368.97
+     },
+     "cpu_ms": {
+      "median": 137.23,
+      "min": 65.86,
+      "q1": 90.37,
+      "q3": 194.62,
+      "max": 356.75
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0.1,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 0.2
+     },
+     "run_ms": {
+      "median": 187.28,
+      "min": 75.67,
+      "q1": 135.41,
+      "q3": 243.3,
+      "max": 368.87
+     },
+     "first_ms": {
+      "median": 278.56,
+      "min": 154.66,
+      "q1": 216.61,
+      "q3": 356.98,
+      "max": 435.39
+     },
+     "peak_mb": 16.6,
      "source_lines": 9,
      "source_bytes": 195
     },
     "node": {
      "runs": 10,
      "wall_ms": {
-      "median": 38.23,
-      "min": 35.45,
-      "q1": 36.38,
-      "q3": 39.32,
-      "max": 42.51
+      "median": 156.14,
+      "min": 70.26,
+      "q1": 117.14,
+      "q3": 198.4,
+      "max": 242.01
      },
      "cpu_ms": {
-      "median": 42.22,
-      "min": 39.12,
-      "q1": 40.44,
-      "q3": 43.38,
-      "max": 46.73
+      "median": 143.97,
+      "min": 72.73,
+      "q1": 124.9,
+      "q3": 164.46,
+      "max": 262.98
      },
-     "peak_mb": 50.8,
+     "peak_mb": 51.8,
      "source_lines": 13,
      "source_bytes": 456
     },
     "rust": {
      "runs": 10,
      "wall_ms": {
-      "median": 7.07,
-      "min": 6.69,
-      "q1": 6.95,
-      "q3": 8.05,
-      "max": 8.87
+      "median": 91.78,
+      "min": 22.77,
+      "q1": 30.64,
+      "q3": 169.08,
+      "max": 251.41
      },
      "cpu_ms": {
-      "median": 6.99,
-      "min": 6.6,
-      "q1": 6.87,
-      "q3": 7.92,
-      "max": 8.77
+      "median": 46.83,
+      "min": 21.31,
+      "q1": 26.27,
+      "q3": 64.38,
+      "max": 121.28
      },
-     "peak_mb": 2.1,
+     "peak_mb": 2.2,
      "source_lines": 21,
      "source_bytes": 647
     }
@@ -505,78 +1020,180 @@
     "python": {
      "runs": 10,
      "wall_ms": {
-      "median": 126.83,
-      "min": 122.7,
-      "q1": 124.84,
-      "q3": 128.08,
-      "max": 129.34
+      "median": 254.47,
+      "min": 194.15,
+      "q1": 223.09,
+      "q3": 387.24,
+      "max": 726.87
      },
      "cpu_ms": {
-      "median": 126.63,
-      "min": 122.6,
-      "q1": 124.71,
-      "q3": 127.55,
-      "max": 129.22
+      "median": 253.21,
+      "min": 193.99,
+      "q1": 218.66,
+      "q3": 385.96,
+      "max": 726.49
      },
-     "peak_mb": 67,
+     "peak_mb": 65.8,
      "source_lines": 5,
      "source_bytes": 230
     },
     "tanda": {
      "runs": 10,
      "wall_ms": {
-      "median": 224.97,
-      "min": 217.42,
-      "q1": 222.73,
-      "q3": 229.76,
-      "max": 262.67
+      "median": 286.72,
+      "min": 206.91,
+      "q1": 238.18,
+      "q3": 377.69,
+      "max": 420.77
      },
      "cpu_ms": {
-      "median": 224.87,
-      "min": 217.1,
-      "q1": 222.54,
-      "q3": 229.48,
-      "max": 262.19
+      "median": 287.82,
+      "min": 206.56,
+      "q1": 234.38,
+      "q3": 359.18,
+      "max": 405.63
      },
-     "peak_mb": 58.2,
+     "peak_mb": 39.9,
+     "source_lines": 7,
+     "source_bytes": 218
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 199.54,
+      "min": 127.68,
+      "q1": 148.41,
+      "q3": 230.32,
+      "max": 285.1
+     },
+     "cpu_ms": {
+      "median": 170.53,
+      "min": 121.27,
+      "q1": 143.14,
+      "q3": 214.31,
+      "max": 274.19
+     },
+     "peak_mb": 62.6,
+     "source_lines": 7,
+     "source_bytes": 218
+    },
+    "tanda-llvm": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 158.57,
+      "min": 103.01,
+      "q1": 132.22,
+      "q3": 284.03,
+      "max": 513.54
+     },
+     "cpu_ms": {
+      "median": 137.67,
+      "min": 101.28,
+      "q1": 119.89,
+      "q3": 265.05,
+      "max": 504.55
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 0.2
+     },
+     "run_ms": {
+      "median": 158.47,
+      "min": 102.91,
+      "q1": 132.12,
+      "q3": 283.93,
+      "max": 513.44
+     },
+     "first_ms": {
+      "median": 242.23,
+      "min": 237.73,
+      "q1": 239.98,
+      "q3": 326.95,
+      "max": 411.66
+     },
+     "peak_mb": 62.1,
+     "source_lines": 7,
+     "source_bytes": 218
+    },
+    "tanda-llvm-release": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 180.94,
+      "min": 111.09,
+      "q1": 153.17,
+      "q3": 200,
+      "max": 447.14
+     },
+     "cpu_ms": {
+      "median": 156.74,
+      "min": 100.78,
+      "q1": 132.69,
+      "q3": 188.22,
+      "max": 418.09
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 0.2
+     },
+     "run_ms": {
+      "median": 180.84,
+      "min": 110.99,
+      "q1": 153.07,
+      "q3": 199.93,
+      "max": 446.94
+     },
+     "first_ms": {
+      "median": 370.22,
+      "min": 207.84,
+      "q1": 289.03,
+      "q3": 661.15,
+      "max": 952.07
+     },
+     "peak_mb": 61.9,
      "source_lines": 7,
      "source_bytes": 218
     },
     "node": {
      "runs": 10,
      "wall_ms": {
-      "median": 248.57,
-      "min": 241.64,
-      "q1": 247.47,
-      "q3": 251.91,
-      "max": 253.7
+      "median": 552.49,
+      "min": 417.5,
+      "q1": 463.22,
+      "q3": 634.67,
+      "max": 1000.68
      },
      "cpu_ms": {
-      "median": 321.13,
-      "min": 307.1,
-      "q1": 318.84,
-      "q3": 321.87,
-      "max": 326.65
+      "median": 606.78,
+      "min": 487.04,
+      "q1": 503.01,
+      "q3": 680.09,
+      "max": 1025.28
      },
-     "peak_mb": 135,
+     "peak_mb": 156.8,
      "source_lines": 7,
      "source_bytes": 352
     },
     "rust": {
      "runs": 10,
      "wall_ms": {
-      "median": 33.63,
-      "min": 31.95,
-      "q1": 32.57,
-      "q3": 34.36,
-      "max": 35.7
+      "median": 77.47,
+      "min": 57.87,
+      "q1": 64.06,
+      "q3": 96.54,
+      "max": 205.43
      },
      "cpu_ms": {
-      "median": 33.41,
-      "min": 31.83,
-      "q1": 32.42,
-      "q3": 34.23,
-      "max": 35.61
+      "median": 72.93,
+      "min": 57.72,
+      "q1": 62.17,
+      "q3": 84.46,
+      "max": 189.66
      },
      "peak_mb": 14.4,
      "source_lines": 15,
@@ -592,80 +1209,182 @@
     "python": {
      "runs": 10,
      "wall_ms": {
-      "median": 488.72,
-      "min": 446.84,
-      "q1": 472.58,
-      "q3": 497.55,
-      "max": 506.77
+      "median": 1052.87,
+      "min": 858.47,
+      "q1": 1024.51,
+      "q3": 1145.51,
+      "max": 1438.95
      },
      "cpu_ms": {
-      "median": 488.41,
-      "min": 446.62,
-      "q1": 472.33,
-      "q3": 497.36,
-      "max": 504.84
+      "median": 1036.12,
+      "min": 857.7,
+      "q1": 1023.16,
+      "q3": 1143.44,
+      "max": 1330.35
      },
-     "peak_mb": 156.3,
+     "peak_mb": 141.5,
      "source_lines": 10,
      "source_bytes": 344
     },
     "tanda": {
      "runs": 10,
      "wall_ms": {
-      "median": 495.32,
-      "min": 483.14,
-      "q1": 489.74,
-      "q3": 513.46,
-      "max": 524.24
+      "median": 671.2,
+      "min": 574.4,
+      "q1": 645.39,
+      "q3": 884.54,
+      "max": 950.2
      },
      "cpu_ms": {
-      "median": 494.65,
-      "min": 482.95,
-      "q1": 489.66,
-      "q3": 512.6,
-      "max": 523.73
+      "median": 666.41,
+      "min": 574.17,
+      "q1": 640.11,
+      "q3": 859.29,
+      "max": 940.93
      },
-     "peak_mb": 242.6,
+     "peak_mb": 217.5,
+     "source_lines": 10,
+     "source_bytes": 243
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 844.67,
+      "min": 674.55,
+      "q1": 774.42,
+      "q3": 939.83,
+      "max": 1060.51
+     },
+     "cpu_ms": {
+      "median": 838.57,
+      "min": 664.77,
+      "q1": 770.97,
+      "q3": 911.8,
+      "max": 1047.5
+     },
+     "peak_mb": 247.7,
+     "source_lines": 10,
+     "source_bytes": 243
+    },
+    "tanda-llvm": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 718.91,
+      "min": 650.36,
+      "q1": 702.25,
+      "q3": 981.2,
+      "max": 1681.02
+     },
+     "cpu_ms": {
+      "median": 717.58,
+      "min": 649.69,
+      "q1": 698.79,
+      "q3": 970.34,
+      "max": 1632.08
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 0.1
+     },
+     "run_ms": {
+      "median": 718.86,
+      "min": 650.25,
+      "q1": 702.15,
+      "q3": 981.17,
+      "max": 1680.92
+     },
+     "first_ms": {
+      "median": 1149.19,
+      "min": 985.4,
+      "q1": 1067.3,
+      "q3": 1318.97,
+      "max": 1488.75
+     },
+     "peak_mb": 247,
+     "source_lines": 10,
+     "source_bytes": 243
+    },
+    "tanda-llvm-release": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 880.95,
+      "min": 623.85,
+      "q1": 732.67,
+      "q3": 1003.53,
+      "max": 1193.8
+     },
+     "cpu_ms": {
+      "median": 883.58,
+      "min": 618.8,
+      "q1": 730.38,
+      "q3": 996.39,
+      "max": 1190.51
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0.1,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 0.2
+     },
+     "run_ms": {
+      "median": 880.85,
+      "min": 623.75,
+      "q1": 732.57,
+      "q3": 1003.4,
+      "max": 1193.7
+     },
+     "first_ms": {
+      "median": 1242.17,
+      "min": 1049.89,
+      "q1": 1146.03,
+      "q3": 1272.8,
+      "max": 1303.42
+     },
+     "peak_mb": 247.2,
      "source_lines": 10,
      "source_bytes": 243
     },
     "node": {
      "runs": 10,
      "wall_ms": {
-      "median": 235.41,
-      "min": 226.19,
-      "q1": 229.97,
-      "q3": 245.45,
-      "max": 363.14
+      "median": 634.8,
+      "min": 515.57,
+      "q1": 599.04,
+      "q3": 745.8,
+      "max": 1026.69
      },
      "cpu_ms": {
-      "median": 279.49,
-      "min": 265.5,
-      "q1": 270.01,
-      "q3": 288.4,
-      "max": 414
+      "median": 788.63,
+      "min": 592.09,
+      "q1": 740.13,
+      "q3": 899.25,
+      "max": 1139.39
      },
-     "peak_mb": 206.9,
+     "peak_mb": 191.4,
      "source_lines": 8,
      "source_bytes": 299
     },
     "rust": {
      "runs": 10,
      "wall_ms": {
-      "median": 309.35,
-      "min": 300.58,
-      "q1": 305.66,
-      "q3": 313.37,
-      "max": 321.66
+      "median": 677.63,
+      "min": 466.17,
+      "q1": 590.19,
+      "q3": 740.04,
+      "max": 1116.52
      },
      "cpu_ms": {
-      "median": 309.04,
-      "min": 300.32,
-      "q1": 305.43,
-      "q3": 313.18,
-      "max": 321.26
+      "median": 666.19,
+      "min": 465.99,
+      "q1": 584.77,
+      "q3": 738.31,
+      "max": 1113.7
      },
-     "peak_mb": 288,
+     "peak_mb": 289.4,
      "source_lines": 14,
      "source_bytes": 497
     }
@@ -679,78 +1398,180 @@
     "python": {
      "runs": 10,
      "wall_ms": {
-      "median": 84.24,
-      "min": 82.76,
-      "q1": 84.08,
-      "q3": 85.72,
-      "max": 93.73
+      "median": 149.73,
+      "min": 98.35,
+      "q1": 123.46,
+      "q3": 221.31,
+      "max": 395.5
      },
      "cpu_ms": {
-      "median": 84.16,
-      "min": 82.67,
-      "q1": 84.01,
-      "q3": 85.5,
-      "max": 93.54
+      "median": 147.19,
+      "min": 94.51,
+      "q1": 122.79,
+      "q3": 216.15,
+      "max": 392.43
      },
-     "peak_mb": 8.7,
+     "peak_mb": 9.4,
      "source_lines": 3,
      "source_bytes": 78
     },
     "tanda": {
      "runs": 10,
      "wall_ms": {
-      "median": 39.54,
-      "min": 39.21,
-      "q1": 39.4,
-      "q3": 40.17,
-      "max": 48
+      "median": 57.48,
+      "min": 44.13,
+      "q1": 51,
+      "q3": 77.59,
+      "max": 330.9
      },
      "cpu_ms": {
-      "median": 39.55,
-      "min": 39.13,
-      "q1": 39.39,
-      "q3": 40.05,
-      "max": 47.92
+      "median": 56.84,
+      "min": 43.88,
+      "q1": 49.84,
+      "q3": 76.67,
+      "max": 349.4
      },
-     "peak_mb": 6,
+     "peak_mb": 11.2,
+     "source_lines": 4,
+     "source_bytes": 84
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 34.91,
+      "min": 12.42,
+      "q1": 20.93,
+      "q3": 49.93,
+      "max": 253.03
+     },
+     "cpu_ms": {
+      "median": 36.41,
+      "min": 11.76,
+      "q1": 19.48,
+      "q3": 45.3,
+      "max": 104.1
+     },
+     "peak_mb": 12.3,
+     "source_lines": 4,
+     "source_bytes": 84
+    },
+    "tanda-llvm": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 46.29,
+      "min": 9.75,
+      "q1": 33.45,
+      "q3": 71.28,
+      "max": 289.32
+     },
+     "cpu_ms": {
+      "median": 39.2,
+      "min": 10.54,
+      "q1": 28.61,
+      "q3": 44.22,
+      "max": 89.72
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0.1,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 3.7
+     },
+     "run_ms": {
+      "median": 46.19,
+      "min": 9.65,
+      "q1": 32.45,
+      "q3": 71.11,
+      "max": 289.22
+     },
+     "first_ms": {
+      "median": 185.8,
+      "min": 76,
+      "q1": 130.9,
+      "q3": 364.93,
+      "max": 544.05
+     },
+     "peak_mb": 11.7,
+     "source_lines": 4,
+     "source_bytes": 84
+    },
+    "tanda-llvm-release": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 22.78,
+      "min": 9.28,
+      "q1": 14.82,
+      "q3": 32.34,
+      "max": 743.61
+     },
+     "cpu_ms": {
+      "median": 24.94,
+      "min": 8.12,
+      "q1": 15.19,
+      "q3": 34.59,
+      "max": 655.16
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 1.5
+     },
+     "run_ms": {
+      "median": 22.68,
+      "min": 9.28,
+      "q1": 14.64,
+      "q3": 31.19,
+      "max": 743.51
+     },
+     "first_ms": {
+      "median": 115.21,
+      "min": 105.52,
+      "q1": 110.37,
+      "q3": 149.39,
+      "max": 183.58
+     },
+     "peak_mb": 11.7,
      "source_lines": 4,
      "source_bytes": 84
     },
     "node": {
      "runs": 10,
      "wall_ms": {
-      "median": 31.1,
-      "min": 29.61,
-      "q1": 29.9,
-      "q3": 32,
-      "max": 41.84
+      "median": 104.71,
+      "min": 66.66,
+      "q1": 85.6,
+      "q3": 147.76,
+      "max": 645.87
      },
      "cpu_ms": {
-      "median": 31.57,
-      "min": 30.82,
-      "q1": 31.05,
-      "q3": 33.1,
-      "max": 43.31
+      "median": 101.7,
+      "min": 77.39,
+      "q1": 91.62,
+      "q3": 146.67,
+      "max": 659.37
      },
-     "peak_mb": 47.7,
+     "peak_mb": 52,
      "source_lines": 2,
      "source_bytes": 88
     },
     "rust": {
      "runs": 10,
      "wall_ms": {
-      "median": 2.91,
-      "min": 2.63,
-      "q1": 2.78,
-      "q3": 3.42,
-      "max": 3.71
+      "median": 9.18,
+      "min": 3.79,
+      "q1": 4.97,
+      "q3": 36.48,
+      "max": 83.05
      },
      "cpu_ms": {
-      "median": 2.82,
-      "min": 2.58,
-      "q1": 2.7,
-      "q3": 3.37,
-      "max": 3.63
+      "median": 8.75,
+      "min": 3.71,
+      "q1": 4.51,
+      "q3": 17.79,
+      "max": 81.14
      },
      "peak_mb": 2.1,
      "source_lines": 11,
@@ -766,78 +1587,180 @@
     "python": {
      "runs": 10,
      "wall_ms": {
-      "median": 512.5,
-      "min": 507.47,
-      "q1": 509.56,
-      "q3": 516,
-      "max": 577.95
+      "median": 764.63,
+      "min": 658.88,
+      "q1": 685.32,
+      "q3": 799.96,
+      "max": 1195.27
      },
      "cpu_ms": {
-      "median": 512.16,
-      "min": 507.3,
-      "q1": 509.44,
-      "q3": 515.49,
-      "max": 577.29
+      "median": 760.58,
+      "min": 658.47,
+      "q1": 684.88,
+      "q3": 799.52,
+      "max": 1194.56
      },
-     "peak_mb": 8.9,
+     "peak_mb": 9.5,
      "source_lines": 9,
      "source_bytes": 173
     },
     "tanda": {
      "runs": 10,
      "wall_ms": {
-      "median": 99.97,
-      "min": 98.45,
-      "q1": 98.94,
-      "q3": 100.56,
-      "max": 111.24
+      "median": 111.63,
+      "min": 92.3,
+      "q1": 99.36,
+      "q3": 232.34,
+      "max": 273.3
      },
      "cpu_ms": {
-      "median": 99.85,
-      "min": 98.39,
-      "q1": 98.85,
-      "q3": 100.46,
-      "max": 111.2
+      "median": 116.82,
+      "min": 88.47,
+      "q1": 98.29,
+      "q3": 226.18,
+      "max": 277.27
      },
-     "peak_mb": 6,
+     "peak_mb": 11,
+     "source_lines": 9,
+     "source_bytes": 141
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 47.25,
+      "min": 25.03,
+      "q1": 31.59,
+      "q3": 53.91,
+      "max": 209.45
+     },
+     "cpu_ms": {
+      "median": 45.27,
+      "min": 25.36,
+      "q1": 30.31,
+      "q3": 53.41,
+      "max": 201.04
+     },
+     "peak_mb": 12.2,
+     "source_lines": 9,
+     "source_bytes": 141
+    },
+    "tanda-llvm": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 54.44,
+      "min": 25.11,
+      "q1": 32.84,
+      "q3": 80.33,
+      "max": 163
+     },
+     "cpu_ms": {
+      "median": 53.57,
+      "min": 24.86,
+      "q1": 32.66,
+      "q3": 80.56,
+      "max": 156.77
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0.1,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 0.3
+     },
+     "run_ms": {
+      "median": 54.34,
+      "min": 25.01,
+      "q1": 32.74,
+      "q3": 80.18,
+      "max": 162.9
+     },
+     "first_ms": {
+      "median": 139.49,
+      "min": 83.72,
+      "q1": 111.6,
+      "q3": 257.39,
+      "max": 375.3
+     },
+     "peak_mb": 11.6,
+     "source_lines": 9,
+     "source_bytes": 141
+    },
+    "tanda-llvm-release": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 52.58,
+      "min": 27.72,
+      "q1": 35.75,
+      "q3": 59.78,
+      "max": 79.82
+     },
+     "cpu_ms": {
+      "median": 48.39,
+      "min": 27.64,
+      "q1": 36.35,
+      "q3": 53.7,
+      "max": 63.4
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 0.1
+     },
+     "run_ms": {
+      "median": 52.53,
+      "min": 27.62,
+      "q1": 35.65,
+      "q3": 59.68,
+      "max": 79.72
+     },
+     "first_ms": {
+      "median": 207.9,
+      "min": 111.05,
+      "q1": 159.48,
+      "q3": 214.45,
+      "max": 220.99
+     },
+     "peak_mb": 11.6,
      "source_lines": 9,
      "source_bytes": 141
     },
     "node": {
      "runs": 10,
      "wall_ms": {
-      "median": 145.75,
-      "min": 144.41,
-      "q1": 145.12,
-      "q3": 147.95,
-      "max": 154.63
+      "median": 354.29,
+      "min": 241.22,
+      "q1": 282.1,
+      "q3": 505.62,
+      "max": 987.83
      },
      "cpu_ms": {
-      "median": 147.38,
-      "min": 146.07,
-      "q1": 146.65,
-      "q3": 149.79,
-      "max": 155.88
+      "median": 358.07,
+      "min": 263.78,
+      "q1": 299.55,
+      "q3": 505.12,
+      "max": 966.57
      },
-     "peak_mb": 48.9,
+     "peak_mb": 53.1,
      "source_lines": 7,
      "source_bytes": 157
     },
     "rust": {
      "runs": 10,
      "wall_ms": {
-      "median": 19.31,
-      "min": 19.12,
-      "q1": 19.27,
-      "q3": 19.46,
-      "max": 19.79
+      "median": 37.34,
+      "min": 22.86,
+      "q1": 27.99,
+      "q3": 49.83,
+      "max": 170.41
      },
      "cpu_ms": {
-      "median": 19.21,
-      "min": 19.02,
-      "q1": 19.09,
-      "q3": 19.27,
-      "max": 19.64
+      "median": 29.57,
+      "min": 22.66,
+      "q1": 24.66,
+      "q3": 47.18,
+      "max": 131.59
      },
      "peak_mb": 2.1,
      "source_lines": 12,
@@ -853,78 +1776,180 @@
     "python": {
      "runs": 10,
      "wall_ms": {
-      "median": 198.39,
-      "min": 194.24,
-      "q1": 196.12,
-      "q3": 199.85,
-      "max": 216.83
+      "median": 295.68,
+      "min": 244.14,
+      "q1": 268.4,
+      "q3": 348.2,
+      "max": 426.76
      },
      "cpu_ms": {
-      "median": 198.22,
-      "min": 194.08,
-      "q1": 195.95,
-      "q3": 199.68,
-      "max": 216.65
+      "median": 289.58,
+      "min": 240.36,
+      "q1": 264.07,
+      "q3": 346.23,
+      "max": 421.73
      },
-     "peak_mb": 8.8,
+     "peak_mb": 9.8,
      "source_lines": 18,
      "source_bytes": 406
     },
     "tanda": {
      "runs": 10,
      "wall_ms": {
-      "median": 91.66,
-      "min": 90.82,
-      "q1": 91.58,
-      "q3": 92.67,
-      "max": 104.1
+      "median": 105.56,
+      "min": 74.22,
+      "q1": 97.25,
+      "q3": 112.77,
+      "max": 205.77
      },
      "cpu_ms": {
-      "median": 91.63,
-      "min": 90.86,
-      "q1": 91.51,
-      "q3": 92.68,
-      "max": 104.09
+      "median": 100.02,
+      "min": 73.31,
+      "q1": 94.95,
+      "q3": 108.15,
+      "max": 194.88
      },
-     "peak_mb": 6.1,
+     "peak_mb": 11.5,
+     "source_lines": 22,
+     "source_bytes": 426
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 30.71,
+      "min": 13.54,
+      "q1": 23.9,
+      "q3": 51.69,
+      "max": 169.92
+     },
+     "cpu_ms": {
+      "median": 25.97,
+      "min": 13.7,
+      "q1": 21.67,
+      "q3": 42.25,
+      "max": 67.14
+     },
+     "peak_mb": 12.4,
+     "source_lines": 22,
+     "source_bytes": 426
+    },
+    "tanda-llvm": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 34.51,
+      "min": 12.78,
+      "q1": 21.49,
+      "q3": 49.04,
+      "max": 108.71
+     },
+     "cpu_ms": {
+      "median": 34.77,
+      "min": 12.86,
+      "q1": 19.78,
+      "q3": 49.18,
+      "max": 105.05
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0.1,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 0.1
+     },
+     "run_ms": {
+      "median": 34.41,
+      "min": 12.68,
+      "q1": 21.39,
+      "q3": 48.94,
+      "max": 108.61
+     },
+     "first_ms": {
+      "median": 256.48,
+      "min": 95.02,
+      "q1": 175.75,
+      "q3": 299.8,
+      "max": 343.12
+     },
+     "peak_mb": 11.9,
+     "source_lines": 22,
+     "source_bytes": 426
+    },
+    "tanda-llvm-release": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 24.93,
+      "min": 17.71,
+      "q1": 20.59,
+      "q3": 30.31,
+      "max": 249.37
+     },
+     "cpu_ms": {
+      "median": 29.35,
+      "min": 18.19,
+      "q1": 21.75,
+      "q3": 34.96,
+      "max": 251.91
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0.1,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 1.7
+     },
+     "run_ms": {
+      "median": 24.83,
+      "min": 17.61,
+      "q1": 19.32,
+      "q3": 30.13,
+      "max": 249.27
+     },
+     "first_ms": {
+      "median": 104.58,
+      "min": 87.59,
+      "q1": 96.09,
+      "q3": 179.54,
+      "max": 254.49
+     },
+     "peak_mb": 11.9,
      "source_lines": 22,
      "source_bytes": 426
     },
     "node": {
      "runs": 10,
      "wall_ms": {
-      "median": 32.05,
-      "min": 30.92,
-      "q1": 31.67,
-      "q3": 33.24,
-      "max": 38.26
+      "median": 108.51,
+      "min": 63.34,
+      "q1": 93.03,
+      "q3": 180.55,
+      "max": 1248.44
      },
      "cpu_ms": {
-      "median": 34.96,
-      "min": 33.47,
-      "q1": 34.64,
-      "q3": 36.07,
-      "max": 41.7
+      "median": 116.3,
+      "min": 73.11,
+      "q1": 94.79,
+      "q3": 145.56,
+      "max": 1016.33
      },
-     "peak_mb": 49.5,
+     "peak_mb": 53.9,
      "source_lines": 20,
      "source_bytes": 421
     },
     "rust": {
      "runs": 10,
      "wall_ms": {
-      "median": 7.32,
-      "min": 7.11,
-      "q1": 7.21,
-      "q3": 7.66,
-      "max": 8.23
+      "median": 12.11,
+      "min": 8.39,
+      "q1": 10.54,
+      "q3": 29.71,
+      "max": 201.29
      },
      "cpu_ms": {
-      "median": 7.24,
-      "min": 7.04,
-      "q1": 7.14,
-      "q3": 7.57,
-      "max": 8.15
+      "median": 11.53,
+      "min": 8.27,
+      "q1": 9.65,
+      "q3": 26.91,
+      "max": 201.01
      },
      "peak_mb": 2.1,
      "source_lines": 23,
@@ -940,78 +1965,180 @@
     "python": {
      "runs": 10,
      "wall_ms": {
-      "median": 71.19,
-      "min": 68.75,
-      "q1": 69.57,
-      "q3": 72.52,
-      "max": 85.6
+      "median": 110.84,
+      "min": 84.06,
+      "q1": 92.68,
+      "q3": 130.93,
+      "max": 147.47
      },
      "cpu_ms": {
-      "median": 70.11,
-      "min": 68.65,
-      "q1": 69.27,
-      "q3": 72.36,
-      "max": 85.42
+      "median": 102.85,
+      "min": 80.29,
+      "q1": 92.53,
+      "q3": 120.51,
+      "max": 146.18
      },
-     "peak_mb": 9.3,
+     "peak_mb": 10.3,
      "source_lines": 46,
      "source_bytes": 2120
     },
     "tanda": {
      "runs": 10,
      "wall_ms": {
-      "median": 103.68,
-      "min": 101.82,
-      "q1": 103.06,
-      "q3": 104.57,
-      "max": 105.84
+      "median": 68.87,
+      "min": 40.98,
+      "q1": 54.98,
+      "q3": 99.67,
+      "max": 177.48
      },
      "cpu_ms": {
-      "median": 103.55,
-      "min": 101.8,
-      "q1": 102.97,
-      "q3": 104.24,
-      "max": 105.79
+      "median": 71.67,
+      "min": 39.72,
+      "q1": 54.61,
+      "q3": 99.36,
+      "max": 168.32
      },
-     "peak_mb": 6.4,
+     "peak_mb": 11.9,
+     "source_lines": 53,
+     "source_bytes": 2232
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 23.16,
+      "min": 10.99,
+      "q1": 19.79,
+      "q3": 40.6,
+      "max": 164.93
+     },
+     "cpu_ms": {
+      "median": 22.16,
+      "min": 10.67,
+      "q1": 19.19,
+      "q3": 44.75,
+      "max": 152.75
+     },
+     "peak_mb": 13.1,
+     "source_lines": 53,
+     "source_bytes": 2232
+    },
+    "tanda-llvm": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 27.74,
+      "min": 9.35,
+      "q1": 16.13,
+      "q3": 41.94,
+      "max": 366.22
+     },
+     "cpu_ms": {
+      "median": 19.46,
+      "min": 7.83,
+      "q1": 13.09,
+      "q3": 40.63,
+      "max": 123.24
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0.1,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 0.1
+     },
+     "run_ms": {
+      "median": 27.64,
+      "min": 9.25,
+      "q1": 16.03,
+      "q3": 41.84,
+      "max": 366.12
+     },
+     "first_ms": {
+      "median": 206.42,
+      "min": 198.01,
+      "q1": 202.22,
+      "q3": 399.13,
+      "max": 591.84
+     },
+     "peak_mb": 12.5,
+     "source_lines": 53,
+     "source_bytes": 2232
+    },
+    "tanda-llvm-release": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 16.96,
+      "min": 7.45,
+      "q1": 10.07,
+      "q3": 26.65,
+      "max": 48.05
+     },
+     "cpu_ms": {
+      "median": 19.73,
+      "min": 7.93,
+      "q1": 11.61,
+      "q3": 25.9,
+      "max": 43.59
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0.1,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 0.2
+     },
+     "run_ms": {
+      "median": 16.81,
+      "min": 7.35,
+      "q1": 9.97,
+      "q3": 26.55,
+      "max": 47.95
+     },
+     "first_ms": {
+      "median": 244.92,
+      "min": 178.66,
+      "q1": 211.79,
+      "q3": 316.44,
+      "max": 387.96
+     },
+     "peak_mb": 12.4,
      "source_lines": 53,
      "source_bytes": 2232
     },
     "node": {
      "runs": 10,
      "wall_ms": {
-      "median": 29.8,
-      "min": 28,
-      "q1": 28.74,
-      "q3": 30.3,
-      "max": 30.85
+      "median": 108.88,
+      "min": 65.43,
+      "q1": 93.57,
+      "q3": 174.39,
+      "max": 329.83
      },
      "cpu_ms": {
-      "median": 33.43,
-      "min": 31.36,
-      "q1": 32.09,
-      "q3": 34.22,
-      "max": 34.66
+      "median": 133.84,
+      "min": 85.16,
+      "q1": 106.3,
+      "q3": 200.35,
+      "max": 381.74
      },
-     "peak_mb": 50.2,
+     "peak_mb": 55,
      "source_lines": 49,
      "source_bytes": 2038
     },
     "rust": {
      "runs": 10,
      "wall_ms": {
-      "median": 1.97,
-      "min": 1.83,
-      "q1": 1.89,
-      "q3": 2.05,
-      "max": 2.19
+      "median": 4.04,
+      "min": 2.15,
+      "q1": 2.73,
+      "q3": 8.07,
+      "max": 49.84
      },
      "cpu_ms": {
-      "median": 1.89,
-      "min": 1.79,
-      "q1": 1.83,
-      "q3": 1.98,
-      "max": 2.14
+      "median": 3.39,
+      "min": 1.91,
+      "q1": 2.34,
+      "q3": 7.96,
+      "max": 40.21
      },
      "peak_mb": 2.1,
      "source_lines": 61,
@@ -1027,80 +2154,182 @@
     "python": {
      "runs": 10,
      "wall_ms": {
-      "median": 309.92,
-      "min": 299.36,
-      "q1": 304.42,
-      "q3": 321.81,
-      "max": 352.52
+      "median": 730.45,
+      "min": 527.43,
+      "q1": 599.74,
+      "q3": 783.43,
+      "max": 970.42
      },
      "cpu_ms": {
-      "median": 309.7,
-      "min": 299.1,
-      "q1": 304.3,
-      "q3": 321.7,
-      "max": 352.1
+      "median": 728.22,
+      "min": 527.04,
+      "q1": 593.47,
+      "q3": 772.83,
+      "max": 960.92
      },
-     "peak_mb": 51.7,
+     "peak_mb": 52.5,
      "source_lines": 2,
      "source_bytes": 127
     },
     "tanda": {
      "runs": 10,
      "wall_ms": {
-      "median": 57.11,
-      "min": 55.53,
-      "q1": 56.44,
-      "q3": 58.19,
-      "max": 88.22
+      "median": 136.55,
+      "min": 61.59,
+      "q1": 90.19,
+      "q3": 199.26,
+      "max": 273.74
      },
      "cpu_ms": {
-      "median": 57.01,
-      "min": 55.52,
-      "q1": 56.44,
-      "q3": 58.01,
-      "max": 87.94
+      "median": 104.59,
+      "min": 61.15,
+      "q1": 84.23,
+      "q3": 165.26,
+      "max": 305.63
      },
-     "peak_mb": 59.2,
+     "peak_mb": 64,
+     "source_lines": 2,
+     "source_bytes": 129
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 55.9,
+      "min": 35.36,
+      "q1": 39.85,
+      "q3": 62.86,
+      "max": 815.33
+     },
+     "cpu_ms": {
+      "median": 46.95,
+      "min": 35.47,
+      "q1": 37.97,
+      "q3": 56.11,
+      "max": 811.78
+     },
+     "peak_mb": 26.7,
+     "source_lines": 2,
+     "source_bytes": 129
+    },
+    "tanda-llvm": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 58.02,
+      "min": 30.89,
+      "q1": 49.86,
+      "q3": 67.65,
+      "max": 110.56
+     },
+     "cpu_ms": {
+      "median": 53.86,
+      "min": 30.67,
+      "q1": 45.23,
+      "q3": 65.98,
+      "max": 128.83
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 2.8
+     },
+     "run_ms": {
+      "median": 57.92,
+      "min": 30.79,
+      "q1": 48.18,
+      "q3": 67.63,
+      "max": 110.46
+     },
+     "first_ms": {
+      "median": 187.72,
+      "min": 132.82,
+      "q1": 160.27,
+      "q3": 241.38,
+      "max": 295.04
+     },
+     "peak_mb": 26.1,
+     "source_lines": 2,
+     "source_bytes": 129
+    },
+    "tanda-llvm-release": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 72.48,
+      "min": 36.31,
+      "q1": 61.33,
+      "q3": 117.35,
+      "max": 363.94
+     },
+     "cpu_ms": {
+      "median": 64.25,
+      "min": 36.44,
+      "q1": 62.78,
+      "q3": 94.47,
+      "max": 147.14
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 0.7
+     },
+     "run_ms": {
+      "median": 72.33,
+      "min": 36.21,
+      "q1": 61.31,
+      "q3": 117.27,
+      "max": 363.24
+     },
+     "first_ms": {
+      "median": 121.01,
+      "min": 120.43,
+      "q1": 120.72,
+      "q3": 217.76,
+      "max": 314.51
+     },
+     "peak_mb": 26.2,
      "source_lines": 2,
      "source_bytes": 129
     },
     "node": {
      "runs": 10,
      "wall_ms": {
-      "median": 464.02,
-      "min": 450.44,
-      "q1": 458.57,
-      "q3": 466.53,
-      "max": 478.22
+      "median": 1444.78,
+      "min": 815.04,
+      "q1": 1104.07,
+      "q3": 1601.62,
+      "max": 2787.51
      },
      "cpu_ms": {
-      "median": 466.38,
-      "min": 452.87,
-      "q1": 461.41,
-      "q3": 468.99,
-      "max": 480.69
+      "median": 1432.7,
+      "min": 830.71,
+      "q1": 1119.47,
+      "q3": 1623.91,
+      "max": 2657.17
      },
-     "peak_mb": 105.2,
+     "peak_mb": 108.3,
      "source_lines": 3,
      "source_bytes": 201
     },
     "rust": {
      "runs": 10,
      "wall_ms": {
-      "median": 25.97,
-      "min": 25.31,
-      "q1": 25.6,
-      "q3": 26.19,
-      "max": 26.77
+      "median": 38.8,
+      "min": 32.81,
+      "q1": 34.12,
+      "q3": 70.56,
+      "max": 89.03
      },
      "cpu_ms": {
-      "median": 25.88,
-      "min": 25.24,
-      "q1": 25.49,
-      "q3": 26.1,
-      "max": 26.65
+      "median": 38.55,
+      "min": 31.75,
+      "q1": 33.04,
+      "q3": 54.13,
+      "max": 88.72
      },
-     "peak_mb": 17.1,
+     "peak_mb": 17.3,
      "source_lines": 5,
      "source_bytes": 219
     }
@@ -1114,80 +2343,182 @@
     "python": {
      "runs": 10,
      "wall_ms": {
-      "median": 703.57,
-      "min": 672.82,
-      "q1": 688.95,
-      "q3": 717.74,
-      "max": 746.29
+      "median": 1316.78,
+      "min": 1060.43,
+      "q1": 1176.08,
+      "q3": 1507.12,
+      "max": 1932.59
      },
      "cpu_ms": {
-      "median": 703.15,
-      "min": 672.46,
-      "q1": 687.95,
-      "q3": 716.37,
-      "max": 745.79
+      "median": 1309.52,
+      "min": 1060.01,
+      "q1": 1174.85,
+      "q3": 1501.41,
+      "max": 1923.26
      },
-     "peak_mb": 130,
+     "peak_mb": 130.7,
      "source_lines": 9,
      "source_bytes": 198
     },
     "tanda": {
      "runs": 10,
      "wall_ms": {
-      "median": 569.26,
-      "min": 529.28,
-      "q1": 563.3,
-      "q3": 591.47,
-      "max": 644.96
+      "median": 1239.66,
+      "min": 951.81,
+      "q1": 1160.2,
+      "q3": 1355.26,
+      "max": 2635.59
      },
      "cpu_ms": {
-      "median": 568.98,
-      "min": 529.12,
-      "q1": 563.06,
-      "q3": 589.48,
-      "max": 644.34
+      "median": 1235.74,
+      "min": 948.55,
+      "q1": 1159.39,
+      "q3": 1351.42,
+      "max": 2435.35
      },
-     "peak_mb": 121.7,
+     "peak_mb": 126.3,
+     "source_lines": 9,
+     "source_bytes": 174
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 514.59,
+      "min": 437.7,
+      "q1": 462.27,
+      "q3": 592.26,
+      "max": 652.04
+     },
+     "cpu_ms": {
+      "median": 514.17,
+      "min": 437.66,
+      "q1": 459.44,
+      "q3": 589.37,
+      "max": 662.03
+     },
+     "peak_mb": 88,
+     "source_lines": 9,
+     "source_bytes": 174
+    },
+    "tanda-llvm": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 544.53,
+      "min": 464.69,
+      "q1": 494.69,
+      "q3": 616.67,
+      "max": 817.62
+     },
+     "cpu_ms": {
+      "median": 545.34,
+      "min": 465.6,
+      "q1": 494.76,
+      "q3": 614.38,
+      "max": 812.96
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0.1,
+      "q1": 0.1,
+      "q3": 0.18,
+      "max": 0.9
+     },
+     "run_ms": {
+      "median": 544.43,
+      "min": 464.59,
+      "q1": 493.99,
+      "q3": 616.5,
+      "max": 817.52
+     },
+     "first_ms": {
+      "median": 626.05,
+      "min": 592.35,
+      "q1": 609.2,
+      "q3": 748.57,
+      "max": 871.08
+     },
+     "peak_mb": 87.6,
+     "source_lines": 9,
+     "source_bytes": 174
+    },
+    "tanda-llvm-release": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 554.27,
+      "min": 429.23,
+      "q1": 504.9,
+      "q3": 617.35,
+      "max": 821.46
+     },
+     "cpu_ms": {
+      "median": 527.08,
+      "min": 429.68,
+      "q1": 497.9,
+      "q3": 619.3,
+      "max": 811.29
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0.1,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 0.4
+     },
+     "run_ms": {
+      "median": 554.17,
+      "min": 429.13,
+      "q1": 504.53,
+      "q3": 617.25,
+      "max": 821.36
+     },
+     "first_ms": {
+      "median": 621.83,
+      "min": 569.79,
+      "q1": 595.81,
+      "q3": 850.17,
+      "max": 1078.52
+     },
+     "peak_mb": 87.6,
      "source_lines": 9,
      "source_bytes": 174
     },
     "node": {
      "runs": 10,
      "wall_ms": {
-      "median": 1063.38,
-      "min": 955.14,
-      "q1": 985.68,
-      "q3": 1088.35,
-      "max": 1159.48
+      "median": 2518.38,
+      "min": 2253.15,
+      "q1": 2446.63,
+      "q3": 2792.11,
+      "max": 4544.6
      },
      "cpu_ms": {
-      "median": 1136.45,
-      "min": 1021.93,
-      "q1": 1053.98,
-      "q3": 1158.89,
-      "max": 1233.01
+      "median": 2642.47,
+      "min": 2328.85,
+      "q1": 2587.29,
+      "q3": 2864.77,
+      "max": 4812.21
      },
-     "peak_mb": 144.2,
+     "peak_mb": 142.7,
      "source_lines": 5,
      "source_bytes": 199
     },
     "rust": {
      "runs": 10,
      "wall_ms": {
-      "median": 672.78,
-      "min": 624.98,
-      "q1": 655.89,
-      "q3": 715.55,
-      "max": 1075.7
+      "median": 1756.37,
+      "min": 1439.11,
+      "q1": 1550.74,
+      "q3": 1843.11,
+      "max": 2284.94
      },
      "cpu_ms": {
-      "median": 672.19,
-      "min": 624.67,
-      "q1": 655.42,
-      "q3": 714.36,
-      "max": 1066.03
+      "median": 1756.06,
+      "min": 1438.86,
+      "q1": 1546.33,
+      "q3": 1840.48,
+      "max": 2282.12
      },
-     "peak_mb": 128.8,
+     "peak_mb": 129.1,
      "source_lines": 12,
      "source_bytes": 299
     }
@@ -1201,80 +2532,182 @@
     "python": {
      "runs": 10,
      "wall_ms": {
-      "median": 153.86,
-      "min": 150.73,
-      "q1": 152.18,
-      "q3": 158.31,
-      "max": 172.53
+      "median": 309.29,
+      "min": 265.46,
+      "q1": 286.5,
+      "q3": 383.47,
+      "max": 543.14
      },
      "cpu_ms": {
-      "median": 153.67,
-      "min": 150.49,
-      "q1": 152.02,
-      "q3": 158.15,
-      "max": 166.39
+      "median": 307.28,
+      "min": 262.37,
+      "q1": 286.2,
+      "q3": 382.28,
+      "max": 542.22
      },
-     "peak_mb": 97.4,
+     "peak_mb": 97.9,
      "source_lines": 2,
      "source_bytes": 94
     },
     "tanda": {
      "runs": 10,
      "wall_ms": {
-      "median": 133.44,
-      "min": 130.86,
-      "q1": 132.04,
-      "q3": 134.38,
-      "max": 137.96
+      "median": 296.95,
+      "min": 200.35,
+      "q1": 236.4,
+      "q3": 350.36,
+      "max": 463.9
      },
      "cpu_ms": {
-      "median": 133.29,
-      "min": 130.17,
-      "q1": 132,
-      "q3": 134.22,
-      "max": 137.75
+      "median": 276.27,
+      "min": 200.32,
+      "q1": 235.27,
+      "q3": 346.13,
+      "max": 464
      },
-     "peak_mb": 113.5,
+     "peak_mb": 118.3,
+     "source_lines": 2,
+     "source_bytes": 110
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 134.36,
+      "min": 97.16,
+      "q1": 122.98,
+      "q3": 177.18,
+      "max": 334.63
+     },
+     "cpu_ms": {
+      "median": 133.58,
+      "min": 96.23,
+      "q1": 121.05,
+      "q3": 146.38,
+      "max": 268.3
+     },
+     "peak_mb": 99.5,
+     "source_lines": 2,
+     "source_bytes": 110
+    },
+    "tanda-llvm": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 121.7,
+      "min": 83.16,
+      "q1": 114.61,
+      "q3": 200.64,
+      "max": 417.96
+     },
+     "cpu_ms": {
+      "median": 120.76,
+      "min": 83.23,
+      "q1": 114.91,
+      "q3": 192.99,
+      "max": 414.36
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0,
+      "q1": 0,
+      "q3": 0.1,
+      "max": 0.1
+     },
+     "run_ms": {
+      "median": 121.65,
+      "min": 83.16,
+      "q1": 114.51,
+      "q3": 200.61,
+      "max": 417.86
+     },
+     "first_ms": {
+      "median": 376.08,
+      "min": 224.99,
+      "q1": 300.54,
+      "q3": 449.17,
+      "max": 522.25
+     },
+     "peak_mb": 99,
+     "source_lines": 2,
+     "source_bytes": 110
+    },
+    "tanda-llvm-release": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 146.21,
+      "min": 95.99,
+      "q1": 108,
+      "q3": 281.84,
+      "max": 491.45
+     },
+     "cpu_ms": {
+      "median": 146.47,
+      "min": 99.31,
+      "q1": 108.31,
+      "q3": 224.11,
+      "max": 301.69
+     },
+     "compile_ms": {
+      "median": 0.1,
+      "min": 0,
+      "q1": 0.1,
+      "q3": 0.1,
+      "max": 1.3
+     },
+     "run_ms": {
+      "median": 145.51,
+      "min": 95.89,
+      "q1": 107.97,
+      "q3": 281.67,
+      "max": 491.35
+     },
+     "first_ms": {
+      "median": 236.82,
+      "min": 216.72,
+      "q1": 226.77,
+      "q3": 291.84,
+      "max": 346.87
+     },
+     "peak_mb": 98.9,
      "source_lines": 2,
      "source_bytes": 110
     },
     "node": {
      "runs": 10,
      "wall_ms": {
-      "median": 304.06,
-      "min": 294.67,
-      "q1": 298.06,
-      "q3": 312.79,
-      "max": 324.05
+      "median": 1174.13,
+      "min": 767.34,
+      "q1": 959.54,
+      "q3": 1373.2,
+      "max": 1507.03
      },
      "cpu_ms": {
-      "median": 562.2,
-      "min": 510.55,
-      "q1": 545.34,
-      "q3": 572.13,
-      "max": 592.03
+      "median": 2156.57,
+      "min": 1284.62,
+      "q1": 1514.69,
+      "q3": 2366.25,
+      "max": 3106.16
      },
-     "peak_mb": 249.9,
+     "peak_mb": 269.6,
      "source_lines": 2,
      "source_bytes": 142
     },
     "rust": {
      "runs": 10,
      "wall_ms": {
-      "median": 35.88,
-      "min": 34.63,
-      "q1": 35.14,
-      "q3": 36.49,
-      "max": 37.28
+      "median": 60.14,
+      "min": 48.04,
+      "q1": 53.45,
+      "q3": 72.54,
+      "max": 124.38
      },
      "cpu_ms": {
-      "median": 35.77,
-      "min": 34.54,
-      "q1": 35.04,
-      "q3": 36.34,
-      "max": 37.15
+      "median": 58.34,
+      "min": 47.68,
+      "q1": 52.69,
+      "q3": 72.31,
+      "max": 119.99
      },
-     "peak_mb": 21.6,
+     "peak_mb": 21.7,
      "source_lines": 11,
      "source_bytes": 289
     }

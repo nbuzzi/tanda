@@ -8,8 +8,8 @@ interface Props {
   lang: "en" | "es";
   /** A measurement in src/data/speed */
   of: string;
-  /** The Tanda that is compared: `tanda`, or `tanda-native` */
-  own?: "tanda" | "tanda-native";
+  /** The Tanda that is compared: `tanda`, or one of the ways to machine code */
+  own?: "tanda" | "tanda-native" | "tanda-llvm" | "tanda-llvm-release";
 }
 const { lang, of, own = "tanda" } = Astro.props;
 const w = words[lang];

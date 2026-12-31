@@ -261,11 +261,11 @@ let dt = w.show();
 - **In 3D**, `gl_triangles` takes every triangle from your program in each frame, and that is where the time goes. Snow road stays within its frame with a landscape that it makes again each time. For more, a mesh is made once and stays.
 - **Thousands of objects that push each other** are too much for the interpreter. There is **native code**, with `tanda --native`.
 
-These are the programs of the benchmark that are closest to the work of a game: `nbody` is physics, `mandelbrot` calculates every pixel, and the others sort, count and put texts together. Look also at the ones where native code is slower than the interpreter: each says why.
+These are the programs of the benchmark that are closest to the work of a game: `nbody` is physics, `mandelbrot` calculates every pixel, and the others sort, count and put texts together. In the last measurement, on a busy computer, native code was faster than the interpreter in all five.
 
-<Speed lang="en" of="windows" only={["nbody", "mandelbrot", "sort_ints", "map_keys", "join_text"]} />
+<Speed lang="en" of="linux" only={["nbody", "mandelbrot", "sort_ints", "map_keys", "join_text"]} />
 
-All programs and both systems are under [Benchmarks](/benchmarks/#speed).
+All programs, and every way of running them, are under [Benchmarks](/benchmarks/#speed).
 
 ## Tanda or Godot?
 
