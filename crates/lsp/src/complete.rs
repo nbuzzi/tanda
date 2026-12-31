@@ -131,6 +131,9 @@ fn quoted(doc: &Doc, at: usize, from: usize) -> Value {
         "limit" => {
             list.add("body", 12, "", "The most bytes of a body, such as \"5 MB\".", "1", "body".into());
             list.add("time", 12, "", "How long the program may work on a request, such as \"2 s\".", "1", "time".into());
+            list.add("file", 12, "", "The most bytes of one file of a form, such as \"1 MB\".", "1", "file".into());
+            list.add("parts", 12, "", "The most parts of a form with files, such as \"20\".", "1", "parts".into());
+            list.add("part header", 12, "", "The most bytes of the headers of one part, such as \"8 KB\".", "1", "part header".into());
         }
         _ => {}
     }
@@ -660,7 +663,7 @@ impl List<'_> {
         }
         let names = [
             "Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Ptr", "Option", "Result", "File", "Hit", "Out", "Resp", "Gamepad",
-            "Obj",
+            "Obj", "Upload",
         ];
         for name in names.into_iter().chain(tanda_core::open::KINDS.iter().map(|k| k.name)) {
             let new = match name {

@@ -3,6 +3,7 @@ mod conn;
 mod form;
 mod frame;
 mod handshake;
+mod multipart;
 mod request;
 mod response;
 mod robust;

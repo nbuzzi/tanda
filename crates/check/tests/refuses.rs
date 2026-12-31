@@ -721,7 +721,7 @@ fn what_stands_around_a_route() {
     get("@filter(\"check\")", &["C023", "the filter check must be a fn(HttpError, HttpRequest) -> HttpResponse"]);
     get("@filter(\"late\")\n@filter(\"late\")", &["C011", "a filter before late takes the same type"]);
     get("@limit(\"body\")", &["C022", "@limit takes what and how much"]);
-    get("@limit(\"size\", \"1 KB\")", &["C010", "there are \"body\" and \"time\""]);
+    get("@limit(\"size\", \"1 KB\")", &["C010", "there are \"body\", \"time\", \"file\""]);
     for text in ["2", "s", "-2 s", "2 h", "0 s", "1.5 s", "99999999999999999999 s"] {
         get(&format!("@limit(\"time\", \"{text}\")"), &["C022", "\"2 s\", with ms, s or min"]);
     }
@@ -1017,4 +1017,36 @@ fn t(req: HttpRequest) -> Option<HttpResponse> { if req.body == \"\" { None } el
 @guard(\"t\")\n@post(\"/text\")\nfn text_of(req: HttpRequest) -> Str { req.body }
 1",
     );
+}
+
+#[test]
+fn a_route_takes_files_as_the_body_or_as_fields_of_it() {
+    for fine in [
+        "@post(\"/a\")\nfn f(file: Upload) -> Str { file.name + file.type }",
+        "@post(\"/a\")\nfn f(file: Option<Upload>) -> Int { 1 }",
+        "@post(\"/a\")\nfn f(files: [Upload]) -> Int { files.len() }",
+        "struct New { title: Str, n: Option<Int>, photo: Upload, more: [Upload] }\n@post(\"/a\")\nfn f(new: New) -> Int { new.photo.data.len() }",
+        "struct New { photo: Upload }\n@post(\"/a\")\nfn f(new: Result<New, Form>) -> Int { 1 }",
+        "@post(\"/a\")\n@limit(\"parts\", \"5\")\n@limit(\"file\", \"2 MB\")\n@limit(\"part header\", \"1 KB\")\nfn f(file: Upload) -> Int { 1 }",
+        "struct Upload { n: Int }\n@post(\"/a\")\nfn f(mine: Upload) -> Int { mine.n }",
+    ] {
+        ok(&format!("{fine}\n1"));
+    }
+    has("@get(\"/a\")\nfn f(file: Upload) -> Int { 1 }\n1", &["C023", "file would be the body, and GET has none"]);
+    has("@post(\"/a\")\nfn f(a: Upload, b: Upload) -> Int { 1 }\n1", &["C023", "would both be the body"]);
+    // A form that may be wrong has a struct for its fields: the fields of Upload itself are not those of a form.
+    has("@post(\"/a\")\nfn f(file: Result<Upload, Form>) -> Int { 1 }\n1", &["C023", "has a struct for its fields and not Upload"]);
+    has("struct In { u: Upload }\nstruct Out { in: In }\n@post(\"/a\")\nfn f(new: Out) -> Int { 1 }\n1", &["C023", "deeper inside"]);
+    has("@post(\"/a\")\nfn f(new: {Str: Upload}) -> Int { 1 }\n1", &["C023", "deeper inside"]);
+    has("struct New { u: Upload, at: Bytes }\n@post(\"/a\")\nfn f(new: New) -> Int { 1 }\n1", &["C023", "at of New is a Bytes"]);
+    has("@post(\"/a\")\nfn f(file: Upload) -> Upload { file }\n1", &["C023"]);
+    has("fn f(file: Upload) -> Str { to_json(file) }\n1", &["C023"]);
+    // req.body is empty there, so a check of it would check nothing.
+    has("@post(\"/a\")\nfn f(req: HttpRequest, file: Upload) -> Int { req.body.len() }\n1", &["C023", "takes files"]);
+    let guard = "fn g(req: HttpRequest) -> Option<HttpResponse> { if req.body == \"\" { None } else { None } }\n";
+    has(&format!("{guard}@post(\"/a\")\n@guard(\"g\")\nfn f(file: Upload) -> Int {{ 1 }}\n1"), &["C023", "g reads req.body"]);
+    has("@post(\"/a\")\n@limit(\"file\", \"1 MB\")\nfn f(data: Bytes) -> Int { 1 }\n1", &["C023", "takes no Upload"]);
+    has("@post(\"/a\")\n@limit(\"parts\", \"1001\")\nfn f(file: Upload) -> Int { 1 }\n1", &["C022", "1000"]);
+    has("@post(\"/a\")\n@limit(\"parts\", \"0\")\nfn f(file: Upload) -> Int { 1 }\n1", &["C022"]);
+    has("@post(\"/a\")\n@limit(\"file\", \"65 MB\")\nfn f(file: Upload) -> Int { 1 }\n1", &["C022", "64 MB"]);
 }

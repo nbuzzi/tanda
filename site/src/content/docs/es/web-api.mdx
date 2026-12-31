@@ -245,9 +245,10 @@ El verificador averigua de dónde viene cada parámetro, por su tipo y su nombre
 | Otro Str, Int, Float o Bool, o un `Option` de uno | Lo que va después de `?` con ese nombre |
 | Un struct, una lista o cualquier otra cosa | El cuerpo, como JSON o como formulario. Uno solo |
 | `Bytes` | El cuerpo tal como se mandó, de cualquier tipo: una imagen, un mensaje firmado |
+| `Upload`, `Option<Upload>`, `[Upload]`, o un struct con campos así | Los archivos de un formulario (`multipart/form-data`): [Archivos](/es/forms/#archivos) |
 | `HttpRequest` | Todo a mano: `method`, `path`, `body`, `params`, `query` y `headers`, con sus nombres en minúsculas |
 
-`body` de un `HttpRequest` es un texto. Un pedido cuyo cuerpo no es UTF-8 se contesta con 400 antes de que tu programa lo vea, porque un texto solo podría tenerlo cambiado. Para recibir un cuerpo así, dale al handler un parámetro de `Bytes`. En esa ruta `req.body` está vacío y los bytes están en el parámetro. Un guard que mirara el texto vacío dejaría pasar todo, así que Tanda no arranca (C023) cuando el handler, un guard, un middleware u otra función de la ruta lee `req.body`, o guarda, imprime o devuelve el pedido. Revisá los bytes en el handler. Los archivos de un formulario (`multipart/form-data`) no se separan.
+`body` de un `HttpRequest` es un texto. Un pedido cuyo cuerpo no es UTF-8 se contesta con 400 antes de que tu programa lo vea, porque un texto solo podría tenerlo cambiado. Para recibir un cuerpo así, dale al handler un parámetro de `Bytes`. En esa ruta `req.body` está vacío y los bytes están en el parámetro. Un guard que mirara el texto vacío dejaría pasar todo, así que Tanda no arranca (C023) cuando el handler, un guard, un middleware u otra función de la ruta lee `req.body`, o guarda, imprime o devuelve el pedido. Revisá los bytes en el handler. Una ruta que recibe archivos como `Upload` tiene la misma regla.
 
 ### Qué da
 
@@ -443,6 +444,6 @@ Las annotations se parecen a los decoradores de NestJS, y detrás hay mucho meno
 - **Contraseñas y sesiones** tienen su propia página: [Proteger una app](/es/security/).
 - **Sin cifrado.** Para HTTPS poné adelante un servidor como Caddy o nginx.
 - **Solo esta computadora llega** con `127.0.0.1:8080`. Para todas las demás tiene que ser `0.0.0.0:8080`, en el programa y en lo que permitís.
-- No recibe archivos en un formulario (`multipart/form-data`), no comprime y no habla HTTP/2.
+- Los archivos de un formulario se leen enteros en memoria, hasta 64 MB. No comprime y no habla HTTP/2.
 
 Así que sirve para una herramienta de un equipo, un prototipo, un webhook o un servicio que consultan pocos. Para muchos a la vez usá NestJS, Go u otro que se hizo para eso.

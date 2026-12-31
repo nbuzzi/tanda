@@ -449,7 +449,7 @@ pub const ALL: &[Builtin] = &[
     machine("web_serve", "(Str)", "serves annotated HTTP and WebSocket routes on addr"),
     machine(
         "web_ask",
-        "(Str, Str, Str, {Str: Str}) -> HttpResponse",
+        "(Str, Str, T, {Str: Str}) -> HttpResponse",
         "web_ask(\"GET\", \"/path\", body, headers): what the routes of this program answer, without a port",
     ),
     machine("web_use", "(T)", "in a test: this value in the place of the service with its type, for every web_ask after it"),

@@ -1,0 +1,15 @@
+@* One form with a file. enctype makes the browser send the file, with and without the script of the page. *@
+@view photos(all: [Str], form: Form)
+<h1>Photos</h1>
+<form on:submit="/photos" enctype="multipart/form-data">
+  <label>Title <input type="text" name="title" value={form.values.get("title")} required></label>
+  @if let Some(why) = form.errors.get("title") { <small>{why}</small> }
+  <label>A PNG, at most 2 MB <input type="file" name="photo" accept="image/png"></label>
+  @if let Some(why) = form.errors.get("photo") { <small>{why}</small> }
+  <button>Send</button>
+</form>
+<ul>
+  @for name in all {
+    <li><a href="/photos/{name}">{name}</a></li>
+  }
+</ul>

@@ -7,6 +7,10 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 - Short programs start sooner with `--llvm` and `--llvm-auto` when their code is kept: they pass over the program and write it for `clang` only when it has to be made. After a new build of `tanda`, all code is made again.
 - A little faster with `--llvm`, with and without `--release`, where small functions call each other often: a function asks once whether the stack is nearly used up, not again for each call that was put into it. The limits are the same.
+- File uploads: a route can take files of a form (`multipart/form-data`) as `Upload { name: Str, type: Str, data: Bytes }`, as a parameter (`photo: Upload`, `Option<Upload>`, `[Upload]`) or as fields of a struct beside its texts, also in `Result<T, Form>`. `name` is made into one harmless name of a file. Limits of the whole body, of each file, of the number of parts and of their headers are set with `@limit`. Give the form `enctype="multipart/form-data"`; `on:submit` then sends the files too.
+- `web_ask` takes a body of `Bytes`, so a `test` can send what is no text.
+- **Breaking:** the script of a page leaves the files of a form without `enctype="multipart/form-data"` out of what it sends. Before, it sent the text `[object File]` for each. To get the file, add the `enctype` and take an `Upload`.
+- **Breaking:** the script of a page sends a form with `enctype="multipart/form-data"` as that, and no longer as JSON, so a route that takes no `Upload` answers 415, as it did without the script. Take the `enctype` away, or take an `Upload`.
 
 ## 0.6.0 (2026-12-30)
 
