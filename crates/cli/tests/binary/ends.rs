@@ -185,8 +185,10 @@ fn a_second_stop_does_not_wait_for_the_answers() {
     ask(&mut stream, "/never");
     assert_eq!(server.line(), "in");
     let start = server.stop();
-    std::thread::sleep(Duration::from_millis(1200));
+    // Stops less than 1 s apart count as one, and a busy computer may notice the first one late.
+    std::thread::sleep(Duration::from_millis(2500));
     server.stop();
     assert_eq!(server.child.wait().unwrap().code(), Some(130));
-    assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
+    // Without the second stop it would end only when the answer is cut, after more than 7 s.
+    assert!(start.elapsed() < Duration::from_secs(6), "{:?}", start.elapsed());
 }
