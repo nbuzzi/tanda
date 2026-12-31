@@ -22,6 +22,9 @@
 
 mod accents;
 mod canvas;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod dx12;
 mod fit;
 mod font;
 mod gl;
@@ -30,6 +33,9 @@ mod keys;
 mod mesh;
 mod pad;
 mod pointer;
+mod renderer;
+#[cfg(all(test, any(windows, target_os = "linux")))]
+mod scenes;
 #[cfg(any(windows, target_os = "linux"))]
 #[allow(unsafe_code)]
 mod skin;
@@ -60,6 +66,7 @@ pub use input::{Button, Event, Input};
 pub use keys::Key;
 pub use mesh::{Mesh, Texture, MAX_TEXTURE_SIDE};
 pub use pad::{Gamepad, Pads, PADS, PAD_BUTTONS};
+pub use renderer::Renderer;
 #[cfg(windows)]
 pub use window::on_session_end;
 pub use window::{Options, Remote, Size, Window};

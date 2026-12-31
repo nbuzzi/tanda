@@ -97,7 +97,7 @@ system_fns!(GdiApi {
     SwapBuffers(HDC) -> BOOL;
 });
 
-pub(crate) struct Apis {
+struct Apis {
     gl: GlApi,
     skin: skin::Api,
     user: UserApi,
@@ -106,7 +106,7 @@ pub(crate) struct Apis {
 
 static APIS: OnceLock<Option<Apis>> = OnceLock::new();
 
-pub(crate) fn apis() -> Result<&'static Apis, Error> {
+fn apis() -> Result<&'static Apis, Error> {
     APIS.get_or_init(|| {
         let user = UserApi::load(load_system("user32.dll")?)?;
         let gdi = GdiApi::load(load_system("gdi32.dll")?)?;
@@ -180,7 +180,14 @@ impl Gl {
     }
 
     /// Draws and shows a frame, and gives the error of OpenGL, which is 0 for none. SAFETY: as `open`.
-    pub unsafe fn draw(&mut self, frame: &Frame, (width, height): (u32, u32)) -> Result<u32, Error> {
+    pub unsafe fn draw(&mut self, frame: &Frame, size: (u32, u32)) -> Result<u32, Error> {
+        let err = self.paint(frame, size);
+        (self.api.gdi.SwapBuffers)(self.hdc);
+        Ok(err)
+    }
+
+    /// Draws a frame that is not shown yet. SAFETY: as `open`.
+    unsafe fn paint(&mut self, frame: &Frame, (width, height): (u32, u32)) -> u32 {
         let api = self.api;
         (api.gl.glViewport)(0, 0, width as i32, height as i32);
         (api.gl.glClearColor)(frame.clear_color[0], frame.clear_color[1], frame.clear_color[2], 1.0);
@@ -195,9 +202,7 @@ impl Gl {
             glass(api, frame);
         }
         (api.gl.glFlush)();
-        let err = (api.gl.glGetError)();
-        (api.gdi.SwapBuffers)(self.hdc);
-        Ok(err)
+        (api.gl.glGetError)()
     }
 }
 
@@ -249,8 +254,45 @@ unsafe fn glass(api: &Apis, frame: &Frame) {
 
 #[cfg(test)]
 mod tests {
+    use super::{load_system, proc_addr, Gl};
     use crate::gl::GlWindow;
+    use crate::scenes::{self, SIDE};
     use crate::{Error, Key};
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP};
+
+    /// The same list as for DirectX 12, so that both show the same.
+    #[test]
+    #[ignore = "reads what is drawn in a window that nobody sees, which a driver need not allow"]
+    fn the_scenes_are_seen_with_opengl() {
+        type ReadPixels = unsafe extern "system" fn(i32, i32, i32, i32, u32, u32, *mut u8);
+        const RGBA: u32 = 0x1908;
+        const BYTES: u32 = 0x1401;
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        // SAFETY: a window and a context of this thread, and a pixel has 4 bytes.
+        unsafe {
+            let side = SIDE as i32;
+            let hwnd = CreateWindowExW(0, class.as_ptr(), null(), WS_POPUP, 0, 0, side, side, null_mut(), null_mut(), null_mut(), null());
+            assert!(!hwnd.is_null());
+            let mut gl = Gl::open(hwnd).unwrap();
+            let read = load_system("opengl32.dll").and_then(|gl| proc_addr(gl, c"glReadPixels")).unwrap();
+            let read = std::mem::transmute::<unsafe extern "system" fn() -> isize, ReadPixels>(read);
+            let mut window = GlWindow::without_screen("scenes", SIDE, SIDE).unwrap();
+            for scene in scenes::all() {
+                scene.put(&mut window);
+                assert_eq!(gl.paint(&window.frame(), (SIDE, SIDE)), 0, "{}", scene.what);
+                let pixel = |(x, y): &(i32, i32)| {
+                    let mut rgba = [0u8; 4];
+                    // Its rows go up.
+                    read(*x, side - 1 - *y, 1, 1, RGBA, BYTES, rgba.as_mut_ptr());
+                    u32::from_be_bytes([0, rgba[0], rgba[1], rgba[2]])
+                };
+                scene.compare(&scene.places.iter().map(pixel).collect::<Vec<_>>()).unwrap();
+            }
+            drop(gl);
+            DestroyWindow(hwnd);
+        }
+    }
 
     #[test]
     fn wgl_smoke_test() {

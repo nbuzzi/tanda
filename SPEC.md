@@ -564,8 +564,9 @@ canvas from its left upper corner, also those of the mouse. What lies outside is
 - `gl_key_pressed(w, name) -> Bool` says whether it went down since the last frame, also when it is up again.
 - `gl_mouse(w) -> (Float, Float)` is where the mouse is, in the places of `gl_text`; it can lie outside. `gl_clicked(w, button)` says whether a button of the mouse went down since the last frame, also when it is up again, and `gl_dragging(w, button)` whether it is down.
 - `gl_look(w, on) -> (Float, Float)` with `true` holds the mouse inside of the window, where nobody sees it, and gives how far it went between the last two frames, in pixels of the screen, to the right and down. With `false` it lets the mouse go and gives `(0.0, 0.0)`. While another window has the keyboard, the mouse is free, and it is held again when this one has it. Closing the window lets it go.
-- `gl_close(w)` closes the window and releases its OpenGL context.
-- On Windows, OpenGL loads `opengl32.dll` dynamically from System32. On other platforms, `gl_open` returns R012. In `tanda test`, `gl_open` creates a headless window without touching a GPU or screen.
+- `gl_close(w)` closes the window and releases what drew in it.
+- Windows, with `opengl32.dll` from System32, and Linux with X11 or Xwayland, with `libX11.so.6` and `libGL.so.1`. Everywhere else `gl_open` is R012. In `tanda test`, `gl_open` creates a headless window without touching a GPU or screen.
+- **What draws.** The variable of the environment `TANDA_RENDERER` is read when `gl_open` opens a real window. Not set, empty or `gl`: OpenGL. On Windows also `dx12`: DirectX 12 on the graphics card that Windows lists first, and `dx12-software`: DirectX 12 without a card, which is slow. Both are experimental and draw the same as OpenGL. Any other value, or one that this computer cannot do, is R012; OpenGL is never taken instead. When the card is lost, `gl_show` is R012 with the reason of the system, then and in every later frame.
 
 ### Gamepads
 

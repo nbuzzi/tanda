@@ -5,6 +5,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- **Experimental**, on Windows: with the variable `TANDA_RENDERER=dx12`, 3D windows are drawn with DirectX 12 instead of OpenGL, and with `dx12-software` without a graphics card. They show the same, and are not meant to be faster yet. Without the variable nothing changes. It is the first step of [a renderer of our own](docs/decisions/067-own-renderer.md).
+
 ## 0.8.0 (2026-12-31)
 
 - Logs with levels: `log_debug`, `log_info`, `log_warn` and `log_error` write a line with the time to standard error, and `log_level("warn")` leaves out the lower ones. Line ends and other control characters in the text are escaped, so what a visitor sends cannot forge a line.

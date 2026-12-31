@@ -3,12 +3,14 @@
 //! No `unsafe` code lives here. On Windows, `win32_surface.rs` opens a native window, and `win32_gl.rs` draws in it
 //! with `opengl32.dll`, loaded dynamically from System32. On Linux, `x11_gl.rs` dynamically loads `libX11.so.6` and
 //! `libGL.so.1` (GLX). On other platforms, `GlWindow::open` returns `Error::NoScreen`.
+//! With `Renderer::DirectX12`, `dx12.rs` draws in the window of Windows instead.
 //! `GlWindow::without_screen` supports headless automated tests everywhere.
 use crate::canvas::{MAX_PIXELS, MAX_SIDE};
 use crate::input::{Button, Input};
 use crate::mesh::{letters, Fog, Light, Look, Mesh, Texture};
 use crate::pointer::Pointer;
 use crate::window::Pace;
+use crate::Renderer;
 use crate::{Color, Error, Key};
 use std::sync::Arc;
 use std::time::Instant;
@@ -272,7 +274,7 @@ enum Backend {
     },
 }
 
-/// A native 3D OpenGL window (WGL on Windows, GLX on Linux).
+/// A native 3D window: OpenGL (WGL on Windows, GLX on Linux), or another `Renderer` for who asks for it.
 pub struct GlWindow {
     backend: Backend,
     width: u32,
@@ -301,11 +303,19 @@ pub struct GlWindow {
 impl GlWindow {
     /// Opens a native OpenGL 3D window.
     pub fn open(title: &str, width: u32, height: u32) -> Result<GlWindow, Error> {
+        GlWindow::open_with(title, width, height, Renderer::OpenGl)
+    }
+
+    /// Opens a native 3D window in which this renderer draws. Where it cannot, that is an error, and no other one is taken.
+    pub fn open_with(title: &str, width: u32, height: u32, renderer: Renderer) -> Result<GlWindow, Error> {
         validate_size(width, height)?;
+        renderer.here()?;
         let aspect = width as f32 / height as f32;
         let projection = Mat4::perspective(60f32.to_radians(), aspect, 0.1, 100.0)?;
         let view = Mat4::look_at(Vec3::new(0.0, 0.0, 4.0), Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0))?;
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(windows)]
+        let backend = Backend::Native(NativeGlBackend::open(title, width, height, renderer)?);
+        #[cfg(target_os = "linux")]
         let backend = Backend::Native(NativeGlBackend::open(title, width, height)?);
         #[cfg(not(any(windows, target_os = "linux")))]
         {
@@ -535,11 +545,11 @@ impl GlWindow {
         Ok(())
     }
 
-    /// Renders and swaps the current frame, returning elapsed seconds since the previous frame, 0 at the first one.
-    pub fn show(&mut self) -> Result<f64, Error> {
+    /// Takes all that was drawn since the last frame.
+    pub(crate) fn frame(&mut self) -> Frame {
         // The next frame has about as much as this one: its place is made at once.
         let (corners, size) = (self.verts.len(), self.size());
-        let frame = Frame {
+        Frame {
             clear_color: self.clear_color,
             projection: self.projection,
             view: self.view,
@@ -547,7 +557,12 @@ impl GlWindow {
             colors: std::mem::replace(&mut self.colors, Vec::with_capacity(corners)),
             textured: std::mem::take(&mut self.textured),
             flat: self.glass(size),
-        };
+        }
+    }
+
+    /// Renders and swaps the current frame, returning elapsed seconds since the previous frame, 0 at the first one.
+    pub fn show(&mut self) -> Result<f64, Error> {
+        let frame = self.frame();
         match &mut self.backend {
             #[cfg(any(windows, target_os = "linux"))]
             Backend::Native(native) => {
@@ -609,7 +624,8 @@ impl GlWindow {
         self.pointer.is_down(button)
     }
 
-    /// Returns the OpenGL error code recorded during the last `show()` (0 means no error).
+    /// Returns the OpenGL error code recorded during the last `show()` (0 means no error). With DirectX 12 it is always 0: there, `show`
+    /// itself gives the error.
     pub fn last_error(&self) -> u32 {
         self.last_gl_error
     }
@@ -620,7 +636,7 @@ impl GlWindow {
     }
 
     /// The number of the window on the screen, by which a test finds it
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(test, any(windows, target_os = "linux")))]
     pub(crate) fn number(&self) -> usize {
         match &self.backend {
             Backend::Native(native) => native.number(),
@@ -628,7 +644,7 @@ impl GlWindow {
         }
     }
 
-    /// Closes the window and releases its OpenGL context.
+    /// Closes the window and releases what drew in it.
     pub fn close(&mut self) {
         match &mut self.backend {
             #[cfg(any(windows, target_os = "linux"))]

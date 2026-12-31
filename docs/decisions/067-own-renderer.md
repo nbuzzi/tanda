@@ -1,6 +1,6 @@
 # Decision 067: A renderer of our own, for DirectX 12, Vulkan and Metal
 
-Status: **decided by the owner: that Tanda gets its own renderer, with these three, phones in view, and DirectX 12 first.** How it is built, below, is the plan. **Nothing of it is built yet.** It replaces part B of [028](028-games-and-godot.md), which recommended OpenGL 3.3, and the words "phones" in its list of what is not planned. It builds on [024](024-opengl-3d.md).
+Status: **decided by the owner: that Tanda gets its own renderer, with these three, phones in view, and DirectX 12 first.** How it is built, below, is the plan. **Stage 1 is written, but for one point: nobody has seen yet whether the Windows machine of CI has WARP.** The rest is not built. It replaces part B of [028](028-games-and-godot.md), which recommended OpenGL 3.3, and the words "phones" in its list of what is not planned. It builds on [024](024-opengl-3d.md).
 
 **What stays.** OpenGL 1.1 stays, and stays what a program gets, until the new way has passed the list in "When it becomes the default". It also stays after that, for computers without DirectX 12 or Vulkan. No program has to change, and the 2D window keeps drawing in Rust, the same pixels on every system ([011](011-windows-and-drawing.md)).
 
@@ -178,13 +178,20 @@ From then on, a program that did not choose gets OpenGL when the new way is not 
 
 **Done when:**
 
-- [ ] The scenes of `a_picture_is_seen_on_a_shape`, and one with colored triangles in front of and behind each other, are drawn on WARP and read back, within 3 of 255, with the debug layer silent.
-- [ ] A test asks for a frame, a much bigger one, an empty one, a picture whose mesh is gone, and another size of the window, all with the debug layer.
-- [ ] A test takes the device away (`RemoveDevice`) and gets R012 with the reason, not a crash and not an endless wait.
-- [ ] `game_3d_cube`, `snow_road`, `island_flight`, `moon_garden`, `model_view` and `texture_view` run on a real card and were looked at beside OpenGL.
-- [ ] Without the variable, no test and no picture changes, and `d3d12.dll` is not loaded.
+- [x] The scenes of `a_picture_is_seen_on_a_shape`, and one with colored triangles in front of and behind each other, are drawn on WARP and read back, within 3 of 255, with the debug layer silent.
+- [x] A test asks for a frame, a much bigger one, an empty one, a picture whose mesh is gone, and another size of the window, all with the debug layer.
+- [x] A test takes the device away (`RemoveDevice`) and gets R012 with the reason, not a crash and not an endless wait.
+- [x] `game_3d_cube`, `snow_road`, `island_flight`, `moon_garden`, `model_view` and `texture_view` run on a real card and were looked at beside OpenGL. One frame of each was compared on one card: at most 1 of 10,000 pixels differs by more than 3 of 255.
+- [x] Without the variable, no test and no picture changes, and `d3d12.dll` is not loaded.
 - [ ] The Windows machine of CI has run the scenes on WARP, or this document says that it cannot, and what is done instead.
-- [ ] `cargo clippy -- -D warnings` was run on Windows, because CI runs it only on Linux and would not see these files.
+- [x] `cargo clippy -- -D warnings` was run on Windows, because CI runs it only on Linux and would not see these files.
+
+What came out of it:
+
+- The debug layer alone did not hear that the barrier of a picture was forgotten, neither on WARP nor on a card, and the pictures were right all the same. So the tests also let it look at what the card itself does ("GPU-based validation"), which hears it. They take some seconds for that.
+- A place in a table that is wrong would be a crash, but a struct with a wrong size was the mistake that happened: a struct inside of another one that is filled up. The sizes are now compared with those of C++ when Tanda is compiled.
+- Every device of a process for the same card is the same one. A card that is lost is lost for all windows, and the tests run one after the other.
+- OpenGL on Windows passes the same scenes (`the_scenes_are_seen_with_opengl`, which is left out by default).
 
 ## What would change this
 

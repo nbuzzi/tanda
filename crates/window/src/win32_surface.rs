@@ -3,11 +3,12 @@
 //!
 //! All libraries are loaded exclusively from System32, when the first such window opens.
 #![allow(non_snake_case)]
+use crate::dx12::{Card, Dx12};
 use crate::gl::Frame;
 use crate::input::Button;
 use crate::pointer::{middle, Pointer};
-use crate::win32_gl::{self, Gl};
-use crate::{Error, Key};
+use crate::win32_gl::Gl;
+use crate::{Error, Key, Renderer};
 use std::ffi::{c_void, CStr};
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
@@ -125,6 +126,31 @@ fn can_be_seen(user: &UserApi) -> bool {
     known == 0 || flags[2] & VISIBLE != 0
 }
 
+/// What draws in the window, on its thread
+enum Painter {
+    Gl(Gl),
+    Dx12(Box<Dx12>),
+}
+
+impl Painter {
+    /// SAFETY: on the thread of `hwnd`, which is a window of this program that lives longer than what this gives.
+    unsafe fn open(hwnd: HWND, renderer: Renderer) -> Result<Painter, Error> {
+        Ok(match renderer {
+            Renderer::OpenGl => Painter::Gl(Gl::open(hwnd)?),
+            Renderer::DirectX12 => Painter::Dx12(Box::new(Dx12::open(hwnd, Card::First)?)),
+            Renderer::DirectX12Software => Painter::Dx12(Box::new(Dx12::open(hwnd, Card::Software)?)),
+        })
+    }
+
+    /// Draws and shows a frame, and gives the error of OpenGL, which is 0 for none and with DirectX 12. SAFETY: as `open`.
+    unsafe fn draw(&mut self, frame: &Frame, size: (u32, u32)) -> Result<u32, Error> {
+        match self {
+            Painter::Gl(gl) => gl.draw(frame, size),
+            Painter::Dx12(dx12) => dx12.draw(frame, size).map(|()| 0),
+        }
+    }
+}
+
 struct Shared {
     open: AtomicBool,
     width: AtomicU32,
@@ -165,11 +191,10 @@ pub(crate) struct Surface {
 }
 
 impl Surface {
-    pub fn open(title: &str, width: u32, height: u32) -> Result<Surface, Error> {
+    pub fn open(title: &str, width: u32, height: u32, renderer: Renderer) -> Result<Surface, Error> {
         let user = user_api()?;
-        win32_gl::apis()?;
         if !can_be_seen(user) {
-            return Err(Error::NoScreen("there is no screen for an OpenGL window: running without an interactive desktop".into()));
+            return Err(Error::NoScreen("there is no screen for a 3D window: running without an interactive desktop".into()));
         }
         let shared = Arc::new(Shared {
             open: AtomicBool::new(true),
@@ -189,11 +214,18 @@ impl Surface {
         let title = title.to_string();
         let thread = std::thread::Builder::new()
             .name("gl-window".into())
-            .spawn(move || window_thread(user, thread_shared, &title, width, height, rx, ready_tx))
-            .map_err(|e| Error::NoScreen(format!("cannot open an OpenGL window: {e}")))?;
-        let hwnd =
-            ready_rx.recv().unwrap_or_else(|_| Err(Error::NoScreen("OpenGL window thread exited before creating a context".into())))?;
+            .spawn(move || window_thread(user, thread_shared, &title, (width, height), renderer, rx, ready_tx))
+            .map_err(|e| Error::NoScreen(format!("cannot open a 3D window: {e}")))?;
+        let hwnd = ready_rx
+            .recv()
+            .unwrap_or_else(|_| Err(Error::NoScreen("the thread of the 3D window ended before anything could draw in it".into())))?;
         Ok(Surface { shared, tx, hwnd, thread: Some(thread) })
+    }
+
+    /// The handle of the window, for tests
+    #[cfg(test)]
+    pub fn number(&self) -> usize {
+        self.hwnd
     }
 
     pub fn is_open(&self) -> bool {
@@ -229,7 +261,7 @@ impl Surface {
             return Ok(0);
         }
         let (ack_tx, ack_rx) = mpsc::sync_channel(1);
-        self.tx.send(Command::Present(Box::new(frame), ack_tx)).map_err(|_| Error::Lost("the OpenGL window is closed".into()))?;
+        self.tx.send(Command::Present(Box::new(frame), ack_tx)).map_err(|_| Error::Lost("the 3D window is closed".into()))?;
         ack_rx.recv().unwrap_or(Ok(0))
     }
 
@@ -376,14 +408,14 @@ fn window_thread(
     user: &'static UserApi,
     shared: Arc<Shared>,
     title: &str,
-    width: u32,
-    height: u32,
+    size: (u32, u32),
+    renderer: Renderer,
     rx: mpsc::Receiver<Command>,
     ready: mpsc::SyncSender<Result<usize, Error>>,
 ) {
     // SAFETY: `shared` lives until the end of this function, and so longer than the window.
-    let setup = unsafe { create_window(user, &shared, title, width, height) };
-    let (hwnd, mut renderer) = match setup {
+    let setup = unsafe { create_window(user, &shared, title, size, renderer) };
+    let (hwnd, mut painter) = match setup {
         Ok(both) => both,
         Err(err) => {
             shared.open.store(false, Relaxed);
@@ -393,7 +425,7 @@ fn window_thread(
     };
     let _ = ready.send(Ok(hwnd as usize));
 
-    // SAFETY: `hwnd` and `renderer` are valid and exclusively owned by this thread until cleanup below.
+    // SAFETY: `hwnd` and `painter` are valid and exclusively owned by this thread until cleanup below.
     unsafe {
         let mut msg: MSG = zeroed();
         while shared.open.load(Relaxed) {
@@ -408,7 +440,7 @@ fn window_thread(
             match rx.recv_timeout(Duration::from_millis(4)) {
                 Ok(Command::Present(frame, ack)) => {
                     let size = (shared.width.load(Relaxed).max(1), shared.height.load(Relaxed).max(1));
-                    let _ = ack.send(renderer.draw(&frame, size));
+                    let _ = ack.send(painter.draw(&frame, size));
                 }
                 Ok(Command::Close) => {
                     shared.open.store(false, Relaxed);
@@ -422,7 +454,7 @@ fn window_thread(
             }
         }
         follow(user, hwnd, &shared, false);
-        drop(renderer);
+        drop(painter);
         (user.SetWindowLongPtrW)(hwnd, GWLP_USERDATA, 0);
         (user.DestroyWindow)(hwnd);
         let _guard = CLASS_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
@@ -431,7 +463,13 @@ fn window_thread(
 }
 
 /// The window and what draws in it. SAFETY: called only on the thread of the window; `shared` outlives the HWND.
-unsafe fn create_window(user: &'static UserApi, shared: &Arc<Shared>, title: &str, width: u32, height: u32) -> Result<(HWND, Gl), Error> {
+unsafe fn create_window(
+    user: &'static UserApi,
+    shared: &Arc<Shared>,
+    title: &str,
+    (width, height): (u32, u32),
+    renderer: Renderer,
+) -> Result<(HWND, Painter), Error> {
     let hinst = module();
     let class = WNDCLASSW {
         style: CS_OWNDC,
@@ -468,10 +506,10 @@ unsafe fn create_window(user: &'static UserApi, shared: &Arc<Shared>, title: &st
         Arc::as_ptr(shared).cast(),
     );
     if hwnd.is_null() {
-        return Err(Error::NoScreen(format!("cannot create OpenGL window: Windows error {}", GetLastError())));
+        return Err(Error::NoScreen(format!("cannot create a 3D window: Windows error {}", GetLastError())));
     }
-    let renderer = match Gl::open(hwnd) {
-        Ok(renderer) => renderer,
+    let painter = match Painter::open(hwnd, renderer) {
+        Ok(painter) => painter,
         Err(e) => {
             (user.DestroyWindow)(hwnd);
             return Err(e);
@@ -483,5 +521,5 @@ unsafe fn create_window(user: &'static UserApi, shared: &Arc<Shared>, title: &st
     shared.height.store(client.bottom.max(1) as u32, Relaxed);
     (user.ShowWindow)(hwnd, SW_SHOWNORMAL);
     (user.SetForegroundWindow)(hwnd);
-    Ok((hwnd, renderer))
+    Ok((hwnd, painter))
 }
