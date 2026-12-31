@@ -11,6 +11,7 @@
 use crate::beside::{Job, Pool, Setup};
 use crate::code::{Closure, CompiledRoute, Op};
 use crate::exec::{too_deep, RunOutcome, Suspended, Vm};
+use crate::jobs::Schedule;
 use crate::parts::{self, Waiting};
 use crate::shield;
 use crate::values::{error, fault, owns, Fault};
@@ -306,7 +307,7 @@ impl Vm<'_> {
             self.answer(conn, &done.request, response, VecDeque::new());
         }
         while let Some(&(id, _, beside)) = pool.waiting.front() {
-            if !beside && pool.running > 0 {
+            if pool.job_waits || !beside && pool.running > 0 {
                 break;
             }
             if self.host.going().is_err() {
@@ -333,7 +334,7 @@ impl Vm<'_> {
         // A refused one is said only once, which this thread knows.
         let welcome = !changes || shield::stranger(&request, &self.origins).is_none();
         let beside = welcome && table.beside(self.code, &pool.beside, request.method, &request.path);
-        if beside && pool.waiting.is_empty() {
+        if beside && pool.waiting.is_empty() && !pool.job_waits {
             pool.give(Job { conn: conn.id, request, origins: self.origins.clone(), told_origin: self.told_origin });
         } else if !beside && pool.waiting.is_empty() && pool.running == 0 {
             return Some(request);
@@ -417,6 +418,9 @@ impl Vm<'_> {
         let mut connections = 0u64;
         // Since when it takes nobody new, because it has to end
         let mut ending: Option<Instant> = None;
+        // A server that a job starts runs none, so no job runs beside itself.
+        let jobs = if self.way.in_job { &[][..] } else { &self.code.jobs[..] };
+        let mut schedule = Schedule::new(jobs.iter().map(|job| job.every));
 
         let result = (|| -> Result<Value, Fault> {
             loop {
@@ -564,6 +568,24 @@ impl Vm<'_> {
                         fibers.swap(f, last);
                     }
                     f += 1;
+                }
+
+                // 5. The job that is due, one in each turn, so that requests are read between two of them.
+                let due = schedule.due().filter(|_| ending.is_none() && !self.host.closing());
+                if let Some(pool) = pool.as_deref_mut() {
+                    pool.job_waits = due.is_some();
+                }
+                if let Some(at) = due.filter(|_| pool.as_deref().is_none_or(|pool| pool.running == 0)) {
+                    match self.run_job(stack, base, at) {
+                        Ok(None) => {}
+                        Ok(Some(failed)) => clock::paused(|| self.host.print(&format!("{} {}", failed.code, failed.message))),
+                        Err(_) => return Ok(Value::Unit),
+                    }
+                    schedule.done(at, jobs[at].every);
+                    if let Some(pool) = pool.as_deref_mut() {
+                        pool.job_waits = false;
+                    }
+                    progressed = true;
                 }
 
                 self.drain_leaving();

@@ -11,6 +11,7 @@ mod heap;
 mod lists;
 mod map;
 mod memory;
+mod numbers;
 mod rows;
 mod run;
 mod table;

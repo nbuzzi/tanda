@@ -60,6 +60,26 @@ With `--llvm`, to run a program or with `tanda build`, `--release` gives up two 
 
 Overflow, division by zero, bounds, depth of calls, the limits of memory and of values, and the permissions are checked as without it. It goes with one run, so not with `--watch`, and not with `tanda test`.
 
+## `--wrap-overflow`
+
+```sh
+tanda --llvm --release --wrap-overflow sim.tanda
+tanda build --llvm --release --wrap-overflow sim.tanda -o sim
+```
+
+This one takes a check away that finds mistakes, so read this before you use it. **`+`, `-`, `*` and unary `-` of whole numbers, also as `+=`, `-=` and `*=`, no longer report a result that does not fit.** The run goes on with the low 64 bits: `9223372036854775807 + 1` becomes `-9223372036854775808`. It works only when all three options are written, and no program, file or setting turns it on.
+
+What can then go wrong, in a program that has such a mistake:
+
+- It shows and **writes wrong numbers**, and ends with success. Without the option it would have ended with an error and changed no file.
+- A comparison goes the other way, so the program does other things than you meant, within what it is allowed to do.
+- An index that was computed from the number can point at another item of a list.
+- A loop may not end until `--seconds` ends the run.
+
+What still holds: nothing is read or written outside of a value, a runaway recursion ends with an error, and the limits and permissions are the same. Division and `%`, `sum`, `abs` and the other builtins, and the end of `a..=b` are still checked. A program with routes or `Shared` runs in the interpreter, which checks everything.
+
+Use it only for a program whose numbers you know to stay far from the ends. A program that wraps on purpose, such as a hash, needs no option: it has `x.wrapping_add(y)` and `x.wrapping_mul(y)`. It gains much where a loop only adds up or multiplies whole numbers, such as the items of a list, because `clang` can then take several at once. It gains a little in recursive calls, and nothing where the time goes into floats, division and `%`, or text.
+
 ## `--llvm-auto`
 
 It runs the kept code when there is some. Otherwise it runs as with `--native`, while `clang` makes the code beside it for the next time, starting once the run has lasted 100 ms. Without a `clang` it is `--native`, and says nothing.

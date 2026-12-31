@@ -350,6 +350,7 @@ pub const ANNOTATIONS: &[(&str, &str, &str)] = &[
     ),
     ("singleton", "singleton", "A service that is made once: whoever has a parameter of its type gets it."),
     ("scoped", "scoped", "A service that is made once for each request."),
+    ("every", "every(\"${1:30 s}\")", "A job: a server runs the function again and again, this long apart."),
     (
         "check",
         "check(\"${1:rules}\")$0",

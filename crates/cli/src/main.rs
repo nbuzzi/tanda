@@ -303,12 +303,18 @@ fn run(script: &Script, set: &Settings, stdin: bool) -> Result<i32, Stop> {
     let job = job("tanda", how);
     time_limit(&job, "tanda", set);
     let end = if set.json {
-        let report = run::run(script, set, run::Mode { plan: set.plan, stdin, live: None, late: false, built: false }, &job, output::data);
+        let report = run::run(
+            script,
+            set,
+            run::Mode { plan: set.plan, stdin, live: None, late: false, built: false, log_collected: false },
+            &job,
+            output::data,
+        );
         unless_stopped(&job);
         show(&output::json(&report, set.plan).to_string());
         report.end.map(|_| ())
     } else {
-        let mode = run::Mode { plan: set.plan, stdin, live: Some(live), late: false, built: false };
+        let mode = run::Mode { plan: set.plan, stdin, live: Some(live), late: false, built: false, log_collected: false };
         let report = run::run(script, set, mode, &job, |value| Ok(output::Shown::new(value)));
         unless_stopped(&job);
         let (text, error) = output::text(&report, set.plan, how);

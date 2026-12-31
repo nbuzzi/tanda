@@ -282,6 +282,8 @@ pub struct Mode {
     pub late: bool,
     /// This is a program made by `tanda build`.
     pub built: bool,
+    /// The lines of `log_info` and its kin go with those of `print`, to who asked for the run, and not to standard error.
+    pub log_collected: bool,
 }
 
 /// Does what the program declares fit into what is allowed?
@@ -314,6 +316,7 @@ fn options(set: &Settings, mode: Mode) -> Options {
         args: set.args.clone(),
         stdin: mode.stdin,
         live: mode.live.filter(|_| set.seconds.is_none()),
+        log_stderr: !mode.log_collected,
         late: mode.late,
         undo: !mode.built,
         trace: set.trace,
@@ -359,6 +362,7 @@ pub(crate) fn native_options(set: &Settings) -> tanda_native::Options {
     if set.llvm || set.llvm_auto {
         options.cache = tanda_core::made_code::folder();
         options.release = set.release;
+        options.wraps = set.wrap_overflow;
     }
     // It falls back by itself, and says nothing.
     if set.llvm_auto {
@@ -366,6 +370,7 @@ pub(crate) fn native_options(set: &Settings) -> tanda_native::Options {
     }
     if set.code.is_some() {
         (options.engine, options.built, options.release) = (tanda_native::Engine::Built, set.code.clone(), set.release);
+        options.wraps = set.wrap_overflow;
     } else if set.llvm {
         if tanda_native::llvm::SUPPORTED {
             options.engine = tanda_native::Engine::Llvm;

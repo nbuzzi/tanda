@@ -122,7 +122,7 @@ pub(crate) struct Cx<'a> {
     /// Which type parameters a function compares or shows
     pub plain: mono::Plain,
     /// See `Fun::replaced`, with the number of the function in which it stands
-    pub replaced: Vec<(Type, Span, bool, Option<u32>)>,
+    pub replaced: Vec<(Option<Type>, Span, bool, Option<u32>)>,
     /// The functions that the program itself may call. The others are for tests.
     pub alive: HashSet<u32>,
     /// The number of the function that is being checked
@@ -251,10 +251,10 @@ impl<'a> Cx<'a> {
             tests.push((t.name.clone(), func));
         }
         self.check_imports(p);
-        let (mut routes, mut places, mut services) = self.check_attrs(p);
+        let (mut routes, mut places, mut services, mut jobs) = self.check_attrs(p);
         let mut rules = self.rules(p);
         self.reached(&mut uses.funcs);
-        let needs = self.effects(p, &uses, &routes, &places, &services, &rules);
+        let needs = self.effects(p, &uses, &routes, &places, &services, &jobs, &rules);
         self.uses_of_services(&services);
 
         let mut main = main;
@@ -281,6 +281,9 @@ impl<'a> Cx<'a> {
             for service in &mut services {
                 service.func = numbers[service.func as usize].unwrap_or(0);
             }
+            for job in &mut jobs {
+                job.func = numbers[job.func as usize].unwrap_or(0);
+            }
             // Each function once, however many routes it stands around.
             let mut told = std::collections::HashSet::new();
             for route in &routes {
@@ -297,7 +300,7 @@ impl<'a> Cx<'a> {
                 return Err(self.errors);
             }
             let externs = self.foreign.into_iter().map(|f| f.what).collect();
-            return Ok(hir::Program { needs, funcs, generics, externs, routes, places, services, rules, main, tests });
+            return Ok(hir::Program { needs, funcs, generics, externs, routes, places, services, jobs, rules, main, tests });
         }
         // The missing `needs` goes first: its place is the top of the file.
         self.errors.sort_by_key(|d| (d.code != "C060", d.span.start));
@@ -822,7 +825,7 @@ impl<'a> Cx<'a> {
         }
     }
 
-    fn check_attrs(&mut self, p: &ast::Program) -> (Vec<hir::Route>, Vec<hir::Area>, Vec<hir::Service>) {
+    fn check_attrs(&mut self, p: &ast::Program) -> (Vec<hir::Route>, Vec<hir::Area>, Vec<hir::Service>, Vec<hir::Job>) {
         const KNOWN_ATTRS: &[&str] = &[
             "controller",
             "api",
@@ -847,6 +850,7 @@ impl<'a> Cx<'a> {
             "singleton",
             "scoped",
             "check",
+            "every",
         ];
         const HTTP_METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "head", "options"];
 
@@ -899,6 +903,7 @@ impl<'a> Cx<'a> {
                         cx.error("C022", attr.span, format!("@{name} takes no arguments: its type is what others ask for"));
                     }
                 }
+                "every" if target != "fn" => cx.error("C023", attr.span, "@every goes on the `fn` that runs from time to time"),
                 "check" if target != "struct" => cx.error("C023", attr.span, "@check goes on the `struct` whose values it looks at"),
                 "status" if target != "fn" => cx.error("C023", attr.span, "@status only goes on `fn`"),
                 "guard" | "middleware" | "interceptor" | "filter" | "limit" if target == "enum" => {
@@ -1057,7 +1062,8 @@ impl<'a> Cx<'a> {
                 });
             }
         }
-        (routes, places, services)
+        let jobs = self.jobs(p, &services);
+        (routes, places, services, jobs)
     }
 
     fn types_match(&self, a: &Type, b: &Type) -> bool {

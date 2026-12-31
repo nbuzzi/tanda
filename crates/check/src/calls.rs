@@ -1260,11 +1260,14 @@ impl Cx<'_> {
                 }
             }
         }
-        if let ("web_use", Some(value)) = (b.name, args.first()) {
+        if matches!(b.name, "web_use" | "web_tick") {
             let in_test = self.f.frames.first().is_some_and(|frame| frame.kind == Kind::Test);
-            self.f.replaced.push((value.ty.clone(), span, in_test));
+            let used = args.first().filter(|_| b.name == "web_use").map(|value| value.ty.clone());
+            if used.is_some() || b.name == "web_tick" {
+                self.f.replaced.push((used, span, in_test));
+            }
         }
-        if b.effect != Effect::None || matches!(b.name, "web_serve" | "web_ask" | "mistakes") || b.name.starts_with("shared") {
+        if b.effect != Effect::None || matches!(b.name, "web_serve" | "web_ask" | "web_tick" | "mistakes") || b.name.starts_with("shared") {
             for scope in effects::scopes(b.name, &args) {
                 self.use_effect(effects::Use { effect: scope.0, scope: scope.1, span, lent: false });
             }

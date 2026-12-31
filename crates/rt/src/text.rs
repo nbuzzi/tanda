@@ -345,7 +345,7 @@ pub unsafe fn shown(rt: &Rt, ty: &Type) -> Option<Result<*mut u8, Fault>> {
 // Builtins
 
 /// What a builtin gives: its first two words, however many it has. None when it has to go the usual way, and nothing happened yet.
-type Quick = Result<Option<[u64; 2]>, Fault>;
+pub type Quick = Result<Option<[u64; 2]>, Fault>;
 /// It gets the words of the arguments.
 pub type QuickFn = unsafe fn(&Rt, &Call, &[u64]) -> Quick;
 
@@ -412,7 +412,7 @@ pub fn quick(call: &Call) -> Option<QuickFn> {
             split(rt, call, w, 1, t.char_indices().map(|(i, c)| &t[i..i + c.len_utf8()]))
         },
         "list.join" => join,
-        _ => return None,
+        name => return crate::numbers::quick(name),
     })
 }
 

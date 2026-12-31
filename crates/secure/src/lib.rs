@@ -14,7 +14,7 @@ pub mod token;
 pub use limit::Limits;
 pub use password::{check as check_password, hash as hash_password, MAX_PASSWORD};
 pub use refresh::Refresh;
-pub use session::{Sessions, LONGEST};
+pub use session::{Change, Sessions, LONGEST};
 
 use aws_lc_rs::{constant_time, digest, hmac, rand};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;

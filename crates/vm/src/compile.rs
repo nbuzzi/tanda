@@ -244,6 +244,12 @@ impl<'e> Compiler<'e> {
             self.out.protos[func as usize].name = self.hir.funcs[service.func as usize].name.clone();
             self.out.services.push(hir::Service { func, ..service.clone() });
         }
+        for job in &self.hir.jobs {
+            let func = self.func(job.func);
+            self.out.protos[func as usize].owns = true;
+            self.out.protos[func as usize].name = self.hir.funcs[job.func as usize].name.clone();
+            self.out.jobs.push(hir::Job { func, ..job.clone() });
+        }
         for rules in &self.hir.rules {
             let checks = rules.checks.iter().map(|func| self.func(*func)).collect::<Vec<_>>();
             for func in &checks {
@@ -439,6 +445,7 @@ impl<'e> Compiler<'e> {
             | Op::WebServe { .. }
             | Op::WebAsk { .. }
             | Op::WebUse { .. }
+            | Op::WebTick { .. }
             | Op::WebAllowOrigin { .. }
             | Op::ServiceRun { .. }
             | Op::WsRecv { .. }
@@ -2208,6 +2215,14 @@ impl<'e> Compiler<'e> {
                 self.does.host = true;
                 self.emit(Op::WebUse { d, a: a.reg, at: at as u32 });
                 self.done(a, &value.ty);
+            }
+            ("web_tick", [seconds]) => {
+                let a = self.operand(seconds, &[]);
+                self.does.host = true;
+                self.does.light = false;
+                // The jobs are compiled with the program.
+                self.emit(Op::WebTick { d, a: a.reg });
+                self.done(a, &seconds.ty);
             }
             ("openapi", args @ [title, version]) => {
                 let k = self.add_const(Value::Map(crate::openapi::describe(self.hir)));

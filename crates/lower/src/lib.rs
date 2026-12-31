@@ -64,6 +64,22 @@ pub fn lower(program: &hir::Program, main: &hir::Func) -> Result<Lowered, Error>
 
 /// The same as it is written down first, before any pass has looked at it
 pub fn lower_plain(program: &hir::Program, main: &hir::Func) -> Result<Lowered, Error> {
+    lower_plain_as(program, main, Whole::Checked)
+}
+
+/// What `+`, `-` and `*` of whole numbers that are written in the program do when the result does not fit. Nothing else is meant: what
+/// divides, the builtins and the end of a range are the same in both.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Whole {
+    /// The run ends with an error, as SPEC.md says
+    #[default]
+    Checked,
+    /// Only the low 64 bits stay. For `--wrap-overflow`, which somebody has to ask for.
+    Wrapping,
+}
+
+/// `lower_plain` with this kind of whole numbers
+pub fn lower_plain_as(program: &hir::Program, main: &hir::Func, whole: Whole) -> Result<Lowered, Error> {
     let mut l = Lower {
         hir: program,
         module: Module::default(),
@@ -82,6 +98,7 @@ pub fn lower_plain(program: &hir::Program, main: &hir::Func) -> Result<Lowered, 
         results: vec![],
         lambdas: 0,
         error: None,
+        whole,
     };
     l.reach(Job::Func(main));
     l.module.exports.push(0);
@@ -139,6 +156,7 @@ struct Scope<'e> {
 }
 
 struct Lower<'e> {
+    whole: Whole,
     hir: &'e hir::Program,
     module: Module,
     tables: Tables,

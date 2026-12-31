@@ -7,8 +7,10 @@ mod ecosystem;
 #[cfg(unix)]
 mod ends;
 mod files;
+mod jobs;
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
 mod libraries;
+mod logs;
 mod memory;
 mod migrations;
 mod security;

@@ -12,7 +12,18 @@ fn built(root: &Path, args: &[&str]) -> PathBuf {
 fn start(app: &Path, folder: &Path, args: &[&str], input: &str) -> Out {
     let mut command = Command::new(app);
     command.current_dir(folder).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = command.spawn().unwrap();
+    // Another test that starts a command while this program is being written holds it open for a moment,
+    // and Linux then refuses to run it ("Text file busy").
+    let mut tries = 0;
+    let mut child = loop {
+        match command.spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 100 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            child => break child.unwrap(),
+        }
+    };
     let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
     let out = child.wait_with_output().unwrap();
     let text = |bytes| String::from_utf8(bytes).unwrap();

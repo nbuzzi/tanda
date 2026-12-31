@@ -6,6 +6,7 @@ mod code;
 mod compile;
 mod exec;
 mod info;
+mod jobs;
 mod openapi;
 mod parallel;
 mod parts;

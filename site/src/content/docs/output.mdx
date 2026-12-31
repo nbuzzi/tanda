@@ -198,6 +198,18 @@ trace: 12 ms
 - There are never contents, values of variables, headers or bodies, and of an address only the host and port.
 - A line shows 50 names, all of them with `--all`.
 
+## Logs
+
+`print` is what a program says. For who runs it there are lines with a time and a level, on standard error:
+
+```tanda
+log_info("server starting")
+log_warn(f"no key set, using {1} test key")
+log_debug("left out")
+```
+
+`log_level("warn")` leaves out the lower ones, and `log_level("debug")` shows all. Line ends and other control characters in a text are escaped, so what a visitor sent cannot write a line of its own. With the [MCP server](/mcp/) and in editors the lines are among the output, so whoever asked for the run sees them.
+
 ## Exit codes
 
 | Code | Meaning |

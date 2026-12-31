@@ -37,6 +37,7 @@ fn uses_vm_only(program: &hir::Program) -> bool {
                         | "web_serve"
                         | "web_ask"
                         | "web_use"
+                        | "web_tick"
                         | "openapi"
                         | "mistakes"
                         | "web_allow_origin"
@@ -74,6 +75,7 @@ fn uses_vm_only(program: &hir::Program) -> bool {
     }
     !program.externs.is_empty()
         || !program.routes.is_empty()
+        || !program.jobs.is_empty()
         || std::iter::once(&program.main).chain(&program.funcs).chain(program.tests.iter().map(|(_, f)| f)).any(|f| {
             ty_vm(&f.result)
                 || f.types.iter().any(ty_vm)
