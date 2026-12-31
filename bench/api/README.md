@@ -52,7 +52,7 @@ give the status and the JSON of the program for `node:http`. If one differs, not
 
 ## What is not equal
 
-- **Workers are not the same thing.** Node.js runs so many processes with `node:cluster`, each with its own copy of the data, and a first process that hands out connections. Tanda runs `--workers`: one process whose one thread does the network, and runs the handlers of up to so many requests at once. With one worker each is one process, and Node.js also uses other processors to collect garbage.
+- **Workers are not the same thing.** Node.js runs so many processes with `node:cluster`, each with its own copy of the data, and a first process that hands out connections. Tanda runs `--workers`: one process whose one thread accepts and reads, and runs the handlers of up to so many requests at once, each thread writing the answer that it made. In 0.8.0, which the results below are of, the one thread wrote all answers too. With one worker each is one process, and Node.js also uses other processors to collect garbage.
 - **Each framework does what it does by itself.** Express adds `X-Powered-By` and an `ETag` of each answer, which costs time, and Tanda adds two headers for safety. The table has the bytes of each answer.
 - **NestJS logs nothing, and `ValidationPipe` stands on the body only,** so the two requests that read do not pay for it.
 - **An address is checked with one pattern** in all of them. `@IsEmail()` of class-validator and `@email` of Tanda check more, and neither is used.

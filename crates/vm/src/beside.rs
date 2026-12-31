@@ -3,10 +3,15 @@
 //! A request runs beside others when nothing that can run for it changes anything that another request could see (`Code::beside`). Every
 //! other one runs alone, on the thread of the server: it waits until those before it are done, and none begins beside it. Requests begin
 //! in the order in which they were read, so each one sees what it would see one at a time.
+//!
+//! The thread that ran the handler also writes the answer to the connection, as far as that takes it without waiting. Writing costs more
+//! than a small handler does, so with one thread that writes all answers, more threads would add almost nothing. A connection has one
+//! request under way at most, and the thread of the server leaves it alone until that one is done.
 use crate::code::Code;
 use crate::exec::Vm;
 use crate::values::Fault;
 use crate::way::{Table, Way};
+use crate::web::{send_now, Sent};
 use crate::Limits;
 use std::any::Any;
 use std::collections::VecDeque;
@@ -16,9 +21,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{Builder, Scope};
 use std::time::Duration;
 use tanda_core::clock::Instant;
-use tanda_core::{host, Host};
+use tanda_core::{host, Host, Value};
 use tanda_web::request::Request;
-use tanda_web::response::Response;
 
 /// The most that `Limits::workers` gives
 const MOST: usize = 64;
@@ -57,6 +61,7 @@ pub(crate) fn only_looks(builtin: &str) -> bool {
 pub(crate) struct Job {
     /// Of its connection
     pub conn: u64,
+    pub tcp: Value,
     pub request: Request,
     pub origins: Vec<String>,
     pub told_origin: bool,
@@ -65,9 +70,8 @@ pub(crate) struct Job {
 /// A request that a thread is done with
 pub(crate) struct Done {
     pub conn: u64,
-    pub request: Request,
-    /// An error when the whole program has to end. The outer one is a panic.
-    pub answer: Result<Result<Response, Fault>, Box<dyn Any + Send>>,
+    /// What is left to do with the connection. An error when the whole program has to end. The outer one is a panic.
+    pub answer: Result<Result<Sent, Fault>, Box<dyn Any + Send>>,
     pub told_origin: bool,
 }
 
@@ -160,7 +164,7 @@ fn work(setup: &Setup, jobs: &Mutex<Option<Receiver<Job>>>, done: &Sender<Done>)
             Some(jobs) => jobs.recv(),
             None => return,
         };
-        let Ok(Job { conn, request, origins, told_origin }) = job else { return };
+        let Ok(Job { conn, tcp, request, origins, told_origin }) = job else { return };
         host::set_own_request_time(Some(None));
         let mut vm = Vm::new(setup.code, setup.host, setup.limits, setup.until);
         vm.depth = setup.depth;
@@ -169,9 +173,14 @@ fn work(setup: &Setup, jobs: &Mutex<Option<Receiver<Job>>>, done: &Sender<Done>)
         vm.origins = origins;
         vm.told_origin = told_origin;
         let asked = request.clone();
-        let answer = catch_unwind(AssertUnwindSafe(|| vm.serve(&mut vec![], 0, &setup.table, asked)));
+        let answer = catch_unwind(AssertUnwindSafe(|| {
+            let response = vm.serve(&mut vec![], 0, &setup.table, asked)?;
+            // What the handler had left of its time does not count for sending what it made.
+            host::set_own_request_time(Some(None));
+            Ok(send_now(setup.host, &tcp, response, &request, &vm.origins))
+        }));
         let told_origin = vm.told_origin;
-        if done.send(Done { conn, request, answer, told_origin }).is_err() {
+        if done.send(Done { conn, answer, told_origin }).is_err() {
             return;
         }
     }

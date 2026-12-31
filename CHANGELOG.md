@@ -5,6 +5,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- With `--workers`, the thread that ran a handler also writes the answer to the connection. Before, one thread wrote all answers, and that was most of the work of a small request, so more workers added next to nothing.
+
 ## 0.8.0 (2026-12-31)
 
 - Logs with levels: `log_debug`, `log_info`, `log_warn` and `log_error` write a line with the time to standard error, and `log_level("warn")` leaves out the lower ones. Line ends and other control characters in the text are escaped, so what a visitor sends cannot forge a line.
