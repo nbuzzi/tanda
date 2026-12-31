@@ -17,6 +17,7 @@ mod signin;
 mod slow_clients;
 mod tests;
 mod tokens;
+mod uploads;
 mod views;
 mod workers;
 

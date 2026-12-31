@@ -45,7 +45,8 @@ pub(crate) fn may_cover(place: &str, route: &str) -> bool {
 /// `"5 MB"`, `"2 s"`: a whole number and one of these units
 fn amount(text: &str, units: &[(&str, u64)]) -> Option<u64> {
     let text = text.trim();
-    let digits = text.find(|c: char| !c.is_ascii_digit())?;
+    // A count, such as that of "parts", has no unit.
+    let digits = text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
     let unit = text[digits..].trim();
     let (_, times) = units.iter().find(|(name, _)| name.eq_ignore_ascii_case(unit))?;
     text[..digits].parse::<u64>().ok()?.checked_mul(*times).filter(|n| *n > 0)
@@ -54,6 +55,10 @@ fn amount(text: &str, units: &[(&str, u64)]) -> Option<u64> {
 /// One value of an address: a text, or what can be read from one.
 fn scalar(ty: &Type) -> bool {
     matches!(ty, Type::Str | Type::Int | Type::Float | Type::Bool)
+}
+
+fn has_upload(ty: &Type) -> bool {
+    ty.any(&|t| t.is_upload())
 }
 
 /// `Result<New, Form>`: the handler looks at what is wrong itself.
@@ -282,10 +287,24 @@ impl Cx<'_> {
                     ));
                 } else if let Some(first) = out.iter().find(|p| p.from == RouteFrom::Body) {
                     wrong = Some(format!("{} and {name} would both be the body: put them into one struct", first.name));
-                } else if let Some(inner) = checked(ty).filter(|t| !matches!(t, Type::Record(_))) {
+                } else if let Some(inner) = checked(ty).filter(|t| !matches!(t, Type::Record(_)) || t.is_upload()) {
                     wrong = Some(format!("{name} is a form that may be wrong, so it has a struct for its fields and not {inner}"));
+                } else if ty.takes_uploads() {
+                    // The other fields of a struct with files come from the same form.
+                    let other = checked(ty).unwrap_or(ty);
+                    if let Type::Record(shape) = other {
+                        let lost = shape.fields.iter().find(|(_, t)| !other.is_upload() && !t.is_upload_field() && !holds(Want::Read, t));
+                        if let Some((field, t)) = lost.filter(|_| !other.is_upload()) {
+                            wrong = Some(format!("{field} of {other} is a {t}, which no field of a form gives"));
+                        }
+                    }
                 } else if *ty != Type::Bytes && !holds(Want::Read, ty) {
-                    wrong = Some(format!("{name} would be the body, and {ty} cannot be read from JSON"));
+                    wrong = Some(match has_upload(ty) {
+                        true => format!(
+                            "{name} has an Upload deeper inside: an Upload, Option<Upload> or [Upload] is the body itself or a field of it"
+                        ),
+                        false => format!("{name} would be the body, and {ty} cannot be read from JSON"),
+                    });
                 }
                 RouteFrom::Body
             };
@@ -566,18 +585,25 @@ impl Cx<'_> {
         let (slot, units, example): (_, &[(&str, u64)], _) = match what.as_str() {
             "body" => (&mut out.body, &[("B", 1), ("KB", 1 << 10), ("MB", 1 << 20)], "\"5 MB\", with B, KB or MB"),
             "time" => (&mut out.time, &[("ms", 1), ("s", 1000), ("min", 60_000)], "\"2 s\", with ms, s or min"),
-            _ => return self.error("C010", *at, format!("@limit has no {what:?}: there are \"body\" and \"time\"")),
+            "file" => (&mut out.file, &[("B", 1), ("KB", 1 << 10), ("MB", 1 << 20)], "\"1 MB\", with B, KB or MB"),
+            "part header" => (&mut out.part_header, &[("B", 1), ("KB", 1 << 10)], "\"8 KB\", with B or KB"),
+            "parts" => (&mut out.parts, &[("", 1)], "\"20\""),
+            _ => {
+                let all = "\"body\", \"time\", \"file\", \"parts\" and \"part header\"";
+                return self.error("C010", *at, format!("@limit has no {what:?}: there are {all}"));
+            }
         };
         // A body is text in the program, so it cannot be longer than a text.
-        let most = if what == "body" { 64 << 20 } else { 24 * 3600 * 1000 };
+        let (most, shown) = match what.as_str() {
+            "body" | "file" => (64 << 20, "64 MB"),
+            "part header" => (64 << 10, "64 KB"),
+            "parts" => (1000, "1000"),
+            _ => (24 * 3600 * 1000, "1440 min"),
+        };
         match amount(much, units) {
             Some(_) if slot.is_some() => self.error("C011", *at, format!("@limit({what:?}) is there twice")),
             Some(n) if n <= most => *slot = Some(n),
-            Some(_) => self.error(
-                "C022",
-                *span,
-                format!("{much} is more than the most for {what:?}: {}", if what == "body" { "64 MB" } else { "1440 min" }),
-            ),
+            Some(_) => self.error("C022", *span, format!("{much} is more than the most for {what:?}: {shown}")),
             None => self.error("C022", *span, format!("the limit is written as in {example}")),
         }
     }

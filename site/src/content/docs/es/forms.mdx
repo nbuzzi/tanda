@@ -190,6 +190,58 @@ Un `Location` en otro sitio no funciona: el script no puede seguirlo, y sin el s
 
 El navegador puede mirar el formulario antes, con `required` o `type="email"`. Eso ayuda a las personas y no protege de nada: el que quiere manda cualquier cosa. Las reglas que cuentan son las del servidor.
 
+## Archivos
+
+Poné `enctype="multipart/form-data"` en el formulario y recibí cada archivo como un `Upload`:
+
+```tanda
+needs write("stored-photos")
+struct NewPhoto { @filled title: Str, photo: Upload }
+
+@action("/photos")
+@limit("body", "3 MB")
+@limit("file", "2 MB")
+fn add(new: Result<NewPhoto, Form>) -> HttpResponse {
+  match new {
+    Err(form) => http_json(422, form),
+    Ok(new) => {
+      write_bytes(f"stored-photos/{random_token()}.png", new.photo.data);
+      // Sin save(), el cambio existe solo para el programa.
+      save();
+      http_response(303, "", {"Location": "/"})
+    }
+  }
+}
+```
+
+La vista tiene `<form on:submit="/photos" enctype="multipart/form-data">` con `<input type="file" name="photo">`. Anda con y sin el script de la página. Sin el `enctype` el navegador no manda ningún archivo, y la respuesta es 415. El programa entero, `examples/uploads` entre los ejemplos de Tanda, además comprueba la imagen y se prueba solo.
+
+Un `Upload` tiene tres campos. Los tres vienen del visitante:
+
+| Campo | Qué es |
+|---|---|
+| `data: Bytes` | El archivo tal como se mandó |
+| `name: Str` | Cómo lo llama la computadora del visitante, convertido en un solo nombre inofensivo: sin carpetas, sin `..`, sin punto adelante, sin dispositivos de Windows, de hasta 200 bytes |
+| `type: Str` | Lo que el navegador dice que es, como `image/png`. Nadie lo miró |
+
+Un parámetro `photo: Upload` recibe el campo `photo`. `Option<Upload>` es uno que puede quedar vacío, y `[Upload]` recibe un `<input type="file" multiple>`. Un struct puede tenerlos junto a sus textos.
+
+| Límite | Sin `@limit` | Se cambia con | Cuando se pasa |
+|---|---|---|---|
+| El cuerpo entero | 1 MB | `@limit("body", "5 MB")`, hasta 64 MB | 413, antes de leer el cuerpo |
+| Un archivo | lo que pueda tener el cuerpo | `@limit("file", "2 MB")` | 413 |
+| Partes: campos y archivos | 100 | `@limit("parts", "10")`, hasta 1000 | 413 |
+| Encabezados de una parte | 8 KB | `@limit("part header", "2 KB")`, hasta 64 KB | 413 |
+
+Qué cuidar:
+
+- **Elegí vos el nombre del archivo guardado**, como arriba. `name` no puede salir de una carpeta, pero igual puede ser `index.html` o el nombre de un archivo que mandó otro visitante.
+- **Mirá los bytes**, no `type` ni la extensión. `try picture(data)` dice si es un PNG.
+- **Cuidado al devolver archivos.** `http_file` dice qué es un archivo por su extensión, así que un `.html` o `.svg` guardado corre como una página de tu sitio, con la sesión de quien lo abra. Guardá solo las extensiones que elegiste.
+- El cuerpo entero está en memoria, el de cada pedido a la vez. Un pedido que no está completo 30 s después de empezar se contesta con 408, así que esto no sirve para películas.
+
+Un `test` manda un formulario como bytes, con `web_ask`.
+
 ## Mientras alguien escribe
 
 `on:input` y `on:change` mandan un campo a una acción antes de que se envíe el formulario: una búsqueda que contesta mientras escribís, o una casilla que se guarda al marcarla.
@@ -292,6 +344,6 @@ Cuando una acción cambia dos lugares de una página, poné los dos adentro de u
 
 ## Qué saber antes de usarlo
 
-- No se pueden mandar archivos con un formulario (`multipart/form-data` se contesta con 415).
+- Los archivos se leen enteros en memoria, hasta 64 MB sumando todos los campos. Ver [Archivos](#archivos).
 - Si dos personas cambian lo mismo a la vez, gana la última. Si importa, mandá una versión en un campo oculto y comparala antes de guardar.
 - `http_file` lee el archivo entero en cada pedido, así que no sirve para películas.

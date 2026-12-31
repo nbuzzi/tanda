@@ -309,3 +309,45 @@ fn auto_starts_no_clang_for_a_short_run() {
         assert!(ran.exists());
     }
 }
+
+/// Code is made again when what it is made from changes, also in a file that is used, and found again when only places changed. Never
+/// does a run take the code of another program: each gives what the interpreter gives.
+#[test]
+fn kept_code_is_of_exactly_this_program() {
+    if std::env::var_os("TANDA_CLANG").is_none() {
+        println!("TANDA_CLANG is not set: nothing was run");
+        return;
+    }
+    let (folder, caches) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let write = |name: &str, text: &str| std::fs::write(folder.path().join(name), text).unwrap();
+    let run = |how: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_tanda"))
+            .args(how)
+            .arg("main.tanda")
+            .current_dir(folder.path())
+            .env("XDG_CACHE_HOME", caches.path())
+            .output()
+            .unwrap();
+        said(&out)
+    };
+    let gives = |how: &[&str], value: &str, files: usize| {
+        for _ in 0..2 {
+            assert_eq!(run(how), value, "{how:?}");
+            assert_eq!(kept(caches.path()).len(), files, "{how:?} {value}");
+        }
+        assert_eq!(run(&[]), value);
+    };
+    write("main.tanda", "use \"part.tanda\";\nlet xs = [3, 1, 2]\nxs[two()] * 10");
+    write("part.tanda", "fn two() -> Int { 2 }");
+    gives(&["--llvm"], "20\n", 1);
+    write("part.tanda", "fn two() -> Int { 1 }");
+    gives(&["--llvm"], "10\n", 2);
+    write("main.tanda", "use \"part.tanda\";\nlet xs = [3, 1, 2]\nxs[two()] * 100");
+    gives(&["--llvm"], "100\n", 3);
+    gives(&["--llvm", "--release"], "100\n", 4);
+    // The places of the program moved: the code is the same, and an error still names where it is now.
+    write("main.tanda", "use \"part.tanda\";\n\n// moved\nlet xs = [3, 1, 2]\nxs[two()] * 100");
+    gives(&["--llvm"], "100\n", 4);
+    // What a program may do is asked while it runs, and is not in its code.
+    gives(&["--llvm", "--allow-read", "."], "100\n", 4);
+}

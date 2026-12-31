@@ -80,7 +80,6 @@ declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
 declare double @llvm.sqrt.f64(double)
 declare double @llvm.fabs.f64(double)
-declare ptr @llvm.stacksave.p0()
 declare void @llvm.trap()
 
 attributes #1 = { nounwind willreturn memory(none) }
@@ -507,10 +506,11 @@ impl<'m> Writer<'m> {
             }
             Op::Enter => {
                 let deep = self.give(format_args!("icmp slt i64 %depth, {}", self.open + 1));
-                let stack = self.give(format_args!("call ptr @llvm.stacksave.p0()"));
-                let stack = self.give(format_args!("ptrtoint ptr {stack} to i64"));
+                // Where the stack is now is the same everywhere in a function, and where it may end is set before the run. Said so that LLVM
+                // knows it, the question is asked once in a function, and not again for each call that was put into it.
+                let stack = self.give(format_args!("call i64 asm \"movq %rsp, $0\", \"=r\"() #1"));
                 let at = self.further("%ctx", i64::from(abi::STACK_END));
-                let end = self.give(format_args!("load i64, ptr {at}, align 8"));
+                let end = self.give(format_args!("load i64, ptr {at}, align 8, !invariant.load !0"));
                 let low = self.give(format_args!("icmp ult i64 {stack}, {end}"));
                 self.line(format_args!("{first} = or i1 {deep}, {low}"));
             }
@@ -835,5 +835,26 @@ b0(v0: ptr):
         let asks = format!("i64 {}\n", 8 * abi::find("text_equal").unwrap());
         assert!(!of("@f0").contains(&asks), "{}", of("@f0"));
         assert!(of("@f1").contains(&asks), "{}", of("@f1"));
+    }
+
+    /// Each question whether the stack is nearly used up is said so that LLVM sees that it is the same one: a function into which calls
+    /// were put asked it once for each of them.
+    #[test]
+    fn the_stack_is_asked_for_as_something_that_does_not_change() {
+        const TWICE: &str = "export f0
+func f0 \"twice\" () -> (int) {
+b0:
+  v0 = enter
+  leave
+  v1 = enter
+  leave
+  v2 = int 0
+  ret v2
+}
+";
+        let text = emit(&tanda_ir::parse(TWICE).unwrap(), How::default());
+        let now = text.lines().filter(|line| line.ends_with("\"=r\"() #1")).count();
+        let end = text.lines().filter(|line| line.contains("= load i64") && line.ends_with("!invariant.load !0")).count();
+        assert_eq!((now, end), (2, 2), "{text}");
     }
 }

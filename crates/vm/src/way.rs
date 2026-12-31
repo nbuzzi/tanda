@@ -14,12 +14,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tanda_core::clock::{self, Instant};
-use tanda_core::hir::{Asks, Hook, RouteFails, RouteFrom, RouteGives};
+use tanda_core::hir::{Around, Asks, Hook, RouteFails, RouteFrom, RouteGives};
 use tanda_core::net::{file_mark, FILE_HEADER};
 use tanda_core::types::alike;
 use tanda_core::value::{Map, Record};
 use tanda_core::{Type, Value};
 use tanda_std::rules;
+use tanda_web::multipart;
 use tanda_web::request::{Limits, Method, Parser, Request, Step, MAX_BODY};
 use tanda_web::response::Response;
 use tanda_web::route::{Found, Routes};
@@ -45,6 +46,8 @@ pub(crate) struct Table {
     places: Vec<Vec<Piece>>,
     /// The `@limit("body", ...)` of each route and of each place
     bodies: (Vec<Option<u64>>, Vec<Option<u64>>),
+    /// The limits of a form with files, those of each route and then of each place: `file`, `parts`, `part header`
+    uploads: (Vec<UploadLimits>, Vec<UploadLimits>),
 }
 
 impl Table {
@@ -62,7 +65,9 @@ impl Table {
         };
         let places = code.places.iter().map(|place| place.path.split('/').filter(|part| !part.is_empty()).map(piece).collect());
         let bodies = (code.routes.iter().map(|r| r.around.body).collect(), code.places.iter().map(|p| p.around.body).collect());
-        Ok(Table { http: of(false)?, ws: of(true)?, places: places.collect(), bodies })
+        let upload = |around: &Around| [around.file, around.parts, around.part_header];
+        let uploads = (code.routes.iter().map(|r| upload(&r.around)).collect(), code.places.iter().map(|p| upload(&p.around)).collect());
+        Ok(Table { http: of(false)?, ws: of(true)?, places: places.collect(), bodies, uploads })
     }
 
     /// The places that cover this path, from the outside to the inside.
@@ -130,7 +135,22 @@ impl Table {
         let near = own.or_else(|| self.around(path).into_iter().rev().find_map(|i| self.bodies.1[i]));
         near.map_or(MAX_BODY, |bytes| bytes as usize)
     }
+
+    /// The limits of a form with files for this route and path, each from the nearest `@limit` as that of the body.
+    fn upload(&self, route: usize, path: &str) -> multipart::Limits {
+        let places = self.around(path);
+        let near =
+            |at: usize| self.uploads.0[route][at].or_else(|| places.iter().rev().find_map(|i| self.uploads.1[*i][at])).map(|n| n as usize);
+        let usual = multipart::Limits::default();
+        multipart::Limits {
+            file: near(0).unwrap_or(usual.file),
+            parts: near(1).unwrap_or(usual.parts),
+            header: near(2).unwrap_or(usual.header),
+        }
+    }
 }
+
+type UploadLimits = [Option<u64>; 3];
 
 /// What a request is for
 #[derive(Clone)]
@@ -140,18 +160,18 @@ enum Goes {
     Nowhere(Response),
 }
 
-fn takes_bytes(route: &CompiledRoute) -> bool {
-    route.params.iter().any(|param| param.from == RouteFrom::Body && param.ty == Type::Bytes)
+fn takes_raw(route: &CompiledRoute) -> bool {
+    route.params.iter().any(|param| param.takes_raw())
 }
 
 /// `HttpRequest.body` is a text, and nothing is converted without saying so. So a body that is no text is for a handler with a parameter of
-/// `Bytes`, and otherwise no function of the program sees the request. This is the answer then.
+/// `Bytes` or one that takes files, and otherwise no function of the program sees the request. This is the answer then.
 fn not_text(code: &Code, request: &Request, goes: &Goes) -> Option<Response> {
     if std::str::from_utf8(&request.body).is_ok() {
         return None;
     }
     match goes {
-        Goes::Route(i) if takes_bytes(&code.routes[*i]) => None,
+        Goes::Route(i) if takes_raw(&code.routes[*i]) => None,
         Goes::Route(_) => Some(bind::refusal(400, "the body is not UTF-8", "")),
         Goes::Nowhere(answer) => Some(answer.clone()),
     }
@@ -193,8 +213,8 @@ impl Served {
         };
         let (answers, data) = (inner(false), inner(true));
         let time = around().filter_map(|a| a.time).next_back().map_or(TIME, Duration::from_millis);
-        // `serve` and `opens` have refused a body that is no text, unless the handler takes it as bytes.
-        let body = match route.is_some_and(|i| takes_bytes(&code.routes[i])) {
+        // `serve` and `opens` have refused a body that is no text, unless the handler takes it as bytes or takes files.
+        let body = match route.is_some_and(|i| takes_raw(&code.routes[i])) {
             true => "",
             false => std::str::from_utf8(&request.body).unwrap_or_default(),
         };
@@ -549,12 +569,15 @@ impl Vm<'_> {
                         services.push(vm.service(stack, base, served, at)?);
                     }
                 }
-                let args = bind::arguments(route, &served.request, &served.params, &services, &code.rules, || served.whole.clone());
+                let limits = vm.table()?.upload(at, &served.request.path);
+                let sent = bind::sent(route, &served.request, &limits);
+                let sent = sent.map_err(|(status, why)| vm.refused(status.into(), why))?;
+                let args = bind::arguments(route, &served.request, &sent, &served.params, &services, &code.rules, || served.whole.clone());
                 let mut args = args.map_err(|no| match no {
                     bind::No::Says(status, why) => vm.refused(status.into(), why),
                     bind::No::Rules(form) => vm.raise(Wrong::Rules(form), "the body does not fit the rules"),
                 })?;
-                vm.checked(stack, base, route, &served.request, &mut args)?;
+                vm.checked(stack, base, route, &served.request, &sent, &mut args)?;
                 vm.answers(stack, base, served, route, &Arc::new(args), 0)
             })
         })
@@ -567,6 +590,7 @@ impl Vm<'_> {
         base: usize,
         route: &CompiledRoute,
         request: &Request,
+        sent: &bind::Sent,
         args: &mut [Value],
     ) -> Result<(), Fault> {
         for (arg, param) in args.iter_mut().zip(&route.params) {
@@ -582,7 +606,7 @@ impl Vm<'_> {
             if errors.is_empty() {
                 continue;
             }
-            let form = bind::form(route, request, inner.unwrap_or(&param.ty), errors);
+            let form = bind::form(route, request, sent, inner.unwrap_or(&param.ty), errors);
             if inner.is_none() {
                 return Err(self.raise(Wrong::Rules(form), "the body does not fit the rules"));
             }
@@ -977,8 +1001,13 @@ impl Vm<'_> {
 
     /// A request from the program to its own routes. It is written and read as HTTP, so it meets the same rules as one from outside.
     pub(crate) fn web_ask(&mut self, stack: &mut Vec<Value>, base: usize, args: [Value; 4]) -> Result<Value, Fault> {
-        let [Value::Str(method), Value::Str(address), Value::Str(body), headers @ Value::Map(_)] = &args else {
+        let [Value::Str(method), Value::Str(address), sent, headers @ Value::Map(_)] = &args else {
             return Err(fault("the arguments of web_ask"));
+        };
+        let body: &[u8] = match sent {
+            Value::Str(text) => text.as_bytes(),
+            Value::Bytes(bytes) => bytes,
+            _ => return Err(fault("the body of web_ask")),
         };
         if Method::from_name(method).is_none() {
             let all = Method::ALL.map(Method::as_str).join(", ");
@@ -1006,7 +1035,8 @@ impl Vm<'_> {
             text.push_str(&format!("Content-Length: {}\r\n", body.len()));
         }
         text.push_str("\r\n");
-        text.push_str(body);
+        let mut text = text.into_bytes();
+        text.extend_from_slice(body);
         if self.way.asks >= ASKS {
             return Err(error("R009", format!("more than {ASKS} web_ask inside of each other")));
         }
@@ -1016,7 +1046,7 @@ impl Vm<'_> {
         // The path is only read by the parser, so the limit for the body is looked up with what stands there. It is the same for all but
         // odd ways to write a path, and nobody sends those here.
         let limits = Limits { body: table.body(Method::from_name(method).unwrap_or(Method::Get), path), ..Limits::default() };
-        let request = match Parser::new(limits).feed(text.as_bytes()) {
+        let request = match Parser::new(limits).feed(&text) {
             Ok(Step::Done { request, .. }) => request,
             Ok(_) => return Err(fault("a whole request")),
             Err(refusal) => return Ok(response_value(refusal.response(), true)),

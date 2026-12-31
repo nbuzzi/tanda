@@ -18,7 +18,7 @@ before(async () => {
     let body = "";
     request.on("data", (part) => (body += part)).on("end", async () => {
       // What a browser sends by itself is no JSON.
-      asked.push(body && request.headers["x-tanda-action"] ? JSON.parse(body) : body || null);
+      asked.push(body && request.headers["content-type"] === "application/json" ? JSON.parse(body) : body || null);
       const [status, html, wait] = answers.shift();
       await wait;
       response.writeHead(status, { "Content-Type": "text/html; charset=utf-8" }).end(html);
@@ -140,6 +140,25 @@ test("a mistake is told to the page, and changes nothing", async () => {
   assert.deepEqual(await told, ["go", "/go", "HTTP 500"]);
   assert.equal(await page.textContent("#n"), "0");
   assert.equal(await page.getAttribute("#go", "aria-busy"), null);
+});
+
+test("a form with files is sent as multipart when the form or its button says so", async () => {
+  const sends = async (more, button) => {
+    await visit(`<form data-tanda-action="/save" action="/save" method="post"${more}><input name="a" value="1"><input type="file" name="f"><button${button}>go</button></form>`);
+    await page.setInputFiles("[name=f]", { name: "n.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
+    answers.push([200, "<p>ok</p>"]);
+    asked = [];
+    await click("button");
+    return asked[0];
+  };
+  const multipart = ` enctype="multipart/form-data"`;
+  const by = ` formenctype="multipart/form-data"`;
+  assert.match(await sends(multipart, ""), /filename="n\.txt"[\s\S]*hello/);
+  assert.match(await sends("", by), /filename="n\.txt"[\s\S]*hello/);
+  assert.match(await sends(` enctype="Multipart/Form-Data"`, ""), /filename="n\.txt"/);
+  // Without it, and when the button says another one, no file goes.
+  assert.deepEqual(await sends("", ""), { a: "1" });
+  assert.deepEqual(await sends(multipart, ` formenctype="application/x-www-form-urlencoded"`), { a: "1" });
 });
 
 // Actions of fields: on:input and on:change.

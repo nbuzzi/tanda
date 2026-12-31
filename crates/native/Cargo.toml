@@ -15,6 +15,10 @@ tanda-x64.workspace = true
 tanda-llvm.workspace = true
 sha2 = "0.10"
 
+# What names this build of Tanda, for the kept code: see build.rs
+[build-dependencies]
+sha2 = "0.10"
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

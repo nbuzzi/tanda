@@ -1340,7 +1340,7 @@ impl Cx<'_> {
             "to_json" | "to_json_pretty" | "to_yaml" | "jwt_sign" => (Want::Data, 'T'),
             "http_json" => (Want::Told, 'T'),
             "shared" => (Want::Kept, 'T'),
-            "tcp.write" | "udp.send_to" | "udp.reply" => (Want::Sent, 'T'),
+            "tcp.write" | "udp.send_to" | "udp.reply" | "web_ask" => (Want::Sent, 'T'),
             "form" => (Want::Fields, 'T'),
             "html.value" => (Want::Content, 'T'),
             "html.part" | "html.url" | "html.url_part" | "html.css" => (Want::Inline, 'T'),

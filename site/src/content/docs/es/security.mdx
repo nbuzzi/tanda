@@ -206,6 +206,7 @@ who are you?
 - **No cambies nada en un `@get`.** Cualquier sitio puede hacer que un navegador cargue una dirección.
 - **Cuidado con `http_html`.** Toma tu texto como está. Escapá lo que viene de un visitante, o armalo con `el` y `text`.
 - **Cuidado con las rutas.** `read(name)` con un nombre que mandó un visitante lee cualquier archivo del proyecto, también `users.json`. Buscá el nombre en una lista tuya.
+- **Los archivos de un visitante** tienen un nombre, un tipo y bytes que eligió él. Poné vos el nombre del archivo guardado, mirá los bytes y nunca lo sirvas como `.html` o `.svg`: [Archivos](/es/forms/#archivos).
 - **Los enlaces de un visitante** pueden empezar con `javascript:`. La política de la página los frena, y es mejor que además lo compruebes vos: `url.starts_with("https://")`.
 
 ## Lo que Tanda no protege
