@@ -22,7 +22,7 @@ pub const CLANG: &str = "TANDA_CLANG";
 
 /// For Windows, or else Linux, which is what this system needs
 pub fn how(release: bool) -> How {
-    How { windows: cfg!(windows), release }
+    How { windows: cfg!(windows), release, wraps: false }
 }
 
 #[cfg(not(all(target_arch = "x86_64", any(target_os = "linux", windows))))]
@@ -370,9 +370,9 @@ mod real {
         // Nothing may be left out by being forgotten. Sites are places in the source, which only the run looks at: the code has their
         // positions, so a changed comment finds the same code.
         let Module { layouts, blocks, statics, funcs, sites: _, exports } = plain;
-        let How { windows, release } = how;
+        let How { windows, release, wraps } = how;
         let mut all = Gather(Vec::new());
-        (tanda, windows, release, depth).hash(&mut all);
+        (tanda, windows, release, wraps, depth).hash(&mut all);
         (path.as_os_str().as_encoded_bytes(), length, changed, level(release), FLAGS).hash(&mut all);
         (layouts, blocks, statics, funcs, exports).hash(&mut all);
         Sha256::digest(&all.0).iter().map(|byte| format!("{byte:02x}")).collect()
@@ -550,7 +550,7 @@ b0:
         #[test]
         fn the_name_of_kept_code_has_all_that_it_is_made_from() {
             let module = parse(ONE).unwrap();
-            let how = How { windows: false, release: false };
+            let how = How { windows: false, release: false, wraps: false };
             let clang: Clang = (Path::new("/a/clang"), 10, 20);
             let first = name("t", &module, how, 1000, clang);
             assert_eq!(first, name("t", &module.clone(), how, 1000, clang));
@@ -558,6 +558,7 @@ b0:
                 name("u", &module, how, 1000, clang),
                 name("t", &module, How { windows: true, ..how }, 1000, clang),
                 name("t", &module, How { release: true, ..how }, 1000, clang),
+                name("t", &module, How { wraps: true, ..how }, 1000, clang),
                 name("t", &module, how, 999, clang),
                 name("t", &module, how, 1000, (Path::new("/b/clang"), 10, 20)),
                 name("t", &module, how, 1000, (Path::new("/a/clang"), 11, 20)),

@@ -48,6 +48,7 @@ In place of `FILE`, `plan`, `check`, `test` and `build` also take `-` for a prog
 | `--native` | turn the program into machine code first, see [speed](/benchmarks/#speed) |
 | `--llvm` | machine code that an installed `clang` optimizes, see [Faster code with LLVM](/llvm/) |
 | `--release` | with `--llvm`: no count of steps, and [which bits a NaN has is not said](/llvm/#--release) |
+| `--wrap-overflow` | with `--llvm --release`: whole numbers [wrap instead of ending the run](/llvm/#--wrap-overflow), so a mistake gives wrong results |
 | `--llvm-auto` | the kept code of `--llvm` when there is some, and else `--native`, see [Faster code with LLVM](/llvm/#--llvm-auto) |
 | `--plan` | the same as `tanda plan` |
 | `--fix` | with `tanda check FILE` |

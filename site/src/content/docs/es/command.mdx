@@ -48,6 +48,7 @@ En lugar de `FILE`, `plan`, `check`, `test` y `build` también aceptan `-` para 
 | `--native` | convertir antes el programa en código de máquina, ver [velocidad](/es/benchmarks/#velocidad) |
 | `--llvm` | código de máquina que optimiza un `clang` instalado, ver [Código más rápido con LLVM](/es/llvm/) |
 | `--release` | con `--llvm`: sin contar pasos, y [no se dice qué bits tiene un NaN](/es/llvm/#--release) |
+| `--wrap-overflow` | con `--llvm --release`: los enteros [dan la vuelta en vez de cortar la ejecución](/es/llvm/#--wrap-overflow), así que un error da resultados equivocados |
 | `--llvm-auto` | el código guardado de `--llvm` si lo hay, y si no `--native`, ver [Código más rápido con LLVM](/es/llvm/#--llvm-auto) |
 | `--plan` | lo mismo que `tanda plan` |
 | `--fix` | con `tanda check FILE` |
