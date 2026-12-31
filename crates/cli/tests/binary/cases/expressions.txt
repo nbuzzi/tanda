@@ -297,3 +297,17 @@ print(BELOW);
 --- 0
 [false,false,false,false,false,false,true]
 [false,false,false,false,false,false,true]
+
+=== rounding, and min and max of Floats
+let list = [-2.5, -0.5, -0.0, 0.49999999999999994, 2.5, -9223372036854775808.0];
+for x in list { print((x.floor(), x.ceil(), x.round())); }
+let nan = [0.0][0] / 0.0;
+(min(list[2], [0.0][0]), max(list[2], [0.0][0]), min(nan, 1.0), max(1.0, nan), list[0].floor().shl(3).bit_xor(-1))
+--- 0
+[-3,-2,-3]
+[-1,0,-1]
+[0,0,0]
+[0,1,0]
+[2,3,3]
+[-9223372036854775808,-9223372036854775808,-9223372036854775808]
+[-0.0,0.0,1.0,"NaN",23]
