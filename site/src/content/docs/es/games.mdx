@@ -261,7 +261,7 @@ let dt = w.show();
 - **En 3D**, `gl_triangles` recibe cada triángulo de tu programa en cada cuadro, y ahí se va el tiempo. Snow road entra en su cuadro con un paisaje que arma de nuevo cada vez. Para más, una malla se arma una vez y queda.
 - **Miles de objetos que se empujan entre sí** son demasiado para el intérprete. Está el **código nativo**, con `tanda --native`.
 
-Estos son los programas del benchmark que más se parecen al trabajo de un juego: `nbody` es física, `mandelbrot` calcula cada píxel, y los demás ordenan, cuentan y arman textos. Mirá también aquellos donde el código nativo es más lento que el intérprete: cada uno dice por qué.
+Estos son los programas del benchmark que más se parecen al trabajo de un juego: `nbody` es física, `mandelbrot` calcula cada píxel, y los demás ordenan, cuentan y arman textos. En la última medición, en una computadora ocupada, el código nativo fue más rápido que el intérprete en los cinco.
 
 <Speed lang="es" of="linux" only={["nbody", "mandelbrot", "sort_ints", "map_keys", "join_text"]} />
 

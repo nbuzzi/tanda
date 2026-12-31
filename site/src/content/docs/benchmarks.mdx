@@ -24,6 +24,8 @@ To repeat the test, install <Repo path="releases/tag/v0.3.0">Tanda 0.3.0</Repo>,
 
 ## Speed
 
+**The computer was busy with other work when this was measured.** Times are longer than they should be, small differences mean nothing, and Node.js took much longer to start than it usually does on a free computer. Another day the numbers can differ.
+
 Tanda runs a program in its interpreter unless you ask for something else. Three ways to machine code are **off by default**:
 
 | Way | What it is | What it needs |
@@ -34,7 +36,7 @@ Tanda runs a program in its interpreter unless you ask for something else. Three
 
 ### Machine code
 
-<State of="native" lang="en" />. Each program with each way of running it, on Linux, beside Node.js, Python and Rust. A marked time is slower than the interpreter: none of these ways wins everywhere.
+<State of="native" lang="en" />. Each program with each way of running it, on Linux, beside Node.js, Python and Rust. A marked time is slower than the interpreter: none of these ways wins everywhere. In programs that are short or mostly read files, machine code gained little or nothing, and in this measurement no program could be told to be faster with `--llvm` than with `--native`.
 
 <Modes lang="en" of="linux" />
 
