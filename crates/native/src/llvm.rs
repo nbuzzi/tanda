@@ -6,8 +6,9 @@
 //! the code was taken. `clang` is looked for only in folders that the program cannot write into, gets none of the variables of the
 //! process but what it cannot work without, and runs in that folder.
 //!
-//! With a cache, the code is kept there under the SHA-256 of the text, the `clang` and its flags. What is run from there has to be a file
-//! that nobody was meant to write (on Linux, not even its owner can, in a folder that only its owner can enter), and no program can touch
+//! With a cache, the code is kept there under the SHA-256 of all that it is made from: the module as `lower` gives it before any pass, the
+//! limit of calls, the options, the `clang` and its flags, and this build of Tanda (build.rs). So a run that finds its code passes over
+//! the module, writes no text and starts no `clang`. What is run from there has to be a file that nobody was meant to write (on Linux, not even its owner can, in a folder that only its owner can enter), and no program can touch
 //! that folder.
 use std::path::{Path, PathBuf};
 use tanda_core::Error;
@@ -25,9 +26,9 @@ pub fn how(release: bool) -> How {
 }
 
 #[cfg(not(all(target_arch = "x86_64", any(target_os = "linux", windows))))]
-pub use other::{find_clang, make, Background, Library, Request};
+pub use other::{find_clang, make, Background, Library, Making, Request};
 #[cfg(all(target_arch = "x86_64", any(target_os = "linux", windows)))]
-pub use real::{find_clang, make, Background, Library, Request};
+pub use real::{find_clang, make, Background, Library, Making, Request};
 
 fn no(message: impl std::fmt::Display) -> Error {
     Error::new("R009", format!("--llvm: {message}"))
@@ -39,6 +40,7 @@ mod real {
     use crate::image::Image;
     use crate::memory::Code;
     use sha2::{Digest, Sha256};
+    use std::hash::{Hash, Hasher};
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,6 +49,9 @@ mod real {
     use std::time::{Duration, Instant, SystemTime};
     use tanda_core::Error;
     use tanda_ir::Module;
+
+    /// The SHA-256 of the sources of this build and of how it was compiled: see build.rs
+    const TANDA: &str = env!("TANDA_BUILD");
 
     /// So long `clang` may work
     const PATIENCE: Duration = Duration::from_secs(120);
@@ -344,57 +349,112 @@ mod real {
         Ok(())
     }
 
-    /// What `clang` is asked to make for a module, and where it may be kept
+    /// What `Hash` writes, gathered to take the SHA-256 of it
+    struct Gather(Vec<u8>);
+
+    impl Hasher for Gather {
+        fn write(&mut self, bytes: &[u8]) {
+            self.0.extend_from_slice(bytes);
+        }
+        fn finish(&self) -> u64 {
+            unreachable!("the bytes are taken, and no number is asked for")
+        }
+    }
+
+    /// The `clang` that is asked: where it is, after all links, how long its file is and when it changed
+    type Clang<'a> = (&'a Path, u64, u128);
+
+    /// The name of the kept code: of everything that `ir::fewer_checks`, `improve` and `tanda_llvm::emit` are given, and of what runs them.
+    /// What they give follows from that. `plain` is the module before those passes.
+    fn name(tanda: &str, plain: &Module, how: How, depth: usize, (path, length, changed): Clang) -> String {
+        // Nothing may be left out by being forgotten. Sites are places in the source, which only the run looks at: the code has their
+        // positions, so a changed comment finds the same code.
+        let Module { layouts, blocks, statics, funcs, sites: _, exports } = plain;
+        let How { windows, release } = how;
+        let mut all = Gather(Vec::new());
+        (tanda, windows, release, depth).hash(&mut all);
+        (path.as_os_str().as_encoded_bytes(), length, changed, level(release), FLAGS).hash(&mut all);
+        (layouts, blocks, statics, funcs, exports).hash(&mut all);
+        Sha256::digest(&all.0).iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// The code for a module, before it is known whether it has to be made
     pub struct Request {
-        text: String,
-        exports: usize,
+        how: How,
         clang: PathBuf,
-        release: bool,
         keep_out: Vec<PathBuf>,
-        /// Where the code of exactly this text, `clang` and flags lies once it was made
+        /// How many functions the runtime calls, which no pass changes
+        exports: usize,
+        /// Where the code lies once it was made
         file: Option<PathBuf>,
     }
 
     impl Request {
-        /// `module` has to be one that `ir::verify` accepts. `cache` is the folder for what was made before, if there is one.
-        pub fn new(module: &Module, how: How, clang: &Path, keep_out: &[PathBuf], cache: Option<&Path>) -> Request {
-            let text = tanda_llvm::emit(module, how);
+        /// `plain` is the module as `tanda_lower::lower_plain` gives it, and `depth` the limit of calls that its passes will be given.
+        /// `cache` is the folder for what was made before, if there is one.
+        pub fn new(plain: &Module, how: How, depth: usize, clang: &Path, keep_out: &[PathBuf], cache: Option<&Path>) -> Request {
             // Another `clang` at the same place gives another name too.
             let which = clang.canonicalize().and_then(|path| Ok((path.metadata()?, path)));
             let file = cache.zip(which.ok()).map(|(folder, (about, path))| {
-                let mut all = Sha256::new();
-                for part in [
-                    path.as_os_str().as_encoded_bytes(),
-                    text.as_bytes(),
-                    level(how.release).join(" ").as_bytes(),
-                    FLAGS.join(" ").as_bytes(),
-                ] {
-                    all.update((part.len() as u64).to_le_bytes());
-                    all.update(part);
-                }
                 let changed = about.modified().ok().and_then(|at| at.duration_since(SystemTime::UNIX_EPOCH).ok());
-                all.update(about.len().to_le_bytes());
-                all.update(changed.map_or(0, |at| at.as_nanos()).to_le_bytes());
-                let name: String = all.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
-                folder.join(name + ".code")
+                let changed = changed.map_or(0, |at| at.as_nanos());
+                folder.join(name(TANDA, plain, how, depth, (&path, about.len(), changed)) + ".code")
             });
-            let exports = module.exports.len();
-            Request { text, exports, clang: clang.to_path_buf(), release: how.release, keep_out: keep_out.to_vec(), file }
+            Request { how, clang: clang.to_path_buf(), keep_out: keep_out.to_vec(), exports: plain.exports.len(), file }
         }
 
-        /// The code that was kept before, when there is some that can be trusted
-        pub fn cached(&self) -> Option<Library> {
+        /// The code that was kept before, when there is some that can be trusted, and what `Making::frame` said of its module
+        pub fn cached(&self) -> Option<(Library, usize)> {
+            let begun = Instant::now();
             let file = self.file.as_deref().filter(|file| kept(file))?;
-            Library::open(&Image::read(&std::fs::read(file).ok()?)?, self.exports).ok()
+            let content = std::fs::read(file).ok()?;
+            let (image, frame) = content.split_last_chunk::<8>()?;
+            let image = Image::read(image)?;
+            let library = Library::open(&image, self.exports).ok()?;
+            said(begun);
+            Some((library, usize::try_from(u64::from_le_bytes(*frame)).ok()?))
         }
 
+        /// What `clang` is asked to make. `module` is the one of `new` after all its passes, and has to be one that `ir::verify` accepts.
+        /// `frame` is kept with the code, for who runs it without those passes.
+        pub fn of(self, module: &Module, frame: usize) -> Making {
+            Making { text: tanda_llvm::emit(module, self.how), frame, to: self }
+        }
+    }
+
+    /// Code that has to be made
+    pub struct Making {
+        text: String,
+        frame: usize,
+        to: Request,
+    }
+
+    impl Making {
         fn build(&self, stop: &AtomicBool) -> Result<Image, Error> {
-            let image = translate(&self.text, self.exports, &self.clang, self.release, &self.keep_out, stop)?;
+            let to = &self.to;
+            let image = translate(&self.text, to.exports, &to.clang, to.how.release, &to.keep_out, stop)?;
             // A cache that cannot be written costs time the next time, and nothing else.
-            if let Some(file) = &self.file {
-                let _ = keep(&image.bytes(), file);
+            if let Some(file) = &to.file {
+                let mut content = image.bytes();
+                content.extend((self.frame as u64).to_le_bytes());
+                let _ = keep(&content, file);
             }
             Ok(image)
+        }
+
+        /// Makes the code now, and keeps it.
+        pub fn library(&self) -> Result<Library, Error> {
+            let begun = Instant::now();
+            let library = Library::open(&self.build(&AtomicBool::new(false))?, self.to.exports)?;
+            said(begun);
+            Ok(library)
+        }
+    }
+
+    /// For who measures: how long the run waited for its code.
+    fn said(begun: Instant) {
+        if std::env::var_os("TANDA_LLVM_TIMES").is_some() {
+            eprintln!("llvm: compile {:.1} ms", begun.elapsed().as_secs_f64() * 1000.0);
         }
     }
 
@@ -411,8 +471,8 @@ mod real {
 
     impl Background {
         /// Nothing where it could not be kept, or where there is no processor to spare.
-        pub fn start(request: Request) -> Option<Background> {
-            if request.file.is_none() || std::thread::available_parallelism().map_or(true, |n| n.get() < 2) {
+        pub fn start(making: Making) -> Option<Background> {
+            if making.to.file.is_none() || std::thread::available_parallelism().map_or(true, |n| n.get() < 2) {
                 return None;
             }
             let stop = Arc::new(AtomicBool::new(false));
@@ -420,7 +480,7 @@ mod real {
             let (running, over) = std::sync::mpsc::channel();
             let work = move || {
                 if over.recv_timeout(LATE) == Err(RecvTimeoutError::Timeout) {
-                    let _ = request.build(&seen);
+                    let _ = making.build(&seen);
                 }
             };
             let thread = std::thread::Builder::new().spawn(work).ok()?;
@@ -439,19 +499,9 @@ mod real {
     }
 
     impl Library {
-        /// The kept code, or new code. `module` has to be one that `ir::verify` accepts.
-        pub fn new(module: &Module, how: How, clang: &Path, keep_out: &[PathBuf], cache: Option<&Path>) -> Result<Library, Error> {
-            let begun = Instant::now();
-            let request = Request::new(module, how, clang, keep_out, cache);
-            let library = match request.cached() {
-                Some(library) => library,
-                None => Library::open(&request.build(&AtomicBool::new(false))?, request.exports)?,
-            };
-            // For who measures: how long the run waited for its code.
-            if std::env::var_os("TANDA_LLVM_TIMES").is_some() {
-                eprintln!("llvm: compile {:.1} ms", begun.elapsed().as_secs_f64() * 1000.0);
-            }
-            Ok(library)
+        /// New code, which is not kept: for who has a module and no program. `module` has to be one that `ir::verify` accepts.
+        pub fn new(module: &Module, how: How, clang: &Path, keep_out: &[PathBuf]) -> Result<Library, Error> {
+            Request::new(module, how, 0, clang, keep_out, None).of(module, 0).library()
         }
 
         /// The code that `make` put into a program, when it is the one of this module. It needs no `clang`.
@@ -477,6 +527,67 @@ mod real {
             self.code.at(self.exports[i])
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use tanda_ir::{parse, BlockKind, Site, Static};
+
+        const ONE: &str = "layout l0 8 { int @0 }
+block k0 text
+static s0 text k0 \"a\"
+site 0 4 9 f0
+export f0
+func f0 \"main\" () -> (int, int) {
+b0:
+  v0 = int 0
+  v1 = int 1
+  ret v0, v1
+}
+";
+
+        /// Whatever is given to the passes or runs them makes another name, and what only the run looks at does not.
+        #[test]
+        fn the_name_of_kept_code_has_all_that_it_is_made_from() {
+            let module = parse(ONE).unwrap();
+            let how = How { windows: false, release: false };
+            let clang: Clang = (Path::new("/a/clang"), 10, 20);
+            let first = name("t", &module, how, 1000, clang);
+            assert_eq!(first, name("t", &module.clone(), how, 1000, clang));
+            let mut others = vec![
+                name("u", &module, how, 1000, clang),
+                name("t", &module, How { windows: true, ..how }, 1000, clang),
+                name("t", &module, How { release: true, ..how }, 1000, clang),
+                name("t", &module, how, 999, clang),
+                name("t", &module, how, 1000, (Path::new("/b/clang"), 10, 20)),
+                name("t", &module, how, 1000, (Path::new("/a/clang"), 11, 20)),
+                name("t", &module, how, 1000, (Path::new("/a/clang"), 10, 21)),
+            ];
+            let changes: [fn(&mut Module); 7] = [
+                |m| m.layouts[0].size = 16,
+                |m| m.blocks.push(BlockKind::Value),
+                |m| m.statics[0] = Static::Text(0, b"b".to_vec()),
+                |m| m.funcs[0].name.push('x'),
+                |m| m.funcs[0].blocks[0].insts[1].op = tanda_ir::Op::Int(2),
+                |m| m.funcs[0].blocks[0].cold = true,
+                |m| m.exports.push(0),
+            ];
+            for change in changes {
+                let mut changed = module.clone();
+                change(&mut changed);
+                others.push(name("t", &changed, how, 1000, clang));
+            }
+            others.push(first.clone());
+            let all = others.len();
+            others.sort();
+            others.dedup();
+            assert_eq!(others.len(), all);
+            let mut moved = module.clone();
+            moved.sites[0] = Site { start: 100, end: 200, func: 0 };
+            assert_eq!(name("t", &moved, how, 1000, clang), first);
+            assert_eq!(tanda_llvm::emit(&moved, how), tanda_llvm::emit(&module, how));
+        }
+    }
 }
 
 #[cfg(not(all(target_arch = "x86_64", any(target_os = "linux", windows))))]
@@ -489,20 +600,30 @@ mod other {
 
     pub enum Library {}
     pub enum Request {}
+    pub enum Making {}
     pub enum Background {}
 
     impl Request {
-        pub fn new(_: &Module, _: How, _: &Path, _: &[PathBuf], _: Option<&Path>) -> Request {
+        pub fn new(_: &Module, _: How, _: usize, _: &Path, _: &[PathBuf], _: Option<&Path>) -> Request {
             unreachable!("there is no `clang` to ask for on this system")
         }
-        pub fn cached(&self) -> Option<Library> {
+        pub fn cached(&self) -> Option<(Library, usize)> {
+            match *self {}
+        }
+        pub fn of(self, _: &Module, _: usize) -> Making {
+            match self {}
+        }
+    }
+
+    impl Making {
+        pub fn library(&self) -> Result<Library, Error> {
             match *self {}
         }
     }
 
     impl Background {
-        pub fn start(request: Request) -> Option<Background> {
-            match request {}
+        pub fn start(making: Making) -> Option<Background> {
+            match making {}
         }
     }
 
@@ -515,7 +636,7 @@ mod other {
     }
 
     impl Library {
-        pub fn new(_: &Module, _: How, _: &Path, _: &[PathBuf], _: Option<&Path>) -> Result<Library, Error> {
+        pub fn new(_: &Module, _: How, _: &Path, _: &[PathBuf]) -> Result<Library, Error> {
             Err(no(NOT_HERE))
         }
         pub fn built(_: &Module, _: bool, _: &[u8]) -> Option<Library> {

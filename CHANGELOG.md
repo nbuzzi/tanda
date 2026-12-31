@@ -5,6 +5,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Short programs start sooner with `--llvm` and `--llvm-auto` when their code is kept: they pass over the program and write it for `clang` only when it has to be made. After a new build of `tanda`, all code is made again.
 - A little faster with `--llvm`, with and without `--release`, where small functions call each other often: a function asks once whether the stack is nearly used up, not again for each call that was put into it. The limits are the same.
 
 ## 0.6.0 (2026-12-30)

@@ -46,7 +46,7 @@ pub type Val = u32;
 /// A position in `Func::blocks`
 pub type Block = u32;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Int,
     Bool,
@@ -58,7 +58,7 @@ pub enum Kind {
 }
 
 /// How a part of a value lies in memory
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Mem {
     /// 8 bytes
     Int,
@@ -93,14 +93,14 @@ impl Mem {
 }
 
 /// The contents of a box, one item of a list, or what a function captured
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Hash)]
 pub struct Layout {
     /// In bytes, a multiple of the largest part. 0 when there are no parts.
     pub size: u32,
     pub parts: Vec<PartAt>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PartAt {
     pub mem: Mem,
     pub at: u32,
@@ -121,7 +121,7 @@ pub const CAPTURED: u32 = 24;
 /// Mark of a text whose bytes are all below 128
 pub const ASCII: u32 = 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BlockKind {
     /// Str and Bytes
     Text,
@@ -146,21 +146,21 @@ pub fn map_entry(key: &Layout, value: &Layout) -> (u32, u32) {
     (at, at + value.size.next_multiple_of(8))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Static {
     /// The position in `Module::blocks`, and the bytes
     Text(u32, Vec<u8>),
 }
 
 /// A place in the source, as bytes from and to. The third is the position in `Module::funcs`, for whoever reads the IR.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub struct Site {
     pub start: u32,
     pub end: u32,
     pub func: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Hash)]
 pub struct Module {
     pub layouts: Vec<Layout>,
     pub blocks: Vec<BlockKind>,
@@ -171,7 +171,7 @@ pub struct Module {
     pub exports: Vec<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Hash)]
 pub struct Func {
     pub name: String,
     pub params: Vec<Kind>,
@@ -183,7 +183,7 @@ pub struct Func {
     pub blocks: Vec<Code>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Hash)]
 pub struct Code {
     pub params: Vec<Val>,
     pub insts: Vec<Inst>,
@@ -192,14 +192,14 @@ pub struct Code {
     pub cold: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Hash)]
 pub struct Inst {
     pub op: Op,
     /// The values that it makes
     pub out: Vec<Val>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IntOp {
     Add,
     Sub,
@@ -216,14 +216,14 @@ pub enum IntOp {
 }
 
 /// The second result says that the first one does not fit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OverOp {
     Add,
     Sub,
     Mul,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Cmp {
     Eq,
     Ne,
@@ -235,7 +235,7 @@ pub enum Cmp {
     Ult,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FloatOp {
     Add,
     Sub,
@@ -244,7 +244,7 @@ pub enum FloatOp {
 }
 
 /// With a NaN only `Ne` holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FloatCmp {
     Eq,
     Ne,
@@ -254,7 +254,7 @@ pub enum FloatCmp {
     Ge,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum One {
     FloatNeg,
     FloatAbs,
@@ -271,7 +271,7 @@ pub enum One {
     Word,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Hash)]
 pub enum Op {
     Int(i64),
     Bool(bool),
@@ -318,13 +318,13 @@ pub enum Op {
 }
 
 /// Where to go, with a value for each parameter
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Hash)]
 pub struct To {
     pub block: Block,
     pub args: Vec<Val>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Hash)]
 pub enum End {
     Jump(To),
     /// The first one when the Bool is true
