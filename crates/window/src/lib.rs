@@ -44,6 +44,9 @@ mod win32_gl;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod win32_pad;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod win32_surface;
 mod window;
 #[cfg(all(unix, not(target_vendor = "apple")))]
 mod x11;

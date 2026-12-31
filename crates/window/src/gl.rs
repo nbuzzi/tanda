@@ -1,7 +1,7 @@
 //! Pure-Rust 3D math, validation, and high-level `GlWindow` API.
 //!
-//! No `unsafe` code lives here. On Windows, `win32_gl.rs` opens a native window and creates an OpenGL context
-//! by loading `opengl32.dll` dynamically from System32. On Linux, `x11_gl.rs` dynamically loads `libX11.so.6` and
+//! No `unsafe` code lives here. On Windows, `win32_surface.rs` opens a native window, and `win32_gl.rs` draws in it
+//! with `opengl32.dll`, loaded dynamically from System32. On Linux, `x11_gl.rs` dynamically loads `libX11.so.6` and
 //! `libGL.so.1` (GLX). On other platforms, `GlWindow::open` returns `Error::NoScreen`.
 //! `GlWindow::without_screen` supports headless automated tests everywhere.
 use crate::canvas::{MAX_PIXELS, MAX_SIDE};
@@ -259,7 +259,7 @@ pub(crate) struct Frame {
 }
 
 #[cfg(windows)]
-use crate::win32_gl::GlBackend as NativeGlBackend;
+use crate::win32_surface::Surface as NativeGlBackend;
 #[cfg(target_os = "linux")]
 use crate::x11_gl::GlBackend as NativeGlBackend;
 
