@@ -316,7 +316,7 @@ mod tests {
         assert!(listens.ends_with("no env; listen 80."), "{listens}");
         for name in [
             "HttpRequest {method",
-            " web_serve/_ask/_use ",
+            " web_serve/_ask/_use/_tick ",
             " session_start session",
             "HttpError {status code message}",
             " http_json/_text",

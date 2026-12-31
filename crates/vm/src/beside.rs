@@ -96,6 +96,8 @@ pub(crate) struct Pool {
     /// Requests that were read and have not begun, in order, each with its connection and whether it may run beside others. A connection
     /// is not read from while it has one here, so there are never more than connections.
     pub waiting: VecDeque<(u64, Request, bool)>,
+    /// A job is due, which runs alone: nothing new begins until the threads are done.
+    pub job_waits: bool,
     /// `Code::beside`
     pub beside: Vec<bool>,
 }
@@ -125,6 +127,7 @@ impl Pool {
             threads,
             running: 0,
             waiting: VecDeque::new(),
+            job_waits: false,
             beside: setup.code.beside(),
         })
     }

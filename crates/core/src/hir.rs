@@ -198,6 +198,18 @@ pub struct Route {
     pub span: Span,
 }
 
+/// A function with `@every`, which a server runs again and again
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Job {
+    pub func: u32,
+    /// Milliseconds between two runs
+    pub every: u64,
+    /// What it takes: positions in `Program::services`
+    pub services: Vec<u32>,
+    /// It gives a `Result`, whose `Err` is a run that failed.
+    pub fails: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct Program {
     pub needs: Vec<Need>,
@@ -213,6 +225,8 @@ pub struct Program {
     pub places: Vec<Area>,
     /// What they can ask for by its type. Each one is after those that it is made from.
     pub services: Vec<Service>,
+    /// What a server runs from time to time
+    pub jobs: Vec<Job>,
     /// What the structs ask of values that come from outside
     pub rules: Vec<crate::rules::Rules>,
     /// The statements outside of functions. Its value is what the program gives back.

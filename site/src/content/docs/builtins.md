@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 346 builtin functions and methods, with their types and what they touch.
+description: All 347 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 346. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 347. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -93,6 +93,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | Listens on an address such as `"127.0.0.1:8080"` and calls the function whose annotation fits each request: `@get`, `@post`, `@page`, `@ws` and the others. Prints `listening http://...` when it is ready, and ends when the program is stopped. Needs `listen`, and `--seconds 0` to go on for more than a minute. Many connections can be open together, and one handler runs at a time. [Build a web API](/web-api/) shows it. |
 | <code id="fn-web_ask"><b>web_ask</b>(Str, Str, T, &#123;Str: Str&#125;) <i>-&#62;</i> HttpResponse</code> | Sends a request to the routes of the program itself and gives the answer, without a port: `web_ask("GET", "/hello/Ana", "", {:}).status`. The body is a Str, or Bytes for what is no text, such as a [form with files](/forms/#files). Everything around the handler runs too, so a `test` can try a whole API. The names of the headers are in small letters. Error R004 for a method that there is not, or an address that does not begin with `/`. [Around your handlers](/middleware/) shows it. |
 | <code id="fn-web_use"><b>web_use</b>(T)</code> | In a `test`: this value takes the place of the service with its type, for every `web_ask` after it. So a test has a database in memory, or somebody who is signed in. Outside of tests it is C023. [Rules, OpenAPI and tests](/validation/) shows it. |
+| <code id="fn-web_tick"><b>web_tick</b>(Int)</code> | In a `test`: runs the jobs of `@every` that a server would run in so many seconds, in the order of their times, without waiting. `web_tick(60)` runs a job of `"30 s"` twice. The time of the test goes on from call to call, and `clock()` and `now()` do not follow it. When runs failed, all the others still happen and then `web_tick` is the error of the first, so `try { web_tick(60) }` can look at it. Error R001 for a negative number or more than 366 days, R009 for more than 10,000 runs, and C023 outside of tests. |
 | <code id="fn-openapi"><b>openapi</b>(Str, Str) <i>-&#62;</i> Json</code> | Describes the routes of the program in OpenAPI 3.1, with their types and the rules of their fields: `@get("/openapi.json") fn docs() -> Json { openapi("Shop", "1.0") }`. The texts are the title and the version of your API. [Rules, OpenAPI and tests](/validation/) shows it. |
 | <code id="fn-mistakes"><b>mistakes</b>(T) <i>-&#62;</i> &#123;Str: Str&#125;</code> | What breaks the rules of a struct, such as `@min(1)` before a field, by the name of the field: `{"units": "it is less than 1"}`. An empty map says that all is right. The body of a request is looked at by itself, so this is for values from files, for databases and for tests. [Rules, OpenAPI and tests](/validation/) shows it. |
 | <code id="fn-http_json"><b>http_json</b>(Int, T) <i>-&#62;</i> HttpResponse</code> | An answer with a value as JSON, and its `Content-Type`. `http_json(404, {error: "no such order"})`. The status is a number from 100 to 599. |

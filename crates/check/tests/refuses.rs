@@ -1050,3 +1050,45 @@ fn a_route_takes_files_as_the_body_or_as_fields_of_it() {
     has("@post(\"/a\")\n@limit(\"parts\", \"0\")\nfn f(file: Upload) -> Int { 1 }\n1", &["C022"]);
     has("@post(\"/a\")\n@limit(\"file\", \"65 MB\")\nfn f(file: Upload) -> Int { 1 }\n1", &["C022", "64 MB"]);
 }
+
+#[test]
+fn a_job_has_a_beat_and_takes_only_services() {
+    let job = |at: &str, rest: &str| format!("{at}\nfn j({rest}\n1");
+    for at in [
+        "@every(\"30\")",
+        "@every(\"0 s\")",
+        "@every(\"99 ms\")",
+        "@every(\"367 d\")",
+        "@every(\"-1 s\")",
+        "@every(\"1.5 s\")",
+        "@every",
+        "@every(\"1 s\", \"2 s\")",
+    ] {
+        has(&job(at, ") {}"), &["C022", "@every takes how long"]);
+    }
+    common::ok(&job("@every(\"100 ms\")", ") {}"));
+    common::ok(&job("@every(\"366 d\")", ") {}"));
+    common::ok(&job("@every(\"2 min\")", ") -> Result<(), Str> { Ok(()) }"));
+    has(&job("@every(\"1 s\")", ") -> Int { 1 }"), &["C023", "nobody to give a Int to"]);
+    has(&job("@every(\"1 s\")", "n: Int) {}"), &["C023", "all that it takes are services"]);
+    has(&job("@every(\"1 s\")", "req: HttpRequest) {}"), &["C023", "all that it takes are services"]);
+    has(&job("@every(\"1 s\")\n@every(\"2 s\")", ") {}"), &["C011", "has @every already"]);
+    has(&job("@every(\"1 s\")\n@get(\"/j\")", ") {}"), &["C023", "cannot be @get too"]);
+    let both = common::errors(&job("@every(\"1 s\")\n@singleton", ") {}"));
+    assert!(both.iter().any(|d| d.code == "C023" && d.msg.contains("cannot be @singleton")), "{}", both[0].msg);
+    has(&job("@every(\"1 s\")\n@guard(\"g\")", ") {}"), &["C023", "no route"]);
+    has("@every(\"1 s\") struct S { a: Int }\n1", &["C023", "@every goes on the `fn`"]);
+    let made = "struct U { name: Str }\n@scoped fn user(req: HttpRequest) -> U { U { name: req.path } }\nstruct D { u: U }\n@scoped fn d(u: U) -> D { D { u: u } }\n";
+    has(&format!("{made}@every(\"1 s\") fn j(d: D) {{}}\n1"), &["C023", "no request", "is made from one"]);
+    // What a job touches has to be declared, as for a handler.
+    has("@every(\"1 s\") fn j() { write(\"a.txt\", \"x\") }\n1", &["C060", "write"]);
+}
+
+#[test]
+fn only_tests_move_the_time_of_jobs() {
+    let job = "@every(\"1 s\") fn j() {}\n";
+    has(&format!("{job}web_tick(1);"), &["C023", "so only a `test` calls it"]);
+    has(&format!("{job}@every(\"1 s\") fn k() {{ web_tick(1) }}\n1"), &["C023", "so only a `test` calls it"]);
+    has(&format!("{job}@get(\"/a\") fn a() {{ web_tick(1) }}\n1"), &["C023", "so only a `test` calls it"]);
+    common::ok(&format!("{job}fn later() {{ web_tick(1) }}\ntest \"a\" {{ later(); web_tick(2) }}\n1"));
+}

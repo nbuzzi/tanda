@@ -2,7 +2,9 @@
 //! `@guard`, `@interceptor` and `@filter` name, on the function or on a `struct` with `@controller`.
 use crate::wants::{holds, Want};
 use crate::Cx;
-use tanda_core::hir::{Area, Around, Asks, Filter, Hook, Interceptor, RouteFails, RouteFrom, RouteGives, RouteParam, RouteWrap, Service};
+use tanda_core::hir::{
+    Area, Around, Asks, Filter, Hook, Interceptor, Job, RouteFails, RouteFrom, RouteGives, RouteParam, RouteWrap, Service,
+};
 use tanda_core::{ast, Type};
 
 /// The most functions of one kind around one route or place. Each of them takes room on the stack while the next one runs.
@@ -24,6 +26,24 @@ fn builtin(name: &str) -> Type {
 
 fn is_param(part: &str) -> bool {
     part.starts_with(':') || (part.starts_with('{') && part.ends_with('}'))
+}
+
+/// Is this service, or one that it is made from, made from the request?
+fn asks_request(services: &[Service], at: u32) -> bool {
+    let mut open = vec![at];
+    let mut seen = vec![false; services.len()];
+    while let Some(at) = open.pop() {
+        if std::mem::replace(&mut seen[at as usize], true) {
+            continue;
+        }
+        for asks in &services[at as usize].params {
+            match asks {
+                Asks::Request => return true,
+                Asks::Service(other) => open.push(*other),
+            }
+        }
+    }
+    false
 }
 
 /// Is every request of this route below this place?
@@ -114,10 +134,78 @@ impl Cx<'_> {
         all.iter().position(|service| self.types_match(&service.gives, ty)).map(|i| i as u32)
     }
 
-    /// `web_use(value)`: is there a service that it can stand for?
+    /// Every function with `@every`.
+    pub(crate) fn jobs(&mut self, p: &ast::Program, services: &[Service]) -> Vec<Job> {
+        let mut out = vec![];
+        for (i, f) in p.funcs.iter().enumerate() {
+            let mut attrs = f.attrs.iter().filter(|a| a.name.text == "every");
+            let Some(attr) = attrs.next() else { continue };
+            let name = &f.name.text;
+            if let Some(other) = attrs.next() {
+                self.error("C011", other.span, format!("{name} has @every already: write a second function for a second beat"));
+                continue;
+            }
+            const OTHERS: [&str; 13] =
+                ["get", "post", "put", "patch", "delete", "head", "options", "ws", "page", "action", "singleton", "scoped", "component"];
+            if let Some(other) = f.attrs.iter().find(|a| OTHERS.contains(&a.name.text.as_str())) {
+                let msg = format!("{name} has @every, so it is a job and cannot be @{} too", other.name.text);
+                self.error("C023", other.span, msg);
+                continue;
+            }
+            const UNITS: [(&str, u64); 5] = [("ms", 1), ("s", 1000), ("min", 60_000), ("h", 3_600_000), ("d", 86_400_000)];
+            let every = match attr.args.as_slice() {
+                [(text, _)] => amount(text, &UNITS).filter(|ms| (100..=366 * 86_400_000).contains(ms)),
+                _ => None,
+            };
+            let Some(every) = every else {
+                let msg =
+                    "@every takes how long there is between two runs, from 100 ms to 366 d: @every(\"30 s\"), with ms, s, min, h or d";
+                self.error("C022", attr.span, msg);
+                continue;
+            };
+            let sig = &self.sigs[i];
+            let (params, result, defaults) = (sig.params.clone(), sig.result.clone(), !sig.defaults.is_empty());
+            if !f.generics.is_empty() || defaults {
+                let msg = format!("@every {name} has no caller that says its types or values: write them");
+                self.error("C023", f.name.span, msg);
+                continue;
+            }
+            if !matches!(result, Type::Unit | Type::Result(..)) {
+                let msg = format!("@every {name} has nobody to give a {result} to: give nothing, or a Result whose Err says why it failed");
+                self.error("C023", f.name.span, msg);
+                continue;
+            }
+            let taken: Option<Vec<u32>> = params.iter().map(|(_, ty)| self.service(services, ty)).collect();
+            let Some(taken) = taken else {
+                let msg =
+                    format!("@every {name} has no request, so all that it takes are services: a type that a @singleton or @scoped gives");
+                self.error("C023", f.name.span, msg);
+                continue;
+            };
+            if let Some(at) = taken.iter().find(|at| asks_request(services, **at)) {
+                let gives = &services[*at as usize].gives;
+                let msg = format!("@every {name} has no request, and the {gives} is made from one");
+                self.error("C023", f.name.span, msg);
+                continue;
+            }
+            out.push(Job { func: i as u32, every, services: taken, fails: matches!(result, Type::Result(..)) });
+        }
+        out
+    }
+
+    /// `web_use(value)`: is there a service that it can stand for? And `web_tick`, without a type, is only for tests too.
     pub(crate) fn uses_of_services(&mut self, services: &[Service]) {
         for (ty, span, in_test, func) in std::mem::take(&mut self.replaced) {
-            if !in_test && func.is_none_or(|func| self.alive.contains(&func)) {
+            let outside = !in_test && func.is_none_or(|func| self.alive.contains(&func));
+            let Some(ty) = ty else {
+                if outside {
+                    let msg =
+                        "web_tick runs the jobs of a server for one test, so only a `test` calls it, or a function that only tests call";
+                    self.error("C023", span, msg);
+                }
+                continue;
+            };
+            if outside {
                 let msg = "web_use puts a value in the place of a service for one test, so only a `test` calls it, or a function that only tests call";
                 self.error("C023", span, msg);
             } else if matches!(ty, Type::Never) || self.service(services, &ty).is_some() {

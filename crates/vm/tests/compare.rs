@@ -1446,6 +1446,7 @@ fn make(seed: u64) -> Program {
         routes: vec![],
         places: vec![],
         services: vec![],
+        jobs: vec![],
         rules: vec![],
         funcs: maker.funcs,
         main,

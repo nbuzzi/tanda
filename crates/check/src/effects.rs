@@ -62,7 +62,7 @@ pub fn scopes(name: &str, args: &[Expr]) -> Vec<(Effect, Option<String>)> {
         "window.handle" => vec![(Effect::Lib, None)],
         "sound.play" | "sound.play_loop" => vec![(Effect::Sound, None)],
         // What the handlers touch is asked for anyway. Like reading, it cannot stand in a contract.
-        "web_ask" | "mistakes" => vec![(Effect::Read, None)],
+        "web_ask" | "web_tick" | "mistakes" => vec![(Effect::Read, None)],
         // What is inside can be different each time, so it is no part of a contract either.
         name if name.starts_with("shared") => vec![(Effect::Read, None)],
         // They only make data, and the first text is no path.
@@ -216,6 +216,7 @@ fn written(effect: Effect, scope: &[String]) -> String {
 
 impl Cx<'_> {
     /// What the program declares, after reporting what is missing in it.
+    #[allow(clippy::too_many_arguments)]
     pub fn effects(
         &mut self,
         p: &ast::Program,
@@ -223,6 +224,7 @@ impl Cx<'_> {
         routes: &[hir::Route],
         places: &[hir::Area],
         services: &[hir::Service],
+        jobs: &[hir::Job],
         rules: &[Rules],
     ) -> Vec<Need> {
         let mut needs: Vec<Need> = vec![];
@@ -267,6 +269,7 @@ impl Cx<'_> {
         }
         open.extend(places.iter().flat_map(|place| place.around.funcs()));
         open.extend(services.iter().map(|service| service.func));
+        open.extend(jobs.iter().map(|job| job.func));
         open.extend(rules.iter().flat_map(|rules| &rules.checks));
         let mut seen: HashSet<u32> = HashSet::new();
         // The program itself first, then its tests.

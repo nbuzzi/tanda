@@ -210,6 +210,7 @@ pub fn program(funcs: Vec<Func>, slots: u32, main: Vec<Expr>) -> Program {
         routes: vec![],
         places: vec![],
         services: vec![],
+        jobs: vec![],
         rules: vec![],
         funcs,
         main: func("the program", 0, slots, block(main)),

@@ -239,6 +239,41 @@ print(same.get());
 - **Un error no le deshace nada,** así que los intentos fallidos quedan contados. Lo que tiene que cerrar junto, como la plata, va en una [transacción](/es/databases/).
 - **Un mapa con una clave que eligen los visitantes crece con ellos.** Sacá lo viejo, o usá `rate_limit(key, times, seconds)`, que se olvida solo.
 
+## Trabajo que nadie pide
+
+Una función con `@every` es un job. El servidor la corre una y otra vez, con los services que pide:
+
+```tanda
+needs listen
+import web;
+
+struct Visits { n: Shared<Int> }
+
+@singleton
+fn visits() -> Visits { Visits { n: shared(0) } }
+
+@every("1 min")
+fn report(v: Visits) {
+  print(f"{v.n.get()} visits so far")
+}
+
+@get("/")
+fn home(v: Visits) -> Int { v.n.update(|n| n + 1) }
+
+test "a minute brings one report" {
+  web_ask("GET", "/", "", {:});
+  web_tick(60)
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+- **El tiempo** es un número con `ms`, `s`, `min`, `h` o `d`, de 100 ms a 366 días. La primera corrida es un intervalo después de que el servidor empieza a escuchar.
+- **Nunca corre al lado de sí mismo,** ni al lado de un pedido: los demás esperan, así que un job tiene que ser corto. Tiene 30 segundos. Lo que se perdió mientras corría no se recupera.
+- **Cuando falla,** sus cambios pendientes en archivos se deshacen, se imprime una línea como `R008 job report: ...` y el servidor sigue. Un job puede dar un `Result`, y su `Err` también es una falla.
+- **En un test,** `web_tick(seconds)` corre al instante lo que correría en ese tiempo. Una falla es el error de `web_tick`.
+- **Es el reloj de un solo servidor.** Después de reiniciar empieza de nuevo, y dos servidores corren el job dos veces. No hay hora del día: un job que tiene que correr a las 3 de la mañana va en el programador de tareas del sistema.
+
 ## Al lado de otros
 
 | Tanda | NestJS | ASP.NET Core |

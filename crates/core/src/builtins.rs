@@ -453,6 +453,7 @@ pub const ALL: &[Builtin] = &[
         "web_ask(\"GET\", \"/path\", body, headers): what the routes of this program answer, without a port",
     ),
     machine("web_use", "(T)", "in a test: this value in the place of the service with its type, for every web_ask after it"),
+    machine("web_tick", "(Int)", "in a test: runs the jobs of @every that are due in this many seconds, without waiting"),
     machine(
         "openapi",
         "(Str, Str) -> Json",

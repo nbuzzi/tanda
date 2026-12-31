@@ -126,8 +126,8 @@ pub struct Fun {
     pub faces: Vec<crate::methods::AskedFace>,
     /// A constant of a generic type is used where the type is another one.
     pub retype: bool,
-    /// What `web_use` puts in the place of a service, and whether that is in a test
-    pub replaced: Vec<(Type, Span, bool)>,
+    /// What `web_use` puts in the place of a service, and whether that is in a test. None is a `web_tick`.
+    pub replaced: Vec<(Option<Type>, Span, bool)>,
 }
 
 pub fn ex(kind: ExprKind, ty: Type, span: Span) -> Expr {

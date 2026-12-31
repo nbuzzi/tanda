@@ -5,6 +5,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Jobs in a server: `@every("30 s") fn cleanup(db: Db) { ... }` runs while `web_serve` does, with the services that it asks for. It never overlaps itself, and when it fails the server says so and goes on. In a `test`, `web_tick(60)` runs what a minute would run, without waiting.
 - Sessions can outlive the server: `session_file(".sessions")` before `web_serve`, with `needs write`, keeps those of `session_start` in a file, so a restart or an update signs nobody out. The file has the hash of each token, never the token. Without the call nothing changes.
 
 ## 0.7.0 (2026-12-31)
