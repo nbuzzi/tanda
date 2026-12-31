@@ -673,7 +673,9 @@ impl Inner {
         }
         let (width, height) = (picture.width, picture.height);
         let (wide, pitch) = (width as usize, pitch(width));
-        let memory = texture(&self.device, (width, height), api::RGBA_8, 0, api::STATE_COPY_TO, None)?;
+        // Made in `COMMON`, and not where it is copied to, which would be as right: GPU-based validation on WARP sometimes takes the state
+        // in which a picture was made for its present one, for good, and then finds a mistake in every frame with it (decision 067).
+        let memory = texture(&self.device, (width, height), api::RGBA_8, 0, api::STATE_COMMON, None)?;
         let upload = Upload::new(&self.device, pitch * height as usize)?;
         let mut row = Vec::with_capacity(wide);
         for (y, rgb) in picture.rgb.chunks_exact(wide * 3).enumerate() {
@@ -684,6 +686,7 @@ impl Inner {
         let to = CopyPlace { resource: memory.this(), kind: 0, rows: Rows::default() };
         let rows = Rows { offset: 0, format: api::RGBA_8, width, height, depth: 1, pitch: pitch as u32 };
         let from = CopyPlace { resource: upload.memory.this(), kind: 1, rows };
+        self.list.ResourceBarrier(1, &change(&memory, api::STATE_COMMON, api::STATE_COPY_TO));
         self.list.CopyTextureRegion(&to, 0, 0, 0, &from, null());
         self.list.ResourceBarrier(1, &change(&memory, api::STATE_COPY_TO, api::STATE_PICTURE));
         self.until_done.push(upload);

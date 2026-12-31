@@ -245,6 +245,55 @@ fn a_picture_is_kept_as_long_as_a_mesh_has_it() {
     studio.silent("pictures that come and go");
 }
 
+/// A forgotten barrier is heard only by GPU-based validation, so that has to speak too.
+#[test]
+fn a_picture_without_its_barrier_is_heard() {
+    let mut studio = Studio::software();
+    let scenes = scenes::all();
+    scenes[1].put(&mut studio.window);
+    studio.draw((SIDE, SIDE)).unwrap();
+    studio.silent("with its barrier");
+    if studio.messages.is_none() {
+        return;
+    }
+    // SAFETY: on the thread that made it. The card is done with the last frame, and this waits until it is done with this list.
+    unsafe {
+        let inner = &mut studio.dx12.inner;
+        assert!(inner.allocator.Reset() >= 0 && inner.list.Reset(inner.allocator.this(), null_mut()) >= 0);
+        inner.list.ResourceBarrier(1, &super::change(&inner.skins[0].memory, api::STATE_PICTURE, api::STATE_COPY_TO));
+        assert!(inner.list.Close() >= 0);
+        inner.queue.ExecuteCommandLists(1, &inner.list.this());
+        inner.wait().unwrap();
+    }
+    studio.silent("back to where it is copied to");
+    // It is drawn as if it were ready to be seen.
+    scenes[1].put(&mut studio.window);
+    studio.draw((SIDE, SIDE)).unwrap();
+    let heard = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| studio.silent("a picture without its barrier")));
+    let text = *heard.expect_err("nobody hears it").downcast::<String>().unwrap();
+    assert!(text.contains("Incompatible texture barrier layout") || text.contains("Incompatible resource state"), "{text}");
+}
+
+/// The debug layer sometimes kept the wrong state in mind for one of some hundred pictures: see `Inner::upload`.
+#[test]
+fn many_pictures_that_stay_are_all_ready() {
+    let mut studio = Studio::software();
+    let mut kept = vec![];
+    for round in 0..10 {
+        let new: Vec<_> = (0..40u8).map(|i| scenes::square(&Image::from_rgba(1, 1, vec![i, 0, 0, 255]).unwrap(), 1.0)).collect();
+        studio.window.clear(0.0, 0.0, 1.0).unwrap();
+        studio.window.camera(0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 90.0).unwrap();
+        for mesh in &new {
+            studio.window.draw(mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0).unwrap();
+        }
+        kept.push(new);
+        studio.draw((SIDE, SIDE)).unwrap();
+        assert_eq!(studio.pixel((40, 20)), 0x270000);
+        studio.silent(&format!("round {round}"));
+    }
+    assert_eq!(studio.dx12.inner.skins.len(), 400);
+}
+
 #[test]
 fn a_card_that_is_taken_away_is_an_error_and_not_a_crash() {
     let mut studio = Studio::software();
