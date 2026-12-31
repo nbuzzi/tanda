@@ -65,6 +65,8 @@ pub fn scopes(name: &str, args: &[Expr]) -> Vec<(Effect, Option<String>)> {
         "web_ask" | "web_tick" | "mistakes" => vec![(Effect::Read, None)],
         // What is inside can be different each time, so it is no part of a contract either.
         name if name.starts_with("shared") => vec![(Effect::Read, None)],
+        // What they take is a text for a reader, and no path.
+        name if name.starts_with("log_") => vec![(Effect::Read, None)],
         // They only make data, and the first text is no path.
         "sound" | "tone" => vec![],
         // Its argument is the diff, and the paths are inside of it.

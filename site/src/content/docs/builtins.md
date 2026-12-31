@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 347 builtin functions and methods, with their types and what they touch.
+description: All 352 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 347. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 352. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -35,6 +35,11 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-save"><b>save</b>()</code> | `read` | Writes all changes to files so far, together, for a program that goes on for a long time. When it fails, nothing was written. A later error takes back only what came after it, also inside of `try`, and `tanda undo` takes back one `save()` at a time. In a plan and in a test it writes nothing. Inside of `par_map` it is error R011. |
 | <code id="fn-clock"><b>clock</b>() <i>-&#62;</i> Float</code> | `read` | Seconds on a clock that never goes back, to measure: `let start = clock();`, and later `clock() - start`. One value alone says nothing, because where the clock begins is not fixed. For the date there is `now()`. |
 | <code id="fn-http_file"><b>http_file</b>(Str, Str) <i>-&#62;</i> HttpResponse</code> | `read` | An answer with a file of a folder, for styles, pictures and scripts: `http_file("public", path)`. `path` may come from a visitor: what leads out of the folder, names with a dot in front and files that are not there are 404. The type of the file goes by its ending, and a browser that has it already gets 304. |
+| <code id="fn-log_debug"><b>log_debug</b>(Str)</code> | `read` | A line for who looks for a fault: `log_debug(f"asked {url}")`. It is left out unless `log_level("debug")` was called. |
+| <code id="fn-log_info"><b>log_info</b>(Str)</code> | `read` | A line with the time and `INFO` on standard error, so it does not mix with what the program prints: `log_info(f"order {id} paid")`. Line ends and other control characters in the text are escaped, so what a visitor sent cannot begin a line of its own. Where the output is collected for the caller, as with the MCP server, the line is part of it. |
+| <code id="fn-log_warn"><b>log_warn</b>(Str)</code> | `read` | The same with `WARN`: something is wrong and the program goes on. |
+| <code id="fn-log_error"><b>log_error</b>(Str)</code> | `read` | The same with `ERROR`: something failed. It does not end the program. |
+| <code id="fn-log_level"><b>log_level</b>(Str)</code> | `read` | Leaves out the lines below this level: `debug`, `info` (the usual one), `warn`, `error`, or `off` for none. `log_level(env("LOG")?.or("info"))` lets who runs the program choose. Error R001 for another text. |
 
 ## Databases: Db and Cursor
 

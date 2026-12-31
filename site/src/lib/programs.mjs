@@ -38,8 +38,11 @@ export const branchOf = ({ meta }) => value(meta, "branch");
 /** What the server keeps for its visitors, and databases: a page in a browser has neither. */
 const OF_SERVERS = /\b(oidc_start|oidc_finish|jwt_sign|jwt_check|jwt_from|refresh_start|refresh_next|refresh_end|random_token|random_bytes|password_hash|password_check|hmac_sha256|same_secret|session|session_start|session_end|rate_limit|sqlite|postgres)\(/;
 
+/** The command writes these to standard error, and a page has none: there the lines stand in the output, so the two would not agree. */
+const LOGS = /\blog_(debug|info|warn|error)\(/;
+
 /** Can this block run in a browser, as it is? */
-export const runs = ({ lang, meta, text }) => lang === "tanda" && !flag(meta, "fragment") && !flag(meta, "check") && !branchOf({ meta }) && outside(text).length === 0 && !OF_SERVERS.test(text);
+export const runs = ({ lang, meta, text }) => lang === "tanda" && !flag(meta, "fragment") && !flag(meta, "check") && !branchOf({ meta }) && outside(text).length === 0 && !OF_SERVERS.test(text) && !LOGS.test(text);
 
 /** A short name for a program that stays when the page around it changes. */
 export function idOf(text) {

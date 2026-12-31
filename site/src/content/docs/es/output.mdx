@@ -198,6 +198,18 @@ trace: 12 ms
 - Nunca hay contenidos, valores de variables, encabezados ni cuerpos, y de una dirección solo el host y el puerto.
 - Una línea muestra 50 nombres, y todos con `--all`.
 
+## Logs
+
+`print` es lo que el programa dice. Para quien lo corre hay líneas con hora y nivel, en la salida de errores:
+
+```tanda
+log_info("server starting")
+log_warn(f"no key set, using {1} test key")
+log_debug("left out")
+```
+
+`log_level("warn")` deja afuera las de menor nivel, y `log_level("debug")` las muestra todas. Los saltos de línea y otros caracteres de control de un texto se escapan, así que lo que mandó un visitante no puede escribir una línea propia. Con el [servidor MCP](/es/mcp/) y en los editores las líneas van con la salida, así las ve quien pidió la corrida.
+
 ## Códigos de salida
 
 | Código | Significado |

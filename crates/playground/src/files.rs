@@ -651,6 +651,14 @@ impl Host for Memory {
     fn call(&self, name: &str, args: &[Value], _types: &[Type]) -> Result<Value, Error> {
         let unit = |()| Value::Unit;
         let count = |n: usize| Value::Int(n as i64);
+        // A page has no standard error, so these are among the printed lines, without a time.
+        if let Some(level) = name.strip_prefix("log_") {
+            if level != "level" && level != "debug" {
+                let text: String = string(args, 0)?.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+                self.print(&format!("{} {text}", level.to_ascii_uppercase()));
+            }
+            return Ok(Value::Unit);
+        }
         let state = &mut *self.state();
         match name {
             "read" => {

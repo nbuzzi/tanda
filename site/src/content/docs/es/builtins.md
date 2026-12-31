@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 347 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 352 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 347. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 352. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -35,6 +35,11 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-save"><b>save</b>()</code> | `read` | Escribe todos los cambios de archivos hechos hasta ahí, juntos, para un programa que sigue mucho tiempo. Si falla, no se escribió nada. Un error posterior deshace solo lo que vino después, también dentro de `try`, y `tanda undo` deshace un `save()` por vez. En un plan y en un test no escribe nada. Dentro de `par_map` es error R011. |
 | <code id="fn-clock"><b>clock</b>() <i>-&#62;</i> Float</code> | `read` | Segundos en un reloj que nunca retrocede, para medir: `let start = clock();`, y después `clock() - start`. Un solo valor no dice nada, porque no está fijado desde dónde cuenta el reloj. Para la fecha está `now()`. |
 | <code id="fn-http_file"><b>http_file</b>(Str, Str) <i>-&#62;</i> HttpResponse</code> | `read` | Una respuesta con un archivo de una carpeta, para estilos, imágenes y scripts: `http_file("public", path)`. `path` puede venir de un visitante: lo que sale de la carpeta, los nombres con un punto adelante y los archivos que no están dan 404. El tipo sale de la terminación del nombre, y un navegador que ya lo tiene recibe 304. |
+| <code id="fn-log_debug"><b>log_debug</b>(Str)</code> | `read` | Una línea para quien busca un error: `log_debug(f"asked {url}")`. No se escribe a menos que antes se llame `log_level("debug")`. |
+| <code id="fn-log_info"><b>log_info</b>(Str)</code> | `read` | Una línea con la hora e `INFO` en la salida de errores, para que no se mezcle con lo que imprime el programa: `log_info(f"order {id} paid")`. Los saltos de línea y otros caracteres de control del texto se escapan, así que lo que manda un visitante no puede empezar una línea propia. Donde la salida se junta para quien llamó, como en el servidor MCP, la línea es parte de ella. |
+| <code id="fn-log_warn"><b>log_warn</b>(Str)</code> | `read` | Lo mismo con `WARN`: algo está mal y el programa sigue. |
+| <code id="fn-log_error"><b>log_error</b>(Str)</code> | `read` | Lo mismo con `ERROR`: algo falló. No termina el programa. |
+| <code id="fn-log_level"><b>log_level</b>(Str)</code> | `read` | Deja afuera las líneas de un nivel menor: `debug`, `info` (el de siempre), `warn`, `error`, u `off` para no escribir ninguna. `log_level(env("LOG")?.or("info"))` deja que elija quien corre el programa. Error R001 con otro texto. |
 
 ## Bases de datos: Db y Cursor
 

@@ -14,6 +14,8 @@ pub struct Server {
     child: Child,
     pub port: u16,
     lines: Arc<Mutex<Vec<String>>>,
+    /// Standard error, when `logged` asked for it
+    logs: Arc<Mutex<Vec<String>>>,
 }
 
 impl Drop for Server {
@@ -29,10 +31,38 @@ impl Server {
     }
 
     pub fn with(dir: &Path, options: &[&str], env: &[(&str, &str)]) -> Server {
+        Server::spawned(dir, options, env, Stdio::inherit())
+    }
+
+    /// One whose standard error is kept for `logs`
+    pub fn logged(dir: &Path, options: &[&str]) -> Server {
+        let mut server = Server::spawned(dir, options, &[], Stdio::piped());
+        let err = BufReader::new(server.child.stderr.take().unwrap()).lines();
+        let kept = server.logs.clone();
+        std::thread::spawn(move || err.map_while(Result::ok).for_each(|line| kept.lock().unwrap().push(line)));
+        server
+    }
+
+    pub fn logs(&self) -> Vec<String> {
+        self.logs.lock().unwrap().clone()
+    }
+
+    /// The first line of standard error with this text, once it is there
+    pub fn logged_line(&self, word: &str) -> String {
+        for _ in 0..100 {
+            if let Some(line) = self.logs().into_iter().find(|line| line.contains(word)) {
+                return line;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("{word:?} was not logged: {:?}", self.logs())
+    }
+
+    fn spawned(dir: &Path, options: &[&str], env: &[(&str, &str)], err: Stdio) -> Server {
         let mut child = command(dir, &[&["--allow-listen=127.0.0.1:0", "--seconds", "0"], options].concat())
             .envs(env.iter().copied())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+            .stderr(err)
             .spawn()
             .unwrap();
         let mut out = BufReader::new(child.stdout.take().unwrap()).lines();
@@ -41,7 +71,7 @@ impl Server {
         let lines: Arc<Mutex<Vec<String>>> = Arc::default();
         let kept = lines.clone();
         std::thread::spawn(move || out.map_while(Result::ok).for_each(|line| kept.lock().unwrap().push(line)));
-        Server { child, port, lines }
+        Server { child, port, lines, logs: Arc::default() }
     }
 
     /// A server with these functions

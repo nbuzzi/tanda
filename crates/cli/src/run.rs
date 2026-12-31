@@ -282,6 +282,8 @@ pub struct Mode {
     pub late: bool,
     /// This is a program made by `tanda build`.
     pub built: bool,
+    /// The lines of `log_info` and its kin go with those of `print`, to who asked for the run, and not to standard error.
+    pub log_collected: bool,
 }
 
 /// Does what the program declares fit into what is allowed?
@@ -314,6 +316,7 @@ fn options(set: &Settings, mode: Mode) -> Options {
         args: set.args.clone(),
         stdin: mode.stdin,
         live: mode.live.filter(|_| set.seconds.is_none()),
+        log_stderr: !mode.log_collected,
         late: mode.late,
         undo: !mode.built,
         trace: set.trace,

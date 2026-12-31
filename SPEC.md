@@ -101,6 +101,8 @@ Functions, structs and enums may carry leading annotations written `@name` or `@
 
 Every answer gets `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and for HTML a `Content-Security-Policy`, unless the program set that header. The one of `http_page` and `@page` allows the scripts of the nodes, by their hash or the host of their `src`, and of the own server.
 
+**Logs.** `log_debug(text)`, `log_info`, `log_warn` and `log_error` write one line, `2026-12-31T12:00:00.000Z INFO text`, with the time in UTC, to standard error. Where the output of a run is collected for the caller (the MCP server, an editor, a program that embeds Tanda, a page), the line is among those of `print` instead; in a page it has no time, and `debug` is left out there. Lines below the level of `log_level(name)` are left out; `name` is `debug`, `info` (the usual one), `warn`, `error` or `off`, and anything else is R001. The level is one for the whole run. `\` in `text` is written `\\`, line feed, carriage return and tab as `\n`, `\r` and `\t`, and every other control character, U+2028, U+2029, U+FEFF and the marks that change the direction of text as `\u{...}`, so one call is one line. After 16384 characters of `text` the line ends with `... (cut)`. These builtins need no declaration, and are no part of a contract (C061).
+
 **Protecting visitors.** These builtins come from the host and need no declaration. In WebAssembly they are an error.
 
 - `random_token()` is 32 random bytes as 43 characters of base64url, and `random_bytes(n)` gives up to 1048576.

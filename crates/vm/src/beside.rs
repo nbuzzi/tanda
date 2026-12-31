@@ -47,7 +47,7 @@ const ONLY_LOOKS: [&str; 18] = [
     "search",
 ];
 /// The rest of them, apart to keep the list above to what a server usually does
-const ALSO_LOOKS: [&str; 4] = ["session", "stat", "stdin", "wait"];
+const ALSO_LOOKS: [&str; 8] = ["log_debug", "log_error", "log_info", "log_warn", "session", "stat", "stdin", "wait"];
 
 pub(crate) fn only_looks(builtin: &str) -> bool {
     ONLY_LOOKS.contains(&builtin) || ALSO_LOOKS.contains(&builtin)

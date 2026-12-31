@@ -5,6 +5,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Logs with levels: `log_debug`, `log_info`, `log_warn` and `log_error` write a line with the time to standard error, and `log_level("warn")` leaves out the lower ones. Line ends and other control characters in the text are escaped, so what a visitor sends cannot forge a line.
 - Jobs in a server: `@every("30 s") fn cleanup(db: Db) { ... }` runs while `web_serve` does, with the services that it asks for. It never overlaps itself, and when it fails the server says so and goes on. In a `test`, `web_tick(60)` runs what a minute would run, without waiting.
 - Sessions can outlive the server: `session_file(".sessions")` before `web_serve`, with `needs write`, keeps those of `session_start` in a file, so a restart or an update signs nobody out. The file has the hash of each token, never the token. Without the call nothing changes.
 

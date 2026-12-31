@@ -558,6 +558,12 @@ pub const ALL: &[Builtin] = &[
         "oidc_finish(req, client_secret) where they come back: who they are (sub, email ...), or why not",
     ),
     host("rate_limit", "(Str, Int, Int) -> Bool", Read, "rate_limit(key, times, seconds): may this be done once more?"),
+    // For who runs the program
+    host("log_debug", "(Str)", Read, "a line with time and level on standard error, left out unless log_level(\"debug\")"),
+    host("log_info", "(Str)", Read, "a line with time and level on standard error"),
+    host("log_warn", "(Str)", Read, "the same, as a warning"),
+    host("log_error", "(Str)", Read, "the same, as an error"),
+    host("log_level", "(Str)", Read, "leaves out lines below debug, info, warn or error; off leaves out all"),
     // What a view does with its values, by the place where they stand. No program can write these names: see `is_inner`.
     pure("html.value", "(T) -> Str", "between tags"),
     pure("html.part", "(T) -> Str", "in the quotes of an attribute, beside other text"),
