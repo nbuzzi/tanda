@@ -358,3 +358,22 @@ fn the_file_of_sessions_needs_the_right_to_write() {
     assert_eq!(out.code, 0, "{}", out.err);
     assert!(std::fs::read_dir(dir.path().join("data")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("planned")));
 }
+
+/// Also a folder that the program gives out as it is, with the file in it: the file has who is signed in.
+#[test]
+fn the_file_of_sessions_is_not_given_out() {
+    let dir = project();
+    put(dir.path(), "public/a.txt", "a");
+    let code = r#"needs listen, write("public")
+import web;
+@get("/{name}") fn file(name: Str) -> HttpResponse { http_file("public", name) }
+session_file("public/sessions")
+web_serve("127.0.0.1:0")
+"#;
+    put(dir.path(), "srv.tanda", code);
+    let server = Server::start(dir.path(), "srv.tanda");
+    assert_eq!(server.ask("GET", "/a.txt", "").2, "a");
+    for name in ["sessions", "sessions.lock", "SESSIONS"] {
+        assert_eq!(server.ask("GET", &format!("/{name}"), "").0, 404, "{name}");
+    }
+}

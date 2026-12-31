@@ -20,4 +20,4 @@
 
 - **Not for several servers,** and not for two that run side by side during an update. That needs a database, or a lock and a reading at each request.
 - **`rate_limit`, `refresh_start`, `Shared` and the keys of `oidc_start` still begin empty.**
-- **Who can write the file can make a session.** It is in the project, so the program has to keep visitors away from it, as from every file of the project.
+- **Who can write the file can make a session.** It is in the project, so the program has to keep visitors away from it, as from every file of the project. `http_file` does not give it out, nor its `.lock` and `.new`.

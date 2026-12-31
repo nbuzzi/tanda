@@ -42,12 +42,15 @@ pub(crate) struct Keep {
     /// As messages name it
     shown: String,
     /// Where new lines go. None after a write that failed: then the file is written anew, so that no half line stays in the middle.
-    file: Option<File>,
+    pub(crate) file: Option<File>,
     added: usize,
     _lock: File,
 }
 
-fn beside(path: &Path, end: &str) -> PathBuf {
+/// The names that the file of sessions takes: its own and those beside it
+pub(crate) const ENDS: [&str; 3] = ["", ".lock", ".new"];
+
+pub(crate) fn beside(path: &Path, end: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(end);
     PathBuf::from(name)
@@ -70,6 +73,21 @@ fn plain(path: &Path) -> io::Result<bool> {
         Some(meta) if meta.is_file() => Ok(true),
         Some(_) => Err(io::Error::other("it is no plain file")),
     }
+}
+
+/// Takes away what a program left that was stopped while it wrote a new file, also before the disk had the text, which then is zeros.
+/// Somebody else may have a file with this name, and that one stays.
+fn leftover(new: &Path) -> io::Result<()> {
+    let Some(meta) = disk::look(new)? else { return Ok(()) };
+    if meta.is_file() {
+        let mut start = Vec::new();
+        File::open(new)?.take(HEAD.len() as u64).read_to_end(&mut start)?;
+        if !start.iter().zip(HEAD.bytes()).all(|(&there, ours)| there == ours || there == 0) {
+            let name = new.file_name().unwrap_or_default().to_string_lossy();
+            return Err(io::Error::other(format!("{name} is not a file of sessions, so it is not removed")));
+        }
+    }
+    fs::remove_file(new)
 }
 
 fn hex(key: &[u8; 32]) -> String {
@@ -197,9 +215,7 @@ impl Keep {
     fn anew(&mut self, all: &mut All) -> io::Result<()> {
         self.file = None;
         let new = beside(&self.path, ".new");
-        if disk::look(&new)?.is_some() {
-            fs::remove_file(&new)?;
-        }
+        leftover(&new)?;
         let mut out = BufWriter::new(private(File::options().write(true).create_new(true)).open(&new)?);
         writeln!(out, "{HEAD}")?;
         for (key, data, born, used, idle) in all.each() {
@@ -208,6 +224,10 @@ impl Keep {
         let file = out.into_inner().map_err(io::IntoInnerError::into_error)?;
         file.sync_all()?;
         disk::patient(|| fs::rename(&new, &self.path))?;
+        // Or the old file could be back after a loss of power, without what was added to this one since.
+        if let Some(folder) = self.path.parent() {
+            disk::settle_folder(folder);
+        }
         (self.file, self.added) = (Some(file), 0);
         Ok(())
     }
@@ -388,6 +408,23 @@ mod tests {
         std::os::unix::fs::symlink(&other, beside(&path, ".new")).unwrap();
         let (_keep, _) = open(&path, NOW).unwrap();
         assert_eq!(fs::read_to_string(&other).unwrap(), "mine");
+    }
+
+    #[test]
+    fn a_file_beside_it_that_is_not_ours_is_not_removed() {
+        let (_dir, path) = file();
+        let new = beside(&path, ".new");
+        for text in ["mine\n", "tanda sessions 2\n", "tandem"] {
+            fs::write(&new, text).unwrap();
+            assert!(refused(&path).contains("is not a file of sessions"), "{text:?}");
+            assert_eq!(fs::read_to_string(&new).unwrap(), text);
+        }
+        // What a program left behind that was stopped while it wrote, also before the disk had the text
+        for text in ["", "tanda ses", "tanda sessions 1\n{\"E\"", "\0\0\0\0"] {
+            fs::write(&new, text).unwrap();
+            drop(open(&path, NOW).unwrap());
+            assert!(!new.exists(), "{text:?}");
+        }
     }
 
     #[test]
