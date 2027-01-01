@@ -406,6 +406,9 @@ impl Host for Checked<'_> {
     fn readable(&self, open: &[Value]) -> Option<Vec<bool>> {
         self.host.readable(open)
     }
+    fn read_now(&self, open: &Value, max: usize) -> Option<Result<Option<Vec<u8>>, Error>> {
+        self.host.read_now(open, max)
+    }
     fn write_now(&self, open: &Value, bytes: &[u8]) -> Option<Result<usize, Error>> {
         self.host.write_now(open, bytes)
     }

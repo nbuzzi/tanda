@@ -235,6 +235,9 @@ impl Host for Door<'_> {
     fn readable(&self, open: &[Value]) -> Option<Vec<bool>> {
         self.job.check().ok().and_then(|()| self.host.readable(open))
     }
+    fn read_now(&self, open: &Value, max: usize) -> Option<Result<Option<Vec<u8>>, Error>> {
+        self.job.check().err().map(Err).or_else(|| self.host.read_now(open, max))
+    }
     fn write_now(&self, open: &Value, bytes: &[u8]) -> Option<Result<usize, Error>> {
         self.job.check().err().map(Err).or_else(|| self.host.write_now(open, bytes))
     }

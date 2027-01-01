@@ -1162,6 +1162,10 @@ impl Host for LocalHost {
         Some(self.which_readable(open))
     }
 
+    fn read_now(&self, open: &Value, max: usize) -> Option<Result<Option<Vec<u8>>, Error>> {
+        Some(self.read_some(open, max))
+    }
+
     fn write_now(&self, open: &Value, bytes: &[u8]) -> Option<Result<usize, Error>> {
         Some(self.write_some(open, bytes))
     }

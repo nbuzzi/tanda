@@ -157,6 +157,11 @@ pub trait Host: Send + Sync {
     fn readable(&self, _open: &[Value]) -> Option<Vec<bool>> {
         None
     }
+    /// Reads what this connection has now, at most `max` bytes, without waiting. Nothing inside means that nothing has come, and no
+    /// bytes that the other side has closed. It saves a server to ask first with `tcp.wait`. None: this host cannot.
+    fn read_now(&self, _open: &Value, _max: usize) -> Option<Result<Option<Vec<u8>>, Error>> {
+        None
+    }
     /// Writes as much of `bytes` to this connection as it takes without waiting, and says how many bytes that was. A server of many
     /// connections uses it, so that one that does not read holds up nobody else. None: this host cannot, and `tcp.write` has to do it.
     fn write_now(&self, _open: &Value, _bytes: &[u8]) -> Option<Result<usize, Error>> {

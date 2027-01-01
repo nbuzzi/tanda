@@ -57,8 +57,7 @@ pub struct Tcp {
     closed: AtomicBool,
     /// What came and was not asked for yet
     input: Mutex<Input>,
-    /// Does somebody write? The others wait for `turn`.
-    writes: Mutex<bool>,
+    writes: Mutex<Writes>,
     turn: Condvar,
 }
 
@@ -86,13 +85,26 @@ impl Thing for Tcp {
     }
 }
 
+/// Does somebody write, and how many wait for `turn` until that one is done?
+#[derive(Default)]
+struct Writes {
+    busy: bool,
+    waiting: u32,
+}
+
 /// One thread writes as long as this is there.
 struct Turn<'a>(&'a Tcp);
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        *lock(&self.0.writes) = false;
-        self.0.turn.notify_one();
+        let mut writes = lock(&self.0.writes);
+        writes.busy = false;
+        let waiting = writes.waiting > 0;
+        drop(writes);
+        // Waking costs a call to the system also when nobody sleeps, and that is nearly always.
+        if waiting {
+            self.0.turn.notify_one();
+        }
     }
 }
 
@@ -724,10 +736,10 @@ impl LocalHost {
         let wait = Wait { kind: "Tcp", socket: &*tcp.stream, closed: &tcp.closed, what: For::Output };
         {
             let mut writes = lock(&tcp.writes);
-            if *writes {
+            if writes.busy {
                 return Ok(0);
             }
-            *writes = true;
+            writes.busy = true;
         }
         let _mine = Turn(&tcp);
         wait.check()?;
@@ -743,6 +755,28 @@ impl LocalHost {
             }
         }
         Ok(done)
+    }
+
+    /// See `Host::read_now`.
+    pub fn read_some(&self, open: &Value, max: usize) -> Result<Option<Vec<u8>>, Error> {
+        let tcp = self.thing::<Tcp>(std::slice::from_ref(open))?;
+        let wait = Wait { kind: "Tcp", socket: &*tcp.stream, closed: &tcp.closed, what: For::Input };
+        wait.check()?;
+        self.left()?;
+        let mut input = lock(&tcp.input);
+        input.skips = false;
+        let there = input.left().len().min(max);
+        if there > 0 {
+            return Ok(Some(input.take(there)));
+        }
+        SCRATCH.with_borrow_mut(|buffer| {
+            buffer.resize(CHUNK, 0);
+            match input.more(&tcp.stream, &mut buffer[..max.min(CHUNK)]) {
+                Ok(n) => Ok(Some(buffer[..n].to_vec())),
+                Err(e) if nothing(&e) => Ok(None),
+                Err(e) => Err(broken(e)),
+            }
+        })
     }
 
     pub fn tcp(&self, name: &str, args: &[Value]) -> Result<Value, Error> {
@@ -827,11 +861,13 @@ impl LocalHost {
                 let mut data = bytes(args, 1)?;
                 let wait = Wait { what: For::Output, ..wait };
                 let mut writes = lock(&tcp.writes);
-                while *writes {
+                writes.waiting += 1;
+                while writes.busy {
                     wait.check()?;
                     writes = tcp.turn.wait_timeout(writes, self.piece()?).map_or_else(|e| e.into_inner().0, |(writes, _)| writes);
                 }
-                *writes = true;
+                writes.waiting -= 1;
+                writes.busy = true;
                 drop(writes);
                 let _mine = Turn(&tcp);
                 wait.check()?;
