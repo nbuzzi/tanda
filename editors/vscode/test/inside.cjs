@@ -95,7 +95,8 @@ exports.run = async () => {
     assert.ok(await view.save());
   };
   await inView("@view page(title: Str)\n<h1>{titel}</h1>\n");
-  const [first] = await until("the mistake of a view", () => said().length && said());
+  // What was said of the text before can still stand there for a moment.
+  const [first] = await until("the mistake of a view", () => said()[0]?.code === "C010" && said());
   assert.deepEqual([first.code, first.range.start.line, first.range.start.character, first.range.end.character], ["C010", 1, 5, 10]);
   const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", view.uri, first.range);
   const repair = actions.find((a) => a.title === "Write title");

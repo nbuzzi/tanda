@@ -1,4 +1,5 @@
 // Starts a real VS Code with the extension. Needs a screen (xvfb-run on a server) and TANDA=/path/of/tanda.
+// VSCODE=/path/of/Code takes a VS Code that is already there instead of downloading one.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +19,7 @@ for (const trusted of [true, false]) {
   try {
     await runTests({
       extensionDevelopmentPath: here,
+      vscodeExecutablePath: process.env.VSCODE,
       extensionTestsPath: join(here, "test", "inside.cjs"),
       extensionTestsEnv: { TANDA_TRUSTED: String(trusted) },
       enableWorkspaceTrust: true,
