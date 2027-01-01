@@ -731,6 +731,29 @@ impl Vm<'_> {
                 return (true, false, self.host.going().is_err());
             }
         }
+        let mut direct = None;
+        if conn.pending.is_empty() && !conn.quiet {
+            // One call to the system instead of one to ask and one to read.
+            direct = clock::paused(|| self.host.read_now(&conn.tcp, READ_CHUNK as usize));
+        }
+        match direct {
+            Some(Ok(Some(bytes))) if !bytes.is_empty() => {
+                progressed = true;
+                conn.pending = bytes;
+                conn.deadline = Instant::now() + REQ_WAIT;
+            }
+            Some(Ok(None)) => {
+                if Instant::now() >= conn.deadline {
+                    conn.closed = true;
+                }
+                return (progressed, false, false);
+            }
+            Some(_) => {
+                conn.closed = true;
+                return (true, false, self.host.going().is_err());
+            }
+            None => {}
+        }
         if conn.pending.is_empty() {
             let ready = match conn.quiet {
                 true => Ok(Value::Bool(false)),

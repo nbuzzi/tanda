@@ -5,6 +5,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- A server asks the system less for each request: two calls where it made four, seen with `strace` on Linux. No gain in requests per second has been measured: the computer that it was tried on was busy.
+
 ## 0.9.0 (2026-12-31)
 
 - **Experimental**, on Windows: with the variable `TANDA_RENDERER=dx12`, 3D windows are drawn with DirectX 12 instead of OpenGL, and with `dx12-software` without a graphics card. They show the same, and are not meant to be faster yet. Without the variable nothing changes. It is the first step of [a renderer of our own](docs/decisions/067-own-renderer.md).
